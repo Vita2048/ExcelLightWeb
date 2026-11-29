@@ -1,6 +1,6 @@
 import {
   cellKey, findCell, isCoordinate, ownDto,
-  type CellDocument, type CellReference, type SheetDocument, type WorkbookDocument,
+  type AxisDimension, type CellDocument, type CellReference, type DocumentId, type SheetDocument, type WorkbookDocument,
 } from './workbook';
 import { requireDocument } from './workbook-validation';
 
@@ -71,9 +71,102 @@ export interface CellChange {
   readonly beforeIndex?: number;
   readonly afterIndex?: number;
 }
+export interface DimensionChange {
+  readonly index: number;
+  readonly before?: AxisDimension;
+  readonly after?: AxisDimension;
+}
+/**
+ * Compact record of sheet-level (non-cell) edits such as row/column size, visibility and axis styles. Only the
+ * changed dimension records are retained, so resizing one column of a sheet with 16,384 styled columns does not
+ * copy the whole workbook into the undo history.
+ */
+export interface SheetPatch {
+  readonly sheetId: DocumentId;
+  readonly rows: readonly DimensionChange[];
+  readonly columns: readonly DimensionChange[];
+  readonly beforeOther?: unknown;
+  readonly afterOther?: unknown;
+}
 export type WorkbookDelta =
   | { readonly kind: 'cells'; readonly changes: readonly CellChange[] }
+  | { readonly kind: 'sheets'; readonly patches: readonly SheetPatch[] }
   | { readonly kind: 'structure'; readonly before: WorkbookDocument; readonly after: WorkbookDocument };
+
+function dimensionChanges(before: readonly AxisDimension[], after: readonly AxisDimension[]): DimensionChange[] {
+  const previous = new Map(before.map(item => [item.index, item]));
+  const next = new Map(after.map(item => [item.index, item]));
+  const changes: DimensionChange[] = [];
+  for (const [index, item] of previous) {
+    const other = next.get(index);
+    if (other === undefined) changes.push({ index, before: item });
+    else if (!equalDto(item, other)) changes.push({ index, before: item, after: other });
+  }
+  for (const [index, item] of next) if (!previous.has(index)) changes.push({ index, after: item });
+  return changes;
+}
+
+function otherSheetState({ cells: _cells, rows: _rows, columns: _columns, ...state }: SheetDocument): unknown {
+  return state;
+}
+
+function applyDimensionChanges(
+  items: readonly AxisDimension[], changes: readonly DimensionChange[], forward: boolean,
+): readonly AxisDimension[] {
+  if (changes.length === 0) return items;
+  const map = new Map(items.map(item => [item.index, item]));
+  for (const change of changes) {
+    const target = forward ? change.after : change.before;
+    if (target === undefined) map.delete(change.index);
+    else map.set(change.index, target);
+  }
+  return [...map.values()].sort((a, b) => a.index - b.index);
+}
+
+function applySheetPatches(
+  document: WorkbookDocument, patches: readonly SheetPatch[], forward: boolean,
+): WorkbookDocument {
+  const byId = new Map(patches.map(patch => [patch.sheetId, patch]));
+  requireDocument(byId.size === patches.length && patches.every(patch => document.sheets.some(sheet => sheet.id === patch.sheetId)),
+    'Sheet delta refers to a missing sheet.');
+  const sheets = document.sheets.map(sheet => {
+    const patch = byId.get(sheet.id);
+    if (!patch) return sheet;
+    const other = (forward ? patch.afterOther : patch.beforeOther) as Partial<SheetDocument> | undefined;
+    const rows = applyDimensionChanges(sheet.rows, patch.rows, forward);
+    const columns = applyDimensionChanges(sheet.columns, patch.columns, forward);
+    // Replace the whole non-cell sheet state rather than merging it, so properties removed by the edit (such as a
+    // cleared filter) are actually deleted instead of surviving from the current document.
+    const base = other !== undefined ? other : otherSheetState(sheet) as Partial<SheetDocument>;
+    return {
+      ...base, cells: sheet.cells, rows, columns,
+    } as SheetDocument;
+  });
+  return ownDto({ ...document, sheets });
+}
+
+/** Returns a compact sheet-state delta when only non-cell sheet state differs, else undefined. */
+function diffSheetStates(before: WorkbookDocument, after: WorkbookDocument): WorkbookDelta | undefined {
+  const patches: SheetPatch[] = [];
+  for (let i = 0; i < before.sheets.length; i++) {
+    const sheet = before.sheets[i]!;
+    const other = after.sheets[i]!;
+    if (sheet.id !== other.id) return undefined;
+    if (sheet === other) continue;
+    if (sheet.cells !== other.cells && !equalDto(sheet.cells, other.cells)) return undefined;
+    const beforeOther = otherSheetState(sheet);
+    const afterOther = otherSheetState(other);
+    const rows = dimensionChanges(sheet.rows, other.rows);
+    const columns = dimensionChanges(sheet.columns, other.columns);
+    const otherChanged = !equalDto(beforeOther, afterOther);
+    if (rows.length === 0 && columns.length === 0 && !otherChanged) continue;
+    patches.push({
+      sheetId: sheet.id, rows, columns,
+      ...(otherChanged && { beforeOther, afterOther }),
+    });
+  }
+  return ownDto({ kind: 'sheets', patches });
+}
 
 export function applyCellChanges(document: WorkbookDocument, changes: readonly CellChange[]): WorkbookDocument {
   if (changes.length === 0) return document;
@@ -124,11 +217,29 @@ export function applyCellChanges(document: WorkbookDocument, changes: readonly C
 }
 
 export function applyDelta(document: WorkbookDocument, delta: WorkbookDelta): WorkbookDocument {
-  return delta.kind === 'structure' ? delta.after : applyCellChanges(document, delta.changes);
+  if (delta.kind === 'structure') return delta.after;
+  if (delta.kind === 'sheets') return applySheetPatches(document, delta.patches, true);
+  return applyCellChanges(document, delta.changes);
 }
 
 export function invertDelta(delta: WorkbookDelta): WorkbookDelta {
   if (delta.kind === 'structure') return ownDto({ kind: 'structure', before: delta.after, after: delta.before });
+  if (delta.kind === 'sheets') {
+    return ownDto({
+      kind: 'sheets',
+      patches: delta.patches.map(patch => ({
+        sheetId: patch.sheetId,
+        rows: patch.rows.map(({ index, before, after }) => ({
+          index, ...(after && { before: after }), ...(before && { after: before }),
+        })),
+        columns: patch.columns.map(({ index, before, after }) => ({
+          index, ...(after && { before: after }), ...(before && { after: before }),
+        })),
+        ...(patch.afterOther !== undefined && { beforeOther: patch.afterOther }),
+        ...(patch.beforeOther !== undefined && { afterOther: patch.beforeOther }),
+      })),
+    });
+  }
   return ownDto({
     kind: 'cells',
     changes: delta.changes.map(({ target, before, after, beforeIndex, afterIndex }) => ({
@@ -144,6 +255,12 @@ export function diffWorkbook(before: WorkbookDocument, after: WorkbookDocument):
       !equalDto(before.charts ?? [], after.charts ?? []) || before.sheets.length !== after.sheets.length ||
       before.sheets.some((sheet, i) => sheet !== after.sheets[i] &&
         !equalDto(exactSheetState(sheet), exactSheetState(after.sheets[i]!)))) {
+    if (before.id === after.id && before.dateSystem === after.dateSystem && before.formatVersion === after.formatVersion &&
+        equalDto(before.names, after.names) && equalDto(before.pivots ?? [], after.pivots ?? []) &&
+        equalDto(before.charts ?? [], after.charts ?? []) && before.sheets.length === after.sheets.length) {
+      const compact = diffSheetStates(before, after);
+      if (compact) return compact;
+    }
     return ownDto({ kind: 'structure', before, after });
   }
   const changes: CellChange[] = [];

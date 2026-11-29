@@ -181,7 +181,7 @@ export class WorkbookSession {
     if (candidate === this.active) return { changed: false, revision: this.revision, delta: emptyDelta };
     validateWorkbook(candidate);
     const delta = diffWorkbook(this.active, candidate);
-    const authoredChanged = delta.kind === 'structure' ? !sameAuthoredWorkbook(this.active, candidate) :
+    const authoredChanged = delta.kind !== 'cells' ? !sameAuthoredWorkbook(this.active, candidate) :
       delta.changes.some(change => !change.before || !change.after || !sameAuthoredCell(change.before, change.after));
     if (!authoredChanged) return { changed: false, revision: this.revision, delta: emptyDelta };
 

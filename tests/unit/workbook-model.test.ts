@@ -149,3 +149,15 @@ it('resolves axis styles with cell > row > column precedence, explicit {} overri
     sheets: [{ ...sheet, columns: [{ index: 1, style: { fontSize: 100 } }] }],
   })).toThrow(/6 to 72/);
 });
+
+it('records a column resize on a fully styled sheet as a compact delta that fits the undo budget and round-trips', () => {
+  const columns = Array.from({ length: documentLimits.columns }, (_, i) => ({ index: i + 1, style: { fillRgb: 'FFFFFF' } }));
+  const before = ownDto({ ...book, sheets: [{ ...sheet, columns }] });
+  const resized = columns.map(column => (column.index === 3 ? { ...column, size: 150 } : column));
+  const after = ownDto({ ...book, sheets: [{ ...sheet, columns: resized }] });
+  const delta = diffWorkbook(before, after);
+  expect(delta.kind).toBe('sheets');
+  expect(JSON.stringify(delta).length).toBeLessThan(2_000);
+  expect(applyDelta(before, delta)).toEqual(after);
+  expect(applyDelta(after, invertDelta(delta))).toEqual(before);
+});

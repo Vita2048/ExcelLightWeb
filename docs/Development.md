@@ -20,6 +20,8 @@ npm run test:worksheet
 
 Playwright defaults to two workers so local runs and the GitHub-hosted two-core runner use the same bounded concurrency. Set `PLAYWRIGHT_WORKERS` to override this. The server port defaults to 4173; set `PLAYWRIGHT_TEST_PORT` if that port is occupied.
 
+Playwright retries each failing test once, locally and in CI, so a retried pass is reported as flaky rather than failed. On Windows, `run_tests.cmd` mirrors the CI sequence with `npm ci`, `npm run check`, browser installation and both browser suites. Pass `fast` (`run_tests.cmd fast`) to run the production E2E suite in Chromium only for a quicker local loop; the default run covers all three engines, and the worksheet suite always runs in all three.
+
 The production browser suite verifies hosting paths, dark rendering, worksheet input, virtualization and accessibility, plus fixture integrity and expectation loading.
 
 ## Workbook model and session
