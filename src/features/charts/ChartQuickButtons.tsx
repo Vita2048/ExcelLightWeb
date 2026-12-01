@@ -741,12 +741,12 @@ export function ChartQuickButtons({
                     checked={allCatsChecked}
                     onChange={event => {
                       if (event.currentTarget.checked) setStagedHiddenCats(new Set());
-                      else setStagedHiddenCats(new Set(data.categories.map((_, i) => i)));
+                      else setStagedHiddenCats(new Set(data.allCategories.map((_, i) => i)));
                     }}
                   />
                   <span>(Select All)</span>
                 </label>
-                {data.categories.map((cat, idx) => (
+                {data.allCategories.map((cat, idx) => (
                   <label key={idx} className="chart-filter-check">
                     <input
                       type="checkbox"
@@ -818,7 +818,7 @@ export function ChartQuickButtons({
                       />
                       <span>
                         <strong>{categorySourceLabel}</strong>
-                        <small>{data.categories.join('; ')}</small>
+                        <small>{data.allCategories.join('; ')}</small>
                       </span>
                     </label>
                     <label className="chart-names-radio">

@@ -1712,6 +1712,31 @@ button:disabled { cursor: default; opacity: .5; }
 .format-chart-field-row input[type='color'] {
   width: 56px; height: 26px; padding: 1px; background: var(--top-field); border: 1px solid var(--border); border-radius: 3px;
 }
+.format-dash-picker { position: relative; min-width: 0; }
+.format-dash-trigger {
+  width: 100%; height: 26px; padding: 2px 6px;
+  display: flex; align-items: center; gap: 6px;
+  background: var(--top-field); border: 1px solid var(--border); border-radius: 3px; color: var(--text);
+  cursor: pointer;
+}
+.format-dash-trigger:hover,
+.format-dash-trigger[aria-expanded='true'] { border-color: var(--accent); background: var(--raised); }
+.format-dash-svg { flex: 1; min-width: 0; display: block; }
+.format-dash-chevron { flex: none; opacity: 0.85; }
+.format-dash-menu {
+  position: absolute; left: 0; right: 0; top: calc(100% + 2px); z-index: 40;
+  display: flex; flex-direction: column; gap: 2px; padding: 4px;
+  background: var(--top-surface); border: 1px solid var(--border); border-radius: 4px;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
+}
+.format-dash-option {
+  width: 100%; height: 24px; padding: 2px 6px;
+  display: flex; align-items: center;
+  background: transparent; border: 1px solid transparent; border-radius: 3px; color: var(--text);
+  cursor: pointer;
+}
+.format-dash-option:hover { background: var(--raised); border-color: var(--border); }
+.format-dash-option.selected { background: var(--raised); border-color: var(--accent); }
 .format-chart-sublist { display: flex; flex-direction: column; gap: 4px; padding-top: 4px; border-top: 1px solid var(--border); }
 .format-chart-delete-btn {
   align-self: flex-start; padding: 4px 10px; border-radius: 3px;
@@ -1724,7 +1749,8 @@ button:disabled { cursor: default; opacity: .5; }
   .chart-style-card.selected,
   .chart-palette-row.selected,
   .chart-design-style-thumb.selected,
-  .format-chart-icon-tabs button.active {
+  .format-chart-icon-tabs button.active,
+  .format-dash-option.selected {
     border-color: Highlight;
   }
   .chart-data-label, .chart-axis-title { fill: CanvasText; }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { ChartDocument, ChartPlacement } from '../../core/chart';
 import type { DocumentId, WorkbookDocument } from '../../core/workbook';
@@ -132,6 +132,39 @@ export function ChartOverlay({
     readonly x: number;
     readonly y: number;
   } | undefined>(undefined);
+  const [contextMenuPos, setContextMenuPos] = useState<{
+    readonly left: number;
+    readonly top: number;
+    readonly maxHeight: number;
+  } | undefined>(undefined);
+
+  useLayoutEffect(() => {
+    if (!contextMenu) {
+      setContextMenuPos(undefined);
+      return;
+    }
+    const node = contextMenuRef.current;
+    if (!node) return;
+    const margin = 8;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const maxHeight = Math.max(120, vh - margin * 2);
+    const rect = node.getBoundingClientRect();
+    const width = rect.width;
+    const height = Math.min(rect.height, maxHeight);
+    const left = contextMenu.x + width <= vw - margin
+      ? Math.max(margin, contextMenu.x)
+      : Math.max(margin, vw - width - margin);
+    let top: number;
+    if (contextMenu.y + height <= vh - margin) {
+      top = Math.max(margin, contextMenu.y);
+    } else if (contextMenu.y - height >= margin) {
+      top = contextMenu.y - height;
+    } else {
+      top = Math.max(margin, vh - height - margin);
+    }
+    setContextMenuPos({ left, top, maxHeight });
+  }, [contextMenu]);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -550,8 +583,10 @@ export function ChartOverlay({
           role="menu"
           aria-label="Chart context menu"
           style={{
-            left: Math.max(8, Math.min(contextMenu.x, (typeof window !== 'undefined' ? window.innerWidth : 1280) - 220)),
-            top: Math.max(8, Math.min(contextMenu.y, (typeof window !== 'undefined' ? window.innerHeight : 800) - 310)),
+            left: contextMenuPos?.left ?? Math.max(8, Math.min(contextMenu.x, (typeof window !== 'undefined' ? window.innerWidth : 1280) - 220)),
+            top: contextMenuPos?.top ?? Math.max(8, Math.min(contextMenu.y, (typeof window !== 'undefined' ? window.innerHeight : 800) - 420)),
+            maxHeight: contextMenuPos?.maxHeight ?? (typeof window !== 'undefined' ? Math.max(120, window.innerHeight - 16) : 784),
+            overflowY: 'auto',
           }}
           onPointerDown={event => event.stopPropagation()}
         >

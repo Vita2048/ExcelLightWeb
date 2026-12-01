@@ -238,9 +238,24 @@ test('supports Excel Chart Chrome: Insert launcher parity, contextual Chart Desi
   const afterFill = await chart.locator('.chart-series-bar').nth(3).getAttribute('fill');
   expect(afterFill).not.toBe(beforeFill);
 
-  // Floating Funnel quick button: Values tab filters 'West' -> Undo restores, then Names tab toggles Categories -> (None)
+  // Floating Funnel quick button: Values tab filters 'Q1' -> reopen Chart Filters verifies all categories remain visible -> re-check restores -> filters 'West' -> Undo restores, then Names tab toggles Categories -> (None)
   await page.getByRole('button', { name: 'Chart Filters', exact: true }).click();
   const filterPopover = page.getByRole('dialog', { name: 'Chart Filters' });
+  await filterPopover.getByRole('checkbox', { name: 'Q1' }).uncheck();
+  await filterPopover.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect(chart.locator('.chart-series-bar')).toHaveCount(4);
+
+  // Reopen Chart Filters and verify unchecked 'Q1' is still listed and unchecked
+  await page.getByRole('button', { name: 'Chart Filters', exact: true }).click();
+  await expect(filterPopover.getByRole('checkbox', { name: 'Q1' })).toBeVisible();
+  await expect(filterPopover.getByRole('checkbox', { name: 'Q1' })).not.toBeChecked();
+  await expect(filterPopover.getByRole('checkbox', { name: 'Q2' })).toBeChecked();
+  await expect(filterPopover.getByRole('checkbox', { name: 'Q3' })).toBeChecked();
+  await filterPopover.getByRole('checkbox', { name: 'Q1' }).check();
+  await filterPopover.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect(chart.locator('.chart-series-bar')).toHaveCount(6);
+
+  await page.getByRole('button', { name: 'Chart Filters', exact: true }).click();
   await filterPopover.getByRole('checkbox', { name: 'West' }).uncheck();
   await filterPopover.getByRole('button', { name: 'Apply', exact: true }).click();
   await expect(chart.locator('.chart-series-bar')).toHaveCount(3);
@@ -284,6 +299,16 @@ test('supports Excel Chart Chrome: Insert launcher parity, contextual Chart Desi
   await page.getByRole('menu', { name: 'Outline Dashes' }).getByRole('menuitemradio', { name: 'Dash', exact: true }).click();
   await expect(chart.locator('.chart-area-bg')).toHaveAttribute('stroke-dasharray', /.+/);
 
+  // Verify Format Chart pane graphical Dash type picker renders SVG line previews and updates stroke-dasharray
+  const dashTrigger = formatPane.getByRole('button', { name: 'Dash type', exact: true });
+  await dashTrigger.click();
+  const dashList = formatPane.getByRole('listbox', { name: 'Dash type', exact: true });
+  await expect(dashList).toBeVisible();
+  await expect(dashList.locator('[role="option"] svg line')).toHaveCount(8);
+  await dashList.getByRole('option', { name: 'Long Dash Dot', exact: true }).click();
+  await expect(dashTrigger).toHaveAttribute('title', 'Long Dash Dot');
+  await expect(chart.locator('.chart-area-bg')).toHaveAttribute('stroke-dasharray', /.+/);
+
   // Switch Format pane element to Value Axis, customize minimum bound, and type multi-char Axis Title without losing focus
   await formatPane.getByRole('combobox', { name: 'Chart Options' }).selectOption('axis:value');
   await expect(formatPane.getByRole('heading', { name: 'Format Axis' })).toBeVisible();
@@ -303,14 +328,26 @@ test('supports Excel Chart Chrome: Insert launcher parity, contextual Chart Desi
   })).violations.map(({ id, nodes }) => ({ id, targets: nodes.map(node => node.target) })));
   expect(violations).toEqual([]);
 
-  // Right-click Chart context menu actually triggers commands (Change Chart Type... & Format Chart Area...)
-  await chart.click({ button: 'right' });
+  // Right-click Chart context menu near the bottom of the viewport stays fully inside the viewport, and still triggers commands
+  const chartBox = (await chart.boundingBox())!;
+  const originalViewport = page.viewportSize()!;
+  const tightHeight = Math.max(460, Math.round(chartBox.y + chartBox.height + 20));
+  await page.setViewportSize({ width: originalViewport.width, height: tightHeight });
+  await chart.click({
+    button: 'right',
+    position: { x: Math.round(chartBox.width / 2), y: Math.max(10, Math.round(chartBox.height - 16)) },
+  });
   const ctxMenu = page.getByRole('menu', { name: 'Chart context menu' });
   await expect(ctxMenu).toBeVisible();
+  const menuBox = (await ctxMenu.boundingBox())!;
+  expect(menuBox.y).toBeGreaterThanOrEqual(0);
+  expect(menuBox.y + menuBox.height).toBeLessThanOrEqual(tightHeight);
+  await expect(ctxMenu.getByRole('menuitem', { name: 'Delete Chart', exact: true })).toBeInViewport();
   await ctxMenu.getByRole('menuitem', { name: 'Change Chart Type...', exact: true }).click();
   const ctxChangeDialog = page.getByRole('dialog', { name: 'Change Chart Type' });
   await expect(ctxChangeDialog).toBeVisible();
   await ctxChangeDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.setViewportSize(originalViewport);
 
   // Inline title edit on double-click
   await chart.locator('.chart-title-hit').dblclick();

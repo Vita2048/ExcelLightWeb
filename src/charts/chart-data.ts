@@ -80,6 +80,7 @@ export interface ResolvedChartSeries {
 export interface ResolvedChartData {
   readonly title: string;
   readonly categories: readonly string[];
+  readonly allCategories: readonly string[];
   readonly series: readonly ResolvedChartSeries[];
   readonly visibleCategoryIndices: readonly number[];
 }
@@ -570,6 +571,7 @@ export function resolveChartData(document: WorkbookDocument, chart: ChartDocumen
     name: string;
     valuesFormat?: string;
     points: ResolvedChartPoint[];
+    rawPointCount: number;
   }[] = [];
 
   for (let sIdx = 0; sIdx < effectiveSeries.length; sIdx++) {
@@ -653,24 +655,29 @@ export function resolveChartData(document: WorkbookDocument, chart: ChartDocumen
       name,
       ...(firstFormat !== undefined && { valuesFormat: firstFormat }),
       points,
+      rawPointCount: valCoords.length,
     });
   }
 
   const maxPoints = resolvedSeriesRaw.reduce(
-    (max, item) => Math.max(max, item.points.reduce((m, p) => Math.max(m, p.categoryIndex + 1), 0)),
+    (max, item) => Math.max(max, item.rawPointCount),
     rawCategories.length,
   );
+  const allCategories: string[] = [];
   const categories: string[] = [];
   const visibleCategoryIndices: number[] = [];
   for (let i = 0; i < maxPoints; i++) {
+    const label = rawCategories[i] ?? String(i + 1);
+    allCategories.push(label);
     if (hiddenCatSet.has(i)) continue;
     visibleCategoryIndices.push(i);
-    categories.push(rawCategories[i] ?? String(i + 1));
+    categories.push(label);
   }
 
   return {
     title: resolveChartTitle(document, chart),
     categories,
+    allCategories,
     visibleCategoryIndices,
     series: resolvedSeriesRaw.map(item => ({
       id: item.series.id,

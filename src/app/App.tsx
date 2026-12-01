@@ -1626,6 +1626,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     applyStructure(basis, updateChart(basis, chartId, {
       seriesBy: inferred.seriesBy,
       series: nextSeries,
+      hiddenCategories: undefined,
     }));
   }
 

@@ -4,6 +4,13 @@ import { cellBorders, type BorderSegment } from '../core/formats/borders';
 import { displayCellValue } from '../core/formats/cell-format';
 import { drawBorder } from './border-rendering';
 import { cellFont, drawCellFill, drawAlignedText, effectiveCellStyle, usesLightPaper } from './cell-appearance';
+import {
+  canCellOverflow,
+  findOffscreenOverflowCandidates,
+  findOverflowClipBounds,
+  getSheetRowBlockers,
+  getSheetRowMerges,
+} from './cell-overflow';
 import { columnName, gridMetrics, type GridAxis, type Track } from './grid-geometry';
 import { formulaSpillArea, presentCell, includes, type Area, type GridSelection } from './grid-selection';
 
@@ -141,6 +148,8 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
       t.area.row <= lastVisibleRow && t.area.row + t.area.rows - 1 >= firstVisibleRow &&
       t.area.column <= lastVisibleCol && t.area.column + t.area.columns - 1 >= firstVisibleCol)
     : [];
+  const rowBlockersMap = getSheetRowBlockers(frame.sheet);
+  const rowMergesMap = getSheetRowMerges(frame.sheet);
 
   function clip(target: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
     target.save();
@@ -158,12 +167,37 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
       height: frame.rowAxis.span(merge.row, merge.row + merge.rows - 1) };
   }
 
-  function drawPaneBody(target: CanvasRenderingContext2D, rows: readonly Track[], columns: readonly Track[], includeSelectionTint: boolean) {
+  function drawPaneBody(
+    target: CanvasRenderingContext2D,
+    rows: readonly Track[],
+    columns: readonly Track[],
+    includeSelectionTint: boolean,
+    paneStart: number,
+    paneEnd: number,
+    minPaneCol: number,
+    maxPaneCol: number,
+  ) {
     target.textBaseline = 'middle';
+
+    const firstVisCol = columns[0]!.index;
+    const lastVisCol = columns.at(-1)!.index;
+    const trackOffset = x(columns[0]!) - frame.columnAxis.track(firstVisCol)!.start;
 
     const drawn = new Set<CellExtent>();
     const centered = new Set<CellDocument>();
-    const entries: { cell: CellDocument; style: CellStyle | undefined; numberFormat: string | undefined; x: number; y: number; width: number; height: number; selected: boolean; active: boolean }[] = [];
+    const entries: {
+      cell: CellDocument;
+      style: CellStyle | undefined;
+      numberFormat: string | undefined;
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      selected: boolean;
+      active: boolean;
+      isMerged: boolean;
+      isCenterContinuous: boolean;
+    }[] = [];
     const bordered: { style: CellStyle; merge: CellExtent | undefined; row: Track; column: Track; rect: { x: number; y: number; width: number; height: number } }[] = [];
     const singleArea = areas.length === 1 ? areas[0] : undefined;
     for (const row of rows) {
@@ -223,18 +257,114 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
             end = next;
           }
           const bounds = extentRect({ row: row.index, column: anchor.column, rows: 1, columns: end - anchor.column + 1 }, row, column);
-          entries.push({ cell: anchor, style: anchorStyle, numberFormat: anchorRawStyle?.numberFormat, ...bounds, selected, active });
-        } else entries.push({ cell, style: cellStyle, numberFormat: authoredStyle?.numberFormat, ...rect, selected, active });
+          entries.push({
+            cell: anchor,
+            style: anchorStyle,
+            numberFormat: anchorRawStyle?.numberFormat,
+            ...bounds,
+            selected,
+            active,
+            isMerged: false,
+            isCenterContinuous: true,
+          });
+        } else {
+          entries.push({
+            cell,
+            style: cellStyle,
+            numberFormat: authoredStyle?.numberFormat,
+            ...rect,
+            selected,
+            active,
+            isMerged: Boolean(merge),
+            isCenterContinuous: false,
+          });
+        }
+      }
+      const offscreenCandidates = findOffscreenOverflowCandidates(
+        rowBlockersMap.get(row.index),
+        firstVisCol,
+        lastVisCol,
+        minPaneCol,
+        maxPaneCol,
+      );
+      for (const candidate of offscreenCandidates) {
+        if (mergeAt(frame.sheet, row.index, candidate.column)) continue;
+        const track = frame.columnAxis.track(candidate.column);
+        if (!track) continue;
+        const authoredStyle = candidate.style !== undefined ? candidate.style : rowStyle ?? findColumnStyle(frame.sheet, candidate.column);
+        const cellStyle = effectiveCellStyle(authoredStyle, { row: row.index, column: candidate.column }, visibleTables);
+        const value = displayCellValue(candidate, frame.showFormulas);
+        const direction = canCellOverflow(cellStyle, value?.kind ?? 'blank', false, frame.showFormulas);
+        if (!direction) continue;
+        if (candidate.column < firstVisCol && direction === 'right') continue;
+        if (candidate.column > lastVisCol && direction === 'left') continue;
+        entries.push({
+          cell: candidate,
+          style: cellStyle,
+          numberFormat: authoredStyle?.numberFormat,
+          x: trackOffset + track.start,
+          y: y(row),
+          width: track.size,
+          height: row.size,
+          selected: false,
+          active: false,
+          isMerged: false,
+          isCenterContinuous: false,
+        });
+      }
+    }
+    if (frame.gridlines) {
+      target.fillStyle = gridColor;
+      if (!frame.sheet.merges.length) {
+        for (const row of rows) target.fillRect(left, line(y(row) + row.size), width - left, 1 / ratio);
+        for (const column of columns) target.fillRect(line(x(column) + column.size), top, 1 / ratio, height - top);
+      } else {
+        for (const row of rows) for (const column of columns) {
+          const merge = mergeAt(frame.sheet, row.index, column.index);
+          const nextRow = frame.rowAxis.step(row.index, 1);
+          const nextColumn = frame.columnAxis.step(column.index, 1);
+          if (!merge || nextRow === row.index || nextRow >= merge.row + merge.rows) {
+            target.fillRect(x(column), line(y(row) + row.size), column.size, 1 / ratio);
+          }
+          if (!merge || nextColumn === column.index || nextColumn >= merge.column + merge.columns) {
+            target.fillRect(line(x(column) + column.size), y(row), 1 / ratio, row.size);
+          }
+        }
       }
     }
     const defaultFont = cellFont(undefined, fontFamily, scale).css;
     target.font = defaultFont;
     target.direction = 'ltr';
     target.textBaseline = 'middle';
-    for (const { cell, style, numberFormat, x: cellX, y: cellY, width, height, selected, active } of entries) {
+    for (const { cell, style, numberFormat, x: cellX, y: cellY, width, height, selected, active, isMerged, isCenterContinuous } of entries) {
       const { text: label, color } = presentCell(cell, frame.showFormulas, frame.separator, numberFormat);
       const value = displayCellValue(cell, frame.showFormulas);
-      clip(target, cellX, cellY, width, height);
+      const direction = isCenterContinuous
+        ? null
+        : canCellOverflow(style, value?.kind ?? 'blank', isMerged, frame.showFormulas);
+      let clipX = cellX;
+      let clipWidth = width;
+      if (direction) {
+        const bounds = findOverflowClipBounds({
+          row: cell.row,
+          column: cell.column,
+          direction,
+          minPaneCol,
+          maxPaneCol,
+          paneStart,
+          paneEnd,
+          columnAxis: frame.columnAxis,
+          trackOffset,
+          cellX,
+          cellWidth: width,
+          rowBlockers: rowBlockersMap.get(cell.row),
+          rowMerges: rowMergesMap.get(cell.row),
+        });
+        clipX = bounds.clipX;
+        clipWidth = bounds.clipWidth;
+        if (clipWidth <= 0) continue;
+      }
+      clip(target, clipX, cellY, clipWidth, height);
       const authoredColor = color ?? style?.textRgb;
       target.fillStyle = forced ? selected && !active ? 'HighlightText' : textColor :
         authoredColor ? '#' + authoredColor : usesLightPaper(style) ? '#1b1b1b' : textColor;
@@ -267,25 +397,6 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
       target.restore();
     }
 
-    if (frame.gridlines) {
-      target.fillStyle = gridColor;
-      if (!frame.sheet.merges.length) {
-        for (const row of rows) target.fillRect(left, line(y(row) + row.size), width - left, 1 / ratio);
-        for (const column of columns) target.fillRect(line(x(column) + column.size), top, 1 / ratio, height - top);
-      } else {
-        for (const row of rows) for (const column of columns) {
-          const merge = mergeAt(frame.sheet, row.index, column.index);
-          const nextRow = frame.rowAxis.step(row.index, 1);
-          const nextColumn = frame.columnAxis.step(column.index, 1);
-          if (!merge || nextRow === row.index || nextRow >= merge.row + merge.rows) {
-            target.fillRect(x(column), line(y(row) + row.size), column.size, 1 / ratio);
-          }
-          if (!merge || nextColumn === column.index || nextColumn >= merge.column + merge.columns) {
-            target.fillRect(line(x(column) + column.size), y(row), 1 / ratio, row.size);
-          }
-        }
-      }
-    }
     if (bordered.length) {
       const painted = new Map<string, { pen: CellBorder; x: number; y: number; x2: number; y2: number }>();
       const add = (pen: CellBorder | undefined, x: number, y: number, x2: number, y2: number) => {
@@ -424,8 +535,13 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
   }
 
   for (const rowGroup of rowGroups) for (const columnGroup of columnGroups) {
+    const isFrozenColPane = columnGroup.tracks[0]!.index <= frame.frozenColumns;
+    const minPaneCol = isFrozenColPane ? 1 : frame.frozenColumns + 1;
+    const maxPaneCol = isFrozenColPane
+      ? frame.frozenColumns
+      : (frame.columnAxis.last?.index ?? columnGroup.tracks.at(-1)!.index);
     clip(context, columnGroup.start, rowGroup.start, columnGroup.end - columnGroup.start, rowGroup.end - rowGroup.start);
-    drawPaneBody(context, rowGroup.tracks, columnGroup.tracks, true);
+    drawPaneBody(context, rowGroup.tracks, columnGroup.tracks, true, columnGroup.start, columnGroup.end, minPaneCol, maxPaneCol);
     drawPaneOverlay(rowGroup.tracks, columnGroup.tracks);
     context.restore();
   }

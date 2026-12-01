@@ -225,3 +225,74 @@ test('shows desktop ribbon artwork, keyboard flyouts, and the Insert and Delete 
   await page.keyboard.press('Escape');
   await expect(page.getByRole('grid')).toBeFocused();
 });
+
+test('overflows long text across empty adjacent cells and clips at populated or wrapped cells', async ({ page }) => {
+  await page.goto(path);
+  const grid = page.getByRole('grid');
+  const canvas = page.locator('.worksheet-canvas');
+  const hasRedInkInCell = (rowIndex: number, colIndex: number) =>
+    canvas.evaluate((element: HTMLCanvasElement, { rowIndex, colIndex }) => {
+      const ratio = devicePixelRatio;
+      const header = Number(document.querySelector('.worksheet-scroll')?.getAttribute('data-row-header') ?? 44);
+      const x = Math.round((header + (colIndex - 1) * 96 + 6) * ratio);
+      const y = Math.round((26 + (rowIndex - 1) * 26 + 4) * ratio);
+      const w = Math.round((96 - 12) * ratio);
+      const h = Math.round((26 - 8) * ratio);
+      const data = element.getContext('2d')!.getImageData(x, y, w, h).data;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i]! > 150 && data[i + 1]! < 80 && data[i + 2]! < 80) return true;
+      }
+      return false;
+    }, { rowIndex, colIndex });
+
+  const setRedFont = async () => {
+    await page.getByRole('button', { name: 'Font Color', exact: true }).click();
+    await page.getByRole('group', { name: 'Standard colors' }).getByRole('button', { name: 'Color #FF0000', exact: true }).click();
+  };
+
+  // 1. Long left-aligned text in A1 overflows into empty B1.
+  await go(page, 'A1', 'Long overflowing text into adjacent cell');
+  await go(page, 'A1');
+  await setRedFont();
+  await go(page, 'D1');
+  await expect.poll(() => hasRedInkInCell(1, 2)).toBe(true);
+
+  // 2. Formatting-only blank cell (background fill on B1) still lets A1 overflow into B1.
+  await go(page, 'B1');
+  await page.getByRole('button', { name: 'Fill Color', exact: true }).click();
+  await page.getByRole('group', { name: 'Fill Color', exact: true }).getByRole('button', { name: 'Color #156082', exact: true }).click();
+  await go(page, 'D1');
+  await expect.poll(() => hasRedInkInCell(1, 2)).toBe(true);
+
+  // 3. Populating B1 clips A1 at the A1/B1 boundary.
+  await go(page, 'B1', 'Stop');
+  await go(page, 'D1');
+  await expect.poll(() => hasRedInkInCell(1, 2)).toBe(false);
+
+  // 4. Clearing B1 restores overflow, and enabling Wrap Text on A1 clips inside A1.
+  await go(page, 'B1');
+  await grid.press('Delete');
+  await go(page, 'D1');
+  await expect.poll(() => hasRedInkInCell(1, 2)).toBe(true);
+  await go(page, 'A1');
+  await page.getByRole('button', { name: 'Wrap Text', exact: true }).click();
+  await go(page, 'D1');
+  await expect.poll(() => hasRedInkInCell(1, 2)).toBe(false);
+
+  // 5. Right-aligned long text in C2 overflows left into empty B2.
+  await go(page, 'C2', 'Right aligned overflowing text');
+  await go(page, 'C2');
+  await setRedFont();
+  await page.getByRole('button', { name: 'Align Right', exact: true }).click();
+  await go(page, 'D1');
+  await expect.poll(() => hasRedInkInCell(2, 2)).toBe(true);
+
+  // 6. Center-aligned long text in B3 overflows symmetrically into both A3 and C3.
+  await go(page, 'B3', 'Centered text overflowing both sides');
+  await go(page, 'B3');
+  await setRedFont();
+  await page.getByRole('button', { name: 'Center', exact: true }).click();
+  await go(page, 'D1');
+  await expect.poll(() => hasRedInkInCell(3, 1)).toBe(true);
+  await expect.poll(() => hasRedInkInCell(3, 3)).toBe(true);
+});

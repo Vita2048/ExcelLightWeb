@@ -523,7 +523,7 @@ function parseChartXml(
   let commonSheetId: DocumentId | undefined;
   let bounded = true;
   for (const s of series) {
-    for (const ref of [s.categoriesRef, s.valuesRef, s.xValuesRef]) {
+    for (const ref of [s.nameRef, s.categoriesRef, s.valuesRef, s.xValuesRef, s.bubbleSizesRef]) {
       if (!ref) continue;
       const area = resolveFormulaExtent(document, placement.sheetId, ref);
       if (!area) { bounded = false; break; }
@@ -539,6 +539,19 @@ function parseChartXml(
     const srcSheet = document.sheets.find(s => s.id === commonSheetId);
     if (srcSheet) {
       sourceFormula = formatAbsoluteAreaRef(srcSheet.name, minRow, minCol, maxRow - minRow + 1, maxCol - minCol + 1);
+    }
+  }
+
+  let seriesBy: 'columns' | 'rows' = 'columns';
+  const firstValArea = resolveFormulaExtent(document, placement.sheetId, series[0]!.valuesRef);
+  if (firstValArea && firstValArea.columns > firstValArea.rows) {
+    seriesBy = 'rows';
+  } else if (firstValArea && firstValArea.rows > firstValArea.columns) {
+    seriesBy = 'columns';
+  } else if (series[0]!.categoriesRef) {
+    const firstCatArea = resolveFormulaExtent(document, placement.sheetId, series[0]!.categoriesRef);
+    if (firstCatArea && firstCatArea.columns > firstCatArea.rows) {
+      seriesBy = 'rows';
     }
   }
 
@@ -592,7 +605,7 @@ function parseChartXml(
     chartType,
     placement,
     source: { kind: 'range', formula: sourceFormula },
-    seriesBy: 'columns',
+    seriesBy,
     series,
     elements: {
       ...baseElements,

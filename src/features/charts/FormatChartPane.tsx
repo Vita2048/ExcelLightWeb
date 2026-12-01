@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   chartCategoryOf,
   type ChartAxisConfig,
@@ -18,11 +18,151 @@ import {
 import type { ResolvedChartData } from '../../charts/chart-data';
 import type { ChartUpdatePatch } from '../../application/chart-commands';
 import {
+  dashArrayFor,
   formatElementTitle,
   listChartElements,
   serializeSelectedElementKey,
   type ChartSelectedElement,
 } from './chart-chrome';
+
+const dashTypeOptions: readonly { readonly id: ChartLineDash; readonly label: string }[] = [
+  { id: 'solid', label: 'Solid' },
+  { id: 'roundDot', label: 'Round Dot' },
+  { id: 'squareDot', label: 'Square Dot' },
+  { id: 'dash', label: 'Dash' },
+  { id: 'dashDot', label: 'Dash Dot' },
+  { id: 'longDash', label: 'Long Dash' },
+  { id: 'longDashDot', label: 'Long Dash Dot' },
+  { id: 'longDashDotDot', label: 'Long Dash Dot Dot' },
+];
+
+function DashTypePicker({
+  value,
+  onChange,
+}: {
+  readonly value: ChartLineDash;
+  readonly onChange: (dash: ChartLineDash) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const pickerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const active = dashTypeOptions.find(opt => opt.id === value) ?? dashTypeOptions[0]!;
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: globalThis.PointerEvent) => {
+      if (pickerRef.current && !pickerRef.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
+
+  function focusOption(index: number) {
+    const buttons = menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="option"]');
+    if (!buttons || buttons.length === 0) return;
+    const clamped = ((index % buttons.length) + buttons.length) % buttons.length;
+    buttons[clamped]?.focus();
+  }
+
+  return (
+    <div className="format-dash-picker" ref={pickerRef}>
+      <button
+        ref={triggerRef}
+        type="button"
+        className="format-dash-trigger"
+        aria-label="Dash type"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        title={active.label}
+        onClick={() => setOpen(prev => !prev)}
+        onKeyDown={event => {
+          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            setOpen(true);
+            const idx = dashTypeOptions.findIndex(opt => opt.id === value);
+            requestAnimationFrame(() => focusOption(idx >= 0 ? idx : 0));
+          }
+        }}
+      >
+        <svg className="format-dash-svg" width="100%" height="14" viewBox="0 0 110 14" aria-hidden="true">
+          <line
+            x1="2"
+            y1="7"
+            x2="108"
+            y2="7"
+            stroke="currentColor"
+            strokeWidth="2.2"
+            strokeDasharray={dashArrayFor(active.id, 2)}
+            strokeLinecap={active.id === 'roundDot' ? 'round' : 'butt'}
+          />
+        </svg>
+        <svg className="format-dash-chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+          <path d="M2 3.5 L5 6.5 L8 3.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>
+      {open && (
+        <div
+          ref={menuRef}
+          className="format-dash-menu"
+          role="listbox"
+          aria-label="Dash type"
+        >
+          {dashTypeOptions.map((opt, idx) => (
+            <button
+              key={opt.id}
+              type="button"
+              role="option"
+              aria-selected={opt.id === value}
+              aria-label={opt.label}
+              title={opt.label}
+              className={'format-dash-option' + (opt.id === value ? ' selected' : '')}
+              onClick={() => {
+                onChange(opt.id);
+                setOpen(false);
+                triggerRef.current?.focus();
+              }}
+              onKeyDown={event => {
+                if (event.key === 'ArrowDown') {
+                  event.preventDefault();
+                  focusOption(idx + 1);
+                } else if (event.key === 'ArrowUp') {
+                  event.preventDefault();
+                  focusOption(idx - 1);
+                }
+              }}
+            >
+              <svg className="format-dash-svg" width="100%" height="14" viewBox="0 0 120 14" aria-hidden="true">
+                <line
+                  x1="2"
+                  y1="7"
+                  x2="118"
+                  y2="7"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeDasharray={dashArrayFor(opt.id, 2)}
+                  strokeLinecap={opt.id === 'roundDot' ? 'round' : 'butt'}
+                />
+              </svg>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 type PaneTab = 'fillLine' | 'sizeProps' | 'options';
 
@@ -389,23 +529,13 @@ export function FormatChartPane({
                     }}
                   />
                 </label>
-                <label className="format-chart-field-row">
+                <div className="format-chart-field-row">
                   <span>Dash type</span>
-                  <select
-                    aria-label="Dash type"
+                  <DashTypePicker
                     value={borderInfo.dash}
-                    onChange={event => setBorder(borderInfo.mode, borderInfo.color, borderInfo.width, event.currentTarget.value as ChartLineDash)}
-                  >
-                    <option value="solid">Solid</option>
-                    <option value="roundDot">Round Dot</option>
-                    <option value="squareDot">Square Dot</option>
-                    <option value="dash">Dash</option>
-                    <option value="dashDot">Dash Dot</option>
-                    <option value="longDash">Long Dash</option>
-                    <option value="longDashDot">Long Dash Dot</option>
-                    <option value="longDashDotDot">Long Dash Dot Dot</option>
-                  </select>
-                </label>
+                    onChange={dash => setBorder(borderInfo.mode, borderInfo.color, borderInfo.width, dash)}
+                  />
+                </div>
               </div>
             </details>
           </>

@@ -1,6 +1,6 @@
 import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
 import { describe, expect, it } from 'vitest';
-import { resolveChartData } from '../../src/charts/chart-data';
+import { inferChartSeriesFromSource, resolveChartData } from '../../src/charts/chart-data';
 import { defaultChartElements } from '../../src/core/chart';
 import { newWorkbook } from '../../src/core/workbook';
 import { validateWorkbook } from '../../src/core/workbook-validation';
@@ -245,5 +245,101 @@ describe('OOXML XLSX chart interchange (import 2D charts & reviewed export/3D lo
       }],
     });
     expect(exportReport.has(exchangeCodes.charts)).toBe(true);
+  });
+
+  it('infers row-oriented source bounds and seriesBy on imported OOXML line charts so Switch Row/Column alternates cleanly', async () => {
+    const wbDashboard = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ' +
+      'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+      '<sheets><sheet name="Dashboard" sheetId="1" r:id="rId1"/></sheets></workbook>';
+
+    const dashboardSheet = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ' +
+      'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+      '<sheetData>' +
+      '<row r="8">' +
+      '<c r="G8" t="inlineStr"><is><t>Region</t></is></c>' +
+      '<c r="H8" t="inlineStr"><is><t>Jan</t></is></c>' +
+      '<c r="I8" t="inlineStr"><is><t>Feb</t></is></c>' +
+      '<c r="J8" t="inlineStr"><is><t>Mar</t></is></c>' +
+      '<c r="K8" t="inlineStr"><is><t>Apr</t></is></c>' +
+      '</row>' +
+      '<row r="9"><c r="G9" t="inlineStr"><is><t>North</t></is></c><c r="H9"><v>10</v></c><c r="I9"><v>20</v></c><c r="J9"><v>30</v></c><c r="K9"><v>40</v></c></row>' +
+      '<row r="10"><c r="G10" t="inlineStr"><is><t>South</t></is></c><c r="H10"><v>15</v></c><c r="I10"><v>25</v></c><c r="J10"><v>35</v></c><c r="K10"><v>45</v></c></row>' +
+      '<row r="11"><c r="G11" t="inlineStr"><is><t>East</t></is></c><c r="H11"><v>12</v></c><c r="I11"><v>22</v></c><c r="J11"><v>32</v></c><c r="K11"><v>42</v></c></row>' +
+      '</sheetData><drawing r:id="rId1"/></worksheet>';
+
+    const drawing1 = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" ' +
+      'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ' +
+      'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+      '<xdr:twoCellAnchor editAs="oneCell">' +
+      '<xdr:from><xdr:col>6</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>13</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>' +
+      '<xdr:to><xdr:col>12</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>26</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>' +
+      '<xdr:graphicFrame><xdr:nvGraphicFramePr><xdr:cNvPr id="2" name="Chart 2"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>' +
+      '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">' +
+      '<c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rId1"/>' +
+      '</a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/>' +
+      '</xdr:twoCellAnchor></xdr:wsDr>';
+
+    const drawing1Rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart1.xml"/>' +
+      '</Relationships>';
+
+    const lineChart = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">' +
+      '<c:chart><c:plotArea><c:lineChart><c:grouping val="standard"/>' +
+      '<c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:strRef><c:f>Dashboard!$G$9</c:f></c:strRef></c:tx>' +
+      '<c:cat><c:strRef><c:f>Dashboard!$H$8:$K$8</c:f></c:strRef></c:cat>' +
+      '<c:val><c:numRef><c:f>Dashboard!$H$9:$K$9</c:f></c:numRef></c:val></c:ser>' +
+      '<c:ser><c:idx val="1"/><c:order val="1"/><c:tx><c:strRef><c:f>Dashboard!$G$10</c:f></c:strRef></c:tx>' +
+      '<c:cat><c:strRef><c:f>Dashboard!$H$8:$K$8</c:f></c:strRef></c:cat>' +
+      '<c:val><c:numRef><c:f>Dashboard!$H$10:$K$10</c:f></c:numRef></c:val></c:ser>' +
+      '<c:ser><c:idx val="2"/><c:order val="2"/><c:tx><c:strRef><c:f>Dashboard!$G$11</c:f></c:strRef></c:tx>' +
+      '<c:cat><c:strRef><c:f>Dashboard!$H$8:$K$8</c:f></c:strRef></c:cat>' +
+      '<c:val><c:numRef><c:f>Dashboard!$H$11:$K$11</c:f></c:numRef></c:val></c:ser>' +
+      '<c:axId val="1"/><c:axId val="2"/></c:lineChart>' +
+      '<c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:crossAx val="2"/></c:catAx>' +
+      '<c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:crossAx val="1"/></c:valAx>' +
+      '</c:plotArea></c:chart></c:chartSpace>';
+
+    const { document } = await importXlsx(await makeZip({
+      '[Content_Types].xml': contentTypesBase,
+      'xl/workbook.xml': wbDashboard,
+      'xl/_rels/workbook.xml.rels': wbRels,
+      'xl/styles.xml': stylesMinimal,
+      'xl/worksheets/sheet1.xml': dashboardSheet,
+      'xl/worksheets/_rels/sheet1.xml.rels': sheetRelsWithDrawing,
+      'xl/drawings/drawing1.xml': drawing1,
+      'xl/drawings/_rels/drawing1.xml.rels': drawing1Rels,
+      'xl/charts/chart1.xml': lineChart,
+    }));
+
+    const chart = document.charts![0]!;
+    expect(chart.source).toEqual({ kind: 'range', formula: "='Dashboard'!$G$8:$K$11" });
+    expect(chart.seriesBy).toBe('rows');
+
+    const switchedToCols = inferChartSeriesFromSource(
+      document,
+      chart.source,
+      chart.placement.sheetId,
+      chart.chartType,
+      'columns',
+    );
+    expect(switchedToCols.seriesBy).toBe('columns');
+    expect(switchedToCols.series.map(s => s.name)).toEqual(['Jan', 'Feb', 'Mar', 'Apr']);
+    expect(switchedToCols.series[0]!.categoriesRef).toBe("='Dashboard'!$G$9:$G$11");
+
+    const switchedBackToRows = inferChartSeriesFromSource(
+      document,
+      chart.source,
+      chart.placement.sheetId,
+      chart.chartType,
+      'rows',
+    );
+    expect(switchedBackToRows.seriesBy).toBe('rows');
+    expect(switchedBackToRows.series.map(s => s.name)).toEqual(['North', 'South', 'East']);
+    expect(switchedBackToRows.series[0]!.categoriesRef).toBe("='Dashboard'!$H$8:$K$8");
   });
 });

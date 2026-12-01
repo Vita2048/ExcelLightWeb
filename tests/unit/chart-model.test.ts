@@ -347,4 +347,24 @@ describe('chart model and data resolution', () => {
     expect(pivotResolved.categories).toEqual(['East', 'West']);
     expect(pivotResolved.series[0]!.points.map(p => p.value)).toEqual([100, 200]);
   });
+
+  it('preserves all unfiltered categories in allCategories when first or last categories are hidden', () => {
+    const { doc, makeId, sheetId } = buildMatrixWorkbook([
+      ['Region', 'Revenue'],
+      ['North', 39662],
+      ['South', 26669],
+      ['East', 28569],
+      ['West', 35534],
+    ]);
+    const chart = baseChart(makeId, sheetId, {
+      source: { kind: 'range', formula: '=Sheet1!$A$1:$B$5' },
+      series: [{ id: makeId(), nameRef: '=Sheet1!$B$1', categoriesRef: '=Sheet1!$A$2:$A$5', valuesRef: '=Sheet1!$B$2:$B$5' }],
+      hiddenCategories: [0, 3],
+    });
+    const resolved = resolveChartData(doc, chart);
+    expect(resolved.allCategories).toEqual(['North', 'South', 'East', 'West']);
+    expect(resolved.categories).toEqual(['South', 'East']);
+    expect(resolved.visibleCategoryIndices).toEqual([1, 2]);
+    expect(resolved.series[0]!.points.map(p => p.value)).toEqual([26669, 28569]);
+  });
 });
