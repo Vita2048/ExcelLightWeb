@@ -1,9 +1,11 @@
+import type { EvaluatedCellConditionalFormat, SheetConditionalFormatResult } from '../calculation/conditional-format';
 import { findCell, findColumnStyle, findRowStyle, type CellBorder, type CellDocument, type CellExtent, type CellStyle, type SheetDocument, type WorkbookName } from '../core/workbook';
 import { mergeAt } from '../application/border-commands';
 import { cellBorders, type BorderSegment } from '../core/formats/borders';
 import { displayCellValue } from '../core/formats/cell-format';
 import { drawBorder } from './border-rendering';
-import { cellFont, drawCellFill, drawAlignedText, effectiveCellStyle, usesLightPaper } from './cell-appearance';
+import { applyConditionalFormatStyle, cellFont, drawCellFill, drawAlignedText, effectiveCellStyle, usesLightPaper } from './cell-appearance';
+import { drawConditionalIcon, drawDataBar } from './conditional-format-rendering';
 import {
   canCellOverflow,
   findOffscreenOverflowCandidates,
@@ -42,6 +44,7 @@ interface GridFrame {
   readonly borderPreview?: { readonly area: Area } | { readonly segments: readonly BorderSegment[]; readonly pen: CellBorder } | undefined;
   readonly resizePreview?: Area | undefined;
   readonly tables?: readonly WorkbookName[] | undefined;
+  readonly conditionalFormats?: SheetConditionalFormatResult | undefined;
   readonly frozenRows: number;
   readonly frozenColumns: number;
   readonly frozenHeight: number;
@@ -189,6 +192,7 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
       cell: CellDocument;
       style: CellStyle | undefined;
       numberFormat: string | undefined;
+      cf?: EvaluatedCellConditionalFormat | undefined;
       x: number;
       y: number;
       width: number;
@@ -211,15 +215,21 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
         const cell = findCell(frame.sheet, cellPoint);
         const authoredStyle = cell?.style !== undefined ? cell.style :
           (merge ? findRowStyle(frame.sheet, cellPoint.row) : rowStyle) ?? findColumnStyle(frame.sheet, cellPoint.column);
-        const cellStyle = effectiveCellStyle(authoredStyle, cellPoint, visibleTables);
+        const tableCellStyle = effectiveCellStyle(authoredStyle, cellPoint, visibleTables);
+        const cf = frame.conditionalFormats?.get(cellPoint.row, cellPoint.column);
+        const cellStyle = applyConditionalFormatStyle(tableCellStyle, cf);
+        const borderStyle = cf?.dxf?.borders || cf?.dxf?.borderDetails
+          ? applyConditionalFormatStyle(authoredStyle, cf)
+          : authoredStyle;
         const selected = includeSelectionTint ? (singleArea ? includes(singleArea, cellPoint) : areas.some(area => includes(area, cellPoint))) : false;
         const active = includeSelectionTint ? (cellPoint.row === selection.anchor.row && cellPoint.column === selection.anchor.column) : false;
         const rect = merge ? extentRect(merge, row, column) :
           { x: x(column), y: y(row), width: column.size, height: row.size };
-        if (authoredStyle && (authoredStyle.borders || authoredStyle.borderDetails)) {
-          bordered.push({ style: authoredStyle, merge, row, column, rect });
+        if (borderStyle && (borderStyle.borders || borderStyle.borderDetails)) {
+          bordered.push({ style: borderStyle, merge, row, column, rect });
         }
         if (!forced) drawCellFill(target, cellStyle, rect.x, rect.y, rect.width, rect.height, scale);
+        if (cf?.dataBar) drawDataBar(target, cf.dataBar, rect, scale, forced);
         if (selected && !active) {
           target.fillStyle = tint;
           target.fillRect(rect.x, rect.y, rect.width, rect.height);
@@ -261,6 +271,7 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
             cell: anchor,
             style: anchorStyle,
             numberFormat: anchorRawStyle?.numberFormat,
+            cf,
             ...bounds,
             selected,
             active,
@@ -271,7 +282,8 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
           entries.push({
             cell,
             style: cellStyle,
-            numberFormat: authoredStyle?.numberFormat,
+            numberFormat: cf?.dxf?.numberFormat ?? authoredStyle?.numberFormat,
+            cf,
             ...rect,
             selected,
             active,
@@ -292,7 +304,9 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
         const track = frame.columnAxis.track(candidate.column);
         if (!track) continue;
         const authoredStyle = candidate.style !== undefined ? candidate.style : rowStyle ?? findColumnStyle(frame.sheet, candidate.column);
-        const cellStyle = effectiveCellStyle(authoredStyle, { row: row.index, column: candidate.column }, visibleTables);
+        const tableCellStyle = effectiveCellStyle(authoredStyle, { row: row.index, column: candidate.column }, visibleTables);
+        const candidateCf = frame.conditionalFormats?.get(row.index, candidate.column);
+        const cellStyle = applyConditionalFormatStyle(tableCellStyle, candidateCf);
         const value = displayCellValue(candidate, frame.showFormulas);
         const direction = canCellOverflow(cellStyle, value?.kind ?? 'blank', false, frame.showFormulas);
         if (!direction) continue;
@@ -301,7 +315,8 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
         entries.push({
           cell: candidate,
           style: cellStyle,
-          numberFormat: authoredStyle?.numberFormat,
+          numberFormat: candidateCf?.dxf?.numberFormat ?? authoredStyle?.numberFormat,
+          cf: candidateCf,
           x: trackOffset + track.start,
           y: y(row),
           width: track.size,
@@ -336,10 +351,12 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
     target.font = defaultFont;
     target.direction = 'ltr';
     target.textBaseline = 'middle';
-    for (const { cell, style, numberFormat, x: cellX, y: cellY, width, height, selected, active, isMerged, isCenterContinuous } of entries) {
+    for (const { cell, style, numberFormat, cf, x: cellX, y: cellY, width, height, selected, active, isMerged, isCenterContinuous } of entries) {
       const { text: label, color } = presentCell(cell, frame.showFormulas, frame.separator, numberFormat);
       const value = displayCellValue(cell, frame.showFormulas);
-      const direction = isCenterContinuous
+      const hasIcon = Boolean(cf?.icon);
+      const hideValue = Boolean(cf?.icon?.showIconOnly || cf?.dataBar?.showValue === false);
+      const direction = isCenterContinuous || hasIcon
         ? null
         : canCellOverflow(style, value?.kind ?? 'blank', isMerged, frame.showFormulas);
       let clipX = cellX;
@@ -365,17 +382,28 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
         if (clipWidth <= 0) continue;
       }
       clip(target, clipX, cellY, clipWidth, height);
-      const authoredColor = color ?? style?.textRgb;
-      target.fillStyle = forced ? selected && !active ? 'HighlightText' : textColor :
-        authoredColor ? '#' + authoredColor : usesLightPaper(style) ? '#1b1b1b' : textColor;
-      if (style?.textRotation) {
-        target.save();
-        drawAlignedText(target, label, style, fontFamily, scale,
-          { x: cellX, y: cellY, width, height }, value?.kind ?? 'blank', defaultFont, 'ltr');
-        target.restore();
-      } else {
-        drawAlignedText(target, label, style, fontFamily, scale,
-          { x: cellX, y: cellY, width, height }, value?.kind ?? 'blank', defaultFont, 'ltr');
+      const iconSize = cf?.icon ? Math.max(8, Math.min(14 * scale, height - 4 * scale, width - 4 * scale)) : 0;
+      if (cf?.icon && iconSize >= 4) {
+        const iconX = cf.icon.showIconOnly ? cellX + (width - iconSize) / 2 : cellX + 3 * scale;
+        const iconY = cellY + (height - iconSize) / 2;
+        drawConditionalIcon(target, cf.icon, iconX, iconY, iconSize, forced);
+      }
+      if (!hideValue) {
+        const textBox = cf?.icon && iconSize >= 4
+          ? { x: cellX + iconSize + 4 * scale, y: cellY, width: Math.max(0, width - iconSize - 4 * scale), height }
+          : { x: cellX, y: cellY, width, height };
+        const authoredColor = color ?? style?.textRgb;
+        target.fillStyle = forced ? selected && !active ? 'HighlightText' : textColor :
+          authoredColor ? '#' + authoredColor : usesLightPaper(style) ? '#1b1b1b' : textColor;
+        if (style?.textRotation) {
+          target.save();
+          drawAlignedText(target, label, style, fontFamily, scale,
+            textBox, value?.kind ?? 'blank', defaultFont, 'ltr');
+          target.restore();
+        } else {
+          drawAlignedText(target, label, style, fontFamily, scale,
+            textBox, value?.kind ?? 'blank', defaultFont, 'ltr');
+        }
       }
       if (frame.calculatingCells.has(cell.id)) {
         target.strokeStyle = accent;

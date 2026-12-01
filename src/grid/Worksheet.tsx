@@ -2,8 +2,11 @@ import {
   memo, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
   type ClipboardEvent, type KeyboardEvent, type PointerEvent, type ReactNode, type Ref,
 } from 'react';
+import { evaluateSheetConditionalFormats, type SheetConditionalFormatResult } from '../calculation/conditional-format';
+import type { ConditionalFormatRule } from '../core/conditional-format';
 import type { BorderMode, BorderSegment } from '../core/formats/borders';
 import { mergeAt } from '../application/border-commands';
+import { describeConditionalFormat } from './conditional-format-rendering';
 import { drawGesture, hitBorder, type BorderHit, type DrawGesture } from './border-geometry';
 import { findCell, resolvedCellStyle, worksheetViewport, type CellBorder, type CellReference, type Coordinate, type DocumentId, type SheetDocument, type WorkbookDocument, type WorkbookName } from '../core/workbook';
 import type { PivotInteractiveOverlay } from '../calculation/pivot-engine';
@@ -57,6 +60,7 @@ interface WorksheetProps {
   readonly onReferencePick: () => ReferenceDrag | undefined;
   readonly referenceArea?: Area | undefined;
   readonly formulaHighlights?: readonly { readonly area: Area; readonly color: string }[] | undefined;
+  readonly previewConditionalFormatRule?: ConditionalFormatRule | undefined;
   readonly onAdjacentSheet: (direction: number) => void;
   readonly onEdit: (replacement?: string) => void;
   readonly onShortcut: (event: KeyboardEvent<HTMLDivElement>) => boolean;
@@ -174,6 +178,7 @@ interface ProjectedRowProps {
   readonly separator: ',' | ';';
   readonly staleCells: ReadonlySet<string>;
   readonly calculatingCells: ReadonlySet<string>;
+  readonly conditionalFormats: SheetConditionalFormatResult | undefined;
   readonly idPrefix: string;
   /** >= 1 when a single column is selected in this row; -1 when none; -2 when using `areas`. */
   readonly selectedColumn: number;
@@ -181,7 +186,7 @@ interface ProjectedRowProps {
 }
 
 const ProjectedRow = memo(function ProjectedRow({
-  row, columns, sheet, showFormulas, separator, staleCells, calculatingCells, idPrefix, selectedColumn, areas,
+  row, columns, sheet, showFormulas, separator, staleCells, calculatingCells, conditionalFormats, idPrefix, selectedColumn, areas,
 }: ProjectedRowProps) {
   return (
     <div role="row" aria-rowindex={row}>
@@ -190,7 +195,13 @@ const ProjectedRow = memo(function ProjectedRow({
         const merge = sheet.merges.length ? mergeAt(sheet, row, column) : undefined;
         if (merge && (merge.row !== row || merge.column !== column)) return null;
         const cell = findCell(sheet, point);
-        const value = cellDisplay(cell, showFormulas, separator, resolvedCellStyle(sheet, point, cell)?.numberFormat);
+        const cf = conditionalFormats?.get(row, column);
+        const cfSummary = describeConditionalFormat(cf);
+        const statusDesc = cell && calculatingCells.has(cell.id) ? 'Calculating' :
+          cell && staleCells.has(cell.id) ? 'Calculation needed' : undefined;
+        const ariaDesc = statusDesc && cfSummary ? `${statusDesc}; ${cfSummary}` : statusDesc ?? cfSummary;
+        const numberFormat = cf?.dxf?.numberFormat ?? resolvedCellStyle(sheet, point, cell)?.numberFormat;
+        const value = cellDisplay(cell, showFormulas, separator, numberFormat);
         const labelAddress = address(point);
         const selected = selectedColumn === -1 ? false :
           selectedColumn > 0 ? column === selectedColumn :
@@ -198,8 +209,8 @@ const ProjectedRow = memo(function ProjectedRow({
         return <div key={column} id={idPrefix + '-' + labelAddress} role="gridcell" aria-colindex={column} aria-rowspan={merge?.rows} aria-colspan={merge?.columns}
           aria-selected={selected}
           aria-readonly={cell?.spillOwner ? 'true' : undefined}
-          aria-description={cell && calculatingCells.has(cell.id) ? 'Calculating' :
-            cell && staleCells.has(cell.id) ? 'Calculation needed' : undefined}
+          aria-description={ariaDesc}
+          data-cf={cf ? 'true' : undefined}
           aria-label={labelAddress + (value ? ', ' + value : ', blank')} />;
       })}
     </div>
@@ -540,11 +551,35 @@ export function Worksheet(props: WorksheetProps) {
   const editAt = props.editor?.at;
   useLayoutEffect(() => { if (editAt) reveal(editAt); }, [editAt]);
 
+  const conditionalFormats = useMemo(() => {
+    const preview = props.previewConditionalFormatRule;
+    if (!sheet.conditionalFormats?.length && !preview) return undefined;
+    const baseDoc: WorkbookDocument = props.document ?? {
+      id: sheet.id,
+      formatVersion: 1,
+      dateSystem: '1900',
+      sheets: [sheet],
+      names: [],
+    };
+    if (!preview) {
+      return evaluateSheetConditionalFormats(baseDoc, sheet.id);
+    }
+    const mergedRules = [preview, ...(sheet.conditionalFormats ?? [])].map((rule, idx) => ({
+      ...rule,
+      priority: idx + 1,
+    }));
+    const evalDoc: WorkbookDocument = {
+      ...baseDoc,
+      sheets: baseDoc.sheets.map(s => (s.id === sheet.id ? { ...s, conditionalFormats: mergedRules } : s)),
+    };
+    return evaluateSheetConditionalFormats(evalDoc, sheet.id);
+  }, [props.document, sheet, props.previewConditionalFormatRule]);
+
   useLayoutEffect(() => {
     drawWorksheet(canvas.current!, {
       sheet, view, rows: rowTracks, columns: columnTracks, rowAxis: rows, columnAxis: columns, selection, areas, scale, headings, gridlines,
       showFormulas, staleCells, calculatingCells, separator, referenceArea: props.referenceArea,
-      formulaHighlights: props.formulaHighlights, tables: props.tables,
+      formulaHighlights: props.formulaHighlights, tables: props.tables, conditionalFormats,
       borderPreview: props.borderTool && borderPreview && ('area' in borderPreview ? {
         area: { top: borderPreview.area.row, left: borderPreview.area.column,
           bottom: borderPreview.area.row + borderPreview.area.rows - 1, right: borderPreview.area.column + borderPreview.area.columns - 1 },
@@ -553,7 +588,7 @@ export function Worksheet(props: WorksheetProps) {
       resizePreview, rowHeaderWidth: rowHeader, themeVersion: palette,
     });
   }, [sheet, view, rowTracks, columnTracks, selection, areas, scale, headings, gridlines, showFormulas, staleCells, calculatingCells,
-    separator, props.referenceArea, props.formulaHighlights, props.tables, props.borderTool, props.borderPen, borderPreview, resizePreview, rows, columns, palette, rowHeader]);
+    separator, props.referenceArea, props.formulaHighlights, props.tables, conditionalFormats, props.borderTool, props.borderPen, borderPreview, resizePreview, rows, columns, palette, rowHeader]);
 
   function alignTo(point: Coordinate) {
     const node = scroll.current!;
@@ -1086,7 +1121,8 @@ export function Worksheet(props: WorksheetProps) {
               rowAreas = areas;
             }
             return <ProjectedRow key={row} row={row} columns={indexes} sheet={sheet} showFormulas={showFormulas}
-              separator={separator} staleCells={staleCells} calculatingCells={calculatingCells} idPrefix={id}
+              separator={separator} staleCells={staleCells} calculatingCells={calculatingCells}
+              conditionalFormats={conditionalFormats} idPrefix={id}
               selectedColumn={selectedColumn} areas={rowAreas} />;
           })}
         </div>

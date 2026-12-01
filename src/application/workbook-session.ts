@@ -1,3 +1,4 @@
+import { type ConditionalFormatRule } from '../core/conditional-format';
 import {
   applyCellChanges, applyDelta, diffWorkbook, equalDto, estimateDtoBytes, invertDelta,
   sameAuthoredCell, sameAuthoredWorkbook, type CellChange, type WorkbookDelta,
@@ -33,6 +34,7 @@ export interface SetCellsCommand {
   readonly label?: string;
   readonly names?: readonly WorkbookName[];
   readonly merges?: readonly { readonly sheetId: DocumentId; readonly ranges: readonly CellExtent[] }[];
+  readonly conditionalFormats?: readonly { readonly sheetId: DocumentId; readonly rules: readonly ConditionalFormatRule[] }[];
 }
 export interface StructureCommand {
   readonly kind: 'structure';
@@ -165,12 +167,25 @@ export class WorkbookSession {
         break;
       case 'set-cells':
         candidate = this.#editCells(command.edits);
-        if (command.names || command.merges) {
+        if (command.names || command.merges || command.conditionalFormats) {
           const merges = new Map(command.merges?.map(item => [item.sheetId, item.ranges]));
+          const cfs = new Map(command.conditionalFormats?.map(item => [item.sheetId, item.rules]));
           requireDocument(merges.size === (command.merges?.length ?? 0) &&
             [...merges.keys()].every(id => candidate.sheets.some(sheet => sheet.id === id)), 'Invalid merge update sheets.');
-          candidate = ownDto({ ...candidate, names: command.names ?? candidate.names,
-            sheets: candidate.sheets.map(sheet => merges.has(sheet.id) ? { ...sheet, merges: merges.get(sheet.id)! } : sheet),
+          requireDocument(cfs.size === (command.conditionalFormats?.length ?? 0) &&
+            [...cfs.keys()].every(id => candidate.sheets.some(sheet => sheet.id === id)), 'Invalid conditional format update sheets.');
+          candidate = ownDto({
+            ...candidate,
+            names: command.names ?? candidate.names,
+            sheets: candidate.sheets.map(sheet => {
+              let next = merges.has(sheet.id) ? { ...sheet, merges: merges.get(sheet.id)! } : sheet;
+              if (cfs.has(sheet.id)) {
+                const rules = cfs.get(sheet.id)!;
+                const { conditionalFormats: _prev, ...rest } = next;
+                next = rules.length > 0 ? { ...rest, conditionalFormats: rules } : rest;
+              }
+              return next;
+            }),
           });
         }
         break;

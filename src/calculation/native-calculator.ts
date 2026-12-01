@@ -391,6 +391,8 @@ function* walkCalls(expression: FormulaExpression): Iterable<FormulaExpression> 
   }
 }
 
+export type NativeInputs = ReturnType<typeof indexNativeInputs>;
+
 export function indexNativeInputs(document: WorkbookDocument) {
   return new Map(document.sheets.map(sheet => [sheet.id, {
     sheet, cells: new Map(sheet.cells.map(cell => [cellKey(cell), cell])),
@@ -614,8 +616,11 @@ export function evaluateNative(inputs: ReturnType<typeof indexNativeInputs>, gra
     if (selected && !selected.has(node)) continue;
     const { target, expression, diagnostic } = node;
     const sheet = inputs.get(target.sheetId)!.sheet;
-    const cell = inputs.get(target.sheetId)!.cells.get(cellKey(target))!;
-    clearAnchorSpill(target.sheetId, cell);
+    const isSyntheticCf = previewMode && node.id === '__cf__';
+    const cell: CellDocument = isSyntheticCf
+      ? { id: node.id, row: target.row, column: target.column, content: { kind: 'blank' } }
+      : inputs.get(target.sheetId)!.cells.get(cellKey(target))!;
+    if (!isSyntheticCf) clearAnchorSpill(target.sheetId, cell);
 
     let cache: CellCache | undefined;
     let spill: FormulaSpillResult | undefined;
@@ -1024,8 +1029,10 @@ export function evaluateNative(inputs: ReturnType<typeof indexNativeInputs>, gra
       }
     }
 
-    const finalCache = cell.requiresExternalCalculation && cell.cache ? cell.cache : cache;
-    evaluated.set(cell, finalCache.kind === 'error' ? finalCache : finalCache.value);
+    const finalCache = !isSyntheticCf && cell.requiresExternalCalculation && cell.cache ? cell.cache : cache;
+    if (!isSyntheticCf) {
+      evaluated.set(cell, finalCache.kind === 'error' ? finalCache : finalCache.value);
+    }
     updates.push({
       target: node.target,
       cache: finalCache,
@@ -1181,4 +1188,59 @@ export function previewFormula(
     return { text: `{${rowStrings.join('; ')}${truncated}}`, isError: false };
   }
   return formatPreviewCache(update.cache, quoteStrings);
+}
+
+export function evaluateFormulaAt(
+  document: WorkbookDocument,
+  target: CellReference,
+  source: string,
+  options?: CalculationOptions,
+  sharedInputs?: NativeInputs,
+): CellCache {
+  const formulaSource = source.startsWith('=') ? source : '=' + source;
+  const targetSheet = document.sheets.find(s => s.id === target.sheetId);
+  if (!targetSheet) return error('#REF!');
+  let parsed: ReturnType<typeof parseFormula>;
+  try {
+    parsed = parseFormula(formulaSource);
+  } catch (exception) {
+    return error(exception instanceof UnsupportedFormulaReference ? '#NAME?' : '#VALUE!');
+  }
+
+  const sheets = new Map(document.sheets.map(sheet => [ordinalNameKey(sheet.name), sheet]));
+  const resolvedReferences = new Map<FormulaReference, Range>();
+  for (const ref of parsed.references) {
+    if (ref.endSheet !== undefined) return error('#VALUE!');
+    const refSheet = ref.sheet === undefined ? targetSheet : sheets.get(ordinalNameKey(ref.sheet));
+    const bounds = referenceBox(ref);
+    if (!refSheet || bounds.bottom > documentLimits.rows || bounds.right > documentLimits.columns) continue;
+    resolvedReferences.set(ref, { sheetId: refSheet.id, ...bounds });
+  }
+
+  const inputs = sharedInputs ?? indexNativeInputs(document);
+  if (!inputs.has(targetSheet.id)) return error('#REF!');
+
+  const node: FormulaNode = {
+    id: '__cf__',
+    target,
+    expression: parsed.expression,
+    ranges: [...resolvedReferences.values()],
+    inputs: [],
+    dependents: [],
+    containsSubtotal: false,
+    usesGetPivotData: false,
+    volatile: false,
+    hasSpillRef: false,
+  };
+  const graph = {
+    nodes: new Map([[node.id, node]]),
+    resolvedReferences,
+    dependencies: new Map<string, readonly CellReference[]>(),
+    names: document.names,
+    pivots: document.pivots ?? [],
+    order: [node],
+    cycles: new Set<FormulaNode>(),
+  };
+  const result = evaluateNative(inputs, graph, undefined, options ?? {}, true);
+  return result.updates[0]?.cache ?? error('#VALUE!');
 }

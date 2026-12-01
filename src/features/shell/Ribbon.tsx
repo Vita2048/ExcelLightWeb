@@ -12,6 +12,10 @@ import { RibbonFlyout, RibbonGlyph } from './RibbonFlyout';
 import { AlignmentRibbon } from '../formatting/AlignmentRibbon';
 import type { AlignmentAction, MergeMode } from '../../application/alignment-commands';
 import { BorderRibbon, type BorderRibbonProps } from '../formatting/BorderRibbon';
+import {
+  ConditionalFormattingRibbon,
+  type ConditionalFormattingRibbonProps,
+} from '../formatting/ConditionalFormattingRibbon';
 import { FontRibbon } from '../formatting/FontRibbon';
 import type { FormatTab } from '../formatting/FormatCellsDialog';
 import type { AppearancePatch } from '../../core/formats/appearance';
@@ -94,6 +98,7 @@ interface RibbonProps {
   readonly onReapplyFilter: () => void;
   readonly onFind: () => void;
   readonly onReplace: () => void;
+  readonly conditionalFormatting?: ConditionalFormattingRibbonProps;
 }
 
 function EditMenu({ label, choices, onEdit }: {
@@ -120,7 +125,7 @@ function AutoSum({ onEdit }: { onEdit: RibbonProps['onEdit'] }) {
 }
 
 export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBackstage, onAlign, onMerge, merged, view, onView, onZoomToSelection, onZoomDialog, frozen, onFreeze, onEdit, onStructure, calculationMode,
-  onCalculationMode, onCalculate, pythonOpen, onPython, recentFunctions, onInsertFunction, onOpenInsertFunctionDialog, cell, style = cell?.style, onNumberFormat, onAppearance, onAppearanceError, onFormatDialog, painter, onPainter, borders,
+  onCalculationMode, onCalculate, pythonOpen, onPython, recentFunctions, onInsertFunction, onOpenInsertFunctionDialog, cell, style = cell?.style, onNumberFormat, onAppearance, onAppearanceError, onFormatDialog, painter, onPainter, borders, conditionalFormatting,
   activeTable, onTableRename, onTableResize, onTableChangeDesign, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onRecommendedCharts, onAllCharts, chartRibbon, pivotRibbon, onNameManagerClick, onDefineNameClick,
   filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter, onFind, onReplace }: RibbonProps) {
   const [active, setActive] = useState<string>('Home');
@@ -425,6 +430,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
               onDialog={onFontDialog} />
             <AlignmentRibbon style={style} merged={merged} onAlign={onAlign} onMerge={onMerge} onDialog={onAlignmentDialog} />
             <NumberRibbon cell={cell} style={style} onFormat={onNumberFormat} onDialog={() => onStructure('format-cells')} />
+            {conditionalFormatting && <ConditionalFormattingRibbon {...conditionalFormatting} />}
             <StructureRibbon onAction={onStructure} />
             <fieldset>
               <legend>Editing</legend><div className="ribbon-stack">

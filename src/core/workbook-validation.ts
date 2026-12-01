@@ -1,5 +1,10 @@
 import { isValidChartType, type ChartSeries } from './chart';
 import {
+  cellIsOperators, cfvoTypes, conditionalFormatLimits, dataBarAxisPositions, dataBarDirections, dataBarFillTypes,
+  dateTimePeriods, iconSetCount, iconSetNames, textRuleOperators,
+  type CfvoThreshold, type ConditionalFormatRule,
+} from './conditional-format';
+import {
   pivotAggregations, pivotReportLayouts, pivotShowValuesAsModes, pivotStyles, pivotSubtotalPositions,
 } from './pivot';
 import { borderStyles, borderEdges } from './formats/borders';
@@ -256,6 +261,139 @@ function validateFilter(filter: SheetDocument['filter']): void {
   }
 }
 
+function validateCfvoThreshold(threshold: CfvoThreshold): void {
+  requireDocument(threshold && typeof threshold === 'object' && cfvoTypes.includes(threshold.type), 'Invalid conditional format threshold.');
+  const needsValue = threshold.type === 'num' || threshold.type === 'percent' ||
+    threshold.type === 'percentile' || threshold.type === 'formula';
+  if (needsValue) {
+    requireDocument(typeof threshold.value === 'string' && threshold.value.length > 0 &&
+      validText(threshold.value, limits.formulaLength), 'Conditional format threshold requires a value.');
+  } else {
+    requireDocument(threshold.value === undefined || validText(threshold.value, limits.formulaLength),
+      'Invalid conditional format threshold value.');
+  }
+}
+
+function validateConditionalFormats(
+  rules: readonly ConditionalFormatRule[] | undefined,
+  addId: (id: DocumentId) => void,
+): void {
+  if (rules === undefined) return;
+  requireDocument(Array.isArray(rules) && rules.length <= conditionalFormatLimits.rulesPerSheet,
+    `A worksheet may contain at most ${conditionalFormatLimits.rulesPerSheet} conditional format rules.`);
+  for (const rule of rules) {
+    requireDocument(rule && typeof rule === 'object', 'Invalid conditional format rule.');
+    addId(rule.id);
+    requireDocument(Number.isInteger(rule.priority) && rule.priority >= 1, 'Conditional format priority must be a positive integer.');
+    requireDocument(rule.stopIfTrue === undefined || typeof rule.stopIfTrue === 'boolean', 'Invalid conditional format stopIfTrue flag.');
+    requireDocument(Array.isArray(rule.appliesTo) && rule.appliesTo.length >= 1 &&
+      rule.appliesTo.length <= conditionalFormatLimits.areasPerRule, 'Conditional format rule requires at least one target range.');
+    for (const area of rule.appliesTo) validateExtent(area);
+
+    switch (rule.kind) {
+      case 'cellIs': {
+        requireDocument(cellIsOperators.includes(rule.operator), 'Invalid cellIs operator.');
+        requireDocument(typeof rule.formula1 === 'string' && rule.formula1.length > 0 &&
+          validText(rule.formula1, limits.formulaLength), 'Invalid cellIs formula1.');
+        if (rule.operator === 'between' || rule.operator === 'notBetween') {
+          requireDocument(typeof rule.formula2 === 'string' && rule.formula2.length > 0 &&
+            validText(rule.formula2, limits.formulaLength), 'Invalid cellIs formula2.');
+        } else {
+          requireDocument(rule.formula2 === undefined || validText(rule.formula2, limits.formulaLength),
+            'Invalid cellIs formula2.');
+        }
+        validateStyle(rule.dxf);
+        break;
+      }
+      case 'text': {
+        requireDocument(textRuleOperators.includes(rule.operator), 'Invalid text rule operator.');
+        if (rule.operator === 'containsText' || rule.operator === 'notContainsText' ||
+            rule.operator === 'beginsWith' || rule.operator === 'endsWith') {
+          requireDocument(typeof rule.text === 'string' && rule.text.length > 0 && validText(rule.text),
+            'Text conditional format rule requires search text.');
+        } else {
+          requireDocument(rule.text === undefined || validText(rule.text), 'Invalid conditional format text.');
+        }
+        validateStyle(rule.dxf);
+        break;
+      }
+      case 'dateOccurring':
+        requireDocument(dateTimePeriods.includes(rule.timePeriod), 'Invalid dateOccurring period.');
+        validateStyle(rule.dxf);
+        break;
+      case 'duplicateUnique':
+        requireDocument(rule.mode === 'duplicate' || rule.mode === 'unique', 'Invalid duplicateUnique mode.');
+        validateStyle(rule.dxf);
+        break;
+      case 'topBottom':
+        requireDocument(Number.isInteger(rule.rank) && rule.rank >= 1 && (!rule.percent || rule.rank <= 100),
+          'Invalid topBottom rank.');
+        requireDocument(typeof rule.bottom === 'boolean' && typeof rule.percent === 'boolean',
+          'Invalid topBottom flags.');
+        validateStyle(rule.dxf);
+        break;
+      case 'aboveAverage':
+        requireDocument(typeof rule.above === 'boolean', 'Invalid aboveAverage flag.');
+        requireDocument(rule.equalAverage === undefined || typeof rule.equalAverage === 'boolean',
+          'Invalid aboveAverage equalAverage flag.');
+        requireDocument(rule.stdDev === undefined || (Number.isInteger(rule.stdDev) && rule.stdDev >= 1 && rule.stdDev <= 3),
+          'Invalid aboveAverage stdDev.');
+        validateStyle(rule.dxf);
+        break;
+      case 'formula':
+        requireDocument(typeof rule.formula === 'string' && rule.formula.startsWith('=') &&
+          rule.formula.length >= 2 && validText(rule.formula, limits.formulaLength),
+          'Formula conditional format rule must start with =.');
+        validateStyle(rule.dxf);
+        break;
+      case 'colorScale':
+        requireDocument(Array.isArray(rule.stops) && (rule.stops.length === 2 || rule.stops.length === 3),
+          'Color scale requires 2 or 3 stops.');
+        for (const stop of rule.stops) {
+          validateCfvoThreshold(stop);
+          requireDocument(typeof stop.color === 'string' && validColor(stop.color),
+            'Color scale stop requires a 6-digit uppercase hex RGB.');
+        }
+        break;
+      case 'dataBar':
+        validateCfvoThreshold(rule.min);
+        validateCfvoThreshold(rule.max);
+        requireDocument(typeof rule.color === 'string' && validColor(rule.color), 'Data bar requires a valid hex color.');
+        requireDocument(rule.fillType === undefined || dataBarFillTypes.includes(rule.fillType), 'Invalid dataBar fillType.');
+        requireDocument(validColor(rule.borderColor) && validColor(rule.negativeColor) &&
+          validColor(rule.negativeBorderColor) && validColor(rule.axisColor),
+          'Data bar colors must be six uppercase hex digits.');
+        requireDocument(rule.axisPosition === undefined || dataBarAxisPositions.includes(rule.axisPosition),
+          'Invalid dataBar axisPosition.');
+        requireDocument(rule.direction === undefined || dataBarDirections.includes(rule.direction),
+          'Invalid dataBar direction.');
+        requireDocument(rule.showValue === undefined || typeof rule.showValue === 'boolean',
+          'Invalid dataBar showValue flag.');
+        break;
+      case 'iconSet': {
+        requireDocument(iconSetNames.includes(rule.iconSet), 'Invalid iconSet name.');
+        const expectedThresholds = iconSetCount(rule.iconSet) - 1;
+        requireDocument(Array.isArray(rule.thresholds) && rule.thresholds.length === expectedThresholds,
+          `Icon set ${rule.iconSet} requires ${expectedThresholds} thresholds.`);
+        for (const t of rule.thresholds) {
+          requireDocument(t && typeof t === 'object' &&
+            (t.type === 'num' || t.type === 'percent' || t.type === 'percentile' || t.type === 'formula'),
+            'Invalid iconSet threshold type.');
+          requireDocument(typeof t.value === 'string' && t.value.length > 0 && validText(t.value, limits.formulaLength),
+            'Icon set threshold requires a value.');
+          requireDocument(t.gte === undefined || typeof t.gte === 'boolean', 'Invalid iconSet threshold gte flag.');
+        }
+        requireDocument(rule.reverse === undefined || typeof rule.reverse === 'boolean', 'Invalid iconSet reverse flag.');
+        requireDocument(rule.showIconOnly === undefined || typeof rule.showIconOnly === 'boolean',
+          'Invalid iconSet showIconOnly flag.');
+        break;
+      }
+      default:
+        throw new DocumentError('Unsupported conditional format rule kind.');
+    }
+  }
+}
+
 function validateSheets(document: WorkbookDocument, addId: (id: DocumentId) => void): void {
   const sheetNames = new Set<string>();
   const blocks = new Set<DocumentId>();
@@ -272,6 +410,7 @@ function validateSheets(document: WorkbookDocument, addId: (id: DocumentId) => v
     validateDimensions(sheet.rows, limits.rows);
     validateDimensions(sheet.columns, limits.columns);
     validateFilter(sheet.filter);
+    validateConditionalFormats(sheet.conditionalFormats, addId);
     requireDocument(sheet.frozenPanes && inRange(sheet.frozenPanes.rows, 0, limits.rows - 1) &&
       inRange(sheet.frozenPanes.columns, 0, limits.columns - 1), 'Invalid frozen panes.');
     requireDocument(Array.isArray(sheet.cells) && Array.isArray(sheet.merges), 'Sheet cells or merges are missing.');

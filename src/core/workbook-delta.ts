@@ -50,13 +50,14 @@ export function sameAuthoredWorkbook(left: WorkbookDocument, right: WorkbookDocu
   });
 }
 
-function sheetState({ cells: _cells, rows, columns, merges, filter, ...state }: SheetDocument): unknown {
+function sheetState({ cells: _cells, rows, columns, merges, filter, conditionalFormats, ...state }: SheetDocument): unknown {
   return {
     ...state,
     rows: [...rows].sort((a, b) => a.index - b.index),
     columns: [...columns].sort((a, b) => a.index - b.index),
     merges: [...merges].sort((a, b) => cellKey(a) - cellKey(b)),
     filter: filter && { ...filter, criteria: [...filter.criteria].sort((a, b) => a.column - b.column) },
+    ...(conditionalFormats?.length ? { conditionalFormats } : {}),
   };
 }
 

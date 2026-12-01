@@ -1,3 +1,7 @@
+import {
+  boxToExtent, conditionalFormatLimits, intersectExtent, normalizeRulePriorities,
+  rewriteConditionalFormatFormulas, subtractExtent, subtractExtents, type ConditionalFormatRule,
+} from '../core/conditional-format';
 import { cellKey, defaultPythonSource, documentLimits as limits, findCell, findColumnStyle, findRowStyle, ownDto, resolvedCellStyle, worksheetViewport,
   type AxisDimension, type CellContent, type CellDocument, type CellExtent, type CellReference, type CellStyle, type Coordinate, type PythonBlock, type SheetDocument,
 } from '../core/workbook';
@@ -328,8 +332,13 @@ export function pasteBlock(basis: WorkbookSnapshot, target: EditRange, block: Cl
     if (!contains(from, box(name.area))) return { ...name, area: { ...name.area, invalid: true } };
     return { ...name, area: { ...name.area, sheetId: sheet.id, row: name.area.row + dr, column: name.area.column + dc } };
   }) : undefined;
+  const conditionalFormats = mode === 'all'
+    ? updateConditionalFormatsForPaste(basis.document.sheets, sourceSheet, sheet, boxToExtent(from), boxToExtent(into), dr, dc, block.cut, move, makeId)
+    : undefined;
   return { ...command(block.cut ? 'Move cells' : 'Paste cells', [...edits.values()]),
-    ...(names && { names }), ...(merges.size > 0 && { merges: [...merges].map(([sheetId, ranges]) => ({ sheetId, ranges })) }),
+    ...(names && { names }),
+    ...(merges.size > 0 && { merges: [...merges].map(([sheetId, ranges]) => ({ sheetId, ranges })) }),
+    ...(conditionalFormats && conditionalFormats.length > 0 && { conditionalFormats }),
   };
 }
 
@@ -357,7 +366,13 @@ export function fill(basis: WorkbookSnapshot, range: EditRange, direction: FillD
       })!);
     }
   }
-  return command('Fill ' + direction, edits);
+  const cfRules = updateConditionalFormatsForFill(sheet, range, direction);
+  return {
+    ...command('Fill ' + direction, edits),
+    ...(cfRules !== sheet.conditionalFormats && {
+      conditionalFormats: [{ sheetId: sheet.id, rules: cfRules ?? [] }],
+    }),
+  };
 }
 
 function stripBorderSides(style: CellStyle, sides: readonly ('top' | 'bottom' | 'left' | 'right')[]): CellStyle | undefined {
@@ -397,7 +412,14 @@ export function clear(basis: WorkbookSnapshot, selections: readonly EditRange[],
   }
   if (!hasAxisSpan) {
     const edits: CellEdit[] = [];
+    const cfUpdates: { readonly sheetId: string; readonly rules: readonly ConditionalFormatRule[] }[] = [];
     for (const [sheet, sheetAreas] of bySheet) {
+      if (mode !== 'contents' && sheet.conditionalFormats?.length) {
+        const nextRules = clearRulesInExtents(sheet.conditionalFormats, sheetAreas);
+        if (nextRules !== sheet.conditionalFormats) {
+          cfUpdates.push({ sheetId: sheet.id, rules: nextRules });
+        }
+      }
       const areas = sheetAreas.map(box);
       const cellMap = new Map(sheet.cells.map(cell => [cellKey(cell), cell]));
       const touched = new Set<number>();
@@ -476,7 +498,10 @@ export function clear(basis: WorkbookSnapshot, selections: readonly EditRange[],
         }
       }
     }
-    return command(label, edits);
+    return {
+      ...command(label, edits),
+      ...(cfUpdates.length > 0 && { conditionalFormats: cfUpdates }),
+    };
   }
 
   const edits: CellEdit[] = [];
@@ -626,10 +651,15 @@ export function clear(basis: WorkbookSnapshot, selections: readonly EditRange[],
         ...(finalStyle !== undefined && { style: finalStyle }) });
     }
 
+    const nextCf = mode !== 'contents' && sheet.conditionalFormats?.length
+      ? clearRulesInExtents(sheet.conditionalFormats, sheetAreas)
+      : sheet.conditionalFormats;
+    const { conditionalFormats: _prevCf, ...sheetWithoutCf } = sheet;
     nextSheets.set(sheet.id, {
-      ...sheet,
+      ...sheetWithoutCf,
       rows: [...rowDims.values()].sort((a, b) => a.index - b.index),
       columns: [...colDims.values()].sort((a, b) => a.index - b.index),
+      ...(nextCf && nextCf.length > 0 ? { conditionalFormats: nextCf } : {}),
     });
   }
   return {
@@ -702,4 +732,146 @@ export function autoSum(basis: WorkbookSnapshot, range: EditRange, aggregate: Ag
   return { target, command: command('AutoSum', [{ target, content: {
     kind: 'formula', source: '=' + aggregate + '(' + formulaAddress(first) + ':' + formulaAddress(last) + ')',
   } }]) };
+}
+
+function clearRulesInExtents(
+  rules: readonly ConditionalFormatRule[],
+  cutouts: readonly CellExtent[],
+): readonly ConditionalFormatRule[] {
+  let changed = false;
+  const next: ConditionalFormatRule[] = [];
+  for (const rule of rules) {
+    const remaining = subtractExtents(rule.appliesTo, cutouts);
+    if (remaining.length !== rule.appliesTo.length ||
+        remaining.some((a, i) => a !== rule.appliesTo[i])) {
+      changed = true;
+    }
+    if (remaining.length > 0) {
+      next.push(changed ? { ...rule, appliesTo: remaining } : rule);
+    }
+  }
+  return changed ? normalizeRulePriorities(next) : rules;
+}
+
+function updateConditionalFormatsForFill(
+  sheet: SheetDocument,
+  range: CellExtent,
+  direction: FillDirection,
+): readonly ConditionalFormatRule[] | undefined {
+  const existing = sheet.conditionalFormats;
+  if (!existing || existing.length === 0) return existing;
+  const vertical = direction === 'down' || direction === 'up';
+  if ((vertical && range.rows <= 1) || (!vertical && range.columns <= 1)) return existing;
+  const sourceEdge: CellExtent =
+    direction === 'down' ? { row: range.row, column: range.column, rows: 1, columns: range.columns }
+      : direction === 'up' ? { row: range.row + range.rows - 1, column: range.column, rows: 1, columns: range.columns }
+      : direction === 'right' ? { row: range.row, column: range.column, rows: range.rows, columns: 1 }
+      : { row: range.row, column: range.column + range.columns - 1, rows: range.rows, columns: 1 };
+  const fillTarget = subtractExtent(range, sourceEdge)[0];
+  if (!fillTarget) return existing;
+
+  let changed = false;
+  const next: ConditionalFormatRule[] = [];
+  for (const rule of existing) {
+    const hits = rule.appliesTo.flatMap(a => {
+      const h = intersectExtent(a, sourceEdge);
+      return h ? [h] : [];
+    });
+    const base = subtractExtents(rule.appliesTo, [fillTarget]);
+    if (hits.length === 0) {
+      if (base.length !== rule.appliesTo.length || base.some((a, i) => a !== rule.appliesTo[i])) {
+        changed = true;
+      }
+      if (base.length > 0) next.push({ ...rule, appliesTo: base });
+      continue;
+    }
+    const extended = hits.map(hit => vertical
+      ? { row: range.row, column: hit.column, rows: range.rows, columns: hit.columns }
+      : { row: hit.row, column: range.column, rows: hit.rows, columns: range.columns });
+    const dedupedBase = subtractExtents(base, extended);
+    const appliesTo = [...dedupedBase, ...extended].slice(0, conditionalFormatLimits.areasPerRule);
+    if (!equalDto(appliesTo, rule.appliesTo)) changed = true;
+    next.push({ ...rule, appliesTo });
+  }
+  return changed ? normalizeRulePriorities(next) : existing;
+}
+
+function updateConditionalFormatsForPaste(
+  sheets: readonly SheetDocument[],
+  sourceSheet: SheetDocument,
+  destSheet: SheetDocument,
+  from: CellExtent,
+  into: CellExtent,
+  dr: number,
+  dc: number,
+  cut: boolean,
+  move: ReferenceMove,
+  makeId: () => string,
+): readonly { readonly sheetId: string; readonly rules: readonly ConditionalFormatRule[] }[] {
+  const bySheet = new Map<string, readonly ConditionalFormatRule[]>();
+  for (const s of sheets) {
+    let rules = s.conditionalFormats ?? [];
+    if (cut && rules.length > 0) {
+      rules = rules.map(r => rewriteConditionalFormatFormulas(r, src => moveReferences(src, s.name, s.name, move)));
+    }
+    bySheet.set(s.id, rules);
+  }
+
+  const srcRules = bySheet.get(sourceSheet.id) ?? [];
+  if (sourceSheet.id === destSheet.id) {
+    const next: ConditionalFormatRule[] = [];
+    for (const rule of srcRules) {
+      const hits = rule.appliesTo.flatMap(a => {
+        const h = intersectExtent(a, from);
+        return h ? [h] : [];
+      });
+      const base = cut ? subtractExtents(rule.appliesTo, [from]) : rule.appliesTo;
+      const withoutInto = subtractExtents(base, [into]);
+      if (hits.length === 0) {
+        if (withoutInto.length > 0) next.push({ ...rule, appliesTo: withoutInto });
+        continue;
+      }
+      const shiftedHits = hits.map(h => ({ ...h, row: h.row + dr, column: h.column + dc }));
+      const deduped = subtractExtents(withoutInto, shiftedHits);
+      const appliesTo = [...deduped, ...shiftedHits].slice(0, conditionalFormatLimits.areasPerRule);
+      next.push({ ...rule, appliesTo });
+    }
+    bySheet.set(destSheet.id, normalizeRulePriorities(next));
+  } else {
+    const destWithoutInto = clearRulesInExtents(bySheet.get(destSheet.id) ?? [], [into]);
+    const nextSrc: ConditionalFormatRule[] = [];
+    const addedToDest: ConditionalFormatRule[] = [];
+    for (const rule of srcRules) {
+      const hits = rule.appliesTo.flatMap(a => {
+        const h = intersectExtent(a, from);
+        return h ? [h] : [];
+      });
+      if (cut) {
+        const remaining = subtractExtents(rule.appliesTo, [from]);
+        if (remaining.length > 0) nextSrc.push({ ...rule, appliesTo: remaining });
+      } else {
+        nextSrc.push(rule);
+      }
+      if (hits.length > 0) {
+        const shiftedHits = hits.map(h => ({ ...h, row: h.row + dr, column: h.column + dc }));
+        const rewritten = rewriteConditionalFormatFormulas(
+          rule,
+          src => cut ? moveReferences(src, sourceSheet.name, destSheet.name, move) : copyReferences(src, dr, dc),
+        );
+        addedToDest.push({ ...rewritten, id: makeId(), appliesTo: shiftedHits });
+      }
+    }
+    if (cut) bySheet.set(sourceSheet.id, normalizeRulePriorities(nextSrc));
+    bySheet.set(destSheet.id, normalizeRulePriorities([...destWithoutInto, ...addedToDest]));
+  }
+
+  const updates: { readonly sheetId: string; readonly rules: readonly ConditionalFormatRule[] }[] = [];
+  for (const s of sheets) {
+    const next = bySheet.get(s.id) ?? [];
+    const prev = s.conditionalFormats ?? [];
+    if (!equalDto(prev, next)) {
+      updates.push({ sheetId: s.id, rules: next });
+    }
+  }
+  return updates;
 }

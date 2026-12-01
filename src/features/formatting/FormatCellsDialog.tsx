@@ -28,13 +28,14 @@ function available(item: typeof tabs[number]): item is FormatTab {
   return availableTabs.some(tab => tab === item);
 }
 
-export function FormatCellsDialog({ cell, style = cell?.style, locale, usedCodes, initialTab, allowedTabs, borderEditor, mergeEnabled, merged, onSubmit, onCancel }: {
+export function FormatCellsDialog({ cell, style = cell?.style, locale, usedCodes, initialTab, allowedTabs, conditionalFormatMode = false, borderEditor, mergeEnabled, merged, onSubmit, onCancel }: {
   cell: CellDocument | undefined;
   style?: CellStyle | undefined;
   locale: string;
   usedCodes: readonly string[];
   initialTab: FormatTab;
   allowedTabs?: readonly FormatTab[];
+  conditionalFormatMode?: boolean;
   borderEditor: BorderEditorState | undefined;
   mergeEnabled: boolean;
   merged: boolean | undefined;
@@ -50,10 +51,10 @@ export function FormatCellsDialog({ cell, style = cell?.style, locale, usedCodes
   const [alignment, setAlignment] = useState<AlignmentPatch>({});
   const [merge, setMerge] = useState<boolean>();
   const [patch, setPatch] = useState<AppearancePatch>({});
-  const [family, setFamily] = useState(style?.fontFamily ?? 'Segoe UI');
-  const [size, setSize] = useState(String(style?.fontSize ?? 11));
+  const [family, setFamily] = useState(conditionalFormatMode ? '' : (style?.fontFamily ?? 'Segoe UI'));
+  const [size, setSize] = useState(conditionalFormatMode ? '' : String(style?.fontSize ?? 11));
   const appearance = updateAppearance(style, patch);
-  const validFont = !visibleTabs.includes('Font') || (isFontFamily(family) && parseFontSize(size) !== undefined);
+  const validFont = conditionalFormatMode || !visibleTabs.includes('Font') || (isFontFamily(family) && parseFontSize(size) !== undefined);
   function updatePatch(change: AppearancePatch) { setPatch(current => ({ ...current, ...change })); }
   const original = style?.numberFormat ?? 'General';
   const name = formatName(original);
@@ -204,7 +205,7 @@ export function FormatCellsDialog({ cell, style = cell?.style, locale, usedCodes
             onMerge={setMerge} onChange={change => setAlignment(current => ({ ...current, ...change }))} />
         </div>
         <div role="tabpanel" id={tabId + '-panel-Font'} aria-labelledby={tabId + '-Font'} hidden={tab !== 'Font'}>
-          {tab === 'Font' && <FontTab style={appearance} family={family} size={size} setFamily={text => {
+          {tab === 'Font' && <FontTab style={appearance} family={family} size={size} conditionalFormatMode={conditionalFormatMode} setFamily={text => {
             setFamily(text);
             if (isFontFamily(text)) updatePatch({ fontFamily: text.trim() });
           }} setSize={text => {
@@ -212,9 +213,15 @@ export function FormatCellsDialog({ cell, style = cell?.style, locale, usedCodes
             const points = parseFontSize(text);
             if (points !== undefined) updatePatch({ fontSize: points });
           }} onChange={updatePatch} onNormal={() => {
-            setFamily('Segoe UI');
-            setSize('11');
-            updatePatch(normalFont);
+            if (conditionalFormatMode) {
+              setFamily('');
+              setSize('');
+              updatePatch({ ...normalFont, fontSize: undefined });
+            } else {
+              setFamily('Segoe UI');
+              setSize('11');
+              updatePatch(normalFont);
+            }
           }} />}
         </div>
         {borderEditor && <div role="tabpanel" id={tabId + '-panel-Border'} aria-labelledby={tabId + '-Border'} hidden={tab !== 'Border'}>

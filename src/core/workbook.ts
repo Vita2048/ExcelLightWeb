@@ -167,6 +167,7 @@ export interface PythonBlock {
 }
 
 import type { ChartDocument } from './chart';
+import type { ConditionalFormatRule } from './conditional-format';
 import type { PivotTableDocument } from './pivot';
 
 export type SpillKind = 'python' | 'formula' | 'pivot';
@@ -197,6 +198,7 @@ export interface SheetDocument {
   readonly merges: readonly CellExtent[];
   readonly frozenPanes: FrozenPanes;
   readonly filter?: SheetFilter;
+  readonly conditionalFormats?: readonly ConditionalFormatRule[];
 }
 export interface WorkbookDocument {
   readonly id: DocumentId;

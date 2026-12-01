@@ -4,12 +4,32 @@ import { applyNumberFormat, type NumberFormatChange } from '../application/numbe
 import { changeAlignment, mergeState, proposeMerge, type AlignmentAction, type AlignmentPatch, type MergeMode } from '../application/alignment-commands';
 import type { BorderDraft } from '../core/formats/borders';
 import { MergeConfirmation } from '../features/formatting/MergeConfirmation';
-import { applyBorderPreset, applyBorderStroke, inspectBorders, mergeAt } from '../application/border-commands';
-import { borderModes, borderPen, type BorderAction, type BorderMode, type BorderPreset, type BorderStyle } from '../core/formats/borders';
+import { applyBorderPreset, applyBorderStroke, inspectBorders, mergeAt, type BorderEditorState } from '../application/border-commands';
+import { borderModes, borderPen, cellBorders, setBorder, withBorders, type BorderAction, type BorderMode, type BorderPreset, type BorderStyle } from '../core/formats/borders';
 import type { DrawGesture } from '../grid/border-geometry';
+import {
+  addConditionalFormatRule,
+  clearConditionalFormatRules,
+  replaceWorkbookConditionalFormatRules,
+  type ConditionalFormatRuleInput,
+} from '../application/conditional-format-commands';
+import { normalizeDxfStyle, type ConditionalFormatRule } from '../core/conditional-format';
+import {
+  CUSTOM_FORMAT_PRESET_ID,
+  computeQuickThresholdDefaults,
+  type QuickConditionalFormatKind,
+} from '../features/formatting/conditional-format-presets';
+import { type ConditionalFormattingRibbonProps } from '../features/formatting/ConditionalFormattingRibbon';
+import { EditRuleDialog, type EditRuleInitialPreset } from '../features/formatting/EditRuleDialog';
+import { ManageRulesDialog } from '../features/formatting/ManageRulesDialog';
+import {
+  createInitialQuickDraft,
+  QuickConditionalFormatDialog,
+  type QuickConditionalFormatDraft,
+} from '../features/formatting/QuickConditionalFormatDialog';
 import { FormatCellsDialog, type FormatTab } from '../features/formatting/FormatCellsDialog';
 import { activeFormatBrush, captureFormatBrush, formatStyles, paintStyles, type FormatBrush } from '../application/style-commands';
-import { underlinePatch, type AppearancePatch } from '../core/formats/appearance';
+import { underlinePatch, updateAppearance, type AppearancePatch } from '../core/formats/appearance';
 import { changeDimensions, changeSheet, editAxis } from '../application/structure-commands';
 import {
   columnValues, currentRegion, filterRange, filteredRows, headerLabel, localeTextOrder, looksLikeHeader, rangeLabel,
@@ -82,7 +102,7 @@ import { WorkbookSession, type SetCellsCommand, type StructureCommand, type Work
 import type { Axis } from '../core/axis-edit';
 import type { NativeFunction } from '../calculation/formula-functions';
 import { NativeScheduler, type CalculationMode, type CalculationStatus } from '../calculation/native-scheduler';
-import { documentLimits, findCell, findReferencedCell, newWorkbook, resolvedCellStyle, worksheetViewport, type CellReference, type Coordinate, type DocumentId, type WorkbookDocument } from '../core/workbook';
+import { documentLimits, findCell, findReferencedCell, newWorkbook, resolvedCellStyle, worksheetViewport, type CellBorder, type CellExtent, type CellReference, type CellStyle, type Coordinate, type DocumentId, type WorkbookDocument } from '../core/workbook';
 import { requireDocument } from '../core/workbook-validation';
 import { Ribbon, type SheetView } from '../features/shell/Ribbon';
 import { CellEditor, type CellEditorProps } from '../features/editing/CellEditor';
@@ -469,6 +489,21 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const [definitionDraft, setDefinitionDraft] = useState<DefinitionDraft | undefined>();
   const [nameManagerOpen, setNameManagerOpen] = useState(false);
   const [pickedManagerExtent, setPickedManagerExtent] = useState<string | undefined>();
+  const [quickCfDraft, setQuickCfDraft] = useState<QuickConditionalFormatDraft | undefined>();
+  const [cfCustomFormatState, setCfCustomFormatState] = useState<{
+    readonly style: CellStyle | undefined;
+    readonly onApplied: (dxf: CellStyle) => void;
+  } | undefined>();
+  const [manageCfOpen, setManageCfOpen] = useState(false);
+  const [editCfRuleState, setEditCfRuleState] = useState<{
+    readonly mode: 'new' | 'edit';
+    readonly sheetId: DocumentId;
+    readonly areas: readonly CellExtent[];
+    readonly initialRule?: ConditionalFormatRule;
+    readonly initialPreset?: EditRuleInitialPreset;
+    readonly onDone: (input: ConditionalFormatRuleInput) => void;
+  } | undefined>();
+  const [previewCfInput, setPreviewCfInput] = useState<ConditionalFormatRuleInput | undefined>();
   const [rangePicker, setRangePicker] = useState<{
     initial: string;
     onDone: (result: string | null) => void;
@@ -2157,6 +2192,158 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     }
   }
 
+  const cfSelectionExtents = useMemo(
+    () => selectionAreas(selection).map(a => ({
+      row: a.top,
+      column: a.left,
+      rows: a.bottom - a.top + 1,
+      columns: a.right - a.left + 1,
+    })),
+    [selection],
+  );
+
+  const previewCfRule = useMemo<ConditionalFormatRule | undefined>(() => {
+    if (!previewCfInput) return undefined;
+    return {
+      ...previewCfInput,
+      id: '00000000-0000-4000-8000-0000000000ff',
+      priority: 1,
+    } as ConditionalFormatRule;
+  }, [previewCfInput]);
+
+  function borderEditorForDxf(style: CellStyle | undefined): BorderEditorState {
+    const borders = cellBorders(style);
+    return {
+      rows: 1,
+      columns: 1,
+      edges: {
+        top: borders.top ?? null,
+        bottom: borders.bottom ?? null,
+        left: borders.left ?? null,
+        right: borders.right ?? null,
+        horizontal: null,
+        vertical: null,
+        diagonalUp: borders.diagonalUp ?? null,
+        diagonalDown: borders.diagonalDown ?? null,
+      },
+    };
+  }
+
+  function applyFormatCellsToDxf(
+    base: CellStyle | undefined,
+    patch: AppearancePatch,
+    code: string | undefined,
+    borders: BorderDraft,
+  ): CellStyle {
+    let next: CellStyle = updateAppearance(base, patch);
+    if (code !== undefined) {
+      if (code && code !== 'General') {
+        next = { ...next, numberFormat: code };
+      } else {
+        const { numberFormat: _removed, ...rest } = next;
+        next = rest;
+      }
+    }
+    if (Object.keys(borders).length > 0) {
+      const edges = { ...cellBorders(next) };
+      for (const [key, pen] of Object.entries(borders) as [keyof BorderDraft, CellBorder | null | undefined][]) {
+        if (key === 'horizontal' || key === 'vertical' || pen === undefined) continue;
+        setBorder(edges, key, pen);
+      }
+      next = withBorders(next, edges);
+    }
+    return normalizeDxfStyle(next);
+  }
+
+  function openQuickCfDialog(kind: QuickConditionalFormatKind) {
+    if (!python.barrier() || !editing.commit()) return;
+    const defaults = computeQuickThresholdDefaults(sheet, cfSelectionExtents, selection.anchor);
+    setCfCustomFormatState(undefined);
+    setQuickCfDraft(createInitialQuickDraft(kind, cfSelectionExtents, defaults));
+  }
+
+  function openNewCfRuleDialog(preset?: EditRuleInitialPreset) {
+    if (!python.barrier() || !editing.commit()) return;
+    setCfCustomFormatState(undefined);
+    setEditCfRuleState({
+      mode: 'new',
+      sheetId: sheet.id,
+      areas: cfSelectionExtents,
+      ...(preset ? { initialPreset: preset } : {}),
+      onDone: input => handleApplyCfRule(input),
+    });
+  }
+
+  function openManageCfRulesDialog() {
+    if (!python.barrier() || !editing.commit()) return;
+    setManageCfOpen(true);
+  }
+
+  function pickRangeForSheet(sheetId: DocumentId, currentValue: string, onPicked: (expr: string) => void) {
+    const originSheet = snapshot.document.sheets.find(s => s.id === sheetId)?.name ?? sheet.name;
+    const initial = currentValue.trim()
+      ? (currentValue.trim().startsWith('=') ? currentValue.trim() : `=${currentValue.trim()}`)
+      : '';
+    setRangePicker({
+      initial,
+      onDone: picked => {
+        setRangePicker(undefined);
+        if (!picked) return;
+        const escaped = originSheet.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const escapedQuoted = originSheet.replaceAll("'", "''").replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const prefixRe = new RegExp(`^=?\\s*(?:'${escapedQuoted}'|${escaped})!`, 'iu');
+        const cleaned = picked.trim().replace(prefixRe, '=');
+        const expr = cleaned.startsWith('=') ? cleaned : `=${cleaned}`;
+        onPicked(expr);
+      },
+    });
+  }
+
+  function handlePickRangeFromQuickCf(field: 'value1' | 'value2', currentValue: string) {
+    pickRangeForSheet(sheet.id, currentValue, expr => {
+      setQuickCfDraft(current => (current ? { ...current, [field]: expr } : undefined));
+    });
+  }
+
+  function handleApplyCfRule(input: ConditionalFormatRuleInput) {
+    if (!python.barrier() || !editing.commit()) return;
+    setPreviewCfInput(undefined);
+    try {
+      const basis = session.capture();
+      applyStructure(basis, addConditionalFormatRule(basis, sheet.id, input, makeId));
+    } catch (err: unknown) {
+      editing.reject(err instanceof Error ? err : new Error(String(err)));
+    }
+  }
+
+  function handleCommitManageCfRules(updates: ReadonlyMap<DocumentId, readonly ConditionalFormatRule[]>) {
+    if (!python.barrier() || !editing.commit()) return;
+    try {
+      const basis = session.capture();
+      applyStructure(basis, replaceWorkbookConditionalFormatRules(basis, updates));
+    } catch (err: unknown) {
+      editing.reject(err instanceof Error ? err : new Error(String(err)));
+    }
+  }
+
+  function handleClearCfRules(scope: 'selection' | 'sheet' | 'table' | 'pivot') {
+    if (!python.barrier() || !editing.commit()) return;
+    try {
+      const basis = session.capture();
+      if (scope === 'sheet') {
+        applyStructure(basis, clearConditionalFormatRules(basis, sheet.id, 'sheet'));
+      } else if (scope === 'selection') {
+        applyStructure(basis, clearConditionalFormatRules(basis, sheet.id, { ranges: cfSelectionExtents }));
+      } else if (scope === 'table' && activeTable) {
+        applyStructure(basis, clearConditionalFormatRules(basis, sheet.id, { ranges: [activeTable.area] }));
+      } else if (scope === 'pivot' && activePivot?.extent) {
+        applyStructure(basis, clearConditionalFormatRules(basis, sheet.id, { ranges: [activePivot.extent] }));
+      }
+    } catch (err: unknown) {
+      editing.reject(err instanceof Error ? err : new Error(String(err)));
+    }
+  }
+
   function handleTotalFunction(tableId: string, col: number, code: number) {
     try {
       const basis = session.capture();
@@ -3619,6 +3806,34 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onToggleFieldHeaders: () => pivotLatest.current.onToggleFieldHeaders(),
     onUpdateLayout: (patch: Partial<Omit<PivotTableDocument, 'id' | 'extent'>>) => pivotLatest.current.onUpdateLayout(patch),
   }), []);
+  const cfCallbacksRef = useRef({
+    onOpenQuickDialog: (_kind: QuickConditionalFormatKind) => {},
+    onOpenNewRule: (_preset?: EditRuleInitialPreset) => {},
+    onOpenManageRules: () => {},
+    onApplyRule: (_input: ConditionalFormatRuleInput) => {},
+    onPreviewRule: (_input: ConditionalFormatRuleInput | undefined) => {},
+    onClearRules: (_scope: 'selection' | 'sheet' | 'table' | 'pivot') => {},
+  });
+  cfCallbacksRef.current = {
+    onOpenQuickDialog: openQuickCfDialog,
+    onOpenNewRule: openNewCfRuleDialog,
+    onOpenManageRules: openManageCfRulesDialog,
+    onApplyRule: handleApplyCfRule,
+    onPreviewRule: setPreviewCfInput,
+    onClearRules: handleClearCfRules,
+  };
+  const conditionalFormattingRibbon = useMemo<ConditionalFormattingRibbonProps>(() => ({
+    areas: cfSelectionExtents,
+    inTable: Boolean(activeTable),
+    inPivot: Boolean(activePivot?.extent),
+    onOpenQuickDialog: kind => cfCallbacksRef.current.onOpenQuickDialog(kind),
+    onOpenNewRule: preset => cfCallbacksRef.current.onOpenNewRule(preset),
+    onOpenManageRules: () => cfCallbacksRef.current.onOpenManageRules(),
+    onApplyRule: input => cfCallbacksRef.current.onApplyRule(input),
+    onPreviewRule: input => cfCallbacksRef.current.onPreviewRule(input),
+    onClearRules: scope => cfCallbacksRef.current.onClearRules(scope),
+  }), [cfSelectionExtents, activeTable, activePivot?.extent]);
+
   const pivotRibbonProps = useMemo(() => (
     activePivot
       ? {
@@ -3752,6 +3967,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         onNameManagerClick={ribbonHandlers.onNameManagerClick} onDefineNameClick={ribbonHandlers.onDefineNameClick}
         filter={filterCommands} onSort={ribbonHandlers.onSort} onToggleFilter={ribbonHandlers.onToggleFilter}
         onClearFilter={ribbonHandlers.onClearFilter} onReapplyFilter={ribbonHandlers.onReapplyFilter}
+        conditionalFormatting={conditionalFormattingRibbon}
       />
 
       <main className="workbook" aria-label="Workbook" inert={backstageOpen || !!workspaceConflict}>
@@ -3774,6 +3990,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             referenceArea={pythonPick?.sheetId === sheet.id ? pythonPick.area :
               editing.draft?.pick?.sheetId === sheet.id ? editing.draft.pick.area : undefined}
             formulaHighlights={sheetFormulaHighlights}
+            previewConditionalFormatRule={previewCfRule}
             onReferencePick={() => {
               if (python.wantsReference()) {
                 let area: Area | undefined;
@@ -4206,6 +4423,104 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         hasColumnFilter={filterMenu.hasColumnFilter} onApply={applyFilter} onClearColumn={clearFilterColumn}
         onSort={sortFilterColumn}
         onCancel={() => { setFilterMenu(undefined); scheduleFocusGrid(); }} />}
+      {quickCfDraft && <QuickConditionalFormatDialog
+        draft={quickCfDraft}
+        suspended={rangePicker !== undefined || cfCustomFormatState !== undefined}
+        onChangeDraft={setQuickCfDraft}
+        onPickRange={handlePickRangeFromQuickCf}
+        onOpenCustomFormat={() => setCfCustomFormatState({
+          style: quickCfDraft.customDxf,
+          onApplied: dxf => setQuickCfDraft(prev => prev ? { ...prev, stylePresetId: CUSTOM_FORMAT_PRESET_ID, customDxf: dxf } : prev),
+        })}
+        onPreviewRule={setPreviewCfInput}
+        onSubmit={rule => {
+          setCfCustomFormatState(undefined);
+          setQuickCfDraft(undefined);
+          handleApplyCfRule(rule);
+          scheduleFocusGrid();
+        }}
+        onCancel={() => {
+          setCfCustomFormatState(undefined);
+          setQuickCfDraft(undefined);
+          setPreviewCfInput(undefined);
+          scheduleFocusGrid();
+        }}
+      />}
+      {manageCfOpen && <ManageRulesDialog
+        document={snapshot.document}
+        activeSheetId={sheet.id}
+        selectionAreas={cfSelectionExtents}
+        makeId={makeId}
+        suspended={rangePicker !== undefined || editCfRuleState !== undefined}
+        onPickRange={pickRangeForSheet}
+        onRequestNewRule={(targetSheetId, areas, onCreated) => setEditCfRuleState({
+          mode: 'new',
+          sheetId: targetSheetId,
+          areas,
+          onDone: onCreated,
+        })}
+        onRequestEditRule={(targetSheetId, rule, onUpdated) => setEditCfRuleState({
+          mode: 'edit',
+          sheetId: targetSheetId,
+          areas: rule.appliesTo,
+          initialRule: rule,
+          onDone: onUpdated,
+        })}
+        onCommit={handleCommitManageCfRules}
+        onClose={() => {
+          setManageCfOpen(false);
+          setEditCfRuleState(undefined);
+          setCfCustomFormatState(undefined);
+          scheduleFocusGrid();
+        }}
+      />}
+      {editCfRuleState && <EditRuleDialog
+        mode={editCfRuleState.mode}
+        {...(editCfRuleState.initialRule ? { initialRule: editCfRuleState.initialRule } : {})}
+        {...(editCfRuleState.initialPreset ? { initialPreset: editCfRuleState.initialPreset } : {})}
+        areas={editCfRuleState.areas}
+        suspended={rangePicker !== undefined || cfCustomFormatState !== undefined}
+        onPickRange={(currentValue, onPicked) => pickRangeForSheet(editCfRuleState.sheetId, currentValue, onPicked)}
+        onOpenFormatCells={(currentDxf, onApplied) => setCfCustomFormatState({
+          style: currentDxf,
+          onApplied,
+        })}
+        onSubmit={input => {
+          const done = editCfRuleState.onDone;
+          setCfCustomFormatState(undefined);
+          setEditCfRuleState(undefined);
+          done(input);
+          if (!manageCfOpen) scheduleFocusGrid();
+        }}
+        onCancel={() => {
+          setCfCustomFormatState(undefined);
+          setEditCfRuleState(undefined);
+          if (!manageCfOpen) scheduleFocusGrid();
+        }}
+      />}
+      {cfCustomFormatState && <FormatCellsDialog
+        cell={activeCell}
+        style={cfCustomFormatState.style}
+        locale={locale}
+        usedCodes={usedNumberCodes}
+        initialTab="Font"
+        allowedTabs={['Number', 'Font', 'Border', 'Fill']}
+        conditionalFormatMode
+        borderEditor={borderEditorForDxf(cfCustomFormatState.style)}
+        mergeEnabled={false}
+        merged={undefined}
+        onSubmit={(patch, code, borders) => {
+          try {
+            const dxf = applyFormatCellsToDxf(cfCustomFormatState.style, patch, code, borders);
+            cfCustomFormatState.onApplied(dxf);
+            setCfCustomFormatState(undefined);
+            return undefined;
+          } catch (error) {
+            return error instanceof Error ? error.message : 'The custom format could not be applied.';
+          }
+        }}
+        onCancel={() => setCfCustomFormatState(undefined)}
+      />}
       {pivotFilterMenu && menuPivot && <PivotFilterDropdown
         key={`${pivotFilterMenu.pivotId}-${pivotFilterMenu.kind}-${pivotFilterMenu.fieldNames.join('\u0000')}`}
         anchor={pivotFilterMenu.anchor}

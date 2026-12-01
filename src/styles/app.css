@@ -1859,3 +1859,255 @@ button:disabled { cursor: default; opacity: .5; }
 .pivot-chart-field-btn:hover { background: var(--raised); border-color: var(--accent); }
 .pivot-chart-field-btn.filtered { border-color: var(--accent); font-weight: 600; }
 .pivot-chart-field-pill.value-pill { color: var(--muted); }
+
+/* Conditional Formatting ribbon galleries & quick dialogs */
+.cf-ribbon-caption { line-height: 1.15; text-align: center; }
+.ribbon-flyout.cf-gallery-flyout { min-width: 170px; padding: 6px; }
+.cf-gallery-section { display: flex; flex-direction: column; gap: 4px; }
+.cf-gallery-grid { display: grid; gap: 4px; padding: 2px 4px; }
+.cf-gallery-grid-2 { grid-template-columns: repeat(2, auto); }
+.cf-gallery-grid-3 { grid-template-columns: repeat(3, auto); }
+.cf-gallery-grid-4 { grid-template-columns: repeat(4, auto); }
+.ribbon-flyout .cf-gallery-tile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  min-width: 0;
+  padding: 3px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+}
+.ribbon-flyout .cf-gallery-tile:hover,
+.ribbon-flyout .cf-gallery-tile:focus-visible {
+  background: var(--raised);
+  border-color: var(--accent);
+}
+.ribbon-flyout .cf-icon-tile { padding: 4px 6px; justify-content: flex-start; }
+
+.cf-quick-dialog { min-width: min(440px, calc(100vw - 24px)); }
+.paste-dialog.cf-quick-dialog { width: min(560px, calc(100vw - 24px)); max-width: calc(100vw - 24px); padding: 0; border-radius: 9px; }
+.cf-quick-dialog .format-dialog-heading { padding: 11px 16px 3px; }
+.cf-quick-dialog .format-dialog-heading h2 { margin: 0; font-size: 16px; }
+.cf-quick-fields { display: flex; flex-direction: column; gap: 10px; padding: 8px 16px 14px; font-size: 13px; }
+.cf-quick-prompt { margin: 0; font-size: 13px; color: var(--text); }
+.cf-quick-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cf-quick-between-grid { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 8px; }
+.cf-quick-row .range-input-row,
+.cf-quick-between-grid .range-input-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px; align-items: center; min-width: 0;
+}
+.cf-quick-row .range-input-row { flex: 1 1 180px; }
+.cf-quick-row .range-input-row input,
+.cf-quick-between-grid .range-input-row input { width: 100%; min-width: 0; }
+.cf-quick-dialog input[type="text"],
+.cf-quick-dialog input[type="number"],
+.cf-quick-dialog select {
+  height: 28px; box-sizing: border-box; background: var(--top-field); border: 1px solid var(--border);
+  color: var(--text); border-radius: 3px; padding: 2px 6px; font-size: 13px; font-family: inherit;
+}
+.cf-quick-dialog .range-pick-btn {
+  height: 28px; box-sizing: border-box; min-width: 32px; padding: 0 6px; flex: 0 0 auto;
+  background: var(--top-field); border: 1px solid var(--border); color: var(--text); border-radius: 3px; cursor: pointer;
+}
+.cf-quick-dialog .cf-custom-edit-btn {
+  height: 28px; box-sizing: border-box; padding: 0 8px; flex: 0 0 auto;
+  background: var(--top-field); border: 1px solid var(--border); color: var(--text); border-radius: 3px; cursor: pointer;
+}
+.cf-quick-connector { font-size: 13px; color: var(--muted); white-space: nowrap; }
+.cf-quick-rank-row { display: flex; align-items: center; gap: 6px; }
+.cf-quick-rank-row input { width: 88px; }
+.cf-quick-dialog .cf-quick-style-row { display: flex; align-items: center; gap: 8px; font-size: 13px; width: 100%; flex: 0 0 auto; min-width: 0; }
+.cf-quick-dialog .cf-quick-row > .cf-quick-style-row { width: auto; flex: 1 1 220px; min-width: 0; }
+.cf-quick-dialog .cf-quick-style-row select { flex: 1 1 0; min-width: 140px; width: auto; }
+.cf-quick-dialog .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin: 0; padding: 11px 16px; background: var(--sheet); }
+.cf-quick-dialog .dialog-actions button { width: 88px; height: 32px; background: var(--raised); }
+.cf-quick-dialog .dialog-actions button[type='submit'] { background: var(--accent); border-color: var(--accent); color: var(--top-bar); }
+
+.paste-dialog.cf-manage-dialog { width: min(760px, calc(100vw - 24px)); max-width: calc(100vw - 24px); padding: 0; border-radius: 9px; }
+.cf-manage-body { display: flex; flex-direction: column; }
+.cf-manage-dialog .format-dialog-heading,
+.cf-edit-rule-dialog .format-dialog-heading { padding: 11px 16px 3px; }
+.cf-manage-dialog .format-dialog-heading h2,
+.cf-edit-rule-dialog .format-dialog-heading h2 { margin: 0; font-size: 16px; }
+.cf-manage-content { display: flex; flex-direction: column; gap: 10px; padding: 8px 16px 12px; font-size: 13px; }
+.cf-manage-scope-row { display: flex; align-items: center; gap: 8px; }
+.cf-manage-scope-row select {
+  min-width: 220px; height: 28px; box-sizing: border-box;
+  background: var(--top-field); border: 1px solid var(--border); color: var(--text); border-radius: 3px; padding: 2px 6px; font-size: 13px;
+}
+.cf-manage-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.cf-manage-toolbar .name-manager-btn { height: 28px; padding: 0 12px; box-sizing: border-box; }
+.cf-manage-toolbar .cf-move-btn { min-width: 30px; padding: 0 8px; }
+.cf-manage-table-wrap { max-height: 280px; min-height: 150px; overflow: auto; border: 1px solid var(--border); background: var(--sheet); }
+.cf-summary-empty { margin: 16px; color: var(--muted); }
+.cf-manage-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.cf-manage-table th {
+  text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border);
+  position: sticky; top: 0; background: var(--panel); color: var(--text); font-weight: 600; z-index: 1;
+}
+.cf-manage-table td { padding: 5px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+.cf-manage-table tbody tr:hover { background: var(--raised); cursor: pointer; }
+.cf-manage-table tbody tr.selected { background: color-mix(in srgb, var(--accent) 22%, var(--panel)); }
+.cf-manage-swatch {
+  width: 92px; height: 22px; border: 1px solid var(--border); border-radius: 2px;
+  display: flex; align-items: center; justify-content: center; font-size: 11px; overflow: hidden; white-space: nowrap;
+}
+.cf-manage-dxf-swatch.empty { color: var(--muted); background: var(--top-field); }
+.cf-manage-icon-swatch { padding: 0 4px; background: var(--top-field); }
+.cf-manage-applies-row { display: grid; grid-template-columns: minmax(110px, 1fr) auto; column-gap: 4px; align-items: center; }
+.cf-manage-applies-row input[type="text"] {
+  width: 100%; min-width: 0; height: 28px; box-sizing: border-box;
+  background: var(--top-field); border: 1px solid var(--border); color: var(--text); border-radius: 3px; padding: 2px 6px; font-size: 13px;
+}
+.cf-manage-dialog .range-pick-btn,
+.cf-edit-rule-dialog .range-pick-btn {
+  height: 28px; box-sizing: border-box; min-width: 32px; padding: 0 6px; flex: 0 0 auto;
+  background: var(--top-field); border: 1px solid var(--border); color: var(--text); border-radius: 3px; cursor: pointer;
+}
+.cf-manage-dialog .range-pick-btn:disabled,
+.cf-edit-rule-dialog .range-pick-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.cf-manage-stop-cell { text-align: center; }
+
+.paste-dialog.cf-edit-rule-dialog {
+  width: min(660px, calc(100vw - 24px)); max-width: calc(100vw - 24px); max-height: calc(100dvh - 24px);
+  padding: 0; border-radius: 9px; overflow: hidden;
+}
+.paste-dialog.cf-edit-rule-dialog[open] { display: flex; flex-direction: column; }
+.cf-edit-rule-dialog > form { display: flex; flex-direction: column; min-height: 0; max-height: calc(100dvh - 24px); }
+.cf-edit-rule-body { display: flex; flex-direction: column; gap: 8px; padding: 8px 16px 12px; font-size: 13px; flex: 1 1 auto; overflow-y: auto; min-height: 0; }
+.cf-edit-section-label { font-size: 13px; color: var(--text); }
+.cf-rule-type-list {
+  display: flex; flex-direction: column; border: 1px solid var(--border); background: var(--sheet); border-radius: 3px;
+  padding: 2px; flex: 0 0 auto; overflow: visible;
+}
+.cf-rule-type-list:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.cf-rule-type-option { padding: 4px 8px; border-radius: 2px; cursor: pointer; user-select: none; }
+.cf-rule-type-option:hover { background: var(--raised); }
+.cf-rule-type-option.selected { background: var(--accent); color: var(--top-bar); font-weight: 600; }
+.cf-rule-description { border: 1px solid var(--border); border-radius: 4px; margin: 0; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.cf-rule-description legend { font-size: 12px; color: var(--muted); padding: 0 4px; }
+.cf-desc-stack { display: flex; flex-direction: column; gap: 8px; }
+.cf-values-header-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.cf-edit-rule-dialog .cf-desc-inline-field { display: flex; align-items: center; gap: 8px; }
+.cf-edit-rule-dialog .cf-col-field { display: flex; flex-direction: column; gap: 4px; }
+.cf-edit-rule-dialog .cf-checkbox-line { display: flex; align-items: center; gap: 6px; width: fit-content; }
+.cf-edit-rule-dialog input[type="text"],
+.cf-edit-rule-dialog input[type="number"],
+.cf-edit-rule-dialog select:not([size]) {
+  height: 28px; box-sizing: border-box; background: var(--top-field); border: 1px solid var(--border);
+  color: var(--text); border-radius: 3px; padding: 2px 6px; font-size: 13px; font-family: inherit;
+}
+.cf-edit-rule-dialog input:disabled { opacity: 0.55; cursor: not-allowed; }
+.cf-edit-rule-dialog button.appearance-combo {
+  height: 28px; box-sizing: border-box; width: 100%; justify-content: space-between;
+  background: var(--top-field); border: 1px solid var(--border); color: var(--text); border-radius: 3px; padding: 2px 8px;
+}
+.cf-edit-rule-dialog button.appearance-combo:disabled { opacity: 0.5; cursor: not-allowed; }
+.cf-edit-rule-dialog .cf-reverse-btn {
+  height: 28px; box-sizing: border-box; padding: 0 10px;
+  background: var(--top-field); border: 1px solid var(--border); color: var(--text); border-radius: 3px; cursor: pointer;
+}
+.cf-edit-rule-dialog .cf-reverse-btn[aria-pressed='true'] {
+  background: var(--raised); border-color: var(--accent);
+}
+.cf-section-subhead { font-size: 12px; font-weight: 600; color: var(--text); margin-top: 2px; }
+.cf-scale-columns { display: grid; gap: 10px; }
+.cf-scale-columns.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.cf-scale-columns.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.cf-scale-col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.cf-scale-col strong { font-size: 12px; color: var(--text); }
+.cf-scale-preview-row { display: flex; align-items: center; gap: 8px; }
+.cf-scale-preview-bar { flex: 1; height: 22px; border: 1px solid var(--border); border-radius: 2px; }
+.cf-databar-appearance-row { display: grid; grid-template-columns: 1.1fr 0.9fr 1.1fr 0.9fr; gap: 8px; align-items: end; }
+.cf-databar-direction-row { display: flex; justify-content: flex-end; }
+.cf-databar-neg-axis {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;
+  padding: 8px 10px; border: 1px solid var(--border); border-radius: 4px; background: var(--sheet);
+}
+.cf-neg-axis-col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.cf-neg-group { display: flex; flex-direction: column; gap: 4px; }
+.cf-neg-heading { font-size: 12px; font-weight: 600; color: var(--text); }
+.cf-radio-with-color { display: flex; align-items: center; gap: 8px; }
+.cf-radio-with-color button.appearance-combo { width: auto; min-width: 112px; flex: 0 0 auto; }
+.cf-databar-preview-frame {
+  flex: 1; height: 22px; border: 1px solid var(--border); border-radius: 2px; background: var(--sheet); padding: 2px; box-sizing: border-box;
+}
+.cf-databar-preview-fill { width: 76%; height: 100%; border-radius: 1px; box-sizing: border-box; }
+.cf-iconset-header { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
+.cf-edit-rule-dialog .cf-icon-style-btn {
+  height: 28px; box-sizing: border-box; min-width: 126px; padding: 0 8px;
+  display: inline-flex; align-items: center; justify-content: space-between; gap: 10px;
+  background: var(--top-field); border: 1px solid var(--border); color: var(--text); border-radius: 3px; cursor: pointer;
+}
+.cf-icon-style-popup {
+  position: fixed; z-index: 20; display: flex; flex-direction: column; gap: 2px;
+  max-height: 230px; overflow-y: auto; padding: 4px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 4px;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 45%);
+}
+.cf-edit-rule-dialog .cf-icon-style-option {
+  display: flex; align-items: center; justify-content: flex-start;
+  min-height: 26px; padding: 3px 8px; background: transparent; border: 1px solid transparent; border-radius: 3px; cursor: pointer;
+}
+.cf-edit-rule-dialog .cf-icon-style-option:hover,
+.cf-edit-rule-dialog .cf-icon-style-option.selected { background: var(--raised); border-color: var(--accent); }
+.cf-icon-rules-grid {
+  display: grid; grid-template-columns: auto minmax(120px, auto) 64px minmax(110px, 1fr) 114px;
+  align-items: center; gap: 6px 8px;
+}
+.cf-icon-grid-row { display: contents; }
+.cf-icon-grid-head { font-size: 12px; font-weight: 600; color: var(--muted); }
+.cf-icon-cell-badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 34px; height: 28px; box-sizing: border-box;
+  background: var(--top-field); border: 1px solid var(--border); border-radius: 3px;
+}
+.cf-icon-when-label { font-size: 13px; color: var(--text); white-space: nowrap; }
+.cf-contain-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cf-single-value-row .range-input-row,
+.cf-desc-stack > .range-input-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px; align-items: center; }
+.cf-single-value-row .range-input-row input,
+.cf-desc-stack > .range-input-row input,
+.cf-scale-col .range-input-row input,
+.cf-icon-rules-grid .range-input-row input { width: 100%; min-width: 0; }
+.cf-inline-criteria-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cf-rank-input { width: 76px; }
+.cf-formula-prompt { font-size: 13px; color: var(--text); }
+.cf-format-preview-row { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
+.cf-dxf-preview-box {
+  flex: 1; height: 36px; border: 1px solid var(--border); border-radius: 3px;
+  display: flex; align-items: center; justify-content: center; font-size: 13px; background: var(--sheet);
+}
+.cf-dxf-preview-box.empty { color: var(--muted); }
+.cf-edit-rule-dialog .cf-format-btn {
+  height: 28px; box-sizing: border-box; padding: 0 14px;
+  background: var(--top-field); border: 1px solid var(--border); color: var(--text); border-radius: 3px; cursor: pointer;
+}
+
+.cf-manage-dialog .dialog-actions,
+.cf-edit-rule-dialog .dialog-actions {
+  display: flex; justify-content: flex-end; gap: 8px; margin: 0; padding: 11px 16px; background: var(--sheet);
+}
+.cf-manage-dialog .dialog-actions button,
+.cf-edit-rule-dialog .dialog-actions button { width: 88px; height: 32px; background: var(--raised); }
+.cf-manage-dialog .dialog-actions button:disabled { opacity: 0.5; cursor: not-allowed; }
+.cf-manage-dialog .dialog-actions button.cf-primary-btn,
+.cf-edit-rule-dialog .dialog-actions button[type='submit'] {
+  background: var(--accent); border-color: var(--accent); color: var(--top-bar);
+}
+
+@media (forced-colors: active) {
+  .ribbon-flyout .cf-gallery-tile:hover,
+  .ribbon-flyout .cf-gallery-tile:focus-visible {
+    outline: 2px solid Highlight;
+    border-color: Highlight;
+  }
+  .cf-rule-type-option.selected,
+  .cf-manage-table tbody tr.selected {
+    outline: 2px solid Highlight;
+    background: Highlight;
+    color: HighlightText;
+  }
+}

@@ -1,3 +1,4 @@
+import type { EvaluatedCellConditionalFormat } from '../calculation/conditional-format';
 import type { CellStyle, Coordinate, WorkbookName } from '../core/workbook';
 import { extentContains, tableDesign } from '../core/workbook-names';
 
@@ -382,4 +383,35 @@ export function effectiveCellStyle(
     textRgb,
     bold,
   };
+}
+
+export function applyConditionalFormatStyle(
+  baseStyle: CellStyle | undefined,
+  cf: EvaluatedCellConditionalFormat | undefined,
+): CellStyle | undefined {
+  if (!cf || (!cf.dxf && cf.colorScaleFillRgb === undefined)) return baseStyle;
+  let result: CellStyle | undefined = baseStyle;
+  if (cf.dxf) {
+    const { borderDetails: dxfBorders, ...dxfRest } = cf.dxf;
+    const mergedBorders = dxfBorders
+      ? { ...(baseStyle?.borderDetails ?? {}), ...dxfBorders }
+      : baseStyle?.borderDetails;
+    const hasDxfFill = cf.dxf.fillRgb !== undefined || cf.dxf.fillDetails !== undefined;
+    const baseWithoutFill = hasDxfFill && baseStyle
+      ? (({ fillRgb: _fr, fillDetails: _fd, ...rest }) => rest)(baseStyle)
+      : baseStyle;
+    result = {
+      ...(baseWithoutFill ?? {}),
+      ...dxfRest,
+      ...(mergedBorders ? { borderDetails: mergedBorders } : {}),
+    };
+  }
+  if (cf.colorScaleFillRgb !== undefined) {
+    const { fillDetails: _fd, ...withoutDetails } = result ?? {};
+    result = {
+      ...withoutDetails,
+      fillRgb: cf.colorScaleFillRgb,
+    };
+  }
+  return result;
 }

@@ -14,7 +14,7 @@ const ribbon: RibbonManifest = JSON.parse(readFileSync(new URL('../fixtures/pari
 
 const path = '/ExcelLightWeb/';
 const tabs = ribbon.tabs;
-const parentMenuSelector = '.ribbon-flyout[role="menu"]:not([aria-label="Hide & Unhide"]):not([aria-label="Statistical"]):not([aria-label="Information"])';
+const parentMenuSelector = '.ribbon-flyout[role="menu"]:not([aria-label="Hide & Unhide"]):not([aria-label="Statistical"]):not([aria-label="Information"]):not([aria-label="Highlight Cells Rules"]):not([aria-label="Top/Bottom Rules"]):not([aria-label="Data Bars"]):not([aria-label="Color Scales"]):not([aria-label="Icon Sets"]):not([aria-label="Clear Rules"])';
 
 async function openTab(page: Page, tab: string) {
   await page.getByRole('tab', { name: tab, exact: true }).click();

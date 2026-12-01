@@ -1,4 +1,5 @@
 import { rewriteChartFormulaRefs } from '../core/chart';
+import { rewriteConditionalFormatFormulas, withConditionalFormats } from '../core/conditional-format';
 import { columnLetters, parseFormula, quoteSheet, referenceBox, renameTableReferences, shiftEnclosedRows } from '../core/formula-references';
 import { formatCellValue } from '../core/formats/cell-format';
 import { cellKey, findCell, type CellContent, type CellDocument, type IdFactory, type SheetDocument,
@@ -70,7 +71,13 @@ function renamePython(document: WorkbookDocument, oldName: string, newName: stri
       }
       return cell;
     });
-    return cells.some((cell, index) => cell !== sheet.cells[index]) ? { ...sheet, cells } : sheet;
+    const nextCf = sheet.conditionalFormats?.map(rule =>
+      rewriteConditionalFormatFormulas(rule, source => renameTableReferences(source, oldName, newName)),
+    );
+    const cfChanged = nextCf && sheet.conditionalFormats &&
+      nextCf.some((rule, idx) => rule !== sheet.conditionalFormats![idx]);
+    const updatedSheet = cells.some((cell, index) => cell !== sheet.cells[index]) ? { ...sheet, cells } : sheet;
+    return cfChanged ? withConditionalFormats(updatedSheet, nextCf) : updatedSheet;
   });
   const charts = document.charts?.map(chart =>
     rewriteChartFormulaRefs(chart, source => renameTableReferences(source, oldName, newName)),

@@ -13,6 +13,11 @@ import type {
   ChartTickMark, ChartTitleConfig, ChartTrendline, ChartType,
 } from '../../core/chart';
 import type {
+  CellIsOperator, CfvoThreshold, CfvoType, ColorScaleStop, ConditionalFormatRule,
+  DataBarAxisPosition, DataBarDirection, DataBarFillType, DateTimePeriod,
+  IconSetName, IconSetThreshold, TextRuleOperator,
+} from '../../core/conditional-format';
+import type {
   PivotAggregation, PivotAxisField, PivotFilterField, PivotReportLayout, PivotShowValuesAs,
   PivotSortRule, PivotStyleId, PivotSubtotalPosition, PivotTableDocument, PivotValueField,
 } from '../../core/pivot';
@@ -866,7 +871,7 @@ function readChartDocument(raw: unknown): ChartDocument {
 
 function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: string): SheetDocument {
   const rootObj = requireObject(parseStrictJson(readEntryText(bytes)), expectedId);
-  rejectUnknown(rootObj, 'sheetId', 'name', 'cells', 'rows', 'columns', 'filter', 'freeze', 'merges');
+  rejectUnknown(rootObj, 'sheetId', 'name', 'cells', 'rows', 'columns', 'filter', 'freeze', 'merges', 'conditionalFormats');
 
   const id = requireGuid(requireProperty(rootObj, 'sheetId'), 'sheetId');
   if (id !== expectedId) {
@@ -890,6 +895,7 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
   const merges = readMerges(rootObj);
   const frozenPanes = readFreeze(rootObj);
   const filter = readFilter(rootObj);
+  const conditionalFormats = readConditionalFormats(rootObj);
 
   return {
     id,
@@ -900,6 +906,7 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
     merges,
     frozenPanes,
     ...(filter !== undefined ? { filter } : {}),
+    ...(conditionalFormats !== undefined && conditionalFormats.length > 0 ? { conditionalFormats } : {}),
   };
 }
 
@@ -1530,6 +1537,10 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
         };
       }
 
+      if (sheet.conditionalFormats && sheet.conditionalFormats.length > 0) {
+        sheetObj.conditionalFormats = sheet.conditionalFormats.map(serializeConditionalFormatRule);
+      }
+
       await writer.add(`sheets/${sheet.id}.json`, new TextReader(JSON.stringify(sheetObj, null, 2)));
     }
   } catch (err) {
@@ -1705,3 +1716,272 @@ export const NativePackage = {
   load: loadNativePackage,
   save: saveNativePackage,
 };
+
+function readCfvoThreshold(raw: unknown, prop: string): CfvoThreshold {
+  const obj = requireObject(raw, prop);
+  rejectUnknown(obj, 'type', 'value');
+  return {
+    type: requireString(requireProperty(obj, 'type'), `${prop}.type`) as CfvoType,
+    ...(Object.hasOwn(obj, 'value') ? { value: requireString(obj.value, `${prop}.value`) } : {}),
+  };
+}
+
+function readConditionalFormats(root: Record<string, unknown>): readonly ConditionalFormatRule[] | undefined {
+  if (!Object.hasOwn(root, 'conditionalFormats')) return undefined;
+  const val = root.conditionalFormats;
+  if (!Array.isArray(val)) {
+    throw new PackageException('conditionalFormats must be an array.');
+  }
+  return val.map(readConditionalFormatRule);
+}
+
+function readConditionalFormatRule(raw: unknown): ConditionalFormatRule {
+  const obj = requireObject(raw, 'conditionalFormat');
+  const id = requireGuid(requireProperty(obj, 'id'), 'id');
+  const priority = requireInt(requireProperty(obj, 'priority'), 'priority');
+  const stopIfTrue = Object.hasOwn(obj, 'stopIfTrue') ? requireBool(obj.stopIfTrue, 'stopIfTrue') : undefined;
+  const appliesToRaw = requireProperty(obj, 'appliesTo');
+  if (!Array.isArray(appliesToRaw)) {
+    throw new PackageException('conditionalFormat.appliesTo must be an array.');
+  }
+  const appliesTo = appliesToRaw.map((item, idx) => readPivotExtent(item, `appliesTo[${idx}]`));
+  const kind = requireString(requireProperty(obj, 'kind'), 'kind');
+
+  const base = {
+    id,
+    priority,
+    ...(stopIfTrue !== undefined ? { stopIfTrue } : {}),
+    appliesTo,
+  };
+
+  switch (kind) {
+    case 'cellIs': {
+      rejectUnknown(obj, 'id', 'priority', 'stopIfTrue', 'appliesTo', 'kind', 'operator', 'formula1', 'formula2', 'dxf');
+      return {
+        ...base,
+        kind: 'cellIs',
+        operator: requireString(requireProperty(obj, 'operator'), 'operator') as CellIsOperator,
+        formula1: requireString(requireProperty(obj, 'formula1'), 'formula1'),
+        ...(Object.hasOwn(obj, 'formula2') ? { formula2: requireString(obj.formula2, 'formula2') } : {}),
+        dxf: readStyle(requireObject(requireProperty(obj, 'dxf'), 'dxf'), true) ?? {},
+      };
+    }
+    case 'text': {
+      rejectUnknown(obj, 'id', 'priority', 'stopIfTrue', 'appliesTo', 'kind', 'operator', 'text', 'dxf');
+      return {
+        ...base,
+        kind: 'text',
+        operator: requireString(requireProperty(obj, 'operator'), 'operator') as TextRuleOperator,
+        ...(Object.hasOwn(obj, 'text') ? { text: requireString(obj.text, 'text') } : {}),
+        dxf: readStyle(requireObject(requireProperty(obj, 'dxf'), 'dxf'), true) ?? {},
+      };
+    }
+    case 'dateOccurring': {
+      rejectUnknown(obj, 'id', 'priority', 'stopIfTrue', 'appliesTo', 'kind', 'timePeriod', 'dxf');
+      return {
+        ...base,
+        kind: 'dateOccurring',
+        timePeriod: requireString(requireProperty(obj, 'timePeriod'), 'timePeriod') as DateTimePeriod,
+        dxf: readStyle(requireObject(requireProperty(obj, 'dxf'), 'dxf'), true) ?? {},
+      };
+    }
+    case 'duplicateUnique': {
+      rejectUnknown(obj, 'id', 'priority', 'stopIfTrue', 'appliesTo', 'kind', 'mode', 'dxf');
+      const mode = requireString(requireProperty(obj, 'mode'), 'mode');
+      if (mode !== 'duplicate' && mode !== 'unique') {
+        throw new PackageException(`Invalid duplicateUnique mode '${mode}'.`);
+      }
+      return {
+        ...base,
+        kind: 'duplicateUnique',
+        mode,
+        dxf: readStyle(requireObject(requireProperty(obj, 'dxf'), 'dxf'), true) ?? {},
+      };
+    }
+    case 'topBottom': {
+      rejectUnknown(obj, 'id', 'priority', 'stopIfTrue', 'appliesTo', 'kind', 'rank', 'bottom', 'percent', 'dxf');
+      return {
+        ...base,
+        kind: 'topBottom',
+        rank: requireInt(requireProperty(obj, 'rank'), 'rank'),
+        bottom: requireBool(requireProperty(obj, 'bottom'), 'bottom'),
+        percent: requireBool(requireProperty(obj, 'percent'), 'percent'),
+        dxf: readStyle(requireObject(requireProperty(obj, 'dxf'), 'dxf'), true) ?? {},
+      };
+    }
+    case 'aboveAverage': {
+      rejectUnknown(obj, 'id', 'priority', 'stopIfTrue', 'appliesTo', 'kind', 'above', 'equalAverage', 'stdDev', 'dxf');
+      return {
+        ...base,
+        kind: 'aboveAverage',
+        above: requireBool(requireProperty(obj, 'above'), 'above'),
+        ...(Object.hasOwn(obj, 'equalAverage') ? { equalAverage: requireBool(obj.equalAverage, 'equalAverage') } : {}),
+        ...(Object.hasOwn(obj, 'stdDev') ? { stdDev: requireInt(obj.stdDev, 'stdDev') } : {}),
+        dxf: readStyle(requireObject(requireProperty(obj, 'dxf'), 'dxf'), true) ?? {},
+      };
+    }
+    case 'formula': {
+      rejectUnknown(obj, 'id', 'priority', 'stopIfTrue', 'appliesTo', 'kind', 'formula', 'dxf');
+      return {
+        ...base,
+        kind: 'formula',
+        formula: requireString(requireProperty(obj, 'formula'), 'formula'),
+        dxf: readStyle(requireObject(requireProperty(obj, 'dxf'), 'dxf'), true) ?? {},
+      };
+    }
+    case 'colorScale': {
+      rejectUnknown(obj, 'id', 'priority', 'stopIfTrue', 'appliesTo', 'kind', 'stops');
+      const stopsRaw = requireProperty(obj, 'stops');
+      if (!Array.isArray(stopsRaw) || (stopsRaw.length !== 2 && stopsRaw.length !== 3)) {
+        throw new PackageException('colorScale.stops must have 2 or 3 entries.');
+      }
+      const stops = stopsRaw.map((item, idx) => {
+        const sObj = requireObject(item, `stops[${idx}]`);
+        rejectUnknown(sObj, 'type', 'value', 'color');
+        return {
+          type: requireString(requireProperty(sObj, 'type'), `stops[${idx}].type`) as CfvoType,
+          ...(Object.hasOwn(sObj, 'value') ? { value: requireString(sObj.value, `stops[${idx}].value`) } : {}),
+          color: requireString(requireProperty(sObj, 'color'), `stops[${idx}].color`).toUpperCase(),
+        };
+      });
+      return {
+        ...base,
+        kind: 'colorScale',
+        stops: stops as unknown as readonly [ColorScaleStop, ColorScaleStop] | readonly [ColorScaleStop, ColorScaleStop, ColorScaleStop],
+      };
+    }
+    case 'dataBar': {
+      rejectUnknown(
+        obj, 'id', 'priority', 'stopIfTrue', 'appliesTo', 'kind',
+        'min', 'max', 'color', 'fillType', 'borderColor', 'negativeColor', 'negativeBorderColor',
+        'axisPosition', 'axisColor', 'direction', 'showValue',
+      );
+      return {
+        ...base,
+        kind: 'dataBar',
+        min: readCfvoThreshold(requireProperty(obj, 'min'), 'min'),
+        max: readCfvoThreshold(requireProperty(obj, 'max'), 'max'),
+        color: requireString(requireProperty(obj, 'color'), 'color').toUpperCase(),
+        ...(Object.hasOwn(obj, 'fillType') ? { fillType: requireString(obj.fillType, 'fillType') as DataBarFillType } : {}),
+        ...(Object.hasOwn(obj, 'borderColor') ? { borderColor: requireString(obj.borderColor, 'borderColor').toUpperCase() } : {}),
+        ...(Object.hasOwn(obj, 'negativeColor') ? { negativeColor: requireString(obj.negativeColor, 'negativeColor').toUpperCase() } : {}),
+        ...(Object.hasOwn(obj, 'negativeBorderColor')
+          ? { negativeBorderColor: requireString(obj.negativeBorderColor, 'negativeBorderColor').toUpperCase() } : {}),
+        ...(Object.hasOwn(obj, 'axisPosition') ? { axisPosition: requireString(obj.axisPosition, 'axisPosition') as DataBarAxisPosition } : {}),
+        ...(Object.hasOwn(obj, 'axisColor') ? { axisColor: requireString(obj.axisColor, 'axisColor').toUpperCase() } : {}),
+        ...(Object.hasOwn(obj, 'direction') ? { direction: requireString(obj.direction, 'direction') as DataBarDirection } : {}),
+        ...(Object.hasOwn(obj, 'showValue') ? { showValue: requireBool(obj.showValue, 'showValue') } : {}),
+      };
+    }
+    case 'iconSet': {
+      rejectUnknown(obj, 'id', 'priority', 'stopIfTrue', 'appliesTo', 'kind', 'iconSet', 'thresholds', 'reverse', 'showIconOnly');
+      const threshRaw = requireProperty(obj, 'thresholds');
+      if (!Array.isArray(threshRaw)) {
+        throw new PackageException('iconSet.thresholds must be an array.');
+      }
+      const thresholds = threshRaw.map((item, idx) => {
+        const tObj = requireObject(item, `thresholds[${idx}]`);
+        rejectUnknown(tObj, 'type', 'value', 'gte');
+        return {
+          type: requireString(requireProperty(tObj, 'type'), `thresholds[${idx}].type`) as IconSetThreshold['type'],
+          value: requireString(requireProperty(tObj, 'value'), `thresholds[${idx}].value`),
+          ...(Object.hasOwn(tObj, 'gte') ? { gte: requireBool(tObj.gte, `thresholds[${idx}].gte`) } : {}),
+        };
+      });
+      return {
+        ...base,
+        kind: 'iconSet',
+        iconSet: requireString(requireProperty(obj, 'iconSet'), 'iconSet') as IconSetName,
+        thresholds,
+        ...(Object.hasOwn(obj, 'reverse') ? { reverse: requireBool(obj.reverse, 'reverse') } : {}),
+        ...(Object.hasOwn(obj, 'showIconOnly') ? { showIconOnly: requireBool(obj.showIconOnly, 'showIconOnly') } : {}),
+      };
+    }
+    default:
+      throw new PackageException(`Invalid conditional format kind '${kind}'.`);
+  }
+}
+
+function serializeConditionalFormatRule(rule: ConditionalFormatRule): Record<string, unknown> {
+  const base: Record<string, unknown> = {
+    id: rule.id,
+    priority: rule.priority,
+    ...(rule.stopIfTrue !== undefined ? { stopIfTrue: rule.stopIfTrue } : {}),
+    appliesTo: rule.appliesTo.map(area => ({
+      row: area.row,
+      column: area.column,
+      rows: area.rows,
+      columns: area.columns,
+    })),
+    kind: rule.kind,
+  };
+  switch (rule.kind) {
+    case 'cellIs':
+      return {
+        ...base,
+        operator: rule.operator,
+        formula1: rule.formula1,
+        ...(rule.formula2 !== undefined ? { formula2: rule.formula2 } : {}),
+        dxf: serializeStyle(rule.dxf),
+      };
+    case 'text':
+      return {
+        ...base,
+        operator: rule.operator,
+        ...(rule.text !== undefined ? { text: rule.text } : {}),
+        dxf: serializeStyle(rule.dxf),
+      };
+    case 'dateOccurring':
+      return { ...base, timePeriod: rule.timePeriod, dxf: serializeStyle(rule.dxf) };
+    case 'duplicateUnique':
+      return { ...base, mode: rule.mode, dxf: serializeStyle(rule.dxf) };
+    case 'topBottom':
+      return { ...base, rank: rule.rank, bottom: rule.bottom, percent: rule.percent, dxf: serializeStyle(rule.dxf) };
+    case 'aboveAverage':
+      return {
+        ...base,
+        above: rule.above,
+        ...(rule.equalAverage !== undefined ? { equalAverage: rule.equalAverage } : {}),
+        ...(rule.stdDev !== undefined ? { stdDev: rule.stdDev } : {}),
+        dxf: serializeStyle(rule.dxf),
+      };
+    case 'formula':
+      return { ...base, formula: rule.formula, dxf: serializeStyle(rule.dxf) };
+    case 'colorScale':
+      return {
+        ...base,
+        stops: rule.stops.map(s => ({
+          type: s.type,
+          ...(s.value !== undefined ? { value: s.value } : {}),
+          color: s.color,
+        })),
+      };
+    case 'dataBar':
+      return {
+        ...base,
+        min: { type: rule.min.type, ...(rule.min.value !== undefined ? { value: rule.min.value } : {}) },
+        max: { type: rule.max.type, ...(rule.max.value !== undefined ? { value: rule.max.value } : {}) },
+        color: rule.color,
+        ...(rule.fillType !== undefined ? { fillType: rule.fillType } : {}),
+        ...(rule.borderColor !== undefined ? { borderColor: rule.borderColor } : {}),
+        ...(rule.negativeColor !== undefined ? { negativeColor: rule.negativeColor } : {}),
+        ...(rule.negativeBorderColor !== undefined ? { negativeBorderColor: rule.negativeBorderColor } : {}),
+        ...(rule.axisPosition !== undefined ? { axisPosition: rule.axisPosition } : {}),
+        ...(rule.axisColor !== undefined ? { axisColor: rule.axisColor } : {}),
+        ...(rule.direction !== undefined ? { direction: rule.direction } : {}),
+        ...(rule.showValue !== undefined ? { showValue: rule.showValue } : {}),
+      };
+    case 'iconSet':
+      return {
+        ...base,
+        iconSet: rule.iconSet,
+        thresholds: rule.thresholds.map(t => ({
+          type: t.type,
+          value: t.value,
+          ...(t.gte !== undefined ? { gte: t.gte } : {}),
+        })),
+        ...(rule.reverse !== undefined ? { reverse: rule.reverse } : {}),
+        ...(rule.showIconOnly !== undefined ? { showIconOnly: rule.showIconOnly } : {}),
+      };
+  }
+}

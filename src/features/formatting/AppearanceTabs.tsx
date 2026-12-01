@@ -19,8 +19,8 @@ export function FontLists({ familyId, sizeId }: { familyId: string; sizeId: stri
   </>;
 }
 
-function ChoiceList({ label, choices, value, onChange }: {
-  label: string; choices: readonly string[]; value: string; onChange: (value: string) => void;
+function ChoiceList({ label, choices, value, disabled = false, onChange }: {
+  label: string; choices: readonly string[]; value: string; disabled?: boolean; onChange: (value: string) => void;
 }) {
   const ref = useRef<HTMLSelectElement>(null);
   const selected = choices.includes(value) ? value : '';
@@ -33,16 +33,17 @@ function ChoiceList({ label, choices, value, onChange }: {
       else if (option.offsetTop < list.scrollTop) list.scrollTop = option.offsetTop;
     }
   }, [selected]);
-  return <select ref={ref} aria-label={label} size={6} value={selected} onChange={event => onChange(event.currentTarget.value)}>
+  return <select ref={ref} aria-label={label} size={6} value={selected} disabled={disabled} onChange={event => onChange(event.currentTarget.value)}>
     {!selected && <option value="" hidden disabled />}
     {choices.map(choice => <option key={choice}>{choice}</option>)}
   </select>;
 }
 
-export function FontTab({ style, family, size, setFamily, setSize, onChange, onNormal }: {
+export function FontTab({ style, family, size, conditionalFormatMode = false, setFamily, setSize, onChange, onNormal }: {
   style: CellStyle;
   family: string;
   size: string;
+  conditionalFormatMode?: boolean;
   setFamily: (value: string) => void;
   setSize: (value: string) => void;
   onChange: (patch: AppearancePatch) => void;
@@ -50,15 +51,18 @@ export function FontTab({ style, family, size, setFamily, setSize, onChange, onN
 }) {
   const { fillRgb: _background, fillDetails: _fill, ...fontAppearance } = style;
   const fontStyle = fontStyles[Number(!!style.bold) * 2 + Number(!!style.italic)]!;
-  const normal = !style.bold && !style.italic && !style.underline && !style.strikethrough && !style.script && !style.textRgb &&
-    (style.fontFamily === undefined || style.fontFamily === 'Segoe UI') && (style.fontSize ?? 11) === 11 &&
-    family === 'Segoe UI' && size === '11';
+  const normal = conditionalFormatMode
+    ? !style.bold && !style.italic && !style.underline && !style.strikethrough && !style.script && !style.textRgb
+    : !style.bold && !style.italic && !style.underline && !style.strikethrough && !style.script && !style.textRgb &&
+      (style.fontFamily === undefined || style.fontFamily === 'Segoe UI') && (style.fontSize ?? 11) === 11 &&
+      family === 'Segoe UI' && size === '11';
   return <div className="appearance-fields">
     <div className="font-dialog-columns">
       <div className="appearance-choice">
-        <label>Font family<input maxLength={100} value={family} aria-invalid={!isFontFamily(family)}
+        <label>Font family<input maxLength={100} value={family} disabled={conditionalFormatMode}
+          aria-invalid={conditionalFormatMode ? false : !isFontFamily(family)}
           onChange={event => setFamily(event.currentTarget.value)} /></label>
-        <ChoiceList label="Font catalog" choices={families} value={family} onChange={setFamily} />
+        <ChoiceList label="Font catalog" choices={families} value={family} disabled={conditionalFormatMode} onChange={setFamily} />
       </div>
       <div className="appearance-choice">
         <label>Font style<input readOnly value={fontStyle} /></label>
@@ -68,9 +72,10 @@ export function FontTab({ style, family, size, setFamily, setSize, onChange, onN
         }} />
       </div>
       <div className="appearance-choice">
-        <label>Font size<input inputMode="decimal" value={size} aria-invalid={parseFontSize(size) === undefined}
+        <label>Font size<input inputMode="decimal" value={size} disabled={conditionalFormatMode}
+          aria-invalid={conditionalFormatMode ? false : parseFontSize(size) === undefined}
           onChange={event => setSize(event.currentTarget.value)} /></label>
-        <ChoiceList label="Font sizes" choices={sizes} value={size} onChange={setSize} />
+        <ChoiceList label="Font sizes" choices={sizes} value={size} disabled={conditionalFormatMode} onChange={setSize} />
       </div>
       <label>Underline<select value={underlineOf(style)}
         onChange={event => onChange(underlinePatch(event.currentTarget.value as Underline))}>
@@ -84,7 +89,7 @@ export function FontTab({ style, family, size, setFamily, setSize, onChange, onN
         <label><input type="checkbox" checked={!!style.strikethrough} onChange={event =>
           onChange({ strikethrough: event.currentTarget.checked ? true : undefined })} /> Strikethrough</label>
         {(['superscript', 'subscript'] as const).map(script => <label key={script}>
-          <input type="checkbox" checked={style.script === script} onChange={event =>
+          <input type="checkbox" checked={style.script === script} disabled={conditionalFormatMode} onChange={event =>
             onChange({ script: event.currentTarget.checked ? script : undefined })} /> {script === 'superscript' ? 'Superscript' : 'Subscript'}
         </label>)}
       </fieldset>

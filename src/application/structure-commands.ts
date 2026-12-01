@@ -1,5 +1,9 @@
 import { axisLimit, shiftBox, shiftIndex, validateAxisEdit, type Axis, type AxisEdit } from '../core/axis-edit';
 import { nextChartName, rewriteChartFormulaRefs } from '../core/chart';
+import {
+  cloneConditionalFormatsForSheetCopy, rewriteConditionalFormatsForSheetChange,
+  shiftConditionalFormats, withConditionalFormats,
+} from '../core/conditional-format';
 import { intersection, rewriteSheetReferences, sameSheet, shiftReferences, type ReferenceBox } from '../core/formula-references';
 import { documentLimits, emptySheet, type AxisDimension, type CellDocument, type CellExtent,
   type IdFactory, type SheetDocument, type WorkbookName } from '../core/workbook';
@@ -31,7 +35,13 @@ export function changeSheet(basis: WorkbookSnapshot, id: string, change: SheetCh
     const originalOrder = sheets.map(sheet => sheet.name);
     sheets.splice(index, 1);
     active = sheets[Math.min(index, sheets.length - 1)]!.id;
-    sheets = sheets.map(sheet => rewriteCells(sheet, source => rewriteSheetReferences(source, target.name, undefined, originalOrder)));
+    sheets = sheets.map(sheet => {
+      const next = rewriteCells(sheet, source => rewriteSheetReferences(source, target.name, undefined, originalOrder));
+      return withConditionalFormats(
+        next,
+        rewriteConditionalFormatsForSheetChange(next.conditionalFormats, target.name, undefined, originalOrder),
+      );
+    });
     names = names.map(name => name.area.sheetId === id ? { ...name, area: { ...name.area, invalid: true } } : name);
     if (pivots) {
       const kept = pivots
@@ -55,7 +65,11 @@ export function changeSheet(basis: WorkbookSnapshot, id: string, change: SheetCh
     if (name !== target.name) {
       sheets = sheets.map(sheet => {
         const next = rewriteCells(sheet, source => rewriteSheetReferences(source, target.name, name));
-        return sheet.id === id ? { ...next, name } : next;
+        const updatedCf = withConditionalFormats(
+          next,
+          rewriteConditionalFormatsForSheetChange(next.conditionalFormats, target.name, name),
+        );
+        return sheet.id === id ? { ...updatedCf, name } : updatedCf;
       });
       if (charts) {
         charts = charts.map(chart => rewriteChartFormulaRefs(chart, source => rewriteSheetReferences(source, target.name, name)));
@@ -85,7 +99,8 @@ export function changeSheet(basis: WorkbookSnapshot, id: string, change: SheetCh
       before = change.before ? sheets.findIndex(sheet => sheet.id === change.before) : sheets.length;
       requireDocument(before >= 0, 'The destination worksheet no longer exists.');
       const copy = rewriteCells(target, source => rewriteSheetReferences(source, target.name, name));
-      next = { ...copy, id: active, name, cells: copy.cells.map(cell => {
+      const copiedCf = cloneConditionalFormatsForSheetCopy(target.conditionalFormats, target.name, name, makeId);
+      next = withConditionalFormats({ ...copy, id: active, name, cells: copy.cells.map(cell => {
         if (cell.spillKind === 'pivot') {
           const { spillOwner: _owner, spillKind: _kind, ...rest } = cell;
           return { ...rest, id: makeId() };
@@ -97,7 +112,7 @@ export function changeSheet(basis: WorkbookSnapshot, id: string, change: SheetCh
             ...(content.block && { block: { ...content.block, id: blockId } }) };
         }
         return { ...cell, id: makeId(), content };
-      }) };
+      }) }, copiedCf);
       const used = new Set(names.map(entry => ordinalNameKey(entry.name)));
       const copies = names.filter(entry => entry.area.sheetId === id).map(entry => {
         let suffix = 2;
@@ -227,7 +242,20 @@ export function editAxis(basis: WorkbookSnapshot, id: string, edit: AxisEdit): S
   }
   const sheetOrder = basis.document.sheets.map(sheet => sheet.name);
   const sheets = basis.document.sheets.map(sheet => {
-    if (sheet.id !== id) return rewriteCells(sheet, source => shiftReferences(source, sheet.name, target.name, edit, sheetOrder));
+    const nextCf = shiftConditionalFormats(
+      sheet.conditionalFormats,
+      sheet.name,
+      target.name,
+      sheet.id === id,
+      edit,
+      sheetOrder,
+    );
+    if (sheet.id !== id) {
+      return withConditionalFormats(
+        rewriteCells(sheet, source => shiftReferences(source, sheet.name, target.name, edit, sheetOrder)),
+        nextCf,
+      );
+    }
     const cells = sheet.cells.flatMap(cell => {
       const hit = !edit.lane || cell[other] >= edit.lane[0] && cell[other] <= edit.lane[1];
       const index = hit ? moved(cell[edit.axis]) : cell[edit.axis];
@@ -248,10 +276,12 @@ export function editAxis(basis: WorkbookSnapshot, id: string, edit: AxisEdit): S
     });
     const { filter, ...rest } = sheet;
     const owner = tables.find(table => ownsTableFilter(filter, table));
-    if (edit.lane && !owner) return { ...sheet, cells };
-    if (owner && names.find(name => name.id === owner.id)?.area.invalid) return { ...rest, cells, merges, [key]: dimensions };
+    if (edit.lane && !owner) return withConditionalFormats({ ...sheet, cells }, nextCf);
+    if (owner && names.find(name => name.id === owner.id)?.area.invalid) {
+      return withConditionalFormats({ ...rest, cells, merges, [key]: dimensions }, nextCf);
+    }
     const nextFilter = filter && rangeShift(edit, filter);
-    if (!filter || !nextFilter) return { ...rest, cells, merges, [key]: dimensions };
+    if (!filter || !nextFilter) return withConditionalFormats({ ...rest, cells, merges, [key]: dimensions }, nextCf);
     const { sort, criteria } = filter;
     const shiftColumns = edit.axis === 'column' && (!edit.lane || edit.lane[0] <= filter.row && edit.lane[1] >= lastRow(filter));
     const column = sort && (shiftColumns ? shiftIndex(edit, sort.column) : sort.column);
@@ -259,9 +289,9 @@ export function editAxis(basis: WorkbookSnapshot, id: string, edit: AxisEdit): S
       const column = shiftIndex(edit, criterion.column);
       return column === undefined ? [] : [{ ...criterion, column }];
     });
-    return { ...rest, cells, merges, [key]: dimensions, filter: {
+    return withConditionalFormats({ ...rest, cells, merges, [key]: dimensions, filter: {
       ...nextFilter, criteria: nextCriteria, ...(sort && column !== undefined && { sort: { ...sort, column } }),
-    } };
+    } }, nextCf);
   });
   const sheetsById = new Map(basis.document.sheets.map(sheet => [sheet.id, sheet.name]));
   const charts = basis.document.charts?.map(chart => {

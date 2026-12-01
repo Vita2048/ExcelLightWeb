@@ -1,3 +1,4 @@
+import { conditionalFormatLimits, withConditionalFormats, type ConditionalFormatRule } from '../core/conditional-format';
 import { formatCellValue } from '../core/formats/cell-format';
 import { columnLetters, copyReferences } from '../core/formula-references';
 import { maskRows, RowMask } from '../core/row-mask';
@@ -170,7 +171,10 @@ export function sortData(basis: WorkbookSnapshot, range: CellExtent & { readonly
       placed.push(destination === source && content === cell.content ? cell : { ...cell, row: destination, content });
     }
   }
-  let updated: SheetDocument = { ...sheet, cells: [...rest, ...placed] };
+  let updated: SheetDocument = withConditionalFormats(
+    { ...sheet, cells: [...rest, ...placed] },
+    remapConditionalFormatsForSort(sheet.conditionalFormats, first, lastRow(work), work.column, lastColumn(work), ordered, rows),
+  );
   const filter = sheet.filter;
   if (filter && work.row <= lastRow(filter) && lastRow(work) >= filter.row &&
       work.column <= lastColumn(filter) && lastColumn(work) >= filter.column) {
@@ -181,6 +185,80 @@ export function sortData(basis: WorkbookSnapshot, range: CellExtent & { readonly
     updated = { ...updated, filter: matches ? { ...filter, sort: { column: keyColumn, ascending } } : withoutSort };
   }
   return { kind: 'structure', label: 'Sort', document: replaceSheet(basis.document, updated) };
+}
+
+function remapConditionalFormatsForSort(
+  rules: readonly ConditionalFormatRule[] | undefined,
+  firstRow: number,
+  lastSortRow: number,
+  firstCol: number,
+  lastSortCol: number,
+  ordered: readonly number[],
+  rows: readonly number[],
+): readonly ConditionalFormatRule[] | undefined {
+  if (!rules?.length) return rules;
+  const rowMap = new Map<number, number>();
+  let anyMoved = false;
+  for (let i = 0; i < rows.length; i++) {
+    rowMap.set(ordered[i]!, rows[i]!);
+    if (ordered[i] !== rows[i]) anyMoved = true;
+  }
+  if (!anyMoved) return rules;
+
+  let changed = false;
+  const nextRules = rules.map(rule => {
+    let ruleChanged = false;
+    const nextAreas: CellExtent[] = [];
+    for (const area of rule.appliesTo) {
+      const areaLastRow = area.row + area.rows - 1;
+      const areaLastCol = area.column + area.columns - 1;
+      if (areaLastRow < firstRow || area.row > lastSortRow || areaLastCol < firstCol || area.column > lastSortCol ||
+          (area.row <= firstRow && areaLastRow >= lastSortRow)) {
+        nextAreas.push(area);
+        continue;
+      }
+      ruleChanged = true;
+      const midLeft = Math.max(area.column, firstCol);
+      const midRight = Math.min(areaLastCol, lastSortCol);
+      if (area.column < midLeft) {
+        nextAreas.push({ row: area.row, column: area.column, rows: area.rows, columns: midLeft - area.column });
+      }
+      if (midRight < areaLastCol) {
+        nextAreas.push({ row: area.row, column: midRight + 1, rows: area.rows, columns: areaLastCol - midRight });
+      }
+      const midCols = midRight - midLeft + 1;
+      if (area.row < firstRow) {
+        nextAreas.push({ row: area.row, column: midLeft, rows: firstRow - area.row, columns: midCols });
+      }
+      if (areaLastRow > lastSortRow) {
+        nextAreas.push({ row: lastSortRow + 1, column: midLeft, rows: areaLastRow - lastSortRow, columns: midCols });
+      }
+      const mappedRows: number[] = [];
+      const hitStart = Math.max(firstRow, area.row);
+      const hitEnd = Math.min(lastSortRow, areaLastRow);
+      for (let r = hitStart; r <= hitEnd; r++) {
+        mappedRows.push(rowMap.get(r)!);
+      }
+      mappedRows.sort((a, b) => a - b);
+      let runStart = mappedRows[0]!;
+      let runEnd = runStart;
+      for (let i = 1; i < mappedRows.length; i++) {
+        const r = mappedRows[i]!;
+        if (r === runEnd + 1) {
+          runEnd = r;
+        } else {
+          nextAreas.push({ row: runStart, column: midLeft, rows: runEnd - runStart + 1, columns: midCols });
+          runStart = r;
+          runEnd = r;
+        }
+      }
+      nextAreas.push({ row: runStart, column: midLeft, rows: runEnd - runStart + 1, columns: midCols });
+    }
+    if (!ruleChanged) return rule;
+    changed = true;
+    return { ...rule, appliesTo: nextAreas.slice(0, conditionalFormatLimits.areasPerRule) };
+  });
+  return changed ? nextRules : rules;
 }
 
 /** Rows hidden by filter criteria. Manually hidden dimensions are not part of this mask. */
