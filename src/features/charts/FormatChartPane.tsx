@@ -609,7 +609,17 @@ export function FormatChartPane({
                   <input
                     type="checkbox"
                     checked={!!selectedSeries.secondaryAxis}
-                    onChange={e => patchSelectedSeries(s => ({ ...s, secondaryAxis: e.currentTarget.checked }))}
+                    onChange={e => {
+                      const checked = e.currentTarget.checked;
+                      onUpdateChart({
+                        series: chart.series.map(s => {
+                          if (s.id === selectedSeries.id) {
+                            return checked ? { ...s, secondaryAxis: true } : { ...s, secondaryAxis: false };
+                          }
+                          return checked ? { ...s, secondaryAxis: false } : s;
+                        }),
+                      });
+                    }}
                   />
                   Plot series on Secondary Axis
                 </label>

@@ -164,7 +164,7 @@ export function FunctionArgumentsDialog({
                         onPickRange(index, values[index] ?? '');
                       }}
                     >
-                      ↑
+                      ...
                     </button>
                     <span
                       className={

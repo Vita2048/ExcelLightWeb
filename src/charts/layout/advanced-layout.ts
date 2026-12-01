@@ -295,8 +295,12 @@ function computeComboLayout(
   );
   const hasSecondary = activeSeries.some(s => s.series.secondaryAxis);
   const comboTitlePad = axisTitlePadding(chart, false);
+  const hasSecondaryTitle = hasSecondary && Boolean(
+    chart.elements.axes?.secondaryValue?.title?.show &&
+    chart.elements.axes?.secondaryValue?.title?.text,
+  );
   const leftPad = 52 + legendLayout.padLeft + comboTitlePad.left;
-  const rightPad = (hasSecondary ? 52 : 18) + legendLayout.padRight;
+  const rightPad = (hasSecondary ? (hasSecondaryTitle ? 70 : 52) : 18) + legendLayout.padRight;
   const topPad = titleOffset + legendLayout.padTop + 6;
   const bottomPad = 32 + legendLayout.padBottom + comboTitlePad.bottom;
   const plotArea: ChartRect = {

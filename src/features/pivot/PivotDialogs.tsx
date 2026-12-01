@@ -182,7 +182,7 @@ export function ChangePivotSourceDialog({
               title="Select range from worksheet"
               onClick={onPickSource}
             >
-              ↑
+              ...
             </button>
           </div>
         </fieldset>
@@ -301,7 +301,7 @@ export function MovePivotTableDialog({
               disabled={placement !== 'existing'}
               onClick={onPickLocation}
             >
-              ↑
+              ...
             </button>
           </div>
         </fieldset>

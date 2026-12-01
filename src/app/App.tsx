@@ -69,7 +69,7 @@ import {
 import { formatAbsoluteAreaRef, inferChartSeriesFromSource, resolveChartData, resolveFormulaExtent } from '../charts/chart-data';
 import { chartRangeHighlights } from '../charts/chart-highlights';
 import { buildComboPresetOverrides, InsertChartDialog, type ComboSeriesOverride } from '../features/charts/InsertChartDialog';
-import { MoveChartDialog, SelectDataDialog } from '../features/charts/ChartDialogs';
+import { MoveChartDialog, SelectDataDialog, type SelectDataPickTarget } from '../features/charts/ChartDialogs';
 import { FormatChartPane } from '../features/charts/FormatChartPane';
 import { resetChartToStyle, type ChartSelectedElement } from '../features/charts/chart-chrome';
 import type { ComboPresetId, CoreChartCategoryTab } from '../features/charts/chart-catalog';
@@ -285,7 +285,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const formatChartResize = useRef<{ readonly id: number; readonly startX: number; readonly startWidth: number } | undefined>(undefined);
   const [selectDataModal, setSelectDataModal] = useState<{
     readonly chartId: DocumentId;
-    readonly pickedRange?: string;
+    readonly pickedRange?: { readonly target: SelectDataPickTarget; readonly range: string };
   } | undefined>(undefined);
   const [changeTypeChartId, setChangeTypeChartId] = useState<DocumentId | undefined>(undefined);
   const [moveChartId, setMoveChartId] = useState<DocumentId | undefined>(undefined);
@@ -1496,10 +1496,20 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   }
 
   function resolveChartSourceFormula(doc: WorkbookDocument): string {
-    const selArea = selectionAreas(selection)[0];
+    const selAreas = selectionAreas(selection);
+    if (selAreas.length > 1) {
+      return '=' + selAreas.map(area => refersTo(doc, {
+        sheetId: sheet.id,
+        row: area.top,
+        column: area.left,
+        rows: area.bottom - area.top + 1,
+        columns: area.right - area.left + 1,
+      }).slice(1)).join(',');
+    }
     if (activeTable) {
       return refersTo(doc, activeTable.area);
     }
+    const selArea = selAreas[0];
     if (selArea && (selArea.bottom > selArea.top || selArea.right > selArea.left)) {
       return refersTo(doc, {
         sheetId: sheet.id,
@@ -1630,14 +1640,17 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     }));
   }
 
-  function handlePickSelectDataRange(currentRange: string) {
+  function handlePickSelectDataRange(target: SelectDataPickTarget, currentRange: string) {
     const trimmed = currentRange.trim();
+    const initial = trimmed && !trimmed.startsWith('={')
+      ? (trimmed.startsWith('=') ? trimmed : `=${trimmed}`)
+      : '';
     setRangePicker({
-      initial: trimmed ? (trimmed.startsWith('=') ? trimmed : `=${trimmed}`) : '',
+      initial,
       onDone: picked => {
         setRangePicker(undefined);
         if (picked) {
-          setSelectDataModal(current => current ? { ...current, pickedRange: picked } : undefined);
+          setSelectDataModal(current => current ? { ...current, pickedRange: { target, range: picked } } : undefined);
         }
       },
     });

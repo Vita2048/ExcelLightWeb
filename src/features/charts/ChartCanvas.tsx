@@ -111,6 +111,7 @@ export function ChartCanvas({
   const showYAxis = isBar ? chart.elements.axes?.category?.show !== false : chart.elements.axes?.value?.show !== false;
   const xTitleCfg = isBar ? chart.elements.axes?.value?.title : chart.elements.axes?.category?.title;
   const yTitleCfg = isBar ? chart.elements.axes?.category?.title : chart.elements.axes?.value?.title;
+  const secYTitleCfg = chart.elements.axes?.secondaryValue?.title;
 
   function pickElement(event: MouseEvent<SVGElement>, el: ChartSelectedElement) {
     if (!interactive || !onSelectElement) return;
@@ -737,6 +738,28 @@ export function ChartCanvas({
             ))}
           </g>
         )}
+
+        {layout.secondaryYAxis && secYTitleCfg?.show && secYTitleCfg.text && (() => {
+          const maxSecTickChars = layout.secondaryYAxis.ticks.length > 0
+            ? Math.max(2, ...layout.secondaryYAxis.ticks.map(t => t.label.length))
+            : 4;
+          const secTickSpace = Math.min(54, Math.ceil(maxSecTickChars * 6.2) + 8);
+          const secTitleX = Math.min(layout.width - 12, layout.secondaryYAxis.line.x1 + secTickSpace + 10);
+          const secTitleY = layout.plotArea.y + layout.plotArea.height / 2;
+          return (
+            <text
+              x={secTitleX}
+              y={secTitleY}
+              textAnchor="middle"
+              transform={`rotate(90 ${secTitleX} ${secTitleY})`}
+              data-axis="secondary-y"
+              className="chart-axis-title"
+              onClick={event => pickElement(event, { kind: 'axis', axis: 'secondaryValue' })}
+            >
+              {secYTitleCfg.text}
+            </text>
+          );
+        })()}
 
         {layout.title && !editingTitle && (() => {
           const titleY = chart.elements.title?.overlay ? layout.plotArea.y + 16 : layout.title.y;

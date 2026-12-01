@@ -117,6 +117,39 @@ test('inserts core 2D charts from Insert ribbon & dialog, updates live on cell e
 
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(chart2).toBeVisible();
+
+  // Multi-area selection (A1:B4 + Ctrl-drag D1:D4) includes non-adjacent Units series in Recommended Charts
+  await go(page, 'D1', 'Units');
+  await go(page, 'D2', '10');
+  await go(page, 'D3', '15');
+  await go(page, 'D4', '20');
+  await go(page, 'A1');
+  const grid = page.getByRole('grid');
+  await grid.press('Shift+ArrowRight');
+  await grid.press('Shift+ArrowDown');
+  await grid.press('Shift+ArrowDown');
+  await grid.press('Shift+ArrowDown');
+  const gridBounds = (await grid.boundingBox())!;
+  const rowHeader = Number(await grid.getAttribute('data-row-header'));
+  const dX = gridBounds.x + rowHeader + 3 * 96 + 40;
+  const d1Y = gridBounds.y + 26 + 13;
+  const d4Y = gridBounds.y + 26 + 3 * 26 + 13;
+  await page.keyboard.down('Control');
+  await page.mouse.move(dX, d1Y);
+  await page.mouse.down();
+  await page.mouse.move(dX, d4Y);
+  await page.mouse.up();
+  await page.keyboard.up('Control');
+
+  await page.getByRole('button', { name: 'Recommended Charts', exact: true }).click();
+  const multiDialog = page.getByRole('dialog', { name: 'Insert Chart' });
+  await expect(multiDialog).toBeVisible();
+  const previewLegend = multiDialog.locator('.insert-chart-preview-card').first().locator('.chart-legend-item');
+  await expect(previewLegend).toContainText(['East', 'Units']);
+  await multiDialog.getByRole('button', { name: 'OK', exact: true }).click();
+  const chart3 = page.locator('.chart-frame[aria-label="Chart 3"]');
+  await expect(chart3).toBeVisible();
+  await expect(chart3.locator('.chart-legend-item')).toContainText(['East', 'Units']);
 });
 
 test('inserts Combo (Secondary Axis), Waterfall, Statistical, Hierarchy, and Radar charts via ribbon and All Charts dialog', async ({ page }) => {
@@ -133,6 +166,22 @@ test('inserts Combo (Secondary Axis), Waterfall, Statistical, Hierarchy, and Rad
   await expect(comboChart).toBeVisible();
   await expect(comboChart.locator('.chart-series-bar')).toHaveCount(3);
   await expect(comboChart.locator('g.chart-axis')).toHaveCount(3); // X + Primary Y + Secondary Y
+
+  // Show and customize Secondary Vertical axis title via '+' quick menu and Format pane
+  await page.getByRole('button', { name: 'Chart Elements', exact: true }).click();
+  const comboElPopover = page.getByRole('dialog', { name: 'Chart Elements' });
+  await comboElPopover.getByRole('button', { name: 'Axis Titles options', exact: true }).click();
+  await comboElPopover.getByRole('menu', { name: 'Element options' }).getByRole('menuitemcheckbox', { name: 'Secondary Vertical', exact: true }).click();
+  await expect(comboChart.locator('.chart-axis-title[data-axis="secondary-y"]')).toBeVisible();
+
+  await page.getByRole('tab', { name: 'Format', exact: true }).click();
+  await page.getByRole('button', { name: 'Format Selection', exact: true }).click();
+  const comboFormatPane = page.getByRole('complementary', { name: 'Format Chart' });
+  await comboFormatPane.getByRole('combobox', { name: 'Chart Options' }).selectOption('axis:secondaryValue');
+  await comboFormatPane.getByRole('tab', { name: 'Element Options' }).click();
+  await comboFormatPane.getByRole('textbox', { name: 'Axis title text' }).fill('Units');
+  await expect(comboChart.locator('.chart-axis-title[data-axis="secondary-y"]')).toHaveText('Units');
+  await comboFormatPane.getByRole('button', { name: 'Close Format pane', exact: true }).click();
 
   // 2. Insert Waterfall from Waterfall/Funnel/Stock/Radar gallery
   await go(page, 'A1');
@@ -152,17 +201,38 @@ test('inserts Combo (Secondary Axis), Waterfall, Statistical, Hierarchy, and Rad
   const paretoChart = page.locator('.chart-frame[aria-label="Chart 3"]');
   await expect(paretoChart).toBeVisible();
 
-  // 4. Open All Charts dialog -> Treemap + Radar + Custom Combo table
+  // 4. Verify Recommended Charts selection box doesn't clip wrapped description, and Combo allows only one Secondary Axis
   await go(page, 'A1');
   await page.getByRole('tab', { name: 'Insert', exact: true }).click();
   await page.getByRole('button', { name: 'See All Charts', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Insert Chart' });
   await expect(dialog).toBeVisible();
 
-  await dialog.getByRole('option', { name: 'Combo', exact: true }).click();
-  await expect(dialog.getByRole('table', { name: 'Combo series configuration' })).toBeVisible();
-  await expect(dialog.getByRole('checkbox', { name: 'Secondary Axis for West' })).toBeVisible();
+  await dialog.getByRole('tab', { name: 'Recommended Charts', exact: true }).click();
+  const recComboBtn = dialog.getByRole('option', { name: /Combo/i });
+  await recComboBtn.click();
+  const recBtnBox = (await recComboBtn.boundingBox())!;
+  const recDescBox = (await recComboBtn.locator('small').boundingBox())!;
+  expect(recDescBox.y + recDescBox.height).toBeLessThanOrEqual(recBtnBox.y + recBtnBox.height + 0.5);
 
+  await expect(dialog.getByRole('table', { name: 'Combo series configuration' })).toBeVisible();
+  const recListBox = (await dialog.getByRole('listbox', { name: 'Recommended chart types' }).boundingBox())!;
+  const recComboTableBox = (await dialog.getByRole('table', { name: 'Combo series configuration' }).boundingBox())!;
+  expect(Math.abs((recListBox.y + recListBox.height) - (recComboTableBox.y + recComboTableBox.height))).toBeLessThanOrEqual(2);
+  const secEast = dialog.getByRole('checkbox', { name: 'Secondary Axis for East' });
+  const secWest = dialog.getByRole('checkbox', { name: 'Secondary Axis for West' });
+  await secWest.check();
+  await expect(secWest).toBeChecked();
+  await expect(secEast).not.toBeChecked();
+  await secEast.check();
+  await expect(secEast).toBeChecked();
+  await expect(secWest).not.toBeChecked();
+
+  await dialog.getByRole('tab', { name: 'All Charts', exact: true }).click();
+  await dialog.getByRole('option', { name: 'Combo', exact: true }).click();
+  const catListBox = (await dialog.getByRole('listbox', { name: 'Chart categories' }).boundingBox())!;
+  const allComboTableBox = (await dialog.getByRole('table', { name: 'Combo series configuration' }).boundingBox())!;
+  expect(Math.abs((catListBox.y + catListBox.height) - (allComboTableBox.y + allComboTableBox.height))).toBeLessThanOrEqual(2);
   await dialog.getByRole('option', { name: 'Treemap', exact: true }).click();
   await dialog.getByRole('button', { name: 'OK', exact: true }).click();
 
@@ -372,6 +442,21 @@ test('supports Excel Chart Chrome: Insert launcher parity, contextual Chart Desi
   await page.getByRole('button', { name: 'Select Data', exact: true }).click();
   const selectDialog = page.getByRole('dialog', { name: 'Select Data Source' });
   await expect(selectDialog).toBeVisible();
+  await expect(selectDialog.getByRole('button', { name: 'Select chart data range on worksheet', exact: true })).toHaveText('...');
+
+  // '+ Add' opens Excel-style Edit Series modal dialog with '={1}', '= 1' preview, and '...' pickers
+  await selectDialog.getByRole('button', { name: '+ Add', exact: true }).click();
+  const editSeriesDialog = page.getByRole('dialog', { name: 'Edit Series' });
+  await expect(editSeriesDialog).toBeVisible();
+  await expect(editSeriesDialog.getByLabel('Series values:')).toHaveValue('={1}');
+  await expect(editSeriesDialog.getByText('= 1', { exact: true })).toBeVisible();
+  await expect(editSeriesDialog.getByRole('button', { name: 'Select series name range on worksheet', exact: true })).toHaveText('...');
+  await expect(editSeriesDialog.getByRole('button', { name: 'Select series values range on worksheet', exact: true })).toHaveText('...');
+  await editSeriesDialog.getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(editSeriesDialog).toHaveCount(0);
+  await expect(selectDialog.getByRole('option', { name: 'Series 4' })).toBeVisible();
+  await selectDialog.getByRole('button', { name: '✕ Remove', exact: true }).click();
+  await expect(selectDialog.getByRole('option', { name: 'Series 4' })).toHaveCount(0);
   const eastRow = selectDialog.locator('.select-data-list-item', { hasText: 'East' });
   const eastCheckbox = selectDialog.getByRole('checkbox', { name: 'Show category East' });
   const rowBox = (await eastRow.boundingBox())!;

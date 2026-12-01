@@ -367,4 +367,78 @@ describe('chart model and data resolution', () => {
     expect(resolved.visibleCategoryIndices).toEqual([1, 2]);
     expect(resolved.series[0]!.points.map(p => p.value)).toEqual([26669, 28569]);
   });
+
+  it('infers column-aligned and row-aligned multi-area unions and resolves inline numeric array series', () => {
+    const dashboard = buildMatrixWorkbook([
+      ['Region', 'Revenue', 'Share', 'Units'],
+      ['North', 39662, 0.3, 559],
+      ['South', 26669, 0.2, 481],
+      ['East', 28569, 0.22, 627],
+      ['West', 35534, 0.27, 570],
+    ]);
+
+    // Column-aligned union with semicolon or comma separator (=Sheet1!$A$1:$B$5;Sheet1!$D$1:$D$5)
+    for (const unionFormula of ['=Sheet1!$A$1:$B$5;Sheet1!$D$1:$D$5', '=Sheet1!$A$1:$B$5,Sheet1!$D$1:$D$5']) {
+      const inferredCols = inferChartSeriesFromSource(
+        dashboard.doc,
+        { kind: 'range', formula: unionFormula },
+        dashboard.sheetId,
+        'clusteredColumn',
+      );
+      expect(inferredCols.seriesBy).toBe('columns');
+      expect(inferredCols.series.map(s => s.name)).toEqual(['Revenue', 'Units']);
+      expect(inferredCols.series[0]!.categoriesRef).toBe("='Sheet1'!$A$2:$A$5");
+      expect(inferredCols.series[0]!.valuesRef).toBe("='Sheet1'!$B$2:$B$5");
+      expect(inferredCols.series[1]!.valuesRef).toBe("='Sheet1'!$D$2:$D$5");
+
+      const chart = baseChart(dashboard.makeId, dashboard.sheetId, {
+        source: { kind: 'range', formula: unionFormula },
+        seriesBy: 'columns',
+        series: inferredCols.series.map(s => ({ id: dashboard.makeId(), ...s })),
+      });
+      const resolved = resolveChartData(dashboard.doc, chart);
+      expect(resolved.categories).toEqual(['North', 'South', 'East', 'West']);
+      expect(resolved.series.map(s => s.name)).toEqual(['Revenue', 'Units']);
+      expect(resolved.series[1]!.points.map(p => p.value)).toEqual([559, 481, 627, 570]);
+
+      // Switching to rows builds compact column-union refs skipping column C (Share)
+      const inferredRows = inferChartSeriesFromSource(
+        dashboard.doc,
+        { kind: 'range', formula: unionFormula },
+        dashboard.sheetId,
+        'clusteredColumn',
+        'rows',
+      );
+      expect(inferredRows.seriesBy).toBe('rows');
+      expect(inferredRows.series.map(s => s.name)).toEqual(['North', 'South', 'East', 'West']);
+      expect(inferredRows.series[0]!.categoriesRef).toBe("='Sheet1'!$B$1,'Sheet1'!$D$1");
+      expect(inferredRows.series[0]!.valuesRef).toBe("='Sheet1'!$B$2,'Sheet1'!$D$2");
+      const rowResolved = resolveChartData(dashboard.doc, {
+        ...chart,
+        seriesBy: 'rows',
+        series: inferredRows.series.map(s => ({ id: dashboard.makeId(), ...s })),
+      });
+      expect(rowResolved.categories).toEqual(['Revenue', 'Units']);
+      expect(rowResolved.series[0]!.points.map(p => p.value)).toEqual([39662, 559]);
+    }
+
+    // Row-aligned union (=Sheet1!$A$1:$D$2,Sheet1!$A$4:$D$4)
+    const rowUnion = inferChartSeriesFromSource(
+      dashboard.doc,
+      { kind: 'range', formula: '=Sheet1!$A$1:$D$2,Sheet1!$A$4:$D$4' },
+      dashboard.sheetId,
+      'clusteredColumn',
+      'columns',
+    );
+    expect(rowUnion.series.map(s => s.name)).toEqual(['Revenue', 'Share', 'Units']);
+    expect(rowUnion.series[0]!.categoriesRef).toBe("='Sheet1'!$A$2,'Sheet1'!$A$4");
+    expect(rowUnion.series[0]!.valuesRef).toBe("='Sheet1'!$B$2,'Sheet1'!$B$4");
+
+    // Inline numeric array series (default ={1} from Add Series)
+    const inlineChart = baseChart(dashboard.makeId, dashboard.sheetId, {
+      series: [{ id: dashboard.makeId(), name: 'Custom', valuesRef: '={1,2,3}' }],
+    });
+    const inlineResolved = resolveChartData(dashboard.doc, inlineChart);
+    expect(inlineResolved.series[0]!.points.map(p => p.value)).toEqual([1, 2, 3]);
+  });
 });

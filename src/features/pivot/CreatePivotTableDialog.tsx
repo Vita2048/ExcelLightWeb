@@ -98,7 +98,7 @@ export function CreatePivotTableDialog({
               title="Select range from worksheet"
               onClick={onPickSource}
             >
-              ↑
+              ...
             </button>
           </div>
         </fieldset>
@@ -151,7 +151,7 @@ export function CreatePivotTableDialog({
               disabled={placement !== 'existing'}
               onClick={onPickLocation}
             >
-              ↑
+              ...
             </button>
           </div>
         </fieldset>

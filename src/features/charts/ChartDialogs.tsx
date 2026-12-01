@@ -5,11 +5,290 @@ import {
   type ChartHiddenEmptyMode,
   type ChartSeries,
 } from '../../core/chart';
-import type { DocumentId, IdFactory, SheetDocument, WorkbookDocument } from '../../core/workbook';
+import { formatCellValue } from '../../core/formats/cell-format';
+import { findCell, resolvedCellStyle, type DocumentId, type IdFactory, type SheetDocument, type WorkbookDocument } from '../../core/workbook';
 import type { ChartUpdatePatch } from '../../application/chart-commands';
-import { inferChartSeriesFromSource, resolveChartData } from '../../charts/chart-data';
+import {
+  inferChartSeriesFromSource,
+  parseInlineNumericArray,
+  resolveChartData,
+  resolveFormulaAreas,
+} from '../../charts/chart-data';
 import { DialogActions } from '../dialogs/DialogActions';
 import { DialogTitleBar } from '../dialogs/DialogTitleBar';
+
+export type SelectDataPickTarget =
+  | 'chartRange'
+  | 'seriesName'
+  | 'seriesValues'
+  | 'seriesX'
+  | 'seriesSize'
+  | 'axisLabels';
+
+function describeSeriesNamePreview(
+  document: WorkbookDocument,
+  fallbackSheetId: DocumentId,
+  draft: string,
+): { readonly text: string; readonly empty: boolean } {
+  const trimmed = draft.trim();
+  if (!trimmed) return { text: 'Select Range', empty: true };
+  if (!trimmed.startsWith('=')) return { text: `= ${trimmed}`, empty: false };
+  const areas = resolveFormulaAreas(document, fallbackSheetId, trimmed);
+  const first = areas[0];
+  if (first) {
+    const sheet = document.sheets.find(s => s.id === first.sheetId);
+    if (sheet) {
+      const pt = { row: first.row, column: first.column };
+      const cell = findCell(sheet, pt);
+      const style = resolvedCellStyle(sheet, pt, cell);
+      const formatted = formatCellValue(cell, style?.numberFormat).text;
+      return { text: `= ${formatted}`, empty: false };
+    }
+  }
+  return { text: `= ${trimmed.slice(1)}`, empty: false };
+}
+
+function describeSeriesValuesPreview(
+  document: WorkbookDocument,
+  fallbackSheetId: DocumentId,
+  draft: string,
+): { readonly text: string; readonly empty: boolean } {
+  const trimmed = draft.trim();
+  if (!trimmed) return { text: 'Select Range', empty: true };
+  const inline = parseInlineNumericArray(trimmed);
+  if (inline) {
+    const items = inline.map(v => (v === null ? '' : String(v)));
+    const joined = items.join(', ');
+    return {
+      text: `= ${joined.length > 32 ? joined.slice(0, 32) + '...' : joined}`,
+      empty: false,
+    };
+  }
+  const areas = resolveFormulaAreas(document, fallbackSheetId, trimmed);
+  if (areas.length > 0) {
+    const values: string[] = [];
+    for (const area of areas) {
+      const sheet = document.sheets.find(s => s.id === area.sheetId);
+      if (!sheet) continue;
+      for (let r = area.row; r < area.row + area.rows && values.length < 8; r++) {
+        for (let c = area.column; c < area.column + area.columns && values.length < 8; c++) {
+          const pt = { row: r, column: c };
+          const cell = findCell(sheet, pt);
+          const style = resolvedCellStyle(sheet, pt, cell);
+          values.push(formatCellValue(cell, style?.numberFormat).text || '0');
+        }
+      }
+    }
+    const joined = values.join(', ');
+    return {
+      text: `= ${joined.length > 32 ? joined.slice(0, 32) + '...' : joined}`,
+      empty: false,
+    };
+  }
+  return { text: `= ${trimmed.replace(/^=/, '')}`, empty: false };
+}
+
+function EditSeriesDialog({
+  document,
+  sheetId,
+  isScatter,
+  isBubble,
+  suspended,
+  nameDraft,
+  valuesDraft,
+  xDraft,
+  sizeDraft,
+  onChangeName,
+  onChangeValues,
+  onChangeX,
+  onChangeSize,
+  onPickRange,
+  onSubmit,
+  onCancel,
+}: {
+  readonly document: WorkbookDocument;
+  readonly sheetId: DocumentId;
+  readonly isScatter: boolean;
+  readonly isBubble: boolean;
+  readonly suspended: boolean;
+  readonly nameDraft: string;
+  readonly valuesDraft: string;
+  readonly xDraft: string;
+  readonly sizeDraft: string;
+  readonly onChangeName: (value: string) => void;
+  readonly onChangeValues: (value: string) => void;
+  readonly onChangeX: (value: string) => void;
+  readonly onChangeSize: (value: string) => void;
+  readonly onPickRange: (target: SelectDataPickTarget, currentRange: string) => void;
+  readonly onSubmit: () => void;
+  readonly onCancel: () => void;
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const nameId = useId();
+  const valuesId = useId();
+  const xId = useId();
+  const sizeId = useId();
+
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (suspended) {
+      if (dialog.open) dialog.close();
+      return;
+    }
+    if (!dialog.open) {
+      // Schedule via microtask so SelectDataDialog's parent showModal() runs first on resume.
+      queueMicrotask(() => {
+        if (dialogRef.current && !dialogRef.current.open) {
+          dialogRef.current.showModal();
+        }
+      });
+    }
+  }, [suspended]);
+
+  const namePreview = describeSeriesNamePreview(document, sheetId, nameDraft);
+  const valuesPreview = describeSeriesValuesPreview(document, sheetId, valuesDraft);
+  const xPreview = describeSeriesValuesPreview(document, sheetId, xDraft);
+  const sizePreview = describeSeriesValuesPreview(document, sheetId, sizeDraft);
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="paste-dialog edit-series-dialog"
+      aria-label="Edit Series"
+      onCancel={event => {
+        event.preventDefault();
+        event.stopPropagation();
+        onCancel();
+      }}
+    >
+      <form
+        onSubmit={event => {
+          event.preventDefault();
+          event.stopPropagation();
+          onSubmit();
+        }}
+      >
+        <DialogTitleBar>
+          <h2>Edit Series</h2>
+          <button type="button" className="format-dialog-close" aria-label="Close Edit Series" onClick={onCancel}>×</button>
+        </DialogTitleBar>
+
+        <div className="edit-series-fields">
+          <div className="edit-series-field">
+            <label htmlFor={nameId}>Series name:</label>
+            <div className="edit-series-input-row">
+              <div className="edit-series-input-wrap">
+                <input
+                  id={nameId}
+                  type="text"
+                  value={nameDraft}
+                  onChange={e => onChangeName(e.currentTarget.value)}
+                />
+                <button
+                  type="button"
+                  className="select-data-pick-btn"
+                  aria-label="Select series name range on worksheet"
+                  title="Select range on worksheet"
+                  onClick={() => onPickRange('seriesName', nameDraft)}
+                >
+                  ...
+                </button>
+              </div>
+              <span className={'edit-series-preview' + (namePreview.empty ? ' empty' : '')}>
+                {namePreview.text}
+              </span>
+            </div>
+          </div>
+
+          {isScatter && (
+            <div className="edit-series-field">
+              <label htmlFor={xId}>Series X values:</label>
+              <div className="edit-series-input-row">
+                <div className="edit-series-input-wrap">
+                  <input
+                    id={xId}
+                    type="text"
+                    value={xDraft}
+                    onChange={e => onChangeX(e.currentTarget.value)}
+                  />
+                  <button
+                    type="button"
+                    className="select-data-pick-btn"
+                    aria-label="Select series X values range on worksheet"
+                    title="Select range on worksheet"
+                    onClick={() => onPickRange('seriesX', xDraft)}
+                  >
+                    ...
+                  </button>
+                </div>
+                <span className={'edit-series-preview' + (xPreview.empty ? ' empty' : '')}>
+                  {xPreview.text}
+                </span>
+              </div>
+            </div>
+          )}
+
+          <div className="edit-series-field">
+            <label htmlFor={valuesId}>{isScatter ? 'Series Y values:' : 'Series values:'}</label>
+            <div className="edit-series-input-row">
+              <div className="edit-series-input-wrap">
+                <input
+                  id={valuesId}
+                  type="text"
+                  value={valuesDraft}
+                  onChange={e => onChangeValues(e.currentTarget.value)}
+                />
+                <button
+                  type="button"
+                  className="select-data-pick-btn"
+                  aria-label="Select series values range on worksheet"
+                  title="Select range on worksheet"
+                  onClick={() => onPickRange('seriesValues', valuesDraft)}
+                >
+                  ...
+                </button>
+              </div>
+              <span className={'edit-series-preview' + (valuesPreview.empty ? ' empty' : '')}>
+                {valuesPreview.text}
+              </span>
+            </div>
+          </div>
+
+          {isBubble && (
+            <div className="edit-series-field">
+              <label htmlFor={sizeId}>Series bubble size:</label>
+              <div className="edit-series-input-row">
+                <div className="edit-series-input-wrap">
+                  <input
+                    id={sizeId}
+                    type="text"
+                    value={sizeDraft}
+                    onChange={e => onChangeSize(e.currentTarget.value)}
+                  />
+                  <button
+                    type="button"
+                    className="select-data-pick-btn"
+                    aria-label="Select series bubble size range on worksheet"
+                    title="Select range on worksheet"
+                    onClick={() => onPickRange('seriesSize', sizeDraft)}
+                  >
+                    ...
+                  </button>
+                </div>
+                <span className={'edit-series-preview' + (sizePreview.empty ? ' empty' : '')}>
+                  {sizePreview.text}
+                </span>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <DialogActions onCancel={onCancel} />
+      </form>
+    </dialog>
+  );
+}
 
 function SwitchArrowLeft() {
   return (
@@ -42,9 +321,9 @@ export function SelectDataDialog({
   readonly chart: ChartDocument;
   readonly makeId: IdFactory;
   readonly suspended: boolean;
-  readonly pickedRange?: string | undefined;
+  readonly pickedRange?: { readonly target: SelectDataPickTarget; readonly range: string } | undefined;
   readonly onConsumePickedRange?: () => void;
-  readonly onPickRange: (currentRange: string) => void;
+  readonly onPickRange: (target: SelectDataPickTarget, currentRange: string) => void;
   readonly onSubmit: (patch: ChartUpdatePatch) => void;
   readonly onCancel: () => void;
 }) {
@@ -83,9 +362,29 @@ export function SelectDataDialog({
 
   useEffect(() => {
     if (!pickedRange) return;
-    const normalized = pickedRange.trim().startsWith('=') ? pickedRange.trim() : `=${pickedRange.trim()}`;
-    setRangeText(normalized);
-    reinferFromRange(normalized, seriesBy);
+    const trimmed = pickedRange.range.trim();
+    const normalized = trimmed.startsWith('=') ? trimmed : `=${trimmed}`;
+    switch (pickedRange.target) {
+      case 'chartRange':
+        setRangeText(normalized);
+        reinferFromRange(normalized, seriesBy);
+        break;
+      case 'seriesName':
+        setSeriesNameDraft(normalized);
+        break;
+      case 'seriesValues':
+        setSeriesValuesDraft(normalized);
+        break;
+      case 'seriesX':
+        setSeriesXDraft(normalized);
+        break;
+      case 'seriesSize':
+        setSeriesSizeDraft(normalized);
+        break;
+      case 'axisLabels':
+        setCatRefDraft(normalized);
+        break;
+    }
     onConsumePickedRange?.();
   }, [pickedRange]);
 
@@ -131,7 +430,7 @@ export function SelectDataDialog({
   function openEditSeries(idx: number | 'new') {
     if (idx === 'new') {
       setSeriesNameDraft('');
-      setSeriesValuesDraft('');
+      setSeriesValuesDraft('={1}');
       setSeriesXDraft('');
       setSeriesSizeDraft('');
     } else {
@@ -192,32 +491,33 @@ export function SelectDataDialog({
   }
 
   return (
-    <dialog
-      ref={dialogRef}
-      className="paste-dialog select-data-dialog"
-      aria-label="Select Data Source"
-      onCancel={event => {
-        event.preventDefault();
-        onCancel();
-      }}
-    >
-      <form
-        onSubmit={event => {
+    <>
+      <dialog
+        ref={dialogRef}
+        className="paste-dialog select-data-dialog"
+        aria-label="Select Data Source"
+        onCancel={event => {
           event.preventDefault();
-          const clean = rangeText.trim();
-          const sortedHidden = [...hiddenCats].sort((a, b) => a - b);
-          onSubmit({
-            ...(chart.source.kind === 'range' && clean && {
-              source: { kind: 'range', formula: clean.startsWith('=') ? clean : `=${clean}` },
-            }),
-            seriesBy,
-            series,
-            hiddenCategories: sortedHidden.length > 0 ? sortedHidden : undefined,
-            hiddenEmptyMode,
-            showHiddenCells,
-          });
+          onCancel();
         }}
       >
+        <form
+          onSubmit={event => {
+            event.preventDefault();
+            const clean = rangeText.trim();
+            const sortedHidden = [...hiddenCats].sort((a, b) => a - b);
+            onSubmit({
+              ...(chart.source.kind === 'range' && clean && {
+                source: { kind: 'range', formula: clean.startsWith('=') ? clean : `=${clean}` },
+              }),
+              seriesBy,
+              series,
+              hiddenCategories: sortedHidden.length > 0 ? sortedHidden : undefined,
+              hiddenEmptyMode,
+              showHiddenCells,
+            });
+          }}
+        >
         <DialogTitleBar>
           <h2>Select Data Source</h2>
           <button type="button" className="format-dialog-close" aria-label="Close Select Data Source" onClick={onCancel}>×</button>
@@ -236,11 +536,11 @@ export function SelectDataDialog({
             <button
               type="button"
               className="select-data-pick-btn"
-              onClick={() => onPickRange(rangeText)}
+              onClick={() => onPickRange('chartRange', rangeText)}
               title="Select range on worksheet"
               aria-label="Select chart data range on worksheet"
             >
-              ↑
+              ...
             </button>
           </div>
         )}
@@ -332,12 +632,23 @@ export function SelectDataDialog({
               <div className="select-data-inline-editor">
                 <label>
                   <span>Axis label range:</span>
-                  <input
-                    type="text"
-                    value={catRefDraft}
-                    onChange={event => setCatRefDraft(event.currentTarget.value)}
-                    placeholder="=Sheet1!$A$2:$A$5"
-                  />
+                  <div className="edit-series-input-wrap">
+                    <input
+                      type="text"
+                      value={catRefDraft}
+                      onChange={event => setCatRefDraft(event.currentTarget.value)}
+                      placeholder="=Sheet1!$A$2:$A$5"
+                    />
+                    <button
+                      type="button"
+                      className="select-data-pick-btn"
+                      aria-label="Select axis label range on worksheet"
+                      title="Select range on worksheet"
+                      onClick={() => onPickRange('axisLabels', catRefDraft)}
+                    >
+                      ...
+                    </button>
+                  </div>
                 </label>
                 <div className="select-data-inline-btns">
                   <button
@@ -379,74 +690,64 @@ export function SelectDataDialog({
           </div>
         </div>
 
-        {editSeriesIdx !== undefined && (
-          <div className="select-data-subpanel" role="group" aria-label="Edit Series">
-            <div className="select-data-subpanel-title">{editSeriesIdx === 'new' ? 'Add Series' : 'Edit Series'}</div>
-            <div className="select-data-subgrid">
-              <label>
-                <span>Series name:</span>
-                <input type="text" value={seriesNameDraft} onChange={e => setSeriesNameDraft(e.currentTarget.value)} />
-              </label>
-              <label>
-                <span>Series values:</span>
-                <input type="text" value={seriesValuesDraft} onChange={e => setSeriesValuesDraft(e.currentTarget.value)} />
-              </label>
-              {isScatter && (
+          {hiddenCellsOpen && (
+            <div className="select-data-subpanel" role="group" aria-label="Hidden and Empty Cell Settings">
+              <div className="select-data-subpanel-title">Hidden and Empty Cell Settings</div>
+              <div className="select-data-radio-col">
+                <span>Show empty cells as:</span>
                 <label>
-                  <span>Series X values:</span>
-                  <input type="text" value={seriesXDraft} onChange={e => setSeriesXDraft(e.currentTarget.value)} />
+                  <input type="radio" name="hiddenEmpty" checked={hiddenEmptyMode === 'gaps'} onChange={() => setHiddenEmptyMode('gaps')} />
+                  Gaps
                 </label>
-              )}
-              {isBubble && (
                 <label>
-                  <span>Series bubble size:</span>
-                  <input type="text" value={seriesSizeDraft} onChange={e => setSeriesSizeDraft(e.currentTarget.value)} />
+                  <input type="radio" name="hiddenEmpty" checked={hiddenEmptyMode === 'zero'} onChange={() => setHiddenEmptyMode('zero')} />
+                  Zero
                 </label>
-              )}
+                <label>
+                  <input type="radio" name="hiddenEmpty" checked={hiddenEmptyMode === 'connect'} onChange={() => setHiddenEmptyMode('connect')} />
+                  Connect data points with line
+                </label>
+              </div>
+              <label className="pivot-options-check">
+                <input type="checkbox" checked={showHiddenCells} onChange={e => setShowHiddenCells(e.currentTarget.checked)} />
+                Show data in hidden rows and columns
+              </label>
+              <div className="select-data-inline-btns">
+                <button type="button" onClick={() => setHiddenCellsOpen(false)}>Done</button>
+              </div>
             </div>
-            <div className="select-data-inline-btns">
-              <button type="button" onClick={saveEditSeries}>Save Series</button>
-              <button type="button" onClick={() => setEditSeriesIdx(undefined)}>Cancel</button>
-            </div>
-          </div>
-        )}
+          )}
 
-        {hiddenCellsOpen && (
-          <div className="select-data-subpanel" role="group" aria-label="Hidden and Empty Cell Settings">
-            <div className="select-data-subpanel-title">Hidden and Empty Cell Settings</div>
-            <div className="select-data-radio-col">
-              <span>Show empty cells as:</span>
-              <label>
-                <input type="radio" name="hiddenEmpty" checked={hiddenEmptyMode === 'gaps'} onChange={() => setHiddenEmptyMode('gaps')} />
-                Gaps
-              </label>
-              <label>
-                <input type="radio" name="hiddenEmpty" checked={hiddenEmptyMode === 'zero'} onChange={() => setHiddenEmptyMode('zero')} />
-                Zero
-              </label>
-              <label>
-                <input type="radio" name="hiddenEmpty" checked={hiddenEmptyMode === 'connect'} onChange={() => setHiddenEmptyMode('connect')} />
-                Connect data points with line
-              </label>
-            </div>
-            <label className="pivot-options-check">
-              <input type="checkbox" checked={showHiddenCells} onChange={e => setShowHiddenCells(e.currentTarget.checked)} />
-              Show data in hidden rows and columns
-            </label>
-            <div className="select-data-inline-btns">
-              <button type="button" onClick={() => setHiddenCellsOpen(false)}>Done</button>
-            </div>
+          <div className="select-data-bottom">
+            <button type="button" onClick={() => setHiddenCellsOpen(open => !open)}>
+              Hidden and Empty Cells
+            </button>
+            <DialogActions onCancel={onCancel} />
           </div>
-        )}
+        </form>
+      </dialog>
 
-        <div className="select-data-bottom">
-          <button type="button" onClick={() => setHiddenCellsOpen(open => !open)}>
-            Hidden and Empty Cells
-          </button>
-          <DialogActions onCancel={onCancel} />
-        </div>
-      </form>
-    </dialog>
+      {editSeriesIdx !== undefined && (
+        <EditSeriesDialog
+          document={document}
+          sheetId={chart.placement.sheetId}
+          isScatter={isScatter}
+          isBubble={isBubble}
+          suspended={suspended}
+          nameDraft={seriesNameDraft}
+          valuesDraft={seriesValuesDraft}
+          xDraft={seriesXDraft}
+          sizeDraft={seriesSizeDraft}
+          onChangeName={setSeriesNameDraft}
+          onChangeValues={setSeriesValuesDraft}
+          onChangeX={setSeriesXDraft}
+          onChangeSize={setSeriesSizeDraft}
+          onPickRange={onPickRange}
+          onSubmit={saveEditSeries}
+          onCancel={() => setEditSeriesIdx(undefined)}
+        />
+      )}
+    </>
   );
 }
 

@@ -80,9 +80,9 @@ export function buildComboPresetOverrides(
         : { chartType: 'clusteredColumn', secondaryAxis: false };
     }
     if (preset === 'colLineSecondary') {
-      return idx < split
-        ? { chartType: 'clusteredColumn', secondaryAxis: false }
-        : { chartType: 'line', secondaryAxis: true };
+      return idx === count - 1 && count >= 2
+        ? { chartType: 'line', secondaryAxis: true }
+        : { chartType: idx < split ? 'clusteredColumn' : 'line', secondaryAxis: false };
     }
     return idx < split
       ? { chartType: 'clusteredColumn', secondaryAxis: false }
@@ -440,7 +440,9 @@ export function InsertChartDialog({
                                 const checked = event.currentTarget.checked;
                                 setComboPreset('custom');
                                 setComboOverrides(activeComboOverrides.map((item, i) =>
-                                  i === idx ? { ...item, secondaryAxis: checked } : item));
+                                  i === idx
+                                    ? { ...item, secondaryAxis: checked }
+                                    : (checked ? { ...item, secondaryAxis: false } : item)));
                               }}
                             />
                           </span>

@@ -419,13 +419,17 @@ export function toggleChartAxis(
 
 export function toggleChartAxisTitle(
   chart: ChartDocument,
-  which: 'category' | 'value',
+  which: 'category' | 'value' | 'secondaryValue',
   show?: boolean,
 ): Partial<Omit<ChartDocument, 'id'>> {
   const axes = chart.elements.axes ?? {};
   const existing = axes[which] ?? { show: true, sourceLinked: true };
   const nextShow = show ?? !existing.title?.show;
-  const fallback = which === 'category' ? 'Axis Title (Horizontal)' : 'Axis Title (Vertical)';
+  const fallback = which === 'category'
+    ? 'Axis Title (Horizontal)'
+    : which === 'secondaryValue'
+      ? 'Secondary Axis Title'
+      : 'Axis Title (Vertical)';
   return patchChartElements(chart, {
     axes: {
       ...axes,

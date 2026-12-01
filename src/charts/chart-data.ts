@@ -194,7 +194,93 @@ function resolveStructuredExtent(
   };
 }
 
-export function resolveFormulaExtent(
+export function splitUnionFormula(formula: string): readonly string[] {
+  let body = formula.trim();
+  if (body.startsWith('=')) body = body.slice(1).trim();
+  if (!body) return [];
+  // Strip redundant outer parentheses wrapping a union like =(A1:B2,D1:D2)
+  if (body.startsWith('(') && body.endsWith(')')) {
+    let depth = 0;
+    let inSingle = false;
+    let inDouble = false;
+    let wrapsAll = true;
+    for (let i = 0; i < body.length; i++) {
+      const ch = body[i]!;
+      if (ch === "'" && !inDouble) {
+        if (inSingle && body[i + 1] === "'") { i++; continue; }
+        inSingle = !inSingle;
+      } else if (ch === '"' && !inSingle) {
+        if (inDouble && body[i + 1] === '"') { i++; continue; }
+        inDouble = !inDouble;
+      } else if (!inSingle && !inDouble) {
+        if (ch === '(') depth++;
+        else if (ch === ')') {
+          depth--;
+          if (depth === 0 && i < body.length - 1) { wrapsAll = false; break; }
+        }
+      }
+    }
+    if (wrapsAll && depth === 0) body = body.slice(1, -1).trim();
+  }
+  const parts: string[] = [];
+  let start = 0;
+  let parenDepth = 0;
+  let braceDepth = 0;
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i]!;
+    if (ch === "'" && !inDouble) {
+      if (inSingle && body[i + 1] === "'") { i++; continue; }
+      inSingle = !inSingle;
+    } else if (ch === '"' && !inSingle) {
+      if (inDouble && body[i + 1] === '"') { i++; continue; }
+      inDouble = !inDouble;
+    } else if (!inSingle && !inDouble) {
+      if (ch === '(') parenDepth++;
+      else if (ch === ')') parenDepth = Math.max(0, parenDepth - 1);
+      else if (ch === '{') braceDepth++;
+      else if (ch === '}') braceDepth = Math.max(0, braceDepth - 1);
+      else if ((ch === ',' || ch === ';') && parenDepth === 0 && braceDepth === 0) {
+        const token = body.slice(start, i).trim();
+        if (token) parts.push(token);
+        start = i + 1;
+      }
+    }
+  }
+  const tail = body.slice(start).trim();
+  if (tail) parts.push(tail);
+  return parts;
+}
+
+export function parseInlineNumericArray(formula: string): readonly (number | null)[] | undefined {
+  let body = formula.trim();
+  if (body.startsWith('=')) body = body.slice(1).trim();
+  if (!body.startsWith('{') || !body.endsWith('}')) return undefined;
+  const inner = body.slice(1, -1).trim();
+  if (!inner) return [];
+  const tokens: string[] = [];
+  let start = 0;
+  let inDouble = false;
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i]!;
+    if (ch === '"') {
+      if (inDouble && inner[i + 1] === '"') { i++; continue; }
+      inDouble = !inDouble;
+    } else if (!inDouble && (ch === ',' || ch === ';')) {
+      tokens.push(inner.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  tokens.push(inner.slice(start).trim());
+  return tokens.map(token => {
+    if (!token || token === '""') return null;
+    const num = Number(token);
+    return Number.isFinite(num) ? num : null;
+  });
+}
+
+function resolveSingleFormulaExtent(
   document: WorkbookDocument,
   fallbackSheetId: DocumentId,
   formula: string,
@@ -252,6 +338,54 @@ export function resolveFormulaExtent(
     return resolveStructuredExtent(document, expr.reference);
   }
   return undefined;
+}
+
+export function resolveFormulaAreas(
+  document: WorkbookDocument,
+  fallbackSheetId: DocumentId,
+  formula: string,
+): readonly ResolvedSheetArea[] {
+  const parts = splitUnionFormula(formula);
+  if (parts.length === 0) return [];
+  if (parts.length === 1) {
+    const single = resolveSingleFormulaExtent(document, fallbackSheetId, parts[0]!);
+    return single ? [single] : [];
+  }
+  const areas: ResolvedSheetArea[] = [];
+  for (const part of parts) {
+    const area = resolveSingleFormulaExtent(document, fallbackSheetId, part);
+    if (!area) return [];
+    if (areas.length > 0 && area.sheetId !== areas[0]!.sheetId) return [];
+    areas.push(area);
+  }
+  return areas;
+}
+
+export function resolveFormulaExtent(
+  document: WorkbookDocument,
+  fallbackSheetId: DocumentId,
+  formula: string,
+): ResolvedSheetArea | undefined {
+  const areas = resolveFormulaAreas(document, fallbackSheetId, formula);
+  if (areas.length === 0) return undefined;
+  if (areas.length === 1) return areas[0];
+  let minRow = Number.POSITIVE_INFINITY;
+  let minCol = Number.POSITIVE_INFINITY;
+  let maxRow = 0;
+  let maxCol = 0;
+  for (const area of areas) {
+    minRow = Math.min(minRow, area.row);
+    minCol = Math.min(minCol, area.column);
+    maxRow = Math.max(maxRow, area.row + area.rows - 1);
+    maxCol = Math.max(maxCol, area.column + area.columns - 1);
+  }
+  return {
+    sheetId: areas[0]!.sheetId,
+    row: minRow,
+    column: minCol,
+    rows: maxRow - minRow + 1,
+    columns: maxCol - minCol + 1,
+  };
 }
 
 export function resolveChartSourceArea(
@@ -333,72 +467,96 @@ function isCellNumericOrBlank(sheet: SheetDocument, point: Coordinate): 'numeric
   return 'text';
 }
 
-export function inferChartSeriesFromSource(
-  document: WorkbookDocument,
-  source: ChartSource,
-  fallbackSheetId: DocumentId,
-  chartType: ChartType = 'clusteredColumn',
-  preferredSeriesBy?: 'columns' | 'rows',
-): InferredChartData {
-  const area = resolveChartSourceArea(document, source, fallbackSheetId);
-  if (!area) {
-    return { seriesBy: preferredSeriesBy ?? 'columns', series: [] };
+function formatColumnUnionRef(
+  sheetName: string,
+  row: number,
+  rows: number,
+  columns: readonly number[],
+): string {
+  const runs: { start: number; count: number }[] = [];
+  for (const col of columns) {
+    const prev = runs.at(-1);
+    if (prev && prev.start + prev.count === col) prev.count++;
+    else runs.push({ start: col, count: 1 });
   }
-  const sheet = sheetById(document, area.sheetId);
-  if (!sheet) {
-    return { seriesBy: preferredSeriesBy ?? 'columns', series: [] };
+  if (runs.length === 1) {
+    return formatAbsoluteAreaRef(sheetName, row, runs[0]!.start, rows, runs[0]!.count);
   }
+  return '=' + runs.map(r => formatAbsoluteAreaRef(sheetName, row, r.start, rows, r.count).slice(1)).join(',');
+}
 
+function formatRowUnionRef(
+  sheetName: string,
+  rows: readonly number[],
+  column: number,
+  columns: number,
+): string {
+  const runs: { start: number; count: number }[] = [];
+  for (const row of rows) {
+    const prev = runs.at(-1);
+    if (prev && prev.start + prev.count === row) prev.count++;
+    else runs.push({ start: row, count: 1 });
+  }
+  if (runs.length === 1) {
+    return formatAbsoluteAreaRef(sheetName, runs[0]!.start, column, runs[0]!.count, columns);
+  }
+  return '=' + runs.map(r => formatAbsoluteAreaRef(sheetName, r.start, column, r.count, columns).slice(1)).join(',');
+}
+
+function inferChartSeriesFromGrid(
+  sheet: SheetDocument,
+  rowList: readonly number[],
+  colList: readonly number[],
+  chartType: ChartType,
+  preferredSeriesBy?: 'columns' | 'rows',
+  area?: ResolvedSheetArea,
+): InferredChartData {
   let hasTopHeaders = false;
-  if (area.rows >= 2) {
+  if (rowList.length >= 2) {
     let topText = 0;
     let bodyNumeric = 0;
-    for (let c = 0; c < area.columns; c++) {
-      const topKind = isCellNumericOrBlank(sheet, { row: area.row, column: area.column + c });
-      const nextKind = isCellNumericOrBlank(sheet, { row: area.row + 1, column: area.column + c });
+    for (const col of colList) {
+      const topKind = isCellNumericOrBlank(sheet, { row: rowList[0]!, column: col });
+      const nextKind = isCellNumericOrBlank(sheet, { row: rowList[1]!, column: col });
       if (topKind === 'text') topText++;
       if (nextKind === 'numeric') bodyNumeric++;
     }
-    hasTopHeaders = topText > 0 && (bodyNumeric > 0 || topText >= Math.max(1, area.columns - 1));
+    hasTopHeaders = topText > 0 && (bodyNumeric > 0 || topText >= Math.max(1, colList.length - 1));
   }
 
   let hasLeftLabels = false;
-  if (area.columns >= 2) {
+  if (colList.length >= 2) {
     let leftText = 0;
     let rightNumeric = 0;
     const startOffset = hasTopHeaders ? 1 : 0;
-    for (let r = startOffset; r < area.rows; r++) {
-      const leftKind = isCellNumericOrBlank(sheet, { row: area.row + r, column: area.column });
-      const nextKind = isCellNumericOrBlank(sheet, { row: area.row + r, column: area.column + 1 });
+    for (let r = startOffset; r < rowList.length; r++) {
+      const leftKind = isCellNumericOrBlank(sheet, { row: rowList[r]!, column: colList[0]! });
+      const nextKind = isCellNumericOrBlank(sheet, { row: rowList[r]!, column: colList[1]! });
       if (leftKind === 'text') leftText++;
       if (nextKind === 'numeric') rightNumeric++;
     }
     hasLeftLabels = leftText > 0 && rightNumeric > 0;
   }
 
-  const dataRowStart = area.row + (hasTopHeaders ? 1 : 0);
-  const dataRowCount = Math.max(1, area.rows - (hasTopHeaders ? 1 : 0));
-  const dataColStart = area.column + (hasLeftLabels ? 1 : 0);
-  const dataColCount = Math.max(1, area.columns - (hasLeftLabels ? 1 : 0));
-
+  const dataRows = hasTopHeaders ? rowList.slice(1) : rowList;
+  const dataCols = hasLeftLabels ? colList.slice(1) : colList;
   const category = chartCategoryOf(chartType);
   const seriesBy: 'columns' | 'rows' = preferredSeriesBy ??
-    (category === 'scatter' ? 'columns' : dataRowCount >= dataColCount ? 'columns' : 'rows');
+    (category === 'scatter' ? 'columns' : dataRows.length >= dataCols.length ? 'columns' : 'rows');
 
   if (category === 'scatter') {
-    const xCol = area.column;
-    const firstYCol = area.columns >= 2 ? area.column + 1 : area.column;
-    const xValuesRef = formatAbsoluteAreaRef(sheet.name, dataRowStart, xCol, dataRowCount, 1);
+    const xCol = colList[0]!;
+    const firstYIdx = colList.length >= 2 ? 1 : 0;
+    const xValuesRef = formatRowUnionRef(sheet.name, dataRows, xCol, 1);
     const series: InferredChartSeries[] = [];
     if (chartType === 'bubble') {
-      for (let col = firstYCol; col < area.column + area.columns; col += 2) {
-        const name = hasTopHeaders ? readCellFormattedText(sheet, { row: area.row, column: col }) : `Series ${series.length + 1}`;
-        const nameRef = hasTopHeaders ? formatAbsoluteAreaRef(sheet.name, area.row, col, 1, 1) : undefined;
-        const valuesRef = formatAbsoluteAreaRef(sheet.name, dataRowStart, col, dataRowCount, 1);
-        const sizeCol = col + 1 < area.column + area.columns ? col + 1 : undefined;
-        const bubbleSizesRef = sizeCol !== undefined
-          ? formatAbsoluteAreaRef(sheet.name, dataRowStart, sizeCol, dataRowCount, 1)
-          : undefined;
+      for (let i = firstYIdx; i < colList.length; i += 2) {
+        const col = colList[i]!;
+        const name = hasTopHeaders ? readCellFormattedText(sheet, { row: rowList[0]!, column: col }) : `Series ${series.length + 1}`;
+        const nameRef = hasTopHeaders ? formatAbsoluteAreaRef(sheet.name, rowList[0]!, col, 1, 1) : undefined;
+        const valuesRef = formatRowUnionRef(sheet.name, dataRows, col, 1);
+        const sizeCol = i + 1 < colList.length ? colList[i + 1] : undefined;
+        const bubbleSizesRef = sizeCol !== undefined ? formatRowUnionRef(sheet.name, dataRows, sizeCol, 1) : undefined;
         series.push({
           name: name || `Series ${series.length + 1}`,
           ...(nameRef && { nameRef }),
@@ -408,10 +566,11 @@ export function inferChartSeriesFromSource(
         });
       }
     } else {
-      for (let col = firstYCol; col < area.column + area.columns; col++) {
-        const name = hasTopHeaders ? readCellFormattedText(sheet, { row: area.row, column: col }) : `Series ${series.length + 1}`;
-        const nameRef = hasTopHeaders ? formatAbsoluteAreaRef(sheet.name, area.row, col, 1, 1) : undefined;
-        const valuesRef = formatAbsoluteAreaRef(sheet.name, dataRowStart, col, dataRowCount, 1);
+      for (let i = firstYIdx; i < colList.length; i++) {
+        const col = colList[i]!;
+        const name = hasTopHeaders ? readCellFormattedText(sheet, { row: rowList[0]!, column: col }) : `Series ${series.length + 1}`;
+        const nameRef = hasTopHeaders ? formatAbsoluteAreaRef(sheet.name, rowList[0]!, col, 1, 1) : undefined;
+        const valuesRef = formatRowUnionRef(sheet.name, dataRows, col, 1);
         series.push({
           name: name || `Series ${series.length + 1}`,
           ...(nameRef && { nameRef }),
@@ -420,19 +579,18 @@ export function inferChartSeriesFromSource(
         });
       }
     }
-    return { seriesBy: 'columns', series, area };
+    return { seriesBy: 'columns', series, ...(area && { area }) };
   }
 
   if (seriesBy === 'columns') {
     const categoriesRef = hasLeftLabels
-      ? formatAbsoluteAreaRef(sheet.name, dataRowStart, area.column, dataRowCount, 1)
+      ? formatRowUnionRef(sheet.name, dataRows, colList[0]!, 1)
       : undefined;
     const series: InferredChartSeries[] = [];
-    for (let offset = 0; offset < dataColCount; offset++) {
-      const col = dataColStart + offset;
-      const name = hasTopHeaders ? readCellFormattedText(sheet, { row: area.row, column: col }) : '';
-      const nameRef = hasTopHeaders ? formatAbsoluteAreaRef(sheet.name, area.row, col, 1, 1) : undefined;
-      const valuesRef = formatAbsoluteAreaRef(sheet.name, dataRowStart, col, dataRowCount, 1);
+    for (const col of dataCols) {
+      const name = hasTopHeaders ? readCellFormattedText(sheet, { row: rowList[0]!, column: col }) : '';
+      const nameRef = hasTopHeaders ? formatAbsoluteAreaRef(sheet.name, rowList[0]!, col, 1, 1) : undefined;
+      const valuesRef = formatRowUnionRef(sheet.name, dataRows, col, 1);
       series.push({
         name: name || `Series ${series.length + 1}`,
         ...(nameRef && { nameRef }),
@@ -440,18 +598,17 @@ export function inferChartSeriesFromSource(
         valuesRef,
       });
     }
-    return { seriesBy, series, area };
+    return { seriesBy, series, ...(area && { area }) };
   }
 
   const categoriesRef = hasTopHeaders
-    ? formatAbsoluteAreaRef(sheet.name, area.row, dataColStart, 1, dataColCount)
+    ? formatColumnUnionRef(sheet.name, rowList[0]!, 1, dataCols)
     : undefined;
   const series: InferredChartSeries[] = [];
-  for (let offset = 0; offset < dataRowCount; offset++) {
-    const row = dataRowStart + offset;
-    const name = hasLeftLabels ? readCellFormattedText(sheet, { row, column: area.column }) : '';
-    const nameRef = hasLeftLabels ? formatAbsoluteAreaRef(sheet.name, row, area.column, 1, 1) : undefined;
-    const valuesRef = formatAbsoluteAreaRef(sheet.name, row, dataColStart, 1, dataColCount);
+  for (const row of dataRows) {
+    const name = hasLeftLabels ? readCellFormattedText(sheet, { row, column: colList[0]! }) : '';
+    const nameRef = hasLeftLabels ? formatAbsoluteAreaRef(sheet.name, row, colList[0]!, 1, 1) : undefined;
+    const valuesRef = formatColumnUnionRef(sheet.name, row, 1, dataCols);
     series.push({
       name: name || `Series ${series.length + 1}`,
       ...(nameRef && { nameRef }),
@@ -459,7 +616,58 @@ export function inferChartSeriesFromSource(
       valuesRef,
     });
   }
-  return { seriesBy, series, area };
+  return { seriesBy, series, ...(area && { area }) };
+}
+
+export function inferChartSeriesFromSource(
+  document: WorkbookDocument,
+  source: ChartSource,
+  fallbackSheetId: DocumentId,
+  chartType: ChartType = 'clusteredColumn',
+  preferredSeriesBy?: 'columns' | 'rows',
+): InferredChartData {
+  if (source.kind === 'range') {
+    const areas = resolveFormulaAreas(document, fallbackSheetId, source.formula);
+    if (areas.length > 1) {
+      const first = areas[0]!;
+      const sheet = sheetById(document, first.sheetId);
+      if (!sheet) return { seriesBy: preferredSeriesBy ?? 'columns', series: [] };
+      const columnAligned = areas.every(a => a.row === first.row && a.rows === first.rows);
+      if (columnAligned) {
+        const colSet = new Set<number>();
+        for (const a of areas) {
+          for (let c = a.column; c < a.column + a.columns; c++) colSet.add(c);
+        }
+        const colList = [...colSet].sort((a, b) => a - b);
+        const rowList = Array.from({ length: first.rows }, (_, i) => first.row + i);
+        const bounding = resolveFormulaExtent(document, fallbackSheetId, source.formula);
+        return inferChartSeriesFromGrid(sheet, rowList, colList, chartType, preferredSeriesBy, bounding);
+      }
+      const rowAligned = areas.every(a => a.column === first.column && a.columns === first.columns);
+      if (rowAligned) {
+        const rowSet = new Set<number>();
+        for (const a of areas) {
+          for (let r = a.row; r < a.row + a.rows; r++) rowSet.add(r);
+        }
+        const rowList = [...rowSet].sort((a, b) => a - b);
+        const colList = Array.from({ length: first.columns }, (_, i) => first.column + i);
+        const bounding = resolveFormulaExtent(document, fallbackSheetId, source.formula);
+        return inferChartSeriesFromGrid(sheet, rowList, colList, chartType, preferredSeriesBy, bounding);
+      }
+    }
+  }
+
+  const area = resolveChartSourceArea(document, source, fallbackSheetId);
+  if (!area) {
+    return { seriesBy: preferredSeriesBy ?? 'columns', series: [] };
+  }
+  const sheet = sheetById(document, area.sheetId);
+  if (!sheet) {
+    return { seriesBy: preferredSeriesBy ?? 'columns', series: [] };
+  }
+  const rowList = Array.from({ length: area.rows }, (_, i) => area.row + i);
+  const colList = Array.from({ length: area.columns }, (_, i) => area.column + i);
+  return inferChartSeriesFromGrid(sheet, rowList, colList, chartType, preferredSeriesBy, area);
 }
 
 function sheetFilterMask(sheet: SheetDocument): RowMask {
@@ -552,18 +760,25 @@ export function resolveChartData(document: WorkbookDocument, chart: ChartDocumen
       ...item,
     }));
 
+  function resolveVisiblePoints(formula: string | undefined): readonly { readonly sheet: SheetDocument; readonly point: Coordinate }[] {
+    if (!formula) return [];
+    const areas = resolveFormulaAreas(document, chart.placement.sheetId, formula);
+    const items: { sheet: SheetDocument; point: Coordinate }[] = [];
+    for (const area of areas) {
+      const sheet = sheetById(document, area.sheetId);
+      if (!sheet) continue;
+      for (const point of enumerateVisibleCoordinates(document, visCache, area, chart.showHiddenCells)) {
+        items.push({ sheet, point });
+      }
+    }
+    return items;
+  }
+
   // Resolve categories from the first series with categoriesRef, or numeric 1..N fallback.
   let rawCategories: string[] = [];
   const firstCatRef = effectiveSeries.find(s => s.categoriesRef)?.categoriesRef;
   if (firstCatRef) {
-    const catArea = resolveFormulaExtent(document, chart.placement.sheetId, firstCatRef);
-    if (catArea) {
-      const sheet = sheetById(document, catArea.sheetId);
-      if (sheet) {
-        const coords = enumerateVisibleCoordinates(document, visCache, catArea, chart.showHiddenCells);
-        rawCategories = coords.map(pt => readCellFormattedText(sheet, pt));
-      }
-    }
+    rawCategories = resolveVisiblePoints(firstCatRef).map(({ sheet, point }) => readCellFormattedText(sheet, point));
   }
 
   const resolvedSeriesRaw: {
@@ -588,65 +803,75 @@ export function resolveChartData(document: WorkbookDocument, chart: ChartDocumen
       }
     }
 
-    const valArea = resolveFormulaExtent(document, chart.placement.sheetId, s.valuesRef);
-    const valSheet = valArea ? sheetById(document, valArea.sheetId) : undefined;
-    const valCoords = valArea && valSheet
-      ? enumerateVisibleCoordinates(document, visCache, valArea, chart.showHiddenCells)
-      : [];
-
-    const xArea = s.xValuesRef ? resolveFormulaExtent(document, chart.placement.sheetId, s.xValuesRef) : undefined;
-    const xSheet = xArea ? sheetById(document, xArea.sheetId) : undefined;
-    const xCoords = xArea && xSheet
-      ? enumerateVisibleCoordinates(document, visCache, xArea, chart.showHiddenCells)
-      : [];
-
-    const sizeArea = s.bubbleSizesRef
-      ? resolveFormulaExtent(document, chart.placement.sheetId, s.bubbleSizesRef)
-      : undefined;
-    const sizeSheet = sizeArea ? sheetById(document, sizeArea.sheetId) : undefined;
-    const sizeCoords = sizeArea && sizeSheet
-      ? enumerateVisibleCoordinates(document, visCache, sizeArea, chart.showHiddenCells)
-      : [];
+    const valItems = resolveVisiblePoints(s.valuesRef);
+    const inlineVals = valItems.length === 0 ? parseInlineNumericArray(s.valuesRef) : undefined;
+    const xItems = resolveVisiblePoints(s.xValuesRef);
+    const inlineX = xItems.length === 0 && s.xValuesRef ? parseInlineNumericArray(s.xValuesRef) : undefined;
+    const sizeItems = resolveVisiblePoints(s.bubbleSizesRef);
+    const inlineSizes = sizeItems.length === 0 && s.bubbleSizesRef ? parseInlineNumericArray(s.bubbleSizesRef) : undefined;
 
     let firstFormat: string | undefined;
     const points: ResolvedChartPoint[] = [];
-    for (let i = 0; i < valCoords.length; i++) {
+    const totalCount = valItems.length > 0 ? valItems.length : (inlineVals?.length ?? 0);
+    for (let i = 0; i < totalCount; i++) {
       if (hiddenCatSet.has(i)) continue;
-      const pt = valCoords[i]!;
-      const cell = valSheet ? findCell(valSheet, pt) : undefined;
-      const style = valSheet ? resolvedCellStyle(valSheet, pt, cell) : undefined;
-      if (firstFormat === undefined && style?.numberFormat) firstFormat = style.numberFormat;
-      const extracted = readCellNumericValue(cell);
-      let value = extracted.value;
-      if (extracted.isBlank && chart.hiddenEmptyMode === 'zero') {
-        value = 0;
+      let value: number | null;
+      let raw: string | number | boolean | null;
+      let formatted: string;
+      let numberFormat: string | undefined;
+      let isBlank: boolean;
+
+      if (valItems.length > 0) {
+        const { sheet: valSheet, point: pt } = valItems[i]!;
+        const cell = findCell(valSheet, pt);
+        const style = resolvedCellStyle(valSheet, pt, cell);
+        if (firstFormat === undefined && style?.numberFormat) firstFormat = style.numberFormat;
+        numberFormat = style?.numberFormat;
+        const extracted = readCellNumericValue(cell);
+        value = extracted.value;
+        if (extracted.isBlank && chart.hiddenEmptyMode === 'zero') {
+          value = 0;
+        }
+        raw = extracted.raw;
+        isBlank = extracted.isBlank;
+        formatted = value !== null
+          ? formatNumber(value, style?.numberFormat).text
+          : extracted.isBlank && chart.hiddenEmptyMode === 'zero'
+            ? formatNumber(0, style?.numberFormat).text
+            : formatCellValue(cell, style?.numberFormat).text;
+      } else {
+        const inlineVal = inlineVals?.[i] ?? null;
+        value = inlineVal === null && chart.hiddenEmptyMode === 'zero' ? 0 : inlineVal;
+        raw = value;
+        isBlank = inlineVal === null;
+        formatted = value !== null ? String(value) : '';
       }
-      const formatted = value !== null
-        ? formatNumber(value, style?.numberFormat).text
-        : extracted.isBlank && chart.hiddenEmptyMode === 'zero'
-          ? formatNumber(0, style?.numberFormat).text
-          : formatCellValue(cell, style?.numberFormat).text;
 
       let x: number | null | undefined;
-      if (xCoords.length > 0 && xSheet) {
-        const xPt = xCoords[i];
-        x = xPt ? readCellNumericValue(findCell(xSheet, xPt)).value : null;
+      if (xItems.length > 0) {
+        const xItem = xItems[i];
+        x = xItem ? readCellNumericValue(findCell(xItem.sheet, xItem.point)).value : null;
+      } else if (inlineX) {
+        x = inlineX[i] ?? null;
       }
+
       let size: number | null | undefined;
-      if (sizeCoords.length > 0 && sizeSheet) {
-        const sizePt = sizeCoords[i];
-        size = sizePt ? readCellNumericValue(findCell(sizeSheet, sizePt)).value : null;
+      if (sizeItems.length > 0) {
+        const sizeItem = sizeItems[i];
+        size = sizeItem ? readCellNumericValue(findCell(sizeItem.sheet, sizeItem.point)).value : null;
+      } else if (inlineSizes) {
+        size = inlineSizes[i] ?? null;
       }
 
       points.push({
         categoryIndex: i,
         value,
-        raw: extracted.raw,
+        raw,
         formatted,
-        ...(style?.numberFormat && { numberFormat: style.numberFormat }),
+        ...(numberFormat && { numberFormat }),
         ...(x !== undefined && { x }),
         ...(size !== undefined && { size }),
-        isBlank: extracted.isBlank,
+        isBlank,
       });
     }
 
@@ -655,7 +880,7 @@ export function resolveChartData(document: WorkbookDocument, chart: ChartDocumen
       name,
       ...(firstFormat !== undefined && { valuesFormat: firstFormat }),
       points,
-      rawPointCount: valCoords.length,
+      rawPointCount: totalCount,
     });
   }
 

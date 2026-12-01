@@ -128,6 +128,9 @@ describe('Sprint 3.4 chart chrome helpers', () => {
     expect(toggledAxis.elements?.axes?.category?.show).toBe(false);
     const toggledTitle = toggleChartAxisTitle(chart, 'value', true);
     expect(toggledTitle.elements?.axes?.value?.title?.show).toBe(true);
+    const toggledSecondaryTitle = toggleChartAxisTitle(chart, 'secondaryValue', true);
+    expect(toggledSecondaryTitle.elements?.axes?.secondaryValue?.title?.show).toBe(true);
+    expect(toggledSecondaryTitle.elements?.axes?.secondaryValue?.title?.text).toBe('Secondary Axis Title');
     const toggledGrid = toggleChartGridline(chart, 'primaryMajorVertical', true);
     expect(toggledGrid.elements?.gridlines?.primaryMajorVertical).toBe(true);
     const withEb = togglePrimaryErrorBars(chart, 'percentage');

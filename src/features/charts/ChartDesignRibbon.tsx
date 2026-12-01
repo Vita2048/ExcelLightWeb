@@ -207,6 +207,7 @@ export function ChartDesignRibbon({
     });
   }
   if (supported.axisTitles) {
+    const hasSecondaryAxis = chart.series.some(s => s.secondaryAxis);
     addElementItems.push({
       label: 'Axis Titles',
       iconNode: <ElementMenuGlyph kind="axisTitles" />,
@@ -223,6 +224,12 @@ export function ChartDesignRibbon({
           checked: !!chart.elements.axes?.value?.title?.show,
           select: () => onUpdateChart(toggleChartAxisTitle(chart, 'value')),
         },
+        ...(hasSecondaryAxis ? [{
+          label: 'Secondary Vertical',
+          iconNode: <ElementSubmenuGlyph kind="axisTitleV" />,
+          checked: !!chart.elements.axes?.secondaryValue?.title?.show,
+          select: () => onUpdateChart(toggleChartAxisTitle(chart, 'secondaryValue')),
+        }] : []),
         {
           label: 'More Axis Title Options...',
           divider: true,

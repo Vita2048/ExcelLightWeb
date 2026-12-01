@@ -1,6 +1,6 @@
 import type { ChartDocument } from '../core/chart';
 import type { DocumentId, WorkbookDocument } from '../core/workbook';
-import { inferChartSeriesFromSource, resolveFormulaExtent } from './chart-data';
+import { inferChartSeriesFromSource, resolveFormulaAreas } from './chart-data';
 
 export interface ChartRangeHighlight {
   readonly sheetId: DocumentId;
@@ -43,18 +43,19 @@ export function chartRangeHighlights(
     seriesIndex: number,
   ) => {
     if (!formula) return;
-    const area = resolveFormulaExtent(document, chart.placement.sheetId, formula);
-    if (!area) return;
-    const box = {
-      top: area.row,
-      left: area.column,
-      bottom: area.row + area.rows - 1,
-      right: area.column + area.columns - 1,
-    };
-    const key = `${area.sheetId}:${kind}:${box.top}:${box.left}:${box.bottom}:${box.right}`;
-    if (seenKeys.has(key)) return;
-    seenKeys.add(key);
-    highlights.push({ sheetId: area.sheetId, area: box, color, kind, seriesIndex });
+    const areas = resolveFormulaAreas(document, chart.placement.sheetId, formula);
+    for (const area of areas) {
+      const box = {
+        top: area.row,
+        left: area.column,
+        bottom: area.row + area.rows - 1,
+        right: area.column + area.columns - 1,
+      };
+      const key = `${area.sheetId}:${kind}:${box.top}:${box.left}:${box.bottom}:${box.right}`;
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      highlights.push({ sheetId: area.sheetId, area: box, color, kind, seriesIndex });
+    }
   };
 
   for (let i = 0; i < effectiveSeries.length; i++) {

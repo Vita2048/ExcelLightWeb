@@ -150,7 +150,10 @@ export function ChartQuickButtons({
 
   const supported = supportedElementsForType(chart.chartType);
   const axesShown = chart.elements.axes?.category?.show !== false || chart.elements.axes?.value?.show !== false;
-  const axisTitlesShown = !!chart.elements.axes?.category?.title?.show || !!chart.elements.axes?.value?.title?.show;
+  const hasSecondaryAxis = chart.series.some(s => s.secondaryAxis);
+  const axisTitlesShown = !!chart.elements.axes?.category?.title?.show ||
+    !!chart.elements.axes?.value?.title?.show ||
+    (hasSecondaryAxis && !!chart.elements.axes?.secondaryValue?.title?.show);
   const titleShown = chart.elements.title?.show !== false;
   const dataLabelsShown = !!chart.elements.dataLabels?.show || chart.series.some(s => s.dataLabels?.show);
   const dataTableShown = !!chart.elements.dataTable?.show;
@@ -198,6 +201,15 @@ export function ChartQuickButtons({
             ...(chart.elements.axes?.value ?? { show: true }),
             title: { show: checked, text: chart.elements.axes?.value?.title?.text || 'Axis Title' },
           },
+          ...(hasSecondaryAxis && {
+            secondaryValue: {
+              ...(chart.elements.axes?.secondaryValue ?? { show: true }),
+              title: {
+                show: checked,
+                text: chart.elements.axes?.secondaryValue?.title?.text || 'Secondary Axis Title',
+              },
+            },
+          }),
         },
       })),
     },
@@ -442,6 +454,12 @@ export function ChartQuickButtons({
                     onClick={() => onUpdateChart(chart.id, toggleChartAxisTitle(chart, 'value'))}>
                     Primary Vertical
                   </button>
+                  {hasSecondaryAxis && (
+                    <button type="button" role="menuitemcheckbox" aria-checked={!!chart.elements.axes?.secondaryValue?.title?.show}
+                      onClick={() => onUpdateChart(chart.id, toggleChartAxisTitle(chart, 'secondaryValue'))}>
+                      Secondary Vertical
+                    </button>
+                  )}
                   <button type="button" role="menuitem" onClick={() => { setOpenTab(undefined); onOpenFormatPane(chart.id, { kind: 'axis', axis: 'value' }); }}>
                     More Options...
                   </button>
