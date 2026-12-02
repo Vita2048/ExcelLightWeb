@@ -95,31 +95,113 @@ export function StructureDialog({ action, target, sheets, initialSize, onSubmit,
   </dialog>;
 }
 
-export function StructureMenu({ x, y, actions, onAction, onClose }: {
+export interface StructureSubmenuAction {
+  readonly label: string;
+  readonly disabled?: boolean;
+  readonly onSelect: () => void;
+}
+
+export function StructureMenu({ x, y, actions, sparklineActions, onAction, onClose }: {
   x: number; y: number; actions: readonly StructureAction[];
+  sparklineActions?: readonly StructureSubmenuAction[] | undefined;
   onAction: (action: StructureAction) => void; onClose: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const subRef = useRef<HTMLDivElement>(null);
+  const subTriggerRef = useRef<HTMLButtonElement>(null);
+  const [subOpen, setSubOpen] = useState(false);
+
   useLayoutEffect(() => {
     const node = ref.current!;
     node.style.left = Math.max(0, Math.min(x, innerWidth - node.offsetWidth)) + 'px';
     node.style.top = Math.max(0, Math.min(y, innerHeight - node.offsetHeight)) + 'px';
     node.querySelector('button')?.focus();
     function dismiss(event: PointerEvent) {
-      if (!node.contains(event.target as Node)) onClose();
+      const target = event.target as Node;
+      if (!node.contains(target) && !subRef.current?.contains(target)) onClose();
     }
     document.addEventListener('pointerdown', dismiss);
     return () => document.removeEventListener('pointerdown', dismiss);
   }, [x, y]);
-  return <div ref={ref} className="structure-menu" role="group" aria-label="Structure commands" onKeyDown={event => {
-    if (event.key === 'Escape') { event.preventDefault(); onClose(); }
-    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-      event.preventDefault();
-      const buttons = [...event.currentTarget.querySelectorAll('button')];
-      const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
-      buttons[(index + buttons.length + (event.key === 'ArrowUp' ? -1 : 1)) % buttons.length]?.focus();
-    }
-  }}>
-    {actions.map(action => <button key={action} type="button" onClick={() => onAction(action)}>{structureLabels[action]}</button>)}
-  </div>;
+
+  useLayoutEffect(() => {
+    if (!subOpen || !subRef.current || !subTriggerRef.current) return;
+    const triggerRect = subTriggerRef.current.getBoundingClientRect();
+    const panel = subRef.current;
+    const toRight = innerWidth - triggerRect.right - 4;
+    const leftPos = toRight >= panel.offsetWidth ? triggerRect.right : triggerRect.left - panel.offsetWidth;
+    panel.style.left = Math.max(4, Math.min(leftPos, innerWidth - panel.offsetWidth - 4)) + 'px';
+    panel.style.top = Math.max(4, Math.min(triggerRect.top, innerHeight - panel.offsetHeight - 4)) + 'px';
+    panel.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+  }, [subOpen]);
+
+  return <>
+    <div ref={ref} className="structure-menu" role="group" aria-label="Structure commands" onKeyDown={event => {
+      if (event.key === 'Escape') { event.preventDefault(); onClose(); }
+      if (event.key === 'ArrowRight' && document.activeElement === subTriggerRef.current && sparklineActions?.length) {
+        event.preventDefault();
+        setSubOpen(true);
+        return;
+      }
+      if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+        event.preventDefault();
+        const buttons = [...event.currentTarget.querySelectorAll('button')];
+        const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+        buttons[(index + buttons.length + (event.key === 'ArrowUp' ? -1 : 1)) % buttons.length]?.focus();
+      }
+    }}>
+      {actions.map(action => <button key={action} type="button" onClick={() => onAction(action)}>{structureLabels[action]}</button>)}
+      {sparklineActions && sparklineActions.length > 0 && (
+        <button
+          ref={subTriggerRef}
+          type="button"
+          className="structure-submenu-trigger"
+          aria-haspopup="menu"
+          aria-expanded={subOpen}
+          onClick={() => setSubOpen(open => !open)}
+        >
+          <span>Sparklines</span>
+          <span className="ribbon-submenu-chevron" aria-hidden="true" />
+        </button>
+      )}
+    </div>
+    {subOpen && sparklineActions && (
+      <div
+        ref={subRef}
+        className="structure-menu structure-submenu"
+        role="menu"
+        aria-label="Sparklines"
+        onKeyDown={event => {
+          if (event.key === 'Escape') { event.preventDefault(); onClose(); return; }
+          if (event.key === 'ArrowLeft') {
+            event.preventDefault();
+            setSubOpen(false);
+            subTriggerRef.current?.focus();
+            return;
+          }
+          if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+            event.preventDefault();
+            const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+            const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+            buttons[(index + buttons.length + (event.key === 'ArrowUp' ? -1 : 1)) % buttons.length]?.focus();
+          }
+        }}
+      >
+        {sparklineActions.map(item => (
+          <button
+            key={item.label}
+            type="button"
+            role="menuitem"
+            disabled={item.disabled}
+            onClick={() => {
+              onClose();
+              item.onSelect();
+            }}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+    )}
+  </>;
 }

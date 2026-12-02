@@ -4,7 +4,9 @@ import { createPivotTable, refreshPivotTable } from '../../src/application/pivot
 import { runNativeGeneration } from '../../src/calculation/native-generation';
 import { calculateNative } from '../../src/calculation/native-calculator';
 import { evaluateSheetConditionalFormats } from '../../src/calculation/conditional-format';
+import { evaluateSheetSparklines } from '../../src/calculation/sparkline';
 import { defaultIconSetThresholds, type ConditionalFormatRule } from '../../src/core/conditional-format';
+import type { SparklineGroup } from '../../src/core/sparkline';
 import { documentLimits, ownDto, type CellDocument, type SheetDocument, type WorkbookDocument } from '../../src/core/workbook';
 import { formulaAddress } from '../../src/core/formula-references';
 import { validateWorkbook } from '../../src/core/workbook-validation';
@@ -347,6 +349,49 @@ describe('maximum-bound workbook stress', () => {
       environment: environment(),
       cells: 10_000,
       measurements: summarize([{ name: 'CF 10k-cell viewport eval (ms)', samples: evalSamples }]),
+    });
+    expect(percentile(evalSamples, 0.95)).toBeLessThan(100);
+  }, 120_000);
+
+  it('evaluates grouped and date-axis sparklines over a 10,000-cell worksheet within 100 ms p95', () => {
+    const base = mediumWorkbook();
+    const groups: SparklineGroup[] = [
+      {
+        id: 'spark-perf-line',
+        type: 'line',
+        sparklines: Array.from({ length: 100 }, (_, idx) => ({
+          location: { row: idx + 1, column: 101 },
+          formula: `A${idx + 1}:CV${idx + 1}`,
+        })),
+        high: true,
+        low: true,
+        negative: true,
+        minAxisType: 'group',
+        maxAxisType: 'group',
+      },
+      {
+        id: 'spark-perf-col',
+        type: 'column',
+        sparklines: Array.from({ length: 100 }, (_, idx) => ({
+          location: { row: idx + 1, column: 102 },
+          formula: `A${idx + 1}:CV${idx + 1}`,
+        })),
+        dateAxis: true,
+        dateAxisRange: 'A1:CV1',
+      },
+    ];
+    let doc: WorkbookDocument = ownDto({
+      ...base,
+      sheets: [{ ...base.sheets[0]!, sparklineGroups: groups }],
+    });
+    const evalSamples = samples(20, index => {
+      doc = withLiteral(doc, 0, 1, 1, 1000 + index);
+      evaluateSheetSparklines(doc, doc.sheets[0]!);
+    });
+    record('Sparklines-10k-sheet', {
+      environment: environment(),
+      cells: 10_000,
+      measurements: summarize([{ name: 'Sparklines 10k-cell sheet eval (ms)', samples: evalSamples }]),
     });
     expect(percentile(evalSamples, 0.95)).toBeLessThan(100);
   }, 120_000);

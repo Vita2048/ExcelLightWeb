@@ -22,7 +22,10 @@ import type { AppearancePatch } from '../../core/formats/appearance';
 import { NumberRibbon } from '../formatting/NumberRibbon';
 import { StructureRibbon, type StructureAction } from '../structure/StructureControls';
 import type { ChartType } from '../../core/chart';
+import type { SparklineType } from '../../core/sparkline';
 import { InsertChartsRibbon } from '../charts/InsertChartsRibbon';
+import { InsertSparklinesRibbon } from '../sparklines/InsertSparklinesRibbon';
+import { SparklineRibbon, type SparklineRibbonProps } from '../sparklines/SparklineRibbon';
 import { ChartDesignRibbon, type ChartDesignRibbonProps } from '../charts/ChartDesignRibbon';
 import { ChartFormatRibbon, type ChartFormatRibbonProps } from '../charts/ChartFormatRibbon';
 import type { ChartDialogCategory, ComboPresetId } from '../charts/chart-catalog';
@@ -85,6 +88,8 @@ interface RibbonProps {
   readonly onInsertChart?: (chartType: ChartType, comboPreset?: ComboPresetId) => void;
   readonly onRecommendedCharts?: () => void;
   readonly onAllCharts?: (category?: ChartDialogCategory) => void;
+  readonly onInsertSparkline?: (type: SparklineType) => void;
+  readonly sparklineRibbon?: SparklineRibbonProps;
   readonly chartRibbon?: Omit<ChartDesignRibbonProps, never> & Omit<ChartFormatRibbonProps, never>;
   readonly pivotRibbon?: PivotAnalyzeRibbonProps & {
     readonly onUpdateLayout: (patch: Partial<Omit<PivotTableDocument, 'id' | 'extent'>>) => void;
@@ -126,7 +131,7 @@ function AutoSum({ onEdit }: { onEdit: RibbonProps['onEdit'] }) {
 
 export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBackstage, onAlign, onMerge, merged, view, onView, onZoomToSelection, onZoomDialog, frozen, onFreeze, onEdit, onStructure, calculationMode,
   onCalculationMode, onCalculate, pythonOpen, onPython, recentFunctions, onInsertFunction, onOpenInsertFunctionDialog, cell, style = cell?.style, onNumberFormat, onAppearance, onAppearanceError, onFormatDialog, painter, onPainter, borders, conditionalFormatting,
-  activeTable, onTableRename, onTableResize, onTableChangeDesign, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onRecommendedCharts, onAllCharts, chartRibbon, pivotRibbon, onNameManagerClick, onDefineNameClick,
+  activeTable, onTableRename, onTableResize, onTableChangeDesign, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onRecommendedCharts, onAllCharts, onInsertSparkline, sparklineRibbon, chartRibbon, pivotRibbon, onNameManagerClick, onDefineNameClick,
   filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter, onFind, onReplace }: RibbonProps) {
   const [active, setActive] = useState<string>('Home');
   const [trackedTableId, setTrackedTableId] = useState<string | undefined>(undefined);
@@ -135,10 +140,13 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
   const [knownPivots, setKnownPivots] = useState<ReadonlySet<string>>(() => new Set());
   const [trackedChartId, setTrackedChartId] = useState<string | undefined>(undefined);
   const [knownCharts, setKnownCharts] = useState<ReadonlySet<string>>(() => new Set());
+  const [trackedSparklineId, setTrackedSparklineId] = useState<string | undefined>(undefined);
+  const [knownSparklines, setKnownSparklines] = useState<ReadonlySet<string>>(() => new Set());
   const lastNonContextualTab = useRef<string>('Home');
   const tableTabWasActive = useRef<Map<string, boolean>>(new Map());
   const pivotTabWasActive = useRef<Map<string, 'PivotTable Analyze' | 'Design' | undefined>>(new Map());
   const chartTabWasActive = useRef<Map<string, 'Chart Design' | 'Format' | undefined>>(new Map());
+  const sparklineTabWasActive = useRef<Map<string, boolean>>(new Map());
   const id = useId();
   const tabs = useRef(new Map<string, HTMLButtonElement>());
   const onFontDialog = useCallback(() => onFormatDialog('Font'), [onFormatDialog]);
@@ -147,6 +155,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
   const currentId = activeTable?.id;
   const currentPivotId = pivotRibbon?.pivot.id;
   const currentChartId = chartRibbon?.chart.id;
+  const currentSparklineId = sparklineRibbon?.group.id;
   // Switch contextual tabs during render so the panel never paints one frame hidden and shifts the grid.
   let nextActive = active;
   if (currentId !== trackedTableId) {
@@ -211,6 +220,24 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
     }
     setTrackedChartId(currentChartId);
   }
+  if (currentSparklineId !== trackedSparklineId) {
+    const priorSparklineId = trackedSparklineId;
+    if (priorSparklineId !== undefined) {
+      sparklineTabWasActive.current.set(priorSparklineId, active === 'Sparkline');
+    }
+    if (currentSparklineId !== undefined) {
+      const isNew = !knownSparklines.has(currentSparklineId);
+      if (isNew) {
+        const nextKnown = new Set(knownSparklines);
+        nextKnown.add(currentSparklineId);
+        setKnownSparklines(nextKnown);
+      }
+      if (isNew || sparklineTabWasActive.current.get(currentSparklineId)) nextActive = 'Sparkline';
+    } else if (active === 'Sparkline') {
+      nextActive = lastNonContextualTab.current;
+    }
+    setTrackedSparklineId(currentSparklineId);
+  }
   if (nextActive !== active) setActive(nextActive);
 
   const tabList: readonly string[] = [
@@ -218,6 +245,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
     ...(activeTable ? ['Table Design'] : []),
     ...(pivotRibbon ? ['PivotTable Analyze', 'Design'] : []),
     ...(chartRibbon ? ['Chart Design', 'Format'] : []),
+    ...(sparklineRibbon ? ['Sparkline'] : []),
   ];
 
   useEffect(() => {
@@ -235,7 +263,8 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
       name !== 'PivotTable Analyze' &&
       name !== 'Design' &&
       name !== 'Chart Design' &&
-      name !== 'Format'
+      name !== 'Format' &&
+      name !== 'Sparkline'
     ) {
       lastNonContextualTab.current = name;
     }
@@ -253,6 +282,9 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
         chartRibbon.chart.id,
         name === 'Chart Design' || name === 'Format' ? name : undefined,
       );
+    }
+    if (sparklineRibbon) {
+      sparklineTabWasActive.current.set(sparklineRibbon.group.id, name === 'Sparkline');
     }
     setActive(name);
   }
@@ -283,7 +315,8 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
                 name === 'PivotTable Analyze' ||
                 name === 'Design' ||
                 name === 'Chart Design' ||
-                name === 'Format'
+                name === 'Format' ||
+                name === 'Sparkline'
                   ? 'ribbon-tab-contextual'
                   : undefined
               }
@@ -354,6 +387,8 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
               onOpenFormatPane={chartRibbon.onOpenFormatPane}
               onResetToStyle={chartRibbon.onResetToStyle}
             />
+          ) : name === 'Sparkline' && sparklineRibbon ? (
+            <SparklineRibbon {...sparklineRibbon} />
           ) : name === 'Insert' ? (
             <>
               <fieldset>
@@ -373,6 +408,9 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
                 onAllCharts={onAllCharts ?? (() => {})}
                 onInsertChart={onInsertChart ?? (() => {})}
                 onInsertPivotChart={onInsertPivotChart ?? (() => {})}
+              />
+              <InsertSparklinesRibbon
+                onInsertSparkline={onInsertSparkline ?? (() => {})}
               />
             </>
           ) : name === 'View' ? <>

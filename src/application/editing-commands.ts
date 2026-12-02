@@ -2,6 +2,14 @@ import {
   boxToExtent, conditionalFormatLimits, intersectExtent, normalizeRulePriorities,
   rewriteConditionalFormatFormulas, subtractExtent, subtractExtents, type ConditionalFormatRule,
 } from '../core/conditional-format';
+import {
+  extentContainsPoint,
+  removeSparklinesInExtents,
+  rewriteSparklineFormula,
+  rewriteSparklineGroupFormulas,
+  type SparklineGroup,
+  type SparklineItem,
+} from '../core/sparkline';
 import { cellKey, defaultPythonSource, documentLimits as limits, findCell, findColumnStyle, findRowStyle, ownDto, resolvedCellStyle, worksheetViewport,
   type AxisDimension, type CellContent, type CellDocument, type CellExtent, type CellReference, type CellStyle, type Coordinate, type PythonBlock, type SheetDocument,
 } from '../core/workbook';
@@ -335,10 +343,14 @@ export function pasteBlock(basis: WorkbookSnapshot, target: EditRange, block: Cl
   const conditionalFormats = mode === 'all'
     ? updateConditionalFormatsForPaste(basis.document.sheets, sourceSheet, sheet, boxToExtent(from), boxToExtent(into), dr, dc, block.cut, move, makeId)
     : undefined;
+  const sparklineGroups = mode === 'all'
+    ? updateSparklineGroupsForPaste(basis.document.sheets, sourceSheet, sheet, boxToExtent(from), boxToExtent(into), dr, dc, block.cut, move, makeId)
+    : undefined;
   return { ...command(block.cut ? 'Move cells' : 'Paste cells', [...edits.values()]),
     ...(names && { names }),
     ...(merges.size > 0 && { merges: [...merges].map(([sheetId, ranges]) => ({ sheetId, ranges })) }),
     ...(conditionalFormats && conditionalFormats.length > 0 && { conditionalFormats }),
+    ...(sparklineGroups && sparklineGroups.length > 0 && { sparklineGroups }),
   };
 }
 
@@ -367,10 +379,14 @@ export function fill(basis: WorkbookSnapshot, range: EditRange, direction: FillD
     }
   }
   const cfRules = updateConditionalFormatsForFill(sheet, range, direction);
+  const sparkGroups = updateSparklineGroupsForFill(sheet, range, direction);
   return {
     ...command('Fill ' + direction, edits),
     ...(cfRules !== sheet.conditionalFormats && {
       conditionalFormats: [{ sheetId: sheet.id, rules: cfRules ?? [] }],
+    }),
+    ...(sparkGroups !== sheet.sparklineGroups && {
+      sparklineGroups: [{ sheetId: sheet.id, groups: sparkGroups ?? [] }],
     }),
   };
 }
@@ -413,11 +429,18 @@ export function clear(basis: WorkbookSnapshot, selections: readonly EditRange[],
   if (!hasAxisSpan) {
     const edits: CellEdit[] = [];
     const cfUpdates: { readonly sheetId: string; readonly rules: readonly ConditionalFormatRule[] }[] = [];
+    const sparklineUpdates: { readonly sheetId: string; readonly groups: readonly SparklineGroup[] }[] = [];
     for (const [sheet, sheetAreas] of bySheet) {
       if (mode !== 'contents' && sheet.conditionalFormats?.length) {
         const nextRules = clearRulesInExtents(sheet.conditionalFormats, sheetAreas);
         if (nextRules !== sheet.conditionalFormats) {
           cfUpdates.push({ sheetId: sheet.id, rules: nextRules });
+        }
+      }
+      if (mode === 'all' && sheet.sparklineGroups?.length) {
+        const nextGroups = removeSparklinesInExtents(sheet.sparklineGroups, sheetAreas);
+        if (nextGroups !== sheet.sparklineGroups) {
+          sparklineUpdates.push({ sheetId: sheet.id, groups: nextGroups ?? [] });
         }
       }
       const areas = sheetAreas.map(box);
@@ -501,6 +524,7 @@ export function clear(basis: WorkbookSnapshot, selections: readonly EditRange[],
     return {
       ...command(label, edits),
       ...(cfUpdates.length > 0 && { conditionalFormats: cfUpdates }),
+      ...(sparklineUpdates.length > 0 && { sparklineGroups: sparklineUpdates }),
     };
   }
 
@@ -654,12 +678,16 @@ export function clear(basis: WorkbookSnapshot, selections: readonly EditRange[],
     const nextCf = mode !== 'contents' && sheet.conditionalFormats?.length
       ? clearRulesInExtents(sheet.conditionalFormats, sheetAreas)
       : sheet.conditionalFormats;
-    const { conditionalFormats: _prevCf, ...sheetWithoutCf } = sheet;
+    const nextSparklines = mode === 'all' && sheet.sparklineGroups?.length
+      ? removeSparklinesInExtents(sheet.sparklineGroups, sheetAreas)
+      : sheet.sparklineGroups;
+    const { conditionalFormats: _prevCf, sparklineGroups: _prevSp, ...sheetWithoutOverlays } = sheet;
     nextSheets.set(sheet.id, {
-      ...sheetWithoutCf,
+      ...sheetWithoutOverlays,
       rows: [...rowDims.values()].sort((a, b) => a.index - b.index),
       columns: [...colDims.values()].sort((a, b) => a.index - b.index),
       ...(nextCf && nextCf.length > 0 ? { conditionalFormats: nextCf } : {}),
+      ...(nextSparklines && nextSparklines.length > 0 ? { sparklineGroups: nextSparklines } : {}),
     });
   }
   return {
@@ -871,6 +899,135 @@ function updateConditionalFormatsForPaste(
     const prev = s.conditionalFormats ?? [];
     if (!equalDto(prev, next)) {
       updates.push({ sheetId: s.id, rules: next });
+    }
+  }
+  return updates;
+}
+
+function updateSparklineGroupsForFill(
+  sheet: SheetDocument,
+  range: CellExtent,
+  direction: FillDirection,
+): readonly SparklineGroup[] | undefined {
+  const existing = sheet.sparklineGroups;
+  if (!existing || existing.length === 0) return existing;
+  const vertical = direction === 'down' || direction === 'up';
+  if ((vertical && range.rows <= 1) || (!vertical && range.columns <= 1)) return existing;
+  const reverse = direction === 'up' || direction === 'left';
+  const sourceEdge: CellExtent =
+    direction === 'down' ? { row: range.row, column: range.column, rows: 1, columns: range.columns }
+      : direction === 'up' ? { row: range.row + range.rows - 1, column: range.column, rows: 1, columns: range.columns }
+      : direction === 'right' ? { row: range.row, column: range.column, rows: range.rows, columns: 1 }
+      : { row: range.row, column: range.column + range.columns - 1, rows: range.rows, columns: 1 };
+  const fillTarget = subtractExtent(range, sourceEdge)[0];
+  if (!fillTarget) return existing;
+  const maxDistance = (vertical ? range.rows : range.columns) - 1;
+
+  let changed = false;
+  const nextGroups: SparklineGroup[] = [];
+  for (const group of existing) {
+    const kept: SparklineItem[] = [];
+    const sourceHits: SparklineItem[] = [];
+    for (const item of group.sparklines) {
+      if (extentContainsPoint(fillTarget, item.location)) {
+        changed = true;
+        continue;
+      }
+      kept.push(item);
+      if (extentContainsPoint(sourceEdge, item.location)) {
+        sourceHits.push(item);
+      }
+    }
+    if (sourceHits.length > 0) {
+      changed = true;
+      for (const srcItem of sourceHits) {
+        for (let distance = 1; distance <= maxDistance; distance++) {
+          const shift = reverse ? -distance : distance;
+          const dr = vertical ? shift : 0;
+          const dc = vertical ? 0 : shift;
+          kept.push({
+            location: { row: srcItem.location.row + dr, column: srcItem.location.column + dc },
+            formula: rewriteSparklineFormula(srcItem.formula, src => copyReferences(src, dr, dc)),
+          });
+        }
+      }
+    }
+    if (kept.length > 0) {
+      nextGroups.push(kept.length === group.sparklines.length && sourceHits.length === 0 ? group : { ...group, sparklines: kept });
+    }
+  }
+  return changed ? nextGroups : existing;
+}
+
+function updateSparklineGroupsForPaste(
+  sheets: readonly SheetDocument[],
+  sourceSheet: SheetDocument,
+  destSheet: SheetDocument,
+  from: CellExtent,
+  into: CellExtent,
+  dr: number,
+  dc: number,
+  cut: boolean,
+  move: ReferenceMove,
+  makeId: () => string,
+): readonly { readonly sheetId: string; readonly groups: readonly SparklineGroup[] }[] {
+  const bySheet = new Map<string, readonly SparklineGroup[]>();
+  for (const s of sheets) {
+    let groups = s.sparklineGroups ?? [];
+    if (cut && groups.length > 0) {
+      groups = groups.map(g => rewriteSparklineGroupFormulas(g, src => moveReferences(src, s.name, s.name, move)));
+    }
+    bySheet.set(s.id, groups);
+  }
+
+  const srcGroups = bySheet.get(sourceSheet.id) ?? [];
+  const addedToDest: SparklineGroup[] = [];
+  const nextSrc: SparklineGroup[] = [];
+  for (const group of srcGroups) {
+    const hits = group.sparklines.filter(item => extentContainsPoint(from, item.location));
+    const remaining = cut
+      ? group.sparklines.filter(item => !extentContainsPoint(from, item.location))
+      : group.sparklines;
+    if (remaining.length > 0) {
+      nextSrc.push(remaining.length === group.sparklines.length ? group : { ...group, sparklines: remaining });
+    }
+    if (hits.length > 0) {
+      const shiftedItems: SparklineItem[] = hits.map(item => ({
+        location: { row: item.location.row + dr, column: item.location.column + dc },
+        formula: rewriteSparklineFormula(
+          item.formula,
+          src => cut ? moveReferences(src, sourceSheet.name, destSheet.name, move) : copyReferences(src, dr, dc),
+        ),
+      }));
+      const rewrittenGroup = rewriteSparklineGroupFormulas(
+        group,
+        src => cut ? moveReferences(src, sourceSheet.name, destSheet.name, move) : copyReferences(src, dr, dc),
+      );
+      const reuseId = cut && remaining.length === 0;
+      addedToDest.push({
+        ...rewrittenGroup,
+        id: reuseId ? group.id : makeId(),
+        sparklines: shiftedItems,
+      });
+    }
+  }
+
+  if (sourceSheet.id === destSheet.id) {
+    const baseAfterCut = cut ? nextSrc : srcGroups;
+    const baseWithoutInto = removeSparklinesInExtents(baseAfterCut, [into]) ?? [];
+    bySheet.set(destSheet.id, [...baseWithoutInto, ...addedToDest]);
+  } else {
+    if (cut) bySheet.set(sourceSheet.id, nextSrc);
+    const destWithoutInto = removeSparklinesInExtents(bySheet.get(destSheet.id) ?? [], [into]) ?? [];
+    bySheet.set(destSheet.id, [...destWithoutInto, ...addedToDest]);
+  }
+
+  const updates: { readonly sheetId: string; readonly groups: readonly SparklineGroup[] }[] = [];
+  for (const s of sheets) {
+    const next = bySheet.get(s.id) ?? [];
+    const prev = s.sparklineGroups ?? [];
+    if (!equalDto(prev, next)) {
+      updates.push({ sheetId: s.id, groups: next });
     }
   }
   return updates;

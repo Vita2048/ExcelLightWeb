@@ -5,7 +5,7 @@
   "tabs": ["File", "Home", "Insert", "Formulas", "Data", "View"],
   "panels": {
     "Home": ["Clipboard", "Font", "Alignment", "Number", "Styles", "Cells", "Editing"],
-    "Insert": ["Tables", "Charts"],
+    "Insert": ["Tables", "Charts", "Sparklines"],
     "Formulas": ["Function Library", "Formula Auditing", "Defined Names", "Calculation", "Python"],
     "Data": ["Sort & Filter"],
     "View": ["Show", "Zoom", "Window"]

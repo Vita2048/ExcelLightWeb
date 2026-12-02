@@ -27,6 +27,7 @@ import { supportedFunctions } from '../../calculation/formula-functions';
 import { desktopZipBudget } from '../bounded-zip';
 import { PackageException } from '../native';
 import { readSheetConditionalFormats } from './xlsx-conditional-formats';
+import { readSheetSparklines } from './xlsx-sparklines';
 import { readStyles } from './xlsx-styles';
 import {
   attr, childElements, firstChild, isTruthyAttribute, parseInvariantNumber, parseXmlPart,
@@ -559,6 +560,7 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
   if (firstChild(raw, 'sheetProtection')) report.add(exchangeCodes.protection, 'Worksheet protection is not retained.');
   if (firstChild(raw, 'dataValidations')) report.add(exchangeCodes.validations, 'Data validations were not imported.');
   const conditionalFormats = readSheetConditionalFormats(raw, styles, makeId, report);
+  const sparklineGroups = readSheetSparklines(raw, makeId, report);
   if (firstChild(raw, 'hyperlinks')) report.add(exchangeCodes.hyperlinks, 'Hyperlinks are imported as cell text only; link targets are omitted.');
 
   return {
@@ -571,6 +573,7 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
     frozenPanes: freeze,
     ...(sheetFilter ? { filter: sheetFilter } : {}),
     ...(conditionalFormats.length > 0 ? { conditionalFormats } : {}),
+    ...(sparklineGroups.length > 0 ? { sparklineGroups } : {}),
   };
 }
 

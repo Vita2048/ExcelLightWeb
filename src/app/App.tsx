@@ -77,6 +77,26 @@ import { PivotFilterDropdown } from '../features/pivot/PivotFilterDropdown';
 import { PivotTableFieldsPane } from '../features/pivot/PivotTableFieldsPane';
 import type { PivotAxisField, PivotTableDocument, PivotValueField } from '../core/pivot';
 import type { ChartDocument, ChartPlacement, ChartType } from '../core/chart';
+import { extentContainsPoint, findSparklineAt, type SparklineEmptyCellMode, type SparklineGroup, type SparklineType } from '../core/sparkline';
+import {
+  clearSparklines,
+  createSparklineGroup,
+  editSingleSparklineData,
+  editSparklineGroupData,
+  groupSparklines,
+  pairSparklineDataAndLocations,
+  ungroupSparklines,
+  updateSparklineGroup,
+  type SparklineGroupPatch,
+} from '../application/sparkline-commands';
+import { CreateSparklinesDialog } from '../features/sparklines/CreateSparklinesDialog';
+import {
+  EditSparklineDataDialog,
+  HiddenEmptyCellsDialog,
+  SparklineCustomAxisDialog,
+  SparklineDateAxisDialog,
+} from '../features/sparklines/SparklineDialogs';
+import type { SparklineRibbonProps } from '../features/sparklines/SparklineRibbon';
 import {
   createChart,
   deleteChart,
@@ -124,7 +144,7 @@ import { PythonTrustDialog } from '../features/python/PythonTrustDialog';
 import { pythonInsertCommand, pythonResultText } from '../python/python-results';
 import { buildPythonInputs } from '../python/python-inputs';
 import { figureCacheKey, figureCanvasForPlacement } from '../python/figure-rendering';
-import { StructureDialog, StructureMenu, type DialogAction, type StructureAction, type StructureInput } from '../features/structure/StructureControls';
+import { StructureDialog, StructureMenu, type DialogAction, type StructureAction, type StructureInput, type StructureSubmenuAction } from '../features/structure/StructureControls';
 import { fitDimensions } from '../grid/autofit';
 import { address, clamp, gridMetrics } from '../grid/grid-geometry';
 import {
@@ -515,6 +535,28 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     readonly locationText: string;
     readonly createPivotChartAfter?: boolean;
   }>();
+  const [createSparklineDraft, setCreateSparklineDraft] = useState<{
+    readonly type: SparklineType;
+    readonly dataText: string;
+    readonly locationText: string;
+  }>();
+  const [editSparklineDraft, setEditSparklineDraft] = useState<{
+    readonly mode: 'group' | 'single';
+    readonly groupId: DocumentId;
+    readonly location: Coordinate;
+    readonly dataText: string;
+    readonly locationText: string;
+  }>();
+  const [hiddenEmptySparklineGroupId, setHiddenEmptySparklineGroupId] = useState<DocumentId>();
+  const [dateAxisSparklineDraft, setDateAxisSparklineDraft] = useState<{
+    readonly groupId: DocumentId;
+    readonly dateText: string;
+  }>();
+  const [customAxisSparklineDraft, setCustomAxisSparklineDraft] = useState<{
+    readonly groupId: DocumentId;
+    readonly bound: 'min' | 'max';
+    readonly initialValue: number | undefined;
+  }>();
   const [pivotFieldListOpen, setPivotFieldListOpen] = useState(true);
   const [pivotPaneWidth, setPivotPaneWidth] = useState(310);
   const pivotResize = useRef<{ readonly id: number; readonly startX: number; readonly startWidth: number } | undefined>(undefined);
@@ -541,6 +583,10 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const activePivot = useMemo(
     () => findPivotAt(snapshot.document, { sheetId: sheet.id, row: selection.anchor.row, column: selection.anchor.column }),
     [snapshot.document, sheet.id, selection.anchor.row, selection.anchor.column],
+  );
+  const activeSparkline = useMemo(
+    () => findSparklineAt(sheet, selection.anchor) ?? findSparklineInExtents(sheet.sparklineGroups, selectedCellExtents(selection)),
+    [sheet, selection],
   );
   const activePivotField = useMemo(
     () => activePivot
@@ -1891,6 +1937,328 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     try {
       const basis = session.capture();
       applyStructure(basis, updatePivotLayout(basis, pivotId, patch, makeId));
+    } catch (err: unknown) {
+      editing.reject(err instanceof Error ? err : new Error(String(err)));
+    }
+  }
+
+  function formatLocalA1Selection(area: { readonly top: number; readonly left: number; readonly bottom: number; readonly right: number }): string {
+    const start = `$${columnLetters(area.left)}$${area.top}`;
+    if (area.top === area.bottom && area.left === area.right) return start;
+    return `${start}:$${columnLetters(area.right)}$${area.bottom}`;
+  }
+
+  function openCreateSparklinesDialog(type: SparklineType) {
+    if (!editing.commit()) return;
+    const selArea = selectionAreas(selection)[0];
+    const areaText = selArea ? formatLocalA1Selection(selArea) : '';
+    const hasPopulated = selArea
+      ? sheet.cells.some(c =>
+          c.row >= selArea.top && c.row <= selArea.bottom &&
+          c.column >= selArea.left && c.column <= selArea.right &&
+          c.content.kind !== 'blank')
+      : false;
+    setCreateSparklineDraft({
+      type,
+      dataText: hasPopulated ? areaText : '',
+      locationText: hasPopulated ? '' : areaText,
+    });
+  }
+
+  function handlePickSparklineData() {
+    if (!createSparklineDraft) return;
+    const trimmed = createSparklineDraft.dataText.trim();
+    setRangePicker({
+      initial: trimmed ? (trimmed.startsWith('=') ? trimmed : `=${trimmed}`) : '',
+      onDone: picked => {
+        setRangePicker(undefined);
+        if (picked) {
+          setCreateSparklineDraft(current => current ? { ...current, dataText: picked.replace(/^=/u, '') } : undefined);
+        }
+      },
+    });
+  }
+
+  function handlePickSparklineLocation() {
+    if (!createSparklineDraft) return;
+    const trimmed = createSparklineDraft.locationText.trim();
+    setRangePicker({
+      initial: trimmed ? (trimmed.startsWith('=') ? trimmed : `=${trimmed}`) : '',
+      onDone: picked => {
+        setRangePicker(undefined);
+        if (picked) {
+          setCreateSparklineDraft(current => current ? { ...current, locationText: picked.replace(/^=/u, '') } : undefined);
+        }
+      },
+    });
+  }
+
+  function handleCreateSparklineSubmit(): string | undefined {
+    if (!createSparklineDraft) return undefined;
+    try {
+      const basis = session.capture();
+      const dataText = createSparklineDraft.dataText.trim();
+      const locationText = createSparklineDraft.locationText.trim();
+      requireDocument(dataText.length > 0, 'Enter a valid data range for the sparkline.');
+      requireDocument(locationText.length > 0, 'Enter a valid location range for the sparklines.');
+      const targetLoc = parseNameExtent(basis.document, sheet.id, locationText);
+      const items = pairSparklineDataAndLocations(basis.document, targetLoc.sheetId, dataText, targetLoc);
+      const cmd = createSparklineGroup(basis, targetLoc.sheetId, {
+        type: createSparklineDraft.type,
+        sparklines: items,
+      }, makeId);
+      applyStructure(basis, cmd, targetLoc.sheetId);
+      setSelections(current => new Map(current).set(targetLoc.sheetId, {
+        anchor: { row: targetLoc.row, column: targetLoc.column },
+        end: { row: targetLoc.row + targetLoc.rows - 1, column: targetLoc.column + targetLoc.columns - 1 },
+        kind: 'cells',
+        additional: [],
+      }));
+      setCreateSparklineDraft(undefined);
+      scheduleFocusGrid();
+      return undefined;
+    } catch (err: unknown) {
+      return err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  function selectedCellExtents(sel: GridSelection = selection): readonly CellExtent[] {
+    return selectionAreas(sel).map(area => ({
+      row: area.top,
+      column: area.left,
+      rows: area.bottom - area.top + 1,
+      columns: area.right - area.left + 1,
+    }));
+  }
+
+  function findSparklineInExtents(groups: readonly SparklineGroup[] | undefined, extents: readonly CellExtent[]) {
+    if (!groups?.length) return undefined;
+    for (const group of groups) {
+      for (let i = 0; i < group.sparklines.length; i++) {
+        const item = group.sparklines[i]!;
+        if (extents.some(ext => extentContainsPoint(ext, item.location))) {
+          return { group, item, index: i };
+        }
+      }
+    }
+    return undefined;
+  }
+
+  function sparklineSelectionFlags(groups: readonly SparklineGroup[] | undefined, extents: readonly CellExtent[]) {
+    if (!groups?.length) return { canGroup: false, canUngroup: false };
+    const hitGroups: SparklineGroup[] = [];
+    let selectedCount = 0;
+    let canUngroup = false;
+    for (const group of groups) {
+      let groupHits = 0;
+      for (const item of group.sparklines) {
+        if (extents.some(ext => extentContainsPoint(ext, item.location))) groupHits++;
+      }
+      if (groupHits === 0) continue;
+      hitGroups.push(group);
+      selectedCount += groupHits;
+      if (group.sparklines.length > 1) canUngroup = true;
+    }
+    const canGroup = selectedCount >= 2 && (
+      hitGroups.length >= 2 ||
+      (hitGroups.length === 1 && selectedCount < hitGroups[0]!.sparklines.length)
+    );
+    return { canGroup, canUngroup };
+  }
+
+  function groupLocationSummary(group: SparklineGroup): string {
+    let minRow = Number.POSITIVE_INFINITY;
+    let maxRow = 0;
+    let minCol = Number.POSITIVE_INFINITY;
+    let maxCol = 0;
+    for (const item of group.sparklines) {
+      minRow = Math.min(minRow, item.location.row);
+      maxRow = Math.max(maxRow, item.location.row);
+      minCol = Math.min(minCol, item.location.column);
+      maxCol = Math.max(maxCol, item.location.column);
+    }
+    return formatLocalA1Selection({ top: minRow, left: minCol, bottom: maxRow, right: maxCol });
+  }
+
+  function groupDataSummary(group: SparklineGroup): string {
+    if (group.sparklines.length === 1) return group.sparklines[0]!.formula;
+    let targetSheetId: DocumentId | undefined;
+    let minRow = Number.POSITIVE_INFINITY;
+    let maxRow = 0;
+    let minCol = Number.POSITIVE_INFINITY;
+    let maxCol = 0;
+    for (const item of group.sparklines) {
+      const resolved = resolveFormulaExtent(snapshot.document, sheet.id, item.formula);
+      if (!resolved) return group.sparklines[0]!.formula;
+      if (targetSheetId === undefined) targetSheetId = resolved.sheetId;
+      else if (targetSheetId !== resolved.sheetId) return group.sparklines[0]!.formula;
+      minRow = Math.min(minRow, resolved.row);
+      maxRow = Math.max(maxRow, resolved.row + resolved.rows - 1);
+      minCol = Math.min(minCol, resolved.column);
+      maxCol = Math.max(maxCol, resolved.column + resolved.columns - 1);
+    }
+    if (!targetSheetId) return group.sparklines[0]!.formula;
+    return refersTo(snapshot.document, {
+      sheetId: targetSheetId,
+      row: minRow,
+      column: minCol,
+      rows: maxRow - minRow + 1,
+      columns: maxCol - minCol + 1,
+    }).replace(/^=/u, '');
+  }
+
+  function handleUpdateActiveSparklineGroup(groupId: DocumentId, patch: SparklineGroupPatch) {
+    try {
+      const basis = session.capture();
+      applyStructure(basis, updateSparklineGroup(basis, sheet.id, groupId, patch));
+    } catch (err: unknown) {
+      editing.reject(err instanceof Error ? err : new Error(String(err)));
+    }
+  }
+
+  function openEditSparklineDataDialog(mode: 'group' | 'single', target?: { group: SparklineGroup; location: Coordinate; formula: string }) {
+    if (!editing.commit()) return;
+    const found = target ?? activeSparkline;
+    if (!found) return;
+    const group = 'group' in found ? found.group : found;
+    const loc = 'item' in found ? found.item.location : found.location;
+    const singleFormula = 'item' in found ? found.item.formula : found.formula;
+    setEditSparklineDraft({
+      mode,
+      groupId: group.id,
+      location: loc,
+      dataText: mode === 'group' ? groupDataSummary(group) : singleFormula,
+      locationText: mode === 'group' ? groupLocationSummary(group) : formatLocalA1Selection({ top: loc.row, left: loc.column, bottom: loc.row, right: loc.column }),
+    });
+  }
+
+  function handlePickEditSparklineData() {
+    if (!editSparklineDraft) return;
+    const trimmed = editSparklineDraft.dataText.trim();
+    setRangePicker({
+      initial: trimmed ? (trimmed.startsWith('=') ? trimmed : `=${trimmed}`) : '',
+      onDone: picked => {
+        setRangePicker(undefined);
+        if (picked) {
+          setEditSparklineDraft(current => current ? { ...current, dataText: picked.replace(/^=/u, '') } : undefined);
+        }
+      },
+    });
+  }
+
+  function handlePickEditSparklineLocation() {
+    if (!editSparklineDraft) return;
+    const trimmed = editSparklineDraft.locationText.trim();
+    setRangePicker({
+      initial: trimmed ? (trimmed.startsWith('=') ? trimmed : `=${trimmed}`) : '',
+      onDone: picked => {
+        setRangePicker(undefined);
+        if (picked) {
+          setEditSparklineDraft(current => current ? { ...current, locationText: picked.replace(/^=/u, '') } : undefined);
+        }
+      },
+    });
+  }
+
+  function handleEditSparklineSubmit(): string | undefined {
+    if (!editSparklineDraft) return undefined;
+    try {
+      const basis = session.capture();
+      const dataText = editSparklineDraft.dataText.trim();
+      requireDocument(dataText.length > 0, 'Enter a valid data range for the sparkline.');
+      if (editSparklineDraft.mode === 'group') {
+        const locText = editSparklineDraft.locationText.trim();
+        requireDocument(locText.length > 0, 'Enter a valid location range for the sparklines.');
+        const locArea = parseNameExtent(basis.document, sheet.id, locText);
+        requireDocument(locArea.sheetId === sheet.id, 'Sparkline location range must stay on the active worksheet.');
+        applyStructure(basis, editSparklineGroupData(basis, sheet.id, editSparklineDraft.groupId, dataText, locArea));
+      } else {
+        applyStructure(basis, editSingleSparklineData(basis, sheet.id, editSparklineDraft.location, dataText));
+      }
+      setEditSparklineDraft(undefined);
+      scheduleFocusGrid();
+      return undefined;
+    } catch (err: unknown) {
+      return err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  function handleHiddenEmptySubmit(emptyMode: SparklineEmptyCellMode, displayHidden: boolean) {
+    if (!hiddenEmptySparklineGroupId) return;
+    handleUpdateActiveSparklineGroup(hiddenEmptySparklineGroupId, {
+      displayEmptyCellsAs: emptyMode,
+      displayHidden,
+    });
+    setHiddenEmptySparklineGroupId(undefined);
+    scheduleFocusGrid();
+  }
+
+  function handlePickSparklineDateAxis() {
+    if (!dateAxisSparklineDraft) return;
+    const trimmed = dateAxisSparklineDraft.dateText.trim();
+    setRangePicker({
+      initial: trimmed ? (trimmed.startsWith('=') ? trimmed : `=${trimmed}`) : '',
+      onDone: picked => {
+        setRangePicker(undefined);
+        if (picked) {
+          setDateAxisSparklineDraft(current => current ? { ...current, dateText: picked.replace(/^=/u, '') } : undefined);
+        }
+      },
+    });
+  }
+
+  function handleDateAxisSubmit(): string | undefined {
+    if (!dateAxisSparklineDraft) return undefined;
+    try {
+      const basis = session.capture();
+      const dateText = dateAxisSparklineDraft.dateText.trim();
+      requireDocument(dateText.length > 0, 'Enter a valid date range.');
+      const resolved = resolveFormulaExtent(basis.document, sheet.id, dateText);
+      requireDocument(resolved, 'Enter a valid A1 range or defined name for the date axis.');
+      applyStructure(basis, updateSparklineGroup(basis, sheet.id, dateAxisSparklineDraft.groupId, {
+        dateAxis: true,
+        dateAxisRange: dateText,
+      }));
+      setDateAxisSparklineDraft(undefined);
+      scheduleFocusGrid();
+      return undefined;
+    } catch (err: unknown) {
+      return err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  function handleCustomAxisSubmit(value: number) {
+    if (!customAxisSparklineDraft) return;
+    const patch: SparklineGroupPatch = customAxisSparklineDraft.bound === 'min'
+      ? { minAxisType: 'custom', manualMin: value }
+      : { maxAxisType: 'custom', manualMax: value };
+    handleUpdateActiveSparklineGroup(customAxisSparklineDraft.groupId, patch);
+    setCustomAxisSparklineDraft(undefined);
+    scheduleFocusGrid();
+  }
+
+  function handleGroupSparklinesAction(extents: readonly CellExtent[] = selectedCellExtents()) {
+    try {
+      const basis = session.capture();
+      applyStructure(basis, groupSparklines(basis, sheet.id, extents, makeId));
+    } catch (err: unknown) {
+      editing.reject(err instanceof Error ? err : new Error(String(err)));
+    }
+  }
+
+  function handleUngroupSparklinesAction(extents: readonly CellExtent[] = selectedCellExtents()) {
+    try {
+      const basis = session.capture();
+      applyStructure(basis, ungroupSparklines(basis, sheet.id, extents, makeId));
+    } catch (err: unknown) {
+      editing.reject(err instanceof Error ? err : new Error(String(err)));
+    }
+  }
+
+  function handleClearSparklinesAction(scope: 'selected' | 'groups', extents: readonly CellExtent[] = selectedCellExtents()) {
+    try {
+      const basis = session.capture();
+      applyStructure(basis, clearSparklines(basis, sheet.id, extents, scope));
     } catch (err: unknown) {
       editing.reject(err instanceof Error ? err : new Error(String(err)));
     }
@@ -3692,6 +4060,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onInsertChart: (_chartType: ChartType, _comboPreset?: ComboPresetId) => {},
     onRecommendedCharts: () => {},
     onAllCharts: (_category?: CoreChartCategoryTab) => {},
+    onInsertSparkline: (_type: SparklineType) => {},
     onFind: () => {},
     onReplace: () => {},
     onNameManagerClick: () => {},
@@ -3759,6 +4128,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onInsertChart: (chartType: ChartType, comboPreset?: ComboPresetId) => insertChartWithType(chartType, undefined, undefined, comboPreset),
     onRecommendedCharts: () => openInsertChartDialog('recommended'),
     onAllCharts: (category?: CoreChartCategoryTab) => openInsertChartDialog('all', category),
+    onInsertSparkline: (type: SparklineType) => openCreateSparklinesDialog(type),
     onFind: () => openSearch(false),
     onReplace: () => openSearch(true),
     onNameManagerClick: () => { if (editing.commit()) setNameManagerOpen(true); },
@@ -3801,6 +4171,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onInsertChart: (chartType: ChartType, comboPreset?: ComboPresetId) => ribbonLatest.current.onInsertChart(chartType, comboPreset),
     onRecommendedCharts: () => ribbonLatest.current.onRecommendedCharts(),
     onAllCharts: (category?: CoreChartCategoryTab) => ribbonLatest.current.onAllCharts(category),
+    onInsertSparkline: (type: SparklineType) => ribbonLatest.current.onInsertSparkline(type),
     onFind: () => ribbonLatest.current.onFind(),
     onReplace: () => ribbonLatest.current.onReplace(),
     onNameManagerClick: () => ribbonLatest.current.onNameManagerClick(),
@@ -3911,6 +4282,69 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       }
       : undefined
   ), [activePivot, activePivotField, pivotFieldListOpen, pivotCallbacks]);
+
+  const sparklineLatest = useRef({
+    onUpdateGroup: (_patch: SparklineGroupPatch) => {},
+    onOpenEditGroupData: () => {},
+    onOpenEditSingleData: () => {},
+    onOpenHiddenEmpty: () => {},
+    onOpenDateAxis: () => {},
+    onOpenCustomAxis: (_bound: 'min' | 'max') => {},
+    onGroup: () => {},
+    onUngroup: () => {},
+    onClear: (_scope: 'selected' | 'groups') => {},
+  });
+  sparklineLatest.current = {
+    onUpdateGroup: patch => { if (activeSparkline) handleUpdateActiveSparklineGroup(activeSparkline.group.id, patch); },
+    onOpenEditGroupData: () => openEditSparklineDataDialog('group'),
+    onOpenEditSingleData: () => openEditSparklineDataDialog('single'),
+    onOpenHiddenEmpty: () => { if (activeSparkline && editing.commit()) setHiddenEmptySparklineGroupId(activeSparkline.group.id); },
+    onOpenDateAxis: () => {
+      if (activeSparkline && editing.commit()) {
+        setDateAxisSparklineDraft({
+          groupId: activeSparkline.group.id,
+          dateText: activeSparkline.group.dateAxisRange ?? '',
+        });
+      }
+    },
+    onOpenCustomAxis: bound => {
+      if (activeSparkline && editing.commit()) {
+        setCustomAxisSparklineDraft({
+          groupId: activeSparkline.group.id,
+          bound,
+          initialValue: bound === 'min' ? activeSparkline.group.manualMin : activeSparkline.group.manualMax,
+        });
+      }
+    },
+    onGroup: () => handleGroupSparklinesAction(),
+    onUngroup: () => handleUngroupSparklinesAction(),
+    onClear: scope => handleClearSparklinesAction(scope),
+  };
+  const sparklineCallbacks = useMemo(() => ({
+    onUpdateGroup: (patch: SparklineGroupPatch) => sparklineLatest.current.onUpdateGroup(patch),
+    onOpenEditGroupData: () => sparklineLatest.current.onOpenEditGroupData(),
+    onOpenEditSingleData: () => sparklineLatest.current.onOpenEditSingleData(),
+    onOpenHiddenEmpty: () => sparklineLatest.current.onOpenHiddenEmpty(),
+    onOpenDateAxis: () => sparklineLatest.current.onOpenDateAxis(),
+    onOpenCustomAxis: (bound: 'min' | 'max') => sparklineLatest.current.onOpenCustomAxis(bound),
+    onGroup: () => sparklineLatest.current.onGroup(),
+    onUngroup: () => sparklineLatest.current.onUngroup(),
+    onClear: (scope: 'selected' | 'groups') => sparklineLatest.current.onClear(scope),
+  }), []);
+  const sparklineSelectionStats = useMemo(
+    () => sparklineSelectionFlags(sheet.sparklineGroups, selectedCellExtents(selection)),
+    [sheet.sparklineGroups, selection],
+  );
+  const sparklineRibbonProps = useMemo<SparklineRibbonProps | undefined>(() => (
+    activeSparkline
+      ? {
+        group: activeSparkline.group,
+        canGroup: sparklineSelectionStats.canGroup,
+        canUngroup: sparklineSelectionStats.canUngroup,
+        ...sparklineCallbacks,
+      }
+      : undefined
+  ), [activeSparkline, sparklineSelectionStats, sparklineCallbacks]);
   const selectedChartData = selectedChart
     ? sheetCharts.find(c => c.chart.id === selectedChart.id)?.data
     : undefined;
@@ -4028,6 +4462,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         onInsertChart={ribbonHandlers.onInsertChart}
         onRecommendedCharts={ribbonHandlers.onRecommendedCharts}
         onAllCharts={ribbonHandlers.onAllCharts}
+        onInsertSparkline={ribbonHandlers.onInsertSparkline}
+        {...(sparklineRibbonProps && { sparklineRibbon: sparklineRibbonProps })}
         {...(chartRibbonProps && { chartRibbon: chartRibbonProps })}
         {...(pivotRibbonProps && { pivotRibbon: pivotRibbonProps })}
         onFind={ribbonHandlers.onFind} onReplace={ribbonHandlers.onReplace}
@@ -4294,7 +4730,54 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       </div>}
       {editing.manualPaste && <PasteTextDialog mode={editing.manualPaste.mode} error={editing.status}
         onSubmit={editing.submitManualPaste} onClose={editing.closeManualPaste} />}
-      {menu && <StructureMenu {...menu} onAction={action => openStructure(action, menu.target)}
+      {menu && <StructureMenu {...menu}
+        sparklineActions={(() => {
+          if (menu.target.id !== sheet.id || !menu.target.ranges.length) return undefined;
+          if (menu.actions.some(a => a.endsWith('-row') || a.endsWith('-column') || a.endsWith('-sheet'))) return undefined;
+          const anchor = menu.target.ranges[0]!;
+          const menuExtents = menu.target.ranges;
+          const found = findSparklineAt(sheet, anchor) ?? findSparklineInExtents(sheet.sparklineGroups, menuExtents);
+          if (!found) return undefined;
+          const flags = sparklineSelectionFlags(sheet.sparklineGroups, menuExtents);
+          const actions: StructureSubmenuAction[] = [
+            {
+              label: 'Edit Group Location & Data...',
+              onSelect: () => openEditSparklineDataDialog('group', {
+                group: found.group,
+                location: found.item.location,
+                formula: found.item.formula,
+              }),
+            },
+            {
+              label: "Edit Single Sparkline's Data...",
+              onSelect: () => openEditSparklineDataDialog('single', {
+                group: found.group,
+                location: found.item.location,
+                formula: found.item.formula,
+              }),
+            },
+            {
+              label: 'Group',
+              disabled: !flags.canGroup,
+              onSelect: () => handleGroupSparklinesAction(menuExtents),
+            },
+            {
+              label: 'Ungroup',
+              disabled: !flags.canUngroup,
+              onSelect: () => handleUngroupSparklinesAction(menuExtents),
+            },
+            {
+              label: 'Clear Selected Sparklines',
+              onSelect: () => handleClearSparklinesAction('selected', menuExtents),
+            },
+            {
+              label: 'Clear Selected Sparkline Groups',
+              onSelect: () => handleClearSparklinesAction('groups', menuExtents),
+            },
+          ];
+          return actions;
+        })()}
+        onAction={action => openStructure(action, menu.target)}
         onClose={() => { setMenu(undefined); scheduleFocusGrid(); }} />}
       {formatDraft && (() => {
         const draftSheet = formatDraft.basis.document.sheets.find(item => item.id === formatDraft.cell.sheetId);
@@ -4405,6 +4888,56 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         onPickLocation={handlePickPivotLocation}
         onSubmit={handleCreatePivotSubmit}
         onCancel={() => { setCreatePivotDraft(undefined); scheduleFocusGrid(); }}
+      />}
+      {createSparklineDraft && <CreateSparklinesDialog
+        dataText={createSparklineDraft.dataText}
+        locationText={createSparklineDraft.locationText}
+        suspended={rangePicker !== undefined}
+        onChangeData={dataText => setCreateSparklineDraft(current => current ? { ...current, dataText } : undefined)}
+        onChangeLocation={locationText => setCreateSparklineDraft(current => current ? { ...current, locationText } : undefined)}
+        onPickData={handlePickSparklineData}
+        onPickLocation={handlePickSparklineLocation}
+        onSubmit={handleCreateSparklineSubmit}
+        onCancel={() => { setCreateSparklineDraft(undefined); scheduleFocusGrid(); }}
+      />}
+      {editSparklineDraft && <EditSparklineDataDialog
+        mode={editSparklineDraft.mode}
+        dataText={editSparklineDraft.dataText}
+        locationText={editSparklineDraft.locationText}
+        suspended={rangePicker !== undefined}
+        onChangeData={dataText => setEditSparklineDraft(current => current ? { ...current, dataText } : undefined)}
+        onChangeLocation={locationText => setEditSparklineDraft(current => current ? { ...current, locationText } : undefined)}
+        onPickData={handlePickEditSparklineData}
+        onPickLocation={handlePickEditSparklineLocation}
+        onSubmit={handleEditSparklineSubmit}
+        onCancel={() => { setEditSparklineDraft(undefined); scheduleFocusGrid(); }}
+      />}
+      {hiddenEmptySparklineGroupId && (() => {
+        const targetGroup = sheet.sparklineGroups?.find(g => g.id === hiddenEmptySparklineGroupId);
+        if (!targetGroup) return null;
+        return (
+          <HiddenEmptyCellsDialog
+            sparklineType={targetGroup.type}
+            initialEmptyMode={targetGroup.displayEmptyCellsAs ?? 'gap'}
+            initialDisplayHidden={targetGroup.displayHidden === true}
+            onSubmit={handleHiddenEmptySubmit}
+            onCancel={() => { setHiddenEmptySparklineGroupId(undefined); scheduleFocusGrid(); }}
+          />
+        );
+      })()}
+      {dateAxisSparklineDraft && <SparklineDateAxisDialog
+        dateText={dateAxisSparklineDraft.dateText}
+        suspended={rangePicker !== undefined}
+        onChangeDate={dateText => setDateAxisSparklineDraft(current => current ? { ...current, dateText } : undefined)}
+        onPickDate={handlePickSparklineDateAxis}
+        onSubmit={handleDateAxisSubmit}
+        onCancel={() => { setDateAxisSparklineDraft(undefined); scheduleFocusGrid(); }}
+      />}
+      {customAxisSparklineDraft && <SparklineCustomAxisDialog
+        bound={customAxisSparklineDraft.bound}
+        initialValue={customAxisSparklineDraft.initialValue}
+        onSubmit={handleCustomAxisSubmit}
+        onCancel={() => { setCustomAxisSparklineDraft(undefined); scheduleFocusGrid(); }}
       />}
       {fieldSettingsModal && settingsPivot && <FieldSettingsDialog
         key={`${fieldSettingsModal.pivotId}:${fieldSettingsModal.request.mode}:${fieldSettingsModal.request.mode === 'value' ? fieldSettingsModal.request.field.id : `${fieldSettingsModal.request.area}:${fieldSettingsModal.request.field.fieldName}`}`}

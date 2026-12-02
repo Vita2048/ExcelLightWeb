@@ -168,7 +168,7 @@ export function RibbonFlyout({ label, caption, icon, iconNode, items, large = fa
     return choices.map((item, index) => {
       const { label: text, icon: glyph, detail, group, checked } = item;
       const newGroup = group !== choices[index - 1]?.group;
-      return <div key={text} role="none" className={index > 0 && (newGroup || item.divider) ? 'ribbon-flyout-divider' : undefined}>
+      return <div key={group ? `${group}:${text}` : text} role="none" className={index > 0 && (newGroup || item.divider) ? 'ribbon-flyout-divider' : undefined}>
         {group && newGroup && <div className="ribbon-flyout-heading" aria-hidden="true">{group}</div>}
         <button type="button" className={detail !== undefined ? 'ribbon-flyout-sample' : undefined}
           role={checked === undefined ? 'menuitem' : 'menuitemcheckbox'} aria-checked={checked} disabled={item.disabled}

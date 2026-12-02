@@ -21,6 +21,11 @@ import type {
   PivotAggregation, PivotAxisField, PivotFilterField, PivotReportLayout, PivotShowValuesAs,
   PivotSortRule, PivotStyleId, PivotSubtotalPosition, PivotTableDocument, PivotValueField,
 } from '../../core/pivot';
+import {
+  sparklineColorKeys,
+  type SparklineAxisScaleType, type SparklineColors, type SparklineEmptyCellMode,
+  type SparklineGroup, type SparklineItem, type SparklineType,
+} from '../../core/sparkline';
 import { DocumentError, documentLimits, formulaErrors, ownDto } from '../../core/workbook';
 import { equalDto } from '../../core/workbook-delta';
 import { migrateDetachedHeaders } from '../../core/workbook-names';
@@ -871,7 +876,11 @@ function readChartDocument(raw: unknown): ChartDocument {
 
 function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: string): SheetDocument {
   const rootObj = requireObject(parseStrictJson(readEntryText(bytes)), expectedId);
-  rejectUnknown(rootObj, 'sheetId', 'name', 'cells', 'rows', 'columns', 'filter', 'freeze', 'merges', 'conditionalFormats');
+  rejectUnknown(
+    rootObj,
+    'sheetId', 'name', 'cells', 'rows', 'columns', 'filter', 'freeze', 'merges',
+    'conditionalFormats', 'sparklineGroups',
+  );
 
   const id = requireGuid(requireProperty(rootObj, 'sheetId'), 'sheetId');
   if (id !== expectedId) {
@@ -896,6 +905,7 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
   const frozenPanes = readFreeze(rootObj);
   const filter = readFilter(rootObj);
   const conditionalFormats = readConditionalFormats(rootObj);
+  const sparklineGroups = readSparklineGroups(rootObj);
 
   return {
     id,
@@ -907,6 +917,7 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
     frozenPanes,
     ...(filter !== undefined ? { filter } : {}),
     ...(conditionalFormats !== undefined && conditionalFormats.length > 0 ? { conditionalFormats } : {}),
+    ...(sparklineGroups !== undefined && sparklineGroups.length > 0 ? { sparklineGroups } : {}),
   };
 }
 
@@ -1541,6 +1552,10 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
         sheetObj.conditionalFormats = sheet.conditionalFormats.map(serializeConditionalFormatRule);
       }
 
+      if (sheet.sparklineGroups && sheet.sparklineGroups.length > 0) {
+        sheetObj.sparklineGroups = sheet.sparklineGroups.map(serializeSparklineGroup);
+      }
+
       await writer.add(`sheets/${sheet.id}.json`, new TextReader(JSON.stringify(sheetObj, null, 2)));
     }
   } catch (err) {
@@ -1984,4 +1999,115 @@ function serializeConditionalFormatRule(rule: ConditionalFormatRule): Record<str
         ...(rule.showIconOnly !== undefined ? { showIconOnly: rule.showIconOnly } : {}),
       };
   }
+}
+
+function readSparklineGroups(root: Record<string, unknown>): readonly SparklineGroup[] | undefined {
+  if (!Object.hasOwn(root, 'sparklineGroups')) return undefined;
+  const val = root.sparklineGroups;
+  if (!Array.isArray(val)) {
+    throw new PackageException('sparklineGroups must be an array.');
+  }
+  return val.map(readSparklineGroup);
+}
+
+function readSparklineGroup(raw: unknown): SparklineGroup {
+  const obj = requireObject(raw, 'sparklineGroup');
+  rejectUnknown(
+    obj,
+    'id', 'type', 'sparklines', 'stylePreset', 'lineWeight',
+    'displayEmptyCellsAs', 'displayHidden', 'rightToLeft', 'displayXAxis',
+    'markers', 'high', 'low', 'first', 'last', 'negative',
+    'dateAxis', 'dateAxisRange', 'minAxisType', 'maxAxisType',
+    'manualMin', 'manualMax', 'colors',
+  );
+  const id = requireGuid(requireProperty(obj, 'id'), 'id');
+  const type = requireString(requireProperty(obj, 'type'), 'type') as SparklineType;
+  const itemsRaw = requireProperty(obj, 'sparklines');
+  if (!Array.isArray(itemsRaw)) {
+    throw new PackageException('sparklineGroup.sparklines must be an array.');
+  }
+  const sparklines: SparklineItem[] = itemsRaw.map((entry, idx) => {
+    const itemObj = requireObject(entry, `sparklines[${idx}]`);
+    rejectUnknown(itemObj, 'location', 'formula');
+    const locObj = requireObject(requireProperty(itemObj, 'location'), `sparklines[${idx}].location`);
+    rejectUnknown(locObj, 'row', 'column');
+    return {
+      location: {
+        row: requireInt(requireProperty(locObj, 'row'), `sparklines[${idx}].location.row`),
+        column: requireInt(requireProperty(locObj, 'column'), `sparklines[${idx}].location.column`),
+      },
+      formula: requireString(requireProperty(itemObj, 'formula'), `sparklines[${idx}].formula`),
+    };
+  });
+
+  let colors: SparklineColors | undefined;
+  if (Object.hasOwn(obj, 'colors')) {
+    const cObj = requireObject(obj.colors, 'colors');
+    rejectUnknown(cObj, ...sparklineColorKeys);
+    const parsed: Record<string, string> = {};
+    for (const key of sparklineColorKeys) {
+      if (Object.hasOwn(cObj, key)) {
+        parsed[key] = requireString(cObj[key], `colors.${key}`).toUpperCase();
+      }
+    }
+    colors = parsed as SparklineColors;
+  }
+
+  return {
+    id,
+    type,
+    sparklines,
+    ...(Object.hasOwn(obj, 'stylePreset') ? { stylePreset: requireString(obj.stylePreset, 'stylePreset') } : {}),
+    ...(Object.hasOwn(obj, 'lineWeight') ? { lineWeight: requireFinite(obj.lineWeight, 'lineWeight') } : {}),
+    ...(Object.hasOwn(obj, 'displayEmptyCellsAs')
+      ? { displayEmptyCellsAs: requireString(obj.displayEmptyCellsAs, 'displayEmptyCellsAs') as SparklineEmptyCellMode } : {}),
+    ...(Object.hasOwn(obj, 'displayHidden') ? { displayHidden: requireBool(obj.displayHidden, 'displayHidden') } : {}),
+    ...(Object.hasOwn(obj, 'rightToLeft') ? { rightToLeft: requireBool(obj.rightToLeft, 'rightToLeft') } : {}),
+    ...(Object.hasOwn(obj, 'displayXAxis') ? { displayXAxis: requireBool(obj.displayXAxis, 'displayXAxis') } : {}),
+    ...(Object.hasOwn(obj, 'markers') ? { markers: requireBool(obj.markers, 'markers') } : {}),
+    ...(Object.hasOwn(obj, 'high') ? { high: requireBool(obj.high, 'high') } : {}),
+    ...(Object.hasOwn(obj, 'low') ? { low: requireBool(obj.low, 'low') } : {}),
+    ...(Object.hasOwn(obj, 'first') ? { first: requireBool(obj.first, 'first') } : {}),
+    ...(Object.hasOwn(obj, 'last') ? { last: requireBool(obj.last, 'last') } : {}),
+    ...(Object.hasOwn(obj, 'negative') ? { negative: requireBool(obj.negative, 'negative') } : {}),
+    ...(Object.hasOwn(obj, 'dateAxis') ? { dateAxis: requireBool(obj.dateAxis, 'dateAxis') } : {}),
+    ...(Object.hasOwn(obj, 'dateAxisRange') ? { dateAxisRange: requireString(obj.dateAxisRange, 'dateAxisRange') } : {}),
+    ...(Object.hasOwn(obj, 'minAxisType')
+      ? { minAxisType: requireString(obj.minAxisType, 'minAxisType') as SparklineAxisScaleType } : {}),
+    ...(Object.hasOwn(obj, 'maxAxisType')
+      ? { maxAxisType: requireString(obj.maxAxisType, 'maxAxisType') as SparklineAxisScaleType } : {}),
+    ...(Object.hasOwn(obj, 'manualMin') ? { manualMin: requireFinite(obj.manualMin, 'manualMin') } : {}),
+    ...(Object.hasOwn(obj, 'manualMax') ? { manualMax: requireFinite(obj.manualMax, 'manualMax') } : {}),
+    ...(colors !== undefined ? { colors } : {}),
+  };
+}
+
+function serializeSparklineGroup(group: SparklineGroup): Record<string, unknown> {
+  return {
+    id: group.id,
+    type: group.type,
+    sparklines: group.sparklines.map(item => ({
+      location: { row: item.location.row, column: item.location.column },
+      formula: item.formula,
+    })),
+    ...(group.stylePreset !== undefined ? { stylePreset: group.stylePreset } : {}),
+    ...(group.lineWeight !== undefined ? { lineWeight: group.lineWeight } : {}),
+    ...(group.displayEmptyCellsAs !== undefined ? { displayEmptyCellsAs: group.displayEmptyCellsAs } : {}),
+    ...(group.displayHidden !== undefined ? { displayHidden: group.displayHidden } : {}),
+    ...(group.rightToLeft !== undefined ? { rightToLeft: group.rightToLeft } : {}),
+    ...(group.displayXAxis !== undefined ? { displayXAxis: group.displayXAxis } : {}),
+    ...(group.markers !== undefined ? { markers: group.markers } : {}),
+    ...(group.high !== undefined ? { high: group.high } : {}),
+    ...(group.low !== undefined ? { low: group.low } : {}),
+    ...(group.first !== undefined ? { first: group.first } : {}),
+    ...(group.last !== undefined ? { last: group.last } : {}),
+    ...(group.negative !== undefined ? { negative: group.negative } : {}),
+    ...(group.dateAxis !== undefined ? { dateAxis: group.dateAxis } : {}),
+    ...(group.dateAxisRange !== undefined ? { dateAxisRange: group.dateAxisRange } : {}),
+    ...(group.minAxisType !== undefined ? { minAxisType: group.minAxisType } : {}),
+    ...(group.maxAxisType !== undefined ? { maxAxisType: group.maxAxisType } : {}),
+    ...(group.manualMin !== undefined ? { manualMin: group.manualMin } : {}),
+    ...(group.manualMax !== undefined ? { manualMax: group.manualMax } : {}),
+    ...(group.colors !== undefined ? { colors: { ...group.colors } } : {}),
+  };
 }

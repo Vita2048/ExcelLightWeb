@@ -1,5 +1,6 @@
 import { rewriteChartFormulaRefs } from '../core/chart';
 import { rewriteConditionalFormatFormulas, withConditionalFormats } from '../core/conditional-format';
+import { rewriteSparklineGroupFormulas, withSparklineGroups } from '../core/sparkline';
 import { columnLetters, parseFormula, quoteSheet, referenceBox, renameTableReferences, shiftEnclosedRows } from '../core/formula-references';
 import { formatCellValue } from '../core/formats/cell-format';
 import { cellKey, findCell, type CellContent, type CellDocument, type IdFactory, type SheetDocument,
@@ -76,8 +77,14 @@ function renamePython(document: WorkbookDocument, oldName: string, newName: stri
     );
     const cfChanged = nextCf && sheet.conditionalFormats &&
       nextCf.some((rule, idx) => rule !== sheet.conditionalFormats![idx]);
-    const updatedSheet = cells.some((cell, index) => cell !== sheet.cells[index]) ? { ...sheet, cells } : sheet;
-    return cfChanged ? withConditionalFormats(updatedSheet, nextCf) : updatedSheet;
+    const nextSparklines = sheet.sparklineGroups?.map(group =>
+      rewriteSparklineGroupFormulas(group, source => renameTableReferences(source, oldName, newName)),
+    );
+    const sparkChanged = nextSparklines && sheet.sparklineGroups &&
+      nextSparklines.some((group, idx) => group !== sheet.sparklineGroups![idx]);
+    const updatedCells = cells.some((cell, index) => cell !== sheet.cells[index]) ? { ...sheet, cells } : sheet;
+    const updatedCf = cfChanged ? withConditionalFormats(updatedCells, nextCf) : updatedCells;
+    return sparkChanged ? withSparklineGroups(updatedCf, nextSparklines) : updatedCf;
   });
   const charts = document.charts?.map(chart =>
     rewriteChartFormulaRefs(chart, source => renameTableReferences(source, oldName, newName)),

@@ -7,6 +7,10 @@ import {
 import {
   pivotAggregations, pivotReportLayouts, pivotShowValuesAsModes, pivotStyles, pivotSubtotalPositions,
 } from './pivot';
+import {
+  sparklineAxisScaleTypes, sparklineColorKeys, sparklineEmptyCellModes, sparklineLimits, sparklineTypes,
+  type SparklineGroup,
+} from './sparkline';
 import { borderStyles, borderEdges } from './formats/borders';
 import { fillPatterns, fillShadings, isFontFamily } from './formats/appearance';
 import {
@@ -394,6 +398,79 @@ function validateConditionalFormats(
   }
 }
 
+function validateSparklineGroups(
+  groups: readonly SparklineGroup[] | undefined,
+  addId: (id: DocumentId) => void,
+): void {
+  if (groups === undefined) return;
+  requireDocument(Array.isArray(groups) && groups.length <= sparklineLimits.groupsPerSheet,
+    `A worksheet may contain at most ${sparklineLimits.groupsPerSheet} sparkline groups.`);
+  const usedLocations = new Set<number>();
+  for (const group of groups) {
+    requireDocument(group && typeof group === 'object', 'Invalid sparkline group.');
+    addId(group.id);
+    requireDocument(sparklineTypes.includes(group.type), 'Invalid sparkline type.');
+    requireDocument(Array.isArray(group.sparklines) && group.sparklines.length >= 1 &&
+      group.sparklines.length <= sparklineLimits.itemsPerGroup,
+    'Sparkline group requires at least one sparkline.');
+    for (const item of group.sparklines) {
+      requireDocument(item && typeof item === 'object' && item.location && isCoordinate(item.location),
+        'Sparkline location is outside the worksheet.');
+      const key = cellKey(item.location);
+      requireDocument(!usedLocations.has(key), 'Only one sparkline may occupy each worksheet cell.');
+      usedLocations.add(key);
+      requireDocument(typeof item.formula === 'string' && item.formula.trim().length > 0 &&
+        validText(item.formula, limits.formulaLength),
+      'Sparkline requires a valid data range.');
+    }
+    if (group.stylePreset !== undefined) {
+      requireDocument(typeof group.stylePreset === 'string' && group.stylePreset.length > 0 && validText(group.stylePreset, 64),
+        'Invalid sparkline style preset.');
+    }
+    if (group.lineWeight !== undefined) {
+      requireDocument(Number.isFinite(group.lineWeight) &&
+        group.lineWeight >= sparklineLimits.minLineWeight &&
+        group.lineWeight <= sparklineLimits.maxLineWeight,
+      `Sparkline lineWeight must be between ${sparklineLimits.minLineWeight} and ${sparklineLimits.maxLineWeight}.`);
+    }
+    if (group.displayEmptyCellsAs !== undefined) {
+      requireDocument(sparklineEmptyCellModes.includes(group.displayEmptyCellsAs), 'Invalid sparkline empty cell display mode.');
+    }
+    for (const flag of [
+      group.displayHidden, group.rightToLeft, group.displayXAxis,
+      group.markers, group.high, group.low, group.first, group.last, group.negative, group.dateAxis,
+    ]) {
+      requireDocument(flag === undefined || typeof flag === 'boolean', 'Invalid sparkline boolean flag.');
+    }
+    if (group.dateAxisRange !== undefined) {
+      requireDocument(typeof group.dateAxisRange === 'string' && group.dateAxisRange.trim().length > 0 &&
+        validText(group.dateAxisRange, limits.formulaLength),
+      'Invalid sparkline dateAxisRange.');
+    }
+    if (group.minAxisType !== undefined) {
+      requireDocument(sparklineAxisScaleTypes.includes(group.minAxisType), 'Invalid sparkline minAxisType.');
+    }
+    if (group.maxAxisType !== undefined) {
+      requireDocument(sparklineAxisScaleTypes.includes(group.maxAxisType), 'Invalid sparkline maxAxisType.');
+    }
+    if (group.manualMin !== undefined) {
+      requireDocument(Number.isFinite(group.manualMin), 'Sparkline manualMin must be a finite number.');
+    }
+    if (group.manualMax !== undefined) {
+      requireDocument(Number.isFinite(group.manualMax), 'Sparkline manualMax must be a finite number.');
+    }
+    if (group.colors !== undefined) {
+      requireDocument(group.colors && typeof group.colors === 'object' && !Array.isArray(group.colors),
+        'Invalid sparkline colors.');
+      for (const [k, v] of Object.entries(group.colors)) {
+        requireDocument((sparklineColorKeys as readonly string[]).includes(k) &&
+          (v === undefined || typeof v === 'string' && validColor(v)),
+        'Sparkline colors must be six uppercase hex digits.');
+      }
+    }
+  }
+}
+
 function validateSheets(document: WorkbookDocument, addId: (id: DocumentId) => void): void {
   const sheetNames = new Set<string>();
   const blocks = new Set<DocumentId>();
@@ -411,6 +488,7 @@ function validateSheets(document: WorkbookDocument, addId: (id: DocumentId) => v
     validateDimensions(sheet.columns, limits.columns);
     validateFilter(sheet.filter);
     validateConditionalFormats(sheet.conditionalFormats, addId);
+    validateSparklineGroups(sheet.sparklineGroups, addId);
     requireDocument(sheet.frozenPanes && inRange(sheet.frozenPanes.rows, 0, limits.rows - 1) &&
       inRange(sheet.frozenPanes.columns, 0, limits.columns - 1), 'Invalid frozen panes.');
     requireDocument(Array.isArray(sheet.cells) && Array.isArray(sheet.merges), 'Sheet cells or merges are missing.');

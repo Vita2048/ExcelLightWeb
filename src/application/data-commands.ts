@@ -2,6 +2,11 @@ import { conditionalFormatLimits, withConditionalFormats, type ConditionalFormat
 import { formatCellValue } from '../core/formats/cell-format';
 import { columnLetters, copyReferences } from '../core/formula-references';
 import { maskRows, RowMask } from '../core/row-mask';
+import {
+  rewriteSparklineFormula,
+  withSparklineGroups,
+  type SparklineGroup,
+} from '../core/sparkline';
 import { cellKey, documentLimits, findCell, resolvedCellStyle, worksheetViewport, type CellDocument, type CellExtent, type SheetDocument,
   type SheetFilter, type WorkbookDocument } from '../core/workbook';
 import { extentContains, lastColumn, lastRow, tableDesign, tableInputExtent } from '../core/workbook-names';
@@ -171,9 +176,12 @@ export function sortData(basis: WorkbookSnapshot, range: CellExtent & { readonly
       placed.push(destination === source && content === cell.content ? cell : { ...cell, row: destination, content });
     }
   }
-  let updated: SheetDocument = withConditionalFormats(
-    { ...sheet, cells: [...rest, ...placed] },
-    remapConditionalFormatsForSort(sheet.conditionalFormats, first, lastRow(work), work.column, lastColumn(work), ordered, rows),
+  let updated: SheetDocument = withSparklineGroups(
+    withConditionalFormats(
+      { ...sheet, cells: [...rest, ...placed] },
+      remapConditionalFormatsForSort(sheet.conditionalFormats, first, lastRow(work), work.column, lastColumn(work), ordered, rows),
+    ),
+    remapSparklineGroupsForSort(sheet.sparklineGroups, first, lastRow(work), work.column, lastColumn(work), ordered, rows),
   );
   const filter = sheet.filter;
   if (filter && work.row <= lastRow(filter) && lastRow(work) >= filter.row &&
@@ -259,6 +267,47 @@ function remapConditionalFormatsForSort(
     return { ...rule, appliesTo: nextAreas.slice(0, conditionalFormatLimits.areasPerRule) };
   });
   return changed ? nextRules : rules;
+}
+
+function remapSparklineGroupsForSort(
+  groups: readonly SparklineGroup[] | undefined,
+  firstRow: number,
+  lastSortRow: number,
+  firstCol: number,
+  lastSortCol: number,
+  ordered: readonly number[],
+  rows: readonly number[],
+): readonly SparklineGroup[] | undefined {
+  if (!groups?.length) return groups;
+  const rowMap = new Map<number, number>();
+  let anyMoved = false;
+  for (let i = 0; i < rows.length; i++) {
+    rowMap.set(ordered[i]!, rows[i]!);
+    if (ordered[i] !== rows[i]) anyMoved = true;
+  }
+  if (!anyMoved) return groups;
+
+  let changed = false;
+  const nextGroups = groups.map(group => {
+    let groupChanged = false;
+    const sparklines = group.sparklines.map(item => {
+      const { row, column } = item.location;
+      if (row < firstRow || row > lastSortRow || column < firstCol || column > lastSortCol) {
+        return item;
+      }
+      const destRow = rowMap.get(row);
+      if (destRow === undefined || destRow === row) return item;
+      groupChanged = true;
+      changed = true;
+      const dr = destRow - row;
+      return {
+        location: { row: destRow, column },
+        formula: rewriteSparklineFormula(item.formula, source => copyReferences(source, dr, 0)),
+      };
+    });
+    return groupChanged ? { ...group, sparklines } : group;
+  });
+  return changed ? nextGroups : groups;
 }
 
 /** Rows hidden by filter criteria. Manually hidden dimensions are not part of this mask. */

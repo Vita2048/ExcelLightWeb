@@ -633,9 +633,9 @@ function writeX14Cfvo(cfvo: CfvoThreshold, gte?: boolean): string {
 export function writeSheetConditionalFormats(
   sheet: SheetDocument,
   dxfIndexOf: (style: CellStyle) => number,
-): { readonly standardXml: string; readonly extLstXml: string } {
+): { readonly standardXml: string; readonly extXml: string } {
   const rules = normalizeRulePriorities(sheet.conditionalFormats ?? []);
-  if (rules.length === 0) return { standardXml: '', extLstXml: '' };
+  if (rules.length === 0) return { standardXml: '', extXml: '' };
 
   const standardBlocks: string[] = [];
   const x14Blocks: string[] = [];
@@ -822,11 +822,11 @@ export function writeSheetConditionalFormats(
     }
   }
 
-  const extLstXml = x14Blocks.length > 0
-    ? `<extLst><ext uri="${cfX14ExtensionUri}" xmlns:x14="${x14Namespace}"><x14:conditionalFormattings>${x14Blocks.join('')}</x14:conditionalFormattings></ext></extLst>`
+  const extXml = x14Blocks.length > 0
+    ? `<ext uri="${cfX14ExtensionUri}" xmlns:x14="${x14Namespace}"><x14:conditionalFormattings>${x14Blocks.join('')}</x14:conditionalFormattings></ext>`
     : '';
   return {
     standardXml: standardBlocks.join(''),
-    extLstXml,
+    extXml,
   };
 }

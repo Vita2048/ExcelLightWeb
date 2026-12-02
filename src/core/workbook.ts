@@ -169,6 +169,7 @@ export interface PythonBlock {
 import type { ChartDocument } from './chart';
 import type { ConditionalFormatRule } from './conditional-format';
 import type { PivotTableDocument } from './pivot';
+import type { SparklineGroup } from './sparkline';
 
 export type SpillKind = 'python' | 'formula' | 'pivot';
 export interface SpillDimensions {
@@ -199,6 +200,7 @@ export interface SheetDocument {
   readonly frozenPanes: FrozenPanes;
   readonly filter?: SheetFilter;
   readonly conditionalFormats?: readonly ConditionalFormatRule[];
+  readonly sparklineGroups?: readonly SparklineGroup[];
 }
 export interface WorkbookDocument {
   readonly id: DocumentId;

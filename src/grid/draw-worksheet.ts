@@ -1,4 +1,6 @@
 import type { EvaluatedCellConditionalFormat, SheetConditionalFormatResult } from '../calculation/conditional-format';
+import type { EvaluatedSparkline, SheetSparklineResult } from '../calculation/sparkline';
+import { findSparklineAt } from '../core/sparkline';
 import { findCell, findColumnStyle, findRowStyle, type CellBorder, type CellDocument, type CellExtent, type CellStyle, type SheetDocument, type WorkbookName } from '../core/workbook';
 import { mergeAt } from '../application/border-commands';
 import { cellBorders, type BorderSegment } from '../core/formats/borders';
@@ -6,6 +8,7 @@ import { displayCellValue } from '../core/formats/cell-format';
 import { drawBorder } from './border-rendering';
 import { applyConditionalFormatStyle, cellFont, drawCellFill, drawAlignedText, effectiveCellStyle, usesLightPaper } from './cell-appearance';
 import { drawConditionalIcon, drawDataBar } from './conditional-format-rendering';
+import { drawSparkline } from './sparkline-rendering';
 import {
   canCellOverflow,
   findOffscreenOverflowCandidates,
@@ -45,6 +48,7 @@ interface GridFrame {
   readonly resizePreview?: Area | undefined;
   readonly tables?: readonly WorkbookName[] | undefined;
   readonly conditionalFormats?: SheetConditionalFormatResult | undefined;
+  readonly sparklines?: SheetSparklineResult | undefined;
   readonly frozenRows: number;
   readonly frozenColumns: number;
   readonly frozenHeight: number;
@@ -203,6 +207,7 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
       isCenterContinuous: boolean;
     }[] = [];
     const bordered: { style: CellStyle; merge: CellExtent | undefined; row: Track; column: Track; rect: { x: number; y: number; width: number; height: number } }[] = [];
+    const sparklineEntries: { sparkline: EvaluatedSparkline; rect: { x: number; y: number; width: number; height: number } }[] = [];
     const singleArea = areas.length === 1 ? areas[0] : undefined;
     for (const row of rows) {
       const rowStyle = findRowStyle(frame.sheet, row.index);
@@ -234,6 +239,8 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
           target.fillStyle = tint;
           target.fillRect(rect.x, rect.y, rect.width, rect.height);
         }
+        const sparkline = frame.sparklines?.get(cellPoint.row, cellPoint.column);
+        if (sparkline) sparklineEntries.push({ sparkline, rect });
         if (!cell) continue;
         if (!merge && cellStyle?.alignment === 'centerContinuous') {
           const hasText = (item: CellDocument, itemStyle: CellStyle | undefined) =>
@@ -346,6 +353,9 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
           }
         }
       }
+    }
+    for (const entry of sparklineEntries) {
+      drawSparkline(target, entry.sparkline, entry.rect, scale, forced);
     }
     const defaultFont = cellFont(undefined, fontFamily, scale).css;
     target.font = defaultFont;
@@ -476,6 +486,22 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
       context.strokeStyle = forced ? 'Highlight' : accent;
       context.globalAlpha = forced ? 1 : 0.65;
       outline(spillArea, 1.5);
+      context.restore();
+    }
+    const activeSparkline = frame.sparklines ? findSparklineAt(frame.sheet, selection.anchor) : undefined;
+    if (activeSparkline && activeSparkline.group.sparklines.length > 1) {
+      context.save();
+      context.strokeStyle = forced ? 'Highlight' : '#5B9BD5';
+      context.globalAlpha = forced ? 1 : 0.75;
+      for (const item of activeSparkline.group.sparklines) {
+        if (item.location.row === selection.anchor.row && item.location.column === selection.anchor.column) continue;
+        outline({
+          top: item.location.row,
+          left: item.location.column,
+          bottom: item.location.row,
+          right: item.location.column,
+        }, 1.5);
+      }
       context.restore();
     }
     context.strokeStyle = accent;

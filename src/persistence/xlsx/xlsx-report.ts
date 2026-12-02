@@ -10,6 +10,7 @@ export const exchangeCodes = Object.freeze({
   tables: 'tables',
   validations: 'validations',
   conditionalFormats: 'conditional-formats',
+  sparklines: 'sparklines',
   pictures: 'pictures',
   pivots: 'pivots',
   macros: 'macros',

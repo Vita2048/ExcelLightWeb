@@ -4,6 +4,7 @@ import { columnLetters } from '../../core/formula-references';
 import { validateWorkbook } from '../../core/workbook-validation';
 import { PackageException } from '../native';
 import { writeSheetConditionalFormats } from './xlsx-conditional-formats';
+import { writeSheetSparklines } from './xlsx-sparklines';
 import { createStyleWriter } from './xlsx-styles';
 import { escapeAttribute, escapeText } from './xlsx-xml';
 import { exchangeCodes, XlsxReport } from './xlsx-report';
@@ -231,9 +232,18 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
 
   for (const row of sheet.rows) if (row.index > maxRow) maxRow = row.index;
   for (const column of sheet.columns) if (column.index > maxColumn) maxColumn = column.index;
+  for (const group of sheet.sparklineGroups ?? []) {
+    for (const item of group.sparklines) {
+      if (item.location.row > maxRow) maxRow = item.location.row;
+      if (item.location.column > maxColumn) maxColumn = item.location.column;
+    }
+  }
   const merges = sheet.merges.map(merge => `<mergeCell ref="${address(merge.row, merge.column)}:` +
     `${address(merge.row + merge.rows - 1, merge.column + merge.columns - 1)}"/>`).join('');
-  const { standardXml, extLstXml } = writeSheetConditionalFormats(sheet, dxfIndexOf);
+  const { standardXml, extXml: cfExtXml } = writeSheetConditionalFormats(sheet, dxfIndexOf);
+  const sparklineExtXml = writeSheetSparklines(sheet);
+  const combinedExt = cfExtXml + sparklineExtXml;
+  const extLstXml = combinedExt ? `<extLst>${combinedExt}</extLst>` : '';
 
   return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     `<worksheet xmlns="${spreadsheetNamespace}" xmlns:r="${relationshipNamespace}">` +
