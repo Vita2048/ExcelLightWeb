@@ -3,6 +3,7 @@ import type { CellCache, CellDocument, CellStyle, SheetDocument, WorkbookDocumen
 import { columnLetters } from '../../core/formula-references';
 import { validateWorkbook } from '../../core/workbook-validation';
 import { PackageException } from '../native';
+import { writeSheetConditionalFormats } from './xlsx-conditional-formats';
 import { createStyleWriter } from './xlsx-styles';
 import { escapeAttribute, escapeText } from './xlsx-xml';
 import { exchangeCodes, XlsxReport } from './xlsx-report';
@@ -40,7 +41,7 @@ export function inspectXlsxExport(document: WorkbookDocument): XlsxReport {
   report.add(exchangeCodes.unevaluatedFormulas,
     'Formula text and stored caches are written. Formulas are not evaluated. Unsupported formula text is not replaced with zero.');
   report.add(exchangeCodes.omittedObjects,
-    'Charts, pivots, comments, tables, defined names, validations, conditional formats, drawings and macros are not exported.');
+    'Charts, pivots, comments, tables, defined names, validations, drawings and macros are not exported.');
   if (document.names.some(name => !name.isTable)) {
     report.add(exchangeCodes.definedNames, 'Workbook named ranges and comments are omitted from XLSX. Native .exlt retains them.');
   }
@@ -173,7 +174,7 @@ function paneXml(sheet: SheetDocument): string {
 }
 
 function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | undefined) => number,
-  strings: SharedStrings, report: XlsxReport): string {
+  dxfIndexOf: (style: CellStyle) => number, strings: SharedStrings, report: XlsxReport): string {
   const dimensionRows = new Map(sheet.rows.map(row => [row.index, row]));
   const dimensionColumns = new Map(sheet.columns.map(column => [column.index, column]));
   const cellsByRow = new Map<number, CellDocument[]>();
@@ -232,6 +233,7 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
   for (const column of sheet.columns) if (column.index > maxColumn) maxColumn = column.index;
   const merges = sheet.merges.map(merge => `<mergeCell ref="${address(merge.row, merge.column)}:` +
     `${address(merge.row + merge.rows - 1, merge.column + merge.columns - 1)}"/>`).join('');
+  const { standardXml, extLstXml } = writeSheetConditionalFormats(sheet, dxfIndexOf);
 
   return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     `<worksheet xmlns="${spreadsheetNamespace}" xmlns:r="${relationshipNamespace}">` +
@@ -241,6 +243,8 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
     (columnsXml ? `<cols>${columnsXml}</cols>` : '') +
     `<sheetData>${rowsXml}</sheetData>` +
     (merges ? `<mergeCells count="${sheet.merges.length}">${merges}</mergeCells>` : '') +
+    standardXml +
+    extLstXml +
     '</worksheet>';
 }
 
@@ -288,7 +292,8 @@ export async function writeXlsx(document: WorkbookDocument): Promise<XlsxExport>
   const report = inspectXlsxExport(document);
   const styles = createStyleWriter();
   const strings = new SharedStrings();
-  const sheets = document.sheets.map(sheet => worksheetXml(sheet, style => styles.indexOf(style), strings, report));
+  const sheets = document.sheets.map(sheet =>
+    worksheetXml(sheet, style => styles.indexOf(style), dxf => styles.dxfIndexOf(dxf), strings, report));
   const hasSharedStrings = strings.items.length > 0;
 
   const writer = new ZipWriter(new BlobWriter(exportMimeType), { useWebWorkers: false, zip64: false });

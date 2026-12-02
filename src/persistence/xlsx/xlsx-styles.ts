@@ -1,4 +1,5 @@
 import type { Element } from '@xmldom/xmldom';
+import { normalizeDxfStyle } from '../../core/conditional-format';
 import type { CellBorder, CellFill, CellStyle } from '../../core/workbook';
 import { borderStyles } from '../../core/formats/borders';
 import { fillPatterns, type FillShading } from '../../core/formats/appearance';
@@ -226,14 +227,74 @@ interface XfRecord {
   readonly alignment?: Element;
 }
 
+export function readDxfElement(element: Element, report: XlsxReport,
+  numberFormatForId: (id: number | undefined) => string | undefined = () => undefined): CellStyle | undefined {
+  const fontEl = firstChild(element, 'font');
+  const font = fontEl ? readFont(fontEl, report) : undefined;
+  if (font?.shadow) report.add(exchangeCodes.fontEffects, 'Unsupported font effects are omitted.');
+  const fillEl = firstChild(element, 'fill');
+  let fill: FillRecord | undefined;
+  if (fillEl) {
+    const gradient = firstChild(fillEl, 'gradientFill');
+    const pattern = firstChild(fillEl, 'patternFill');
+    if (gradient || (pattern && attr(pattern, 'patternType') && attr(pattern, 'patternType') !== 'solid')) {
+      fill = readFill(fillEl, report);
+    } else if (pattern) {
+      const patternType = attr(pattern, 'patternType');
+      if (patternType !== 'none') {
+        const bg = readColor(firstChild(pattern, 'bgColor'), report, exchangeCodes.themeFill, 'A non-RGB fill was omitted.', false);
+        const fg = readColor(firstChild(pattern, 'fgColor'), report, exchangeCodes.themeFill, 'A non-RGB fill was omitted.', false);
+        const solid = bg !== 'default' && bg !== 'loss' ? bg.rgb :
+          fg !== 'default' && fg !== 'loss' ? fg.rgb : undefined;
+        if (solid) fill = { fillRgb: solid };
+      }
+    }
+  }
+  const borderEl = firstChild(element, 'border');
+  const border = borderEl ? readBorder(borderEl, report) : undefined;
+  const legacyBorders = border ? legacyBorderText(border, font?.color) : undefined;
+  const numFmtEl = firstChild(element, 'numFmt');
+  const rawFormatCode = attr(numFmtEl, 'formatCode');
+  const rawNumFmtId = attr(numFmtEl, 'numFmtId');
+  const numberFormat = rawFormatCode && rawFormatCode !== 'General'
+    ? rawFormatCode
+    : rawNumFmtId !== undefined
+      ? numberFormatForId(Number(rawNumFmtId))
+      : undefined;
+
+  const raw: CellStyle = {
+    ...(font?.bold ? { bold: true } : {}),
+    ...(numberFormat ? { numberFormat } : {}),
+    ...(fill?.fillRgb ? { fillRgb: fill.fillRgb } : {}),
+    ...(font?.family ? { fontFamily: font.family } : {}),
+    ...(font?.size !== undefined ? { fontSize: font.size } : {}),
+    ...(font?.italic ? { italic: true } : {}),
+    ...(font && font.underline !== 'none' ? { underline: true } : {}),
+    ...(font?.color ? { textRgb: font.color } : {}),
+    ...(legacyBorders ? { borders: legacyBorders } : {}),
+    ...(font?.underline === 'double' || font?.underline === 'doubleAccounting' ? { doubleUnderline: true } : {}),
+    ...(font?.strikethrough ? { strikethrough: true } : {}),
+    ...(font?.script ? { script: font.script } : {}),
+    ...(font?.underline === 'singleAccounting' || font?.underline === 'doubleAccounting'
+      ? { underlineKind: font.underline } : {}),
+    ...(fill?.fillDetails ? { fillDetails: fill.fillDetails } : {}),
+    ...(!legacyBorders && border && Object.keys(borderDetails(border)).length > 0
+      ? { borderDetails: borderDetails(border) } : {}),
+  };
+  const normalized = normalizeDxfStyle(raw);
+  return Object.keys(normalized).length > 0 ? normalized : undefined;
+}
+
 export interface ReadStyles {
   cellStyle(index: number | undefined): CellStyle | undefined;
+  dxfStyle(index: number | undefined): CellStyle | undefined;
   isDateFormatted(index: number | undefined): boolean;
   numberFormatForId(numFmtId: number | undefined): string | undefined;
 }
 
 const emptyStyles: ReadStyles = Object.freeze({
   cellStyle: () => undefined,
+  dxfStyle: () => undefined,
   isDateFormatted: () => false,
   numberFormatForId: () => undefined,
 });
@@ -339,7 +400,22 @@ export function readStyles(bytes: Uint8Array | undefined, report: XlsxReport): R
     return stripped.includes('y') || stripped.includes('d');
   }
 
-  return { cellStyle, isDateFormatted, numberFormatForId: (id: number | undefined) => numberFormatForId(id, false) };
+  const dxfRecords = childElements(firstChild(root, 'dxfs'), 'dxf');
+  const dxfCached = new Map<number, CellStyle | undefined>();
+  function dxfStyle(index: number | undefined): CellStyle | undefined {
+    if (index === undefined || index < 0 || index >= dxfRecords.length) return undefined;
+    if (dxfCached.has(index)) return dxfCached.get(index);
+    const parsed = readDxfElement(dxfRecords[index]!, report, id => numberFormatForId(id, false));
+    dxfCached.set(index, parsed);
+    return parsed;
+  }
+
+  return {
+    cellStyle,
+    dxfStyle,
+    isDateFormatted,
+    numberFormatForId: (id: number | undefined) => numberFormatForId(id, false),
+  };
 }
 
 function borderDetails(border: BorderRecord): NonNullable<CellStyle['borderDetails']> {
@@ -372,6 +448,8 @@ const sideNames = ['left', 'right', 'top', 'bottom'] as const;
 export interface StyleWriter {
   /** Register a cell style and return its cellXfs index. Deduplicates fonts, fills, borders and formats. */
   indexOf(style: CellStyle | undefined): number;
+  /** Register a differential conditional-format style and return its dxfs index. */
+  dxfIndexOf(style: CellStyle): number;
   /** Serialize the styles part after all cell styles were registered. */
   toXml(): string;
 }
@@ -390,6 +468,8 @@ export function createStyleWriter(): StyleWriter {
   const borderIndex = new Map<string, number>();
   const xfs: string[] = ['<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'];
   const xfIndex = new Map<string, number>([['', 0]]);
+  const dxfs: string[] = [];
+  const dxfIndex = new Map<string, number>();
 
   const numberFormatId = (code: string): number => {
     const builtIn = builtInByCode.get(code);
@@ -529,6 +609,70 @@ export function createStyleWriter(): StyleWriter {
     return id;
   };
 
+  const dxfIndexOf = (style: CellStyle): number => {
+    const normalized = normalizeDxfStyle(style);
+    const key = JSON.stringify(normalized);
+    const existing = dxfIndex.get(key);
+    if (existing !== undefined) return existing;
+
+    const underline = normalized.underlineKind === 'singleAccounting' ? '<u val="singleAccounting"/>' :
+      normalized.underlineKind === 'doubleAccounting' ? '<u val="doubleAccounting"/>' :
+      normalized.underline ? normalized.doubleUnderline ? '<u val="double"/>' : '<u/>' : '';
+    const hasFont = Boolean(normalized.bold || normalized.italic || normalized.strikethrough || underline ||
+      normalized.script || normalized.fontFamily || normalized.fontSize !== undefined || normalized.textRgb);
+    const dxfFont = hasFont
+      ? '<font>' + (normalized.bold ? '<b/>' : '') + (normalized.italic ? '<i/>' : '') +
+        (normalized.strikethrough ? '<strike/>' : '') + underline +
+        (normalized.script === 'superscript' ? '<vertAlign val="superscript"/>' :
+          normalized.script === 'subscript' ? '<vertAlign val="subscript"/>' : '') +
+        (normalized.fontSize !== undefined ? `<sz val="${normalized.fontSize}"/>` : '') +
+        (normalized.textRgb ? `<color rgb="FF${normalized.textRgb}"/>` : '') +
+        (normalized.fontFamily ? `<name val="${escapeAttribute(normalized.fontFamily)}"/>` : '') + '</font>'
+      : '';
+    const dxfNumFmt = normalized.numberFormat
+      ? `<numFmt numFmtId="0" formatCode="${escapeAttribute(normalized.numberFormat)}"/>`
+      : '';
+    let dxfFill = '';
+    const details = normalized.fillDetails;
+    if (details?.shading) {
+      dxfFill = gradientFill(normalized.fillRgb ?? 'FFFFFF', details.gradientRgb ?? 'FFFFFF',
+        details.shading as FillShading, details.variant ?? 0);
+    } else if (details && details.pattern !== 'none') {
+      dxfFill = `<fill><patternFill patternType="${details.pattern}">` +
+        `<fgColor rgb="FF${details.patternRgb ?? '000000'}"/>` +
+        `<bgColor rgb="FF${normalized.fillRgb ?? 'FFFFFF'}"/></patternFill></fill>`;
+    } else if (normalized.fillRgb) {
+      dxfFill = `<fill><patternFill patternType="solid"><fgColor rgb="FF${normalized.fillRgb}"/>` +
+        `<bgColor rgb="FF${normalized.fillRgb}"/></patternFill></fill>`;
+    }
+    const edges: Partial<Record<typeof sideNames[number], CellBorder>> = {};
+    if (normalized.borderDetails) {
+      for (const side of sideNames) if (normalized.borderDetails[side]) edges[side] = normalized.borderDetails[side]!;
+    } else if (normalized.borders) {
+      for (const side of sideNames) if (normalized.borders.includes(side[0]!)) edges[side] = { style: 'thin' };
+    }
+    const diagonal = normalized.borderDetails?.diagonalUp ?? normalized.borderDetails?.diagonalDown;
+    const hasBorder = Boolean(edges.left || edges.right || edges.top || edges.bottom || diagonal);
+    const dxfPen = (el: 'left' | 'right' | 'top' | 'bottom') => {
+      const edge = edges[el];
+      return edge ? `<${el} style="${edge.style}">` +
+        (edge.rgb ? `<color rgb="FF${edge.rgb}"/>` : '<color indexed="64"/>') + `</${el}>` : `<${el}/>`;
+    };
+    const dxfBorder = hasBorder
+      ? '<border' + (normalized.borderDetails?.diagonalUp ? ' diagonalUp="1"' : '') +
+        (normalized.borderDetails?.diagonalDown ? ' diagonalDown="1"' : '') + '>' +
+        dxfPen('left') + dxfPen('right') + dxfPen('top') + dxfPen('bottom') +
+        (diagonal ? `<diagonal style="${diagonal.style}">` +
+          (diagonal.rgb ? `<color rgb="FF${diagonal.rgb}"/>` : '<color indexed="64"/>') + '</diagonal>' : '<diagonal/>') +
+        '</border>'
+      : '';
+
+    const id = dxfs.length;
+    dxfs.push(`<dxf>${dxfFont}${dxfNumFmt}${dxfFill}${dxfBorder}</dxf>`);
+    dxfIndex.set(key, id);
+    return id;
+  };
+
   const toXml = (): string => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     `<styleSheet xmlns="${'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}">` +
     (numFmts.length ? `<numFmts count="${numFmts.length}">${numFmts.join('')}</numFmts>` : '') +
@@ -538,8 +682,9 @@ export function createStyleWriter(): StyleWriter {
     '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
     `<cellXfs count="${xfs.length}">${xfs.join('')}</cellXfs>` +
     '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' +
+    (dxfs.length ? `<dxfs count="${dxfs.length}">${dxfs.join('')}</dxfs>` : '') +
     '</styleSheet>';
-  return { indexOf, toXml };
+  return { indexOf, dxfIndexOf, toXml };
 }
 
 /** Desktop XlsxGradients.GradientXml: standard fill XML for the supported shading styles. */

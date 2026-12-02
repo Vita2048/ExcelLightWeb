@@ -3,6 +3,8 @@ import { WorkbookSession } from '../../src/application/workbook-session';
 import { createPivotTable, refreshPivotTable } from '../../src/application/pivot-commands';
 import { runNativeGeneration } from '../../src/calculation/native-generation';
 import { calculateNative } from '../../src/calculation/native-calculator';
+import { evaluateSheetConditionalFormats } from '../../src/calculation/conditional-format';
+import { defaultIconSetThresholds, type ConditionalFormatRule } from '../../src/core/conditional-format';
 import { documentLimits, ownDto, type CellDocument, type SheetDocument, type WorkbookDocument } from '../../src/core/workbook';
 import { formulaAddress } from '../../src/core/formula-references';
 import { validateWorkbook } from '../../src/core/workbook-validation';
@@ -280,5 +282,72 @@ describe('maximum-bound workbook stress', () => {
       ]),
     });
     expect(percentile(refreshSamples, 0.95)).toBeLessThan(2_000);
+  }, 120_000);
+
+  it('evaluates conditional formatting on a 10,000-cell sheet within the 100 ms p95 budget', () => {
+    const base = mediumWorkbook();
+    const area = [{ row: 1, column: 1, rows: 100, columns: 100 }];
+    const rules: ConditionalFormatRule[] = [
+      {
+        id: 'cf-perf-1',
+        priority: 1,
+        appliesTo: area,
+        kind: 'cellIs',
+        operator: 'greaterThan',
+        formula1: '50000',
+        dxf: { fillRgb: 'FFC7CE', textRgb: '9C0006' },
+      },
+      {
+        id: 'cf-perf-2',
+        priority: 2,
+        appliesTo: area,
+        kind: 'colorScale',
+        stops: [
+          { type: 'min', color: 'F8696B' },
+          { type: 'max', color: '63BE7B' },
+        ],
+      },
+      {
+        id: 'cf-perf-3',
+        priority: 3,
+        appliesTo: [{ row: 1, column: 1, rows: 100, columns: 10 }],
+        kind: 'dataBar',
+        min: { type: 'autoMin' },
+        max: { type: 'autoMax' },
+        color: '638EC6',
+      },
+      {
+        id: 'cf-perf-4',
+        priority: 4,
+        appliesTo: [{ row: 1, column: 11, rows: 100, columns: 10 }],
+        kind: 'iconSet',
+        iconSet: '3TrafficLights1',
+        thresholds: defaultIconSetThresholds('3TrafficLights1'),
+      },
+      {
+        id: 'cf-perf-5',
+        priority: 5,
+        appliesTo: [{ row: 1, column: 21, rows: 100, columns: 5 }],
+        kind: 'formula',
+        formula: '=A1>25000',
+        dxf: { bold: true },
+      },
+    ];
+    let doc: WorkbookDocument = ownDto({
+      ...base,
+      sheets: [{ ...base.sheets[0]!, conditionalFormats: rules }],
+    });
+    const sheetId = doc.sheets[0]!.id;
+    const viewport = { row: 1, column: 1, rows: 40, columns: 15 };
+    const evalSamples = samples(20, index => {
+      doc = withLiteral(doc, 0, 1, 1, 1000 + index);
+      evaluateSheetConditionalFormats(doc, sheetId, { viewport });
+    });
+    record('CF-10k-viewport', {
+      environment: environment(),
+      cells: 10_000,
+      measurements: summarize([{ name: 'CF 10k-cell viewport eval (ms)', samples: evalSamples }]),
+    });
+    expect(percentile(evalSamples, 0.95)).toBeLessThan(100);
   }, 120_000);
 });

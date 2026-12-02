@@ -382,10 +382,19 @@ test('creates formula rules with New Rule... and manages, reorders, duplicates, 
   await mgr.getByRole('button', { name: 'Delete Rule', exact: true }).click();
   await expect(mgr.locator('tbody tr')).toHaveCount(2);
 
-  // Edit 2-Color Scale Applies to range -> =$A$1:$A$3 and Edit Rule... -> 3-Color Scale
+  // Edit 2-Color Scale Applies to range -> =$A$1:$A$3, verify "..." range picker visually highlights A1:A3, and Edit Rule... -> 3-Color Scale
   const scaleApplies = mgr.locator('tbody tr').nth(1).locator('input[type="text"]');
   await scaleApplies.fill('=$A$1:$A$3');
   await scaleApplies.blur();
+  await mgr.locator('tbody tr').nth(1).getByRole('button', { name: /Pick Applies to range/ }).click();
+  await expect(page.getByText('Select a worksheet range')).toBeVisible();
+  await expect(gridCell(page, 'A1')).toHaveAttribute('aria-selected', 'true');
+  await expect(gridCell(page, 'A3')).toHaveAttribute('aria-selected', 'true');
+  await expect(gridCell(page, 'C1')).not.toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(mgr).toBeVisible();
+  await expect(gridCell(page, 'C1')).toHaveAttribute('aria-selected', 'true');
+
   await mgr.getByRole('button', { name: 'Edit Rule...', exact: true }).click();
   const editDialog = page.getByRole('dialog', { name: 'Edit Formatting Rule' });
   await editDialog.getByRole('combobox', { name: 'Format Style' }).selectOption('3color');

@@ -10,6 +10,7 @@ import type { DrawGesture } from '../grid/border-geometry';
 import {
   addConditionalFormatRule,
   clearConditionalFormatRules,
+  parseAppliesToRanges,
   replaceWorkbookConditionalFormatRules,
   type ConditionalFormatRuleInput,
 } from '../application/conditional-format-commands';
@@ -2281,13 +2282,79 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
 
   function pickRangeForSheet(sheetId: DocumentId, currentValue: string, onPicked: (expr: string) => void) {
     const originSheet = snapshot.document.sheets.find(s => s.id === sheetId)?.name ?? sheet.name;
+    const priorSheetId = sheet.id;
+    const hadPriorTargetSelection = selections.has(sheetId);
+    const priorTargetSelection = selections.get(sheetId);
     const initial = currentValue.trim()
       ? (currentValue.trim().startsWith('=') ? currentValue.trim() : `=${currentValue.trim()}`)
       : '';
+
+    let highlightSheetId = sheetId;
+    let nextSelection: GridSelection | undefined;
+    try {
+      const areas = parseAppliesToRanges(snapshot.document, sheetId, currentValue);
+      const first = areas[0]!;
+      nextSelection = {
+        anchor: { row: first.row, column: first.column },
+        end: { row: first.row + first.rows - 1, column: first.column + first.columns - 1 },
+        kind: 'cells',
+        additional: areas.slice(1).map(area => ({
+          top: area.row,
+          left: area.column,
+          bottom: area.row + area.rows - 1,
+          right: area.column + area.columns - 1,
+        })),
+      };
+    } catch {
+      try {
+        const area = parseNameExtent(snapshot.document, sheetId, currentValue);
+        highlightSheetId = area.sheetId;
+        nextSelection = {
+          anchor: { row: area.row, column: area.column },
+          end: { row: lastRow(area), column: lastColumn(area) },
+          kind: 'cells',
+          additional: [],
+        };
+      } catch {
+        nextSelection = undefined;
+      }
+    }
+
+    const hadPriorHighlightSelection = selections.has(highlightSheetId);
+    const priorHighlightSelection = selections.get(highlightSheetId);
+
+    if (nextSelection) {
+      const targetAnchor = nextSelection.anchor;
+      setSelections(current => new Map(current).set(highlightSheetId, nextSelection));
+      if (highlightSheetId !== sheet.id) {
+        requestedFocus.current = true;
+        setActiveSheetId(highlightSheetId);
+      }
+      requestAnimationFrame(() => {
+        worksheet.current?.reveal(targetAnchor);
+        worksheet.current?.focus();
+      });
+    } else {
+      scheduleFocusGrid();
+    }
+
     setRangePicker({
       initial,
       onDone: picked => {
         setRangePicker(undefined);
+        setSelections(current => {
+          const next = new Map(current);
+          if (hadPriorTargetSelection && priorTargetSelection) next.set(sheetId, priorTargetSelection);
+          else next.delete(sheetId);
+          if (highlightSheetId !== sheetId) {
+            if (hadPriorHighlightSelection && priorHighlightSelection) next.set(highlightSheetId, priorHighlightSelection);
+            else next.delete(highlightSheetId);
+          }
+          return next;
+        });
+        if (highlightSheetId !== priorSheetId) {
+          setActiveSheetId(priorSheetId);
+        }
         if (!picked) return;
         const escaped = originSheet.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         const escapedQuoted = originSheet.replaceAll("'", "''").replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
