@@ -406,7 +406,8 @@ export function calculateNative(document: WorkbookDocument, options: Calculation
 const emptyEnv: ReadonlyMap<string, FormulaValue> = new Map();
 
 export function evaluateNative(inputs: ReturnType<typeof indexNativeInputs>, graph: ReturnType<typeof prepareNativeGraph>,
-  selected: ReadonlySet<FormulaNode> | undefined, options: CalculationOptions, previewMode = false): NativeCalculation {
+  selected: ReadonlySet<FormulaNode> | undefined, options: CalculationOptions, previewMode = false,
+  fullPreviewSpill = false): NativeCalculation {
   const clockDate = options.clock?.() ?? new Date();
   const today = todaySerial(clockDate);
   const now = nowSerial(clockDate);
@@ -980,20 +981,28 @@ export function evaluateNative(inputs: ReturnType<typeof indexNativeInputs>, gra
         }
       }
 
+      const previewSpill = (rows: number, columns: number, at: (r: number, c: number) => Scalar):
+        { cache: CellCache; spill?: FormulaSpillResult } => {
+        const rLim = fullPreviewSpill ? rows : Math.min(rows, 4);
+        const cLim = fullPreviewSpill ? columns : Math.min(columns, 4);
+        if (rLim * cLim > 100_000) {
+          return { cache: error('#SPILL!') };
+        }
+        const cells: (CellCache | null)[] = [];
+        for (let r = 0; r < rLim; r++) for (let c = 0; c < cLim; c++) {
+          const val = at(r, c);
+          cells.push(val === null ? null : scalarCache(val));
+        }
+        return { cache: cells[0] ?? { kind: 'number', value: 0 }, spill: { rows, columns, cells } };
+      };
+
       const raw = evaluateInEnv(expression, emptyEnv, true, 0);
       if (isLambda(raw)) {
         cache = error('#CALC!');
       } else if (isArray(raw)) {
         if (raw.rows * raw.columns > 1) {
           if (previewMode) {
-            const rLim = Math.min(raw.rows, 4), cLim = Math.min(raw.columns, 4);
-            const cells: (CellCache | null)[] = [];
-            for (let r = 0; r < rLim; r++) for (let c = 0; c < cLim; c++) {
-              const val = raw.at(r, c);
-              cells.push(val === null ? null : scalarCache(val));
-            }
-            cache = cells[0] ?? { kind: 'number', value: 0 };
-            spill = { rows: raw.rows, columns: raw.columns, cells };
+            ({ cache, spill } = previewSpill(raw.rows, raw.columns, (r, c) => raw.at(r, c)));
           } else {
             ({ cache, spill } = trySpillResult(sheet, cell, raw.rows, raw.columns, (r, c) => raw.at(r, c)));
           }
@@ -1009,14 +1018,7 @@ export function evaluateNative(inputs: ReturnType<typeof indexNativeInputs>, gra
           const columns = area.right - area.left + 1;
           if (rows * columns > 1) {
             if (previewMode) {
-              const rLim = Math.min(rows, 4), cLim = Math.min(columns, 4);
-              const cells: (CellCache | null)[] = [];
-              for (let r = 0; r < rLim; r++) for (let c = 0; c < cLim; c++) {
-                const val = read(area, area.top + r, area.left + c);
-                cells.push(val === null ? null : scalarCache(val));
-              }
-              cache = cells[0] ?? { kind: 'number', value: 0 };
-              spill = { rows, columns, cells };
+              ({ cache, spill } = previewSpill(rows, columns, (r, c) => read(area, area.top + r, area.left + c)));
             } else {
               ({ cache, spill } = trySpillResult(sheet, cell, rows, columns, (r, c) => read(area, area.top + r, area.left + c)));
             }
@@ -1190,27 +1192,28 @@ export function previewFormula(
   return formatPreviewCache(update.cache, quoteStrings);
 }
 
-export function evaluateFormulaAt(
+export function evaluateFormulaValueAt(
   document: WorkbookDocument,
   target: CellReference,
   source: string,
   options?: CalculationOptions,
   sharedInputs?: NativeInputs,
-): CellCache {
+  fullSpill = false,
+): { readonly cache: CellCache; readonly spill?: FormulaSpillResult } {
   const formulaSource = source.startsWith('=') ? source : '=' + source;
   const targetSheet = document.sheets.find(s => s.id === target.sheetId);
-  if (!targetSheet) return error('#REF!');
+  if (!targetSheet) return { cache: error('#REF!') };
   let parsed: ReturnType<typeof parseFormula>;
   try {
     parsed = parseFormula(formulaSource);
   } catch (exception) {
-    return error(exception instanceof UnsupportedFormulaReference ? '#NAME?' : '#VALUE!');
+    return { cache: error(exception instanceof UnsupportedFormulaReference ? '#NAME?' : '#VALUE!') };
   }
 
   const sheets = new Map(document.sheets.map(sheet => [ordinalNameKey(sheet.name), sheet]));
   const resolvedReferences = new Map<FormulaReference, Range>();
   for (const ref of parsed.references) {
-    if (ref.endSheet !== undefined) return error('#VALUE!');
+    if (ref.endSheet !== undefined) return { cache: error('#VALUE!') };
     const refSheet = ref.sheet === undefined ? targetSheet : sheets.get(ordinalNameKey(ref.sheet));
     const bounds = referenceBox(ref);
     if (!refSheet || bounds.bottom > documentLimits.rows || bounds.right > documentLimits.columns) continue;
@@ -1218,7 +1221,7 @@ export function evaluateFormulaAt(
   }
 
   const inputs = sharedInputs ?? indexNativeInputs(document);
-  if (!inputs.has(targetSheet.id)) return error('#REF!');
+  if (!inputs.has(targetSheet.id)) return { cache: error('#REF!') };
 
   const node: FormulaNode = {
     id: '__cf__',
@@ -1241,6 +1244,19 @@ export function evaluateFormulaAt(
     order: [node],
     cycles: new Set<FormulaNode>(),
   };
-  const result = evaluateNative(inputs, graph, undefined, options ?? {}, true);
-  return result.updates[0]?.cache ?? error('#VALUE!');
+  const result = evaluateNative(inputs, graph, undefined, options ?? {}, true, fullSpill);
+  const update = result.updates[0];
+  return update
+    ? { cache: update.cache ?? error('#VALUE!'), ...(update.spill ? { spill: update.spill } : {}) }
+    : { cache: error('#VALUE!') };
+}
+
+export function evaluateFormulaAt(
+  document: WorkbookDocument,
+  target: CellReference,
+  source: string,
+  options?: CalculationOptions,
+  sharedInputs?: NativeInputs,
+): CellCache {
+  return evaluateFormulaValueAt(document, target, source, options, sharedInputs, false).cache;
 }

@@ -5,6 +5,10 @@ import {
   type CfvoThreshold, type ConditionalFormatRule,
 } from './conditional-format';
 import {
+  dataValidationErrorStyles, dataValidationImeModes, dataValidationLimits, dataValidationOperators, dataValidationTypes,
+  type DataValidationRule,
+} from './data-validation';
+import {
   pivotAggregations, pivotReportLayouts, pivotShowValuesAsModes, pivotStyles, pivotSubtotalPositions,
 } from './pivot';
 import {
@@ -471,6 +475,62 @@ function validateSparklineGroups(
   }
 }
 
+function validateDataValidations(
+  rules: readonly DataValidationRule[] | undefined,
+  addId: (id: DocumentId) => void,
+): void {
+  if (rules === undefined) return;
+  requireDocument(Array.isArray(rules) && rules.length <= dataValidationLimits.rulesPerSheet,
+    `A worksheet may contain at most ${dataValidationLimits.rulesPerSheet} data validation rules.`);
+  for (const rule of rules) {
+    requireDocument(rule && typeof rule === 'object', 'Invalid data validation rule.');
+    addId(rule.id);
+    requireDocument(Array.isArray(rule.sqref) && rule.sqref.length >= 1 &&
+      rule.sqref.length <= dataValidationLimits.areasPerRule,
+    'Data validation rule requires between 1 and 1000 range areas.');
+    for (const area of rule.sqref) {
+      validateExtent(area);
+    }
+    requireDocument(dataValidationTypes.includes(rule.type), 'Invalid data validation type.');
+    if (rule.operator !== undefined) {
+      requireDocument(dataValidationOperators.includes(rule.operator), 'Invalid data validation operator.');
+    }
+    if (rule.formula1 !== undefined) {
+      requireDocument(typeof rule.formula1 === 'string' && validText(rule.formula1, limits.formulaLength),
+        'Invalid data validation formula1.');
+    }
+    if (rule.formula2 !== undefined) {
+      requireDocument(typeof rule.formula2 === 'string' && validText(rule.formula2, limits.formulaLength),
+        'Invalid data validation formula2.');
+    }
+    for (const flag of [rule.allowBlank, rule.showDropDown, rule.showInputMessage, rule.showErrorMessage]) {
+      requireDocument(flag === undefined || typeof flag === 'boolean', 'Invalid data validation boolean flag.');
+    }
+    if (rule.errorStyle !== undefined) {
+      requireDocument(dataValidationErrorStyles.includes(rule.errorStyle), 'Invalid data validation error style.');
+    }
+    if (rule.imeMode !== undefined) {
+      requireDocument(dataValidationImeModes.includes(rule.imeMode), 'Invalid data validation IME mode.');
+    }
+    if (rule.inputTitle !== undefined) {
+      requireDocument(typeof rule.inputTitle === 'string' && validText(rule.inputTitle, dataValidationLimits.maxTitleLength),
+        'Invalid data validation input title.');
+    }
+    if (rule.inputMessage !== undefined) {
+      requireDocument(typeof rule.inputMessage === 'string' && validText(rule.inputMessage, dataValidationLimits.maxMessageLength),
+        'Invalid data validation input message.');
+    }
+    if (rule.errorTitle !== undefined) {
+      requireDocument(typeof rule.errorTitle === 'string' && validText(rule.errorTitle, dataValidationLimits.maxTitleLength),
+        'Invalid data validation error title.');
+    }
+    if (rule.errorMessage !== undefined) {
+      requireDocument(typeof rule.errorMessage === 'string' && validText(rule.errorMessage, dataValidationLimits.maxMessageLength),
+        'Invalid data validation error message.');
+    }
+  }
+}
+
 function validateSheets(document: WorkbookDocument, addId: (id: DocumentId) => void): void {
   const sheetNames = new Set<string>();
   const blocks = new Set<DocumentId>();
@@ -489,6 +549,7 @@ function validateSheets(document: WorkbookDocument, addId: (id: DocumentId) => v
     validateFilter(sheet.filter);
     validateConditionalFormats(sheet.conditionalFormats, addId);
     validateSparklineGroups(sheet.sparklineGroups, addId);
+    validateDataValidations(sheet.dataValidations, addId);
     requireDocument(sheet.frozenPanes && inRange(sheet.frozenPanes.rows, 0, limits.rows - 1) &&
       inRange(sheet.frozenPanes.columns, 0, limits.columns - 1), 'Invalid frozen panes.');
     requireDocument(Array.isArray(sheet.cells) && Array.isArray(sheet.merges), 'Sheet cells or merges are missing.');

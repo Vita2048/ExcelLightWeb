@@ -401,7 +401,7 @@ export function rewriteConditionalFormatFormulas(
   }
 }
 
-function shiftExtentWithClamp(edit: AxisEdit, area: CellExtent): readonly CellExtent[] {
+export function shiftExtentWithClamp(edit: AxisEdit, area: CellExtent): readonly CellExtent[] {
   const b = extentToBox(area);
   const shifted = shiftBox(edit, b);
   if (shifted !== undefined) {
@@ -518,4 +518,63 @@ export function withConditionalFormats(
 
 export function clampRowRange(value: number): number {
   return Math.max(1, Math.min(documentLimits.rows, value));
+}
+
+export function remapExtentsForSort(
+  areas: readonly CellExtent[],
+  firstRow: number,
+  lastSortRow: number,
+  firstCol: number,
+  lastSortCol: number,
+  rowMap: ReadonlyMap<number, number>,
+  maxAreas: number,
+): readonly CellExtent[] | undefined {
+  let areaChanged = false;
+  const nextAreas: CellExtent[] = [];
+  for (const area of areas) {
+    const areaLastRow = area.row + area.rows - 1;
+    const areaLastCol = area.column + area.columns - 1;
+    if (areaLastRow < firstRow || area.row > lastSortRow || areaLastCol < firstCol || area.column > lastSortCol ||
+        (area.row <= firstRow && areaLastRow >= lastSortRow)) {
+      nextAreas.push(area);
+      continue;
+    }
+    areaChanged = true;
+    const midLeft = Math.max(area.column, firstCol);
+    const midRight = Math.min(areaLastCol, lastSortCol);
+    if (area.column < midLeft) {
+      nextAreas.push({ row: area.row, column: area.column, rows: area.rows, columns: midLeft - area.column });
+    }
+    if (midRight < areaLastCol) {
+      nextAreas.push({ row: area.row, column: midRight + 1, rows: area.rows, columns: areaLastCol - midRight });
+    }
+    const midCols = midRight - midLeft + 1;
+    if (area.row < firstRow) {
+      nextAreas.push({ row: area.row, column: midLeft, rows: firstRow - area.row, columns: midCols });
+    }
+    if (areaLastRow > lastSortRow) {
+      nextAreas.push({ row: lastSortRow + 1, column: midLeft, rows: areaLastRow - lastSortRow, columns: midCols });
+    }
+    const mappedRows: number[] = [];
+    const hitStart = Math.max(firstRow, area.row);
+    const hitEnd = Math.min(lastSortRow, areaLastRow);
+    for (let r = hitStart; r <= hitEnd; r++) {
+      mappedRows.push(rowMap.get(r)!);
+    }
+    mappedRows.sort((a, b) => a - b);
+    let runStart = mappedRows[0]!;
+    let runEnd = runStart;
+    for (let i = 1; i < mappedRows.length; i++) {
+      const r = mappedRows[i]!;
+      if (r === runEnd + 1) {
+        runEnd = r;
+      } else {
+        nextAreas.push({ row: runStart, column: midLeft, rows: runEnd - runStart + 1, columns: midCols });
+        runStart = r;
+        runEnd = r;
+      }
+    }
+    nextAreas.push({ row: runStart, column: midLeft, rows: runEnd - runStart + 1, columns: midCols });
+  }
+  return areaChanged ? nextAreas.slice(0, maxAreas) : undefined;
 }

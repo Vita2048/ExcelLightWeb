@@ -1,7 +1,7 @@
 import type { EvaluatedCellConditionalFormat, SheetConditionalFormatResult } from '../calculation/conditional-format';
 import type { EvaluatedSparkline, SheetSparklineResult } from '../calculation/sparkline';
 import { findSparklineAt } from '../core/sparkline';
-import { findCell, findColumnStyle, findRowStyle, type CellBorder, type CellDocument, type CellExtent, type CellStyle, type SheetDocument, type WorkbookName } from '../core/workbook';
+import { cellKey, findCell, findColumnStyle, findRowStyle, type CellBorder, type CellDocument, type CellExtent, type CellStyle, type SheetDocument, type WorkbookName } from '../core/workbook';
 import { mergeAt } from '../application/border-commands';
 import { cellBorders, type BorderSegment } from '../core/formats/borders';
 import { displayCellValue } from '../core/formats/cell-format';
@@ -49,6 +49,7 @@ interface GridFrame {
   readonly tables?: readonly WorkbookName[] | undefined;
   readonly conditionalFormats?: SheetConditionalFormatResult | undefined;
   readonly sparklines?: SheetSparklineResult | undefined;
+  readonly invalidValidationCells?: ReadonlySet<number> | undefined;
   readonly frozenRows: number;
   readonly frozenColumns: number;
   readonly frozenHeight: number;
@@ -208,6 +209,7 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
     }[] = [];
     const bordered: { style: CellStyle; merge: CellExtent | undefined; row: Track; column: Track; rect: { x: number; y: number; width: number; height: number } }[] = [];
     const sparklineEntries: { sparkline: EvaluatedSparkline; rect: { x: number; y: number; width: number; height: number } }[] = [];
+    const invalidValidationRects: { x: number; y: number; width: number; height: number }[] = [];
     const singleArea = areas.length === 1 ? areas[0] : undefined;
     for (const row of rows) {
       const rowStyle = findRowStyle(frame.sheet, row.index);
@@ -241,6 +243,9 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
         }
         const sparkline = frame.sparklines?.get(cellPoint.row, cellPoint.column);
         if (sparkline) sparklineEntries.push({ sparkline, rect });
+        if (frame.invalidValidationCells?.has(cellKey(cellPoint))) {
+          invalidValidationRects.push(rect);
+        }
         if (!cell) continue;
         if (!merge && cellStyle?.alignment === 'centerContinuous') {
           const hasText = (item: CellDocument, itemStyle: CellStyle | undefined) =>
@@ -458,6 +463,28 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
         add(borders.diagonalDown, a, b, c, d);
       }
       for (const segment of painted.values()) drawBorder(target, segment.pen, segment.x, segment.y, segment.x2, segment.y2, scale, textColor, forced);
+    }
+
+    if (invalidValidationRects.length) {
+      target.save();
+      target.strokeStyle = forced ? 'Highlight' : '#e03e3e';
+      target.lineWidth = Math.max(1.5, 2 * scale);
+      target.setLineDash([]);
+      for (const rect of invalidValidationRects) {
+        if (rect.width < 6 || rect.height < 6) continue;
+        target.beginPath();
+        target.ellipse(
+          rect.x + rect.width / 2,
+          rect.y + rect.height / 2,
+          Math.max(3, rect.width / 2 - 2 * scale),
+          Math.max(3, rect.height / 2 - 2 * scale),
+          0,
+          0,
+          Math.PI * 2,
+        );
+        target.stroke();
+      }
+      target.restore();
     }
   }
 

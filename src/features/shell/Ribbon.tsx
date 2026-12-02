@@ -104,6 +104,12 @@ interface RibbonProps {
   readonly onFind: () => void;
   readonly onReplace: () => void;
   readonly conditionalFormatting?: ConditionalFormattingRibbonProps;
+  readonly dataValidation?: {
+    readonly circlesVisible: boolean;
+    readonly onOpenDialog: () => void;
+    readonly onCircleInvalid: () => void;
+    readonly onClearCircles: () => void;
+  };
 }
 
 function EditMenu({ label, choices, onEdit }: {
@@ -132,7 +138,7 @@ function AutoSum({ onEdit }: { onEdit: RibbonProps['onEdit'] }) {
 export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBackstage, onAlign, onMerge, merged, view, onView, onZoomToSelection, onZoomDialog, frozen, onFreeze, onEdit, onStructure, calculationMode,
   onCalculationMode, onCalculate, pythonOpen, onPython, recentFunctions, onInsertFunction, onOpenInsertFunctionDialog, cell, style = cell?.style, onNumberFormat, onAppearance, onAppearanceError, onFormatDialog, painter, onPainter, borders, conditionalFormatting,
   activeTable, onTableRename, onTableResize, onTableChangeDesign, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onRecommendedCharts, onAllCharts, onInsertSparkline, sparklineRibbon, chartRibbon, pivotRibbon, onNameManagerClick, onDefineNameClick,
-  filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter, onFind, onReplace }: RibbonProps) {
+  filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter, onFind, onReplace, dataValidation }: RibbonProps) {
   const [active, setActive] = useState<string>('Home');
   const [trackedTableId, setTrackedTableId] = useState<string | undefined>(undefined);
   const [knownTables, setKnownTables] = useState<ReadonlySet<string>>(() => new Set());
@@ -568,8 +574,24 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
               <button type="button" className="ribbon-command ribbon-large" aria-label="Show or hide Python workspace"
                 aria-pressed={pythonOpen} onClick={onPython}><RibbonGlyph name="Python" size={32} />Python</button>
             </fieldset>
-          </> : name === 'Data' ? <DataSortFilterRibbon filter={filter} onSort={onSort} onToggleFilter={onToggleFilter}
-            onClearFilter={onClearFilter} onReapplyFilter={onReapplyFilter} /> : null}
+          </> : name === 'Data' ? <>
+            <DataSortFilterRibbon filter={filter} onSort={onSort} onToggleFilter={onToggleFilter}
+              onClearFilter={onClearFilter} onReapplyFilter={onReapplyFilter} />
+            <fieldset>
+              <legend>Data Tools</legend>
+              <RibbonFlyout
+                label="Data Validation"
+                caption={<>Data<br />Validation</>}
+                icon="Data Validation"
+                large
+                items={[
+                  { label: 'Data Validation...', icon: 'Data Validation', select: () => dataValidation?.onOpenDialog() },
+                  { label: 'Circle Invalid Data', icon: 'Circle Invalid Data', select: () => dataValidation?.onCircleInvalid() },
+                  { label: 'Clear Validation Circles', icon: 'Clear Validation Circles', select: () => dataValidation?.onClearCircles() },
+                ]}
+              />
+            </fieldset>
+          </> : null}
           </div>
         );
       })}

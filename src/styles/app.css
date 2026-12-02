@@ -2172,3 +2172,116 @@ button:disabled { cursor: default; opacity: .5; }
     color: HighlightText;
   }
 }
+
+/* Data Validation dialog, alert dialog, in-cell dropdown & input message tooltip */
+.paste-dialog.data-validation-dialog { width: min(460px, calc(100vw - 24px)); max-width: none; }
+.data-validation-dialog > form { display: flex; flex-direction: column; gap: 10px; }
+.dv-tabs { margin-bottom: 2px; }
+.dv-tabpanel { min-height: 210px; display: flex; flex-direction: column; }
+.dv-settings-pane,
+.dv-message-pane,
+.dv-error-pane { display: flex; flex-direction: column; gap: 10px; }
+
+.dv-section-header {
+  display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text); margin-top: 2px;
+}
+
+.dv-criteria-grid {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: end;
+}
+.dv-checks-stack { display: flex; flex-direction: column; gap: 6px; padding-bottom: 4px; }
+.dv-field-stack { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.dv-field-stack label { color: var(--text); }
+.dv-field-stack input,
+.dv-field-stack select,
+.dv-field-stack textarea {
+  width: 100%; box-sizing: border-box;
+  background: var(--top-field); border: 1px solid var(--border); border-radius: 3px;
+  color: var(--text); padding: 4px 8px; font-size: 12px; font-family: inherit;
+}
+.dv-field-stack input,
+.dv-field-stack select { height: 28px; }
+.dv-field-stack textarea { resize: vertical; min-height: 82px; }
+.dv-field-stack input:disabled,
+.dv-field-stack select:disabled,
+.dv-field-stack textarea:disabled { opacity: 0.55; cursor: not-allowed; }
+.dv-half-width { width: calc(50% - 7px); }
+.dv-field-stack .pivot-dialog-range-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: center;
+}
+.dv-field-stack .pivot-dialog-range-row input { width: 100%; min-width: 0; }
+.paste-dialog label.dv-checkbox {
+  display: inline-flex; flex-direction: row; align-items: center; gap: 6px;
+  font-size: 12px; color: var(--text); cursor: pointer;
+}
+.paste-dialog label.dv-checkbox input[type='checkbox'] {
+  width: auto; height: auto; margin: 0; flex: none;
+}
+.paste-dialog label.dv-checkbox:has(input:disabled) { opacity: 0.55; cursor: not-allowed; }
+.dv-apply-matching { margin-top: 6px; }
+
+.dv-error-layout {
+  display: grid; grid-template-columns: 126px minmax(0, 1fr); gap: 14px; align-items: start;
+}
+.dv-error-style-col { display: flex; flex-direction: column; gap: 14px; }
+.dv-error-icon-preview { display: flex; align-items: center; justify-content: center; padding: 6px 0; }
+.dv-error-fields-col { display: flex; flex-direction: column; gap: 10px; }
+
+.dv-dialog-footer {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--border);
+}
+.dv-dialog-footer .dialog-actions { margin: 0; }
+.dv-dialog-footer button { min-width: 82px; }
+
+.paste-dialog.validation-alert-dialog { width: min(400px, calc(100vw - 24px)); }
+.validation-alert-body {
+  display: flex; align-items: flex-start; gap: 14px; padding: 10px 4px 6px;
+}
+.validation-alert-icon { flex: none; }
+.validation-alert-text { flex: 1; min-width: 0; font-size: 13px; color: var(--text); }
+.validation-alert-text p { margin: 0 0 6px; overflow-wrap: anywhere; }
+.validation-alert-continue { font-weight: 600; }
+
+.validation-overlay-root { position: absolute; inset: 0; pointer-events: none; z-index: 4; }
+.validation-dropdown-btn {
+  pointer-events: auto;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--panel); border: 1px solid var(--border); color: var(--text);
+  border-radius: 2px; padding: 0; cursor: pointer;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+.validation-dropdown-btn:hover { background: var(--raised); border-color: var(--accent); }
+.validation-dropdown-list {
+  pointer-events: auto;
+  max-height: 220px; overflow-y: auto;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 4px;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
+  padding: 3px; display: flex; flex-direction: column; gap: 1px;
+}
+.validation-dropdown-option {
+  display: block; width: 100%; padding: 5px 8px;
+  border: none; border-radius: 3px; background: transparent;
+  color: var(--text); font-size: 12px; text-align: left; cursor: pointer;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.validation-dropdown-option:hover,
+.validation-dropdown-option.active { background: var(--raised); outline: 1px solid var(--accent); outline-offset: -1px; }
+.validation-dropdown-option.selected { font-weight: 600; }
+.validation-dropdown-empty { padding: 6px 8px; font-size: 12px; color: var(--muted); }
+
+.validation-input-tooltip {
+  max-width: 240px; padding: 6px 9px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 4px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+  color: var(--text); font-size: 12px; line-height: 1.35;
+}
+.validation-input-tooltip-title { font-weight: 600; margin-bottom: 2px; }
+.validation-input-tooltip-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+@media (forced-colors: active) {
+  .validation-dropdown-btn,
+  .validation-dropdown-list,
+  .validation-input-tooltip { border-color: CanvasText; background: Canvas; color: CanvasText; }
+  .validation-dropdown-option.active { background: Highlight; color: HighlightText; outline-color: Highlight; }
+}

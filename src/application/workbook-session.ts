@@ -1,4 +1,5 @@
 import { type ConditionalFormatRule } from '../core/conditional-format';
+import { type DataValidationRule } from '../core/data-validation';
 import { type SparklineGroup } from '../core/sparkline';
 import {
   applyCellChanges, applyDelta, diffWorkbook, equalDto, estimateDtoBytes, invertDelta,
@@ -37,6 +38,7 @@ export interface SetCellsCommand {
   readonly merges?: readonly { readonly sheetId: DocumentId; readonly ranges: readonly CellExtent[] }[];
   readonly conditionalFormats?: readonly { readonly sheetId: DocumentId; readonly rules: readonly ConditionalFormatRule[] }[];
   readonly sparklineGroups?: readonly { readonly sheetId: DocumentId; readonly groups: readonly SparklineGroup[] }[];
+  readonly dataValidations?: readonly { readonly sheetId: DocumentId; readonly rules: readonly DataValidationRule[] }[];
 }
 export interface StructureCommand {
   readonly kind: 'structure';
@@ -169,16 +171,19 @@ export class WorkbookSession {
         break;
       case 'set-cells':
         candidate = this.#editCells(command.edits);
-        if (command.names || command.merges || command.conditionalFormats || command.sparklineGroups) {
+        if (command.names || command.merges || command.conditionalFormats || command.sparklineGroups || command.dataValidations) {
           const merges = new Map(command.merges?.map(item => [item.sheetId, item.ranges]));
           const cfs = new Map(command.conditionalFormats?.map(item => [item.sheetId, item.rules]));
           const sparklines = new Map(command.sparklineGroups?.map(item => [item.sheetId, item.groups]));
+          const validations = new Map(command.dataValidations?.map(item => [item.sheetId, item.rules]));
           requireDocument(merges.size === (command.merges?.length ?? 0) &&
             [...merges.keys()].every(id => candidate.sheets.some(sheet => sheet.id === id)), 'Invalid merge update sheets.');
           requireDocument(cfs.size === (command.conditionalFormats?.length ?? 0) &&
             [...cfs.keys()].every(id => candidate.sheets.some(sheet => sheet.id === id)), 'Invalid conditional format update sheets.');
           requireDocument(sparklines.size === (command.sparklineGroups?.length ?? 0) &&
             [...sparklines.keys()].every(id => candidate.sheets.some(sheet => sheet.id === id)), 'Invalid sparkline update sheets.');
+          requireDocument(validations.size === (command.dataValidations?.length ?? 0) &&
+            [...validations.keys()].every(id => candidate.sheets.some(sheet => sheet.id === id)), 'Invalid data validation update sheets.');
           candidate = ownDto({
             ...candidate,
             names: command.names ?? candidate.names,
@@ -193,6 +198,11 @@ export class WorkbookSession {
                 const groups = sparklines.get(sheet.id)!;
                 const { sparklineGroups: _prev, ...rest } = next;
                 next = groups.length > 0 ? { ...rest, sparklineGroups: groups } : rest;
+              }
+              if (validations.has(sheet.id)) {
+                const rules = validations.get(sheet.id)!;
+                const { dataValidations: _prev, ...rest } = next;
+                next = rules.length > 0 ? { ...rest, dataValidations: rules } : rest;
               }
               return next;
             }),

@@ -37,7 +37,7 @@ test('filters records from the Data tab funnels, updates statistics and SUBTOTAL
   await go(page, 'A1');
 
   await page.getByRole('tab', { name: 'Data', exact: true }).click();
-  await expect(page.locator('.ribbon-panel:not([hidden]) legend')).toHaveText(['Sort & Filter']);
+  await expect(page.locator('.ribbon-panel:not([hidden]) legend')).toHaveText(['Sort & Filter', 'Data Tools']);
   await expect(page.getByRole('button', { name: 'A to Z', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Z to A', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Sort', exact: true })).toHaveClass(/ribbon-large/);

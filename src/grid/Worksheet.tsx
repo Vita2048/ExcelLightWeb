@@ -3,14 +3,17 @@ import {
   type ClipboardEvent, type KeyboardEvent, type PointerEvent, type ReactNode, type Ref,
 } from 'react';
 import { evaluateSheetConditionalFormats, type SheetConditionalFormatResult } from '../calculation/conditional-format';
+import { evaluateSheetInvalidValidationCells } from '../calculation/data-validation';
 import { evaluateSheetSparklines, type SheetSparklineResult } from '../calculation/sparkline';
 import type { ConditionalFormatRule } from '../core/conditional-format';
+import { findDataValidationAt } from '../core/data-validation';
 import type { BorderMode, BorderSegment } from '../core/formats/borders';
 import { mergeAt } from '../application/border-commands';
 import { describeConditionalFormat } from './conditional-format-rendering';
 import { describeSparkline } from './sparkline-rendering';
 import { drawGesture, hitBorder, type BorderHit, type DrawGesture } from './border-geometry';
-import { findCell, resolvedCellStyle, worksheetViewport, type CellBorder, type CellReference, type Coordinate, type DocumentId, type SheetDocument, type WorkbookDocument, type WorkbookName } from '../core/workbook';
+import { cellKey, findCell, resolvedCellStyle, worksheetViewport, type CellBorder, type CellReference, type Coordinate, type DocumentId, type SheetDocument, type WorkbookDocument, type WorkbookName } from '../core/workbook';
+import { ValidationOverlay } from '../features/validation/ValidationOverlay';
 import type { PivotInteractiveOverlay } from '../calculation/pivot-engine';
 import { extentContains, lastColumn, lastRow, tableDesign } from '../core/workbook-names';
 import { filteredRows, headerLabel } from '../application/data-commands';
@@ -115,6 +118,8 @@ interface WorksheetProps {
   readonly onOpenChangeChartType?: (chartId: DocumentId) => void;
   readonly onOpenMoveChart?: (chartId: DocumentId) => void;
   readonly onOpenFormatChartPane?: (chartId: DocumentId, el?: ChartSelectedElement) => void;
+  readonly showValidationCircles?: boolean;
+  readonly onCommitValidationValue?: (point: Coordinate, value: string) => void;
   readonly ref: Ref<WorksheetHandle>;
 }
 
@@ -182,6 +187,7 @@ interface ProjectedRowProps {
   readonly calculatingCells: ReadonlySet<string>;
   readonly conditionalFormats: SheetConditionalFormatResult | undefined;
   readonly sparklines: SheetSparklineResult | undefined;
+  readonly invalidValidationCells: ReadonlySet<number> | undefined;
   readonly idPrefix: string;
   /** >= 1 when a single column is selected in this row; -1 when none; -2 when using `areas`. */
   readonly selectedColumn: number;
@@ -189,7 +195,7 @@ interface ProjectedRowProps {
 }
 
 const ProjectedRow = memo(function ProjectedRow({
-  row, columns, sheet, showFormulas, separator, staleCells, calculatingCells, conditionalFormats, sparklines, idPrefix, selectedColumn, areas,
+  row, columns, sheet, showFormulas, separator, staleCells, calculatingCells, conditionalFormats, sparklines, invalidValidationCells, idPrefix, selectedColumn, areas,
 }: ProjectedRowProps) {
   return (
     <div role="row" aria-rowindex={row}>
@@ -202,9 +208,15 @@ const ProjectedRow = memo(function ProjectedRow({
         const cfSummary = describeConditionalFormat(cf);
         const spark = sparklines?.get(row, column);
         const sparkSummary = describeSparkline(spark);
+        const dvRule = sheet.dataValidations?.length ? findDataValidationAt(sheet, point) : undefined;
+        const dvDesc = invalidValidationCells?.has(cellKey(point))
+          ? 'Invalid data'
+          : dvRule?.type === 'list' && dvRule.showDropDown !== false
+            ? 'List dropdown'
+            : undefined;
         const statusDesc = cell && calculatingCells.has(cell.id) ? 'Calculating' :
           cell && staleCells.has(cell.id) ? 'Calculation needed' : undefined;
-        const parts = [statusDesc, cfSummary, sparkSummary].filter(Boolean);
+        const parts = [statusDesc, cfSummary, sparkSummary, dvDesc].filter(Boolean);
         const ariaDesc = parts.length > 0 ? parts.join('; ') : undefined;
         const numberFormat = cf?.dxf?.numberFormat ?? resolvedCellStyle(sheet, point, cell)?.numberFormat;
         const value = cellDisplay(cell, showFormulas, separator, numberFormat);
@@ -249,6 +261,7 @@ export function Worksheet(props: WorksheetProps) {
   const [figureDraft, setFigureDraft] = useState<FigureDraft>();
   const [figureCursor, setFigureCursor] = useState<{ readonly ownerId: string; readonly x: number; readonly y: number }>();
   const figureDrag = useRef<FigureDrag | null>(null);
+  const [validationOpenSignal, setValidationOpenSignal] = useState(0);
   const scale = zoom / 100;
   const [fontGeneration, setFontGeneration] = useState(0);
   useEffect(() => {
@@ -594,11 +607,23 @@ export function Worksheet(props: WorksheetProps) {
     return evaluateSheetSparklines(baseDoc, sheet);
   }, [props.document, sheet]);
 
+  const invalidValidationCells = useMemo(() => {
+    if (!props.showValidationCircles || !sheet.dataValidations?.length) return undefined;
+    const baseDoc: WorkbookDocument = props.document ?? {
+      id: sheet.id,
+      formatVersion: 1,
+      dateSystem: '1900',
+      sheets: [sheet],
+      names: [],
+    };
+    return evaluateSheetInvalidValidationCells(baseDoc, sheet.id);
+  }, [props.showValidationCircles, props.document, sheet]);
+
   useLayoutEffect(() => {
     drawWorksheet(canvas.current!, {
       sheet, view, rows: rowTracks, columns: columnTracks, rowAxis: rows, columnAxis: columns, selection, areas, scale, headings, gridlines,
       showFormulas, staleCells, calculatingCells, separator, referenceArea: props.referenceArea,
-      formulaHighlights: props.formulaHighlights, tables: props.tables, conditionalFormats, sparklines,
+      formulaHighlights: props.formulaHighlights, tables: props.tables, conditionalFormats, sparklines, invalidValidationCells,
       borderPreview: props.borderTool && borderPreview && ('area' in borderPreview ? {
         area: { top: borderPreview.area.row, left: borderPreview.area.column,
           bottom: borderPreview.area.row + borderPreview.area.rows - 1, right: borderPreview.area.column + borderPreview.area.columns - 1 },
@@ -607,7 +632,7 @@ export function Worksheet(props: WorksheetProps) {
       resizePreview, rowHeaderWidth: rowHeader, themeVersion: palette,
     });
   }, [sheet, view, rowTracks, columnTracks, selection, areas, scale, headings, gridlines, showFormulas, staleCells, calculatingCells,
-    separator, props.referenceArea, props.formulaHighlights, props.tables, conditionalFormats, sparklines, props.borderTool, props.borderPen, borderPreview, resizePreview, rows, columns, palette, rowHeader]);
+    separator, props.referenceArea, props.formulaHighlights, props.tables, conditionalFormats, sparklines, invalidValidationCells, props.borderTool, props.borderPen, borderPreview, resizePreview, rows, columns, palette, rowHeader]);
 
   function alignTo(point: Coordinate) {
     const node = scroll.current!;
@@ -878,6 +903,14 @@ export function Worksheet(props: WorksheetProps) {
         return;
       }
     } else if (props.onShortcut(event)) return;
+    if (!event.nativeEvent.isComposing && event.altKey && !event.ctrlKey && !event.metaKey && event.key === 'ArrowDown') {
+      const rule = findDataValidationAt(sheet, selection.anchor);
+      if (rule?.type === 'list' && rule.showDropDown !== false && !props.rangePicking && !props.editor) {
+        event.preventDefault();
+        setValidationOpenSignal(n => n + 1);
+      }
+      return;
+    }
     if (event.nativeEvent.isComposing || event.altKey) return;
     const control = event.ctrlKey || event.metaKey;
     const { key, shiftKey } = event;
@@ -1141,7 +1174,8 @@ export function Worksheet(props: WorksheetProps) {
             }
             return <ProjectedRow key={row} row={row} columns={indexes} sheet={sheet} showFormulas={showFormulas}
               separator={separator} staleCells={staleCells} calculatingCells={calculatingCells}
-              conditionalFormats={conditionalFormats} sparklines={sparklines} idPrefix={id}
+              conditionalFormats={conditionalFormats} sparklines={sparklines}
+              invalidValidationCells={invalidValidationCells} idPrefix={id}
               selectedColumn={selectedColumn} areas={rowAreas} />;
           })}
         </div>
@@ -1385,6 +1419,54 @@ export function Worksheet(props: WorksheetProps) {
             currentCode={currentCode}
             position={{ x, y, size }}
             onSelect={code => props.onTotalFunction?.(activeTable.id, selection.anchor.column, code)}
+          />
+        );
+      })()}
+      {!props.rangePicking && !props.editor && (() => {
+        const activeRule = findDataValidationAt(sheet, selection.anchor);
+        if (!activeRule) return null;
+        const activeTotalRow = props.tables?.some(t =>
+          !t.area.invalid && t.area.sheetId === sheet.id && tableDesign(t).totalRow &&
+          lastRow(t.area) === selection.anchor.row &&
+          selection.anchor.column >= t.area.column && selection.anchor.column <= lastColumn(t.area),
+        );
+        if (activeTotalRow && activeRule.type === 'list') return null;
+        const bounds = cellBounds(selection.anchor.row, selection.anchor.column);
+        if (!bounds) return null;
+        const evalDoc: WorkbookDocument = props.document ?? {
+          id: sheet.id,
+          formatVersion: 1,
+          dateSystem: '1900',
+          sheets: [sheet],
+          names: [],
+        };
+        const cellDoc = findCell(sheet, selection.anchor);
+        const currentValueText = cellDisplay(
+          cellDoc,
+          false,
+          separator,
+          resolvedCellStyle(sheet, selection.anchor, cellDoc)?.numberFormat,
+        );
+        return (
+          <ValidationOverlay
+            document={evalDoc}
+            sheetId={sheet.id}
+            coord={selection.anchor}
+            rule={activeRule}
+            currentValueText={currentValueText}
+            cellRect={{
+              left: bounds.left,
+              top: bounds.top,
+              right: bounds.right,
+              bottom: bounds.bottom,
+              width: bounds.right - bounds.left,
+              height: bounds.bottom - bounds.top,
+            }}
+            viewport={{ left, top, width: view.width, height: view.height }}
+            scale={scale}
+            openSignal={validationOpenSignal}
+            onSelectValue={value => props.onCommitValidationValue?.(selection.anchor, value)}
+            onReturnFocus={() => scroll.current?.focus()}
           />
         );
       })()}

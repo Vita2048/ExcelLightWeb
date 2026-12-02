@@ -91,6 +91,25 @@ import {
 } from '../application/sparkline-commands';
 import { CreateSparklinesDialog } from '../features/sparklines/CreateSparklinesDialog';
 import {
+  clearDataValidation,
+  commitValidatedCellEdit,
+  setDataValidation,
+  updateDataValidationRule,
+  type DataValidationRuleInput,
+} from '../application/data-validation-commands';
+import {
+  dataValidationSettingsEqual,
+  findDataValidationAt,
+  operatorRequiresSecondFormula,
+  ruleRequiresOperator,
+} from '../core/data-validation';
+import {
+  createInitialDataValidationDraft,
+  DataValidationDialog,
+  type DataValidationDraft,
+} from '../features/validation/DataValidationDialog';
+import { ValidationErrorDialog } from '../features/validation/ValidationErrorDialog';
+import {
   EditSparklineDataDialog,
   HiddenEmptyCellsDialog,
   SparklineCustomAxisDialog,
@@ -133,7 +152,7 @@ import { InsertFunctionDialog } from '../features/formulas/InsertFunctionDialog'
 import { FunctionArgumentsDialog } from '../features/formulas/FunctionArgumentsDialog';
 import { formulaReferenceHighlights } from '../features/formulas/formula-highlights';
 import { formatArgumentReference, initialFunctionArguments, recordRecentFunction, sanitizeRecentFunctions, type InsertFunctionFilter } from '../features/formulas/function-library';
-import { useWorksheetEditing, type AfterEditKey, type EditAction, type EditSurface } from '../features/editing/useWorksheetEditing';
+import { useWorksheetEditing, type AfterEditKey, type EditAction, type EditSurface, type ValidationViolationHandlers } from '../features/editing/useWorksheetEditing';
 import { Worksheet, type WorksheetHandle } from '../grid/Worksheet';
 import type { WorksheetFigure } from '../grid/Worksheet';
 import { PythonPanel } from '../features/python/PythonPanel';
@@ -501,9 +520,13 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       worksheet.current?.focus();
     });
   };
-  const editing = useWorksheetEditing(session, (compound, history) => workbookChanged(compound, history), separator, locale, makeId, focusGrid, surface => {
-    root.current?.querySelector<HTMLTextAreaElement>('[data-cell-editor="' + surface + '"]')?.focus({ preventScroll: true });
-  });
+  const editing = useWorksheetEditing(session, (compound, history) => workbookChanged(compound, history), separator, locale, makeId, focusGrid, (surface, reset) => {
+    const el = root.current?.querySelector<HTMLTextAreaElement>('[data-cell-editor="' + surface + '"]');
+    if (!el) return;
+    if (reset && document.activeElement === el) el.blur();
+    el.focus({ preventScroll: true });
+    if (reset) el.setSelectionRange(el.value.length, el.value.length);
+  }, handlers => setValidationViolation(handlers));
 
   const tables = useMemo(() => tablesOnSheet(snapshot.document, sheet.id), [snapshot.document, sheet.id]);
   const activeTable = useMemo(() => tables.find(t => extentContains(t.area, selection.anchor)), [tables, selection.anchor]);
@@ -540,6 +563,13 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     readonly dataText: string;
     readonly locationText: string;
   }>();
+  const [validationCircleSheets, setValidationCircleSheets] = useState<ReadonlySet<string>>(() => new Set());
+  const [validationDialogDraft, setValidationDialogDraft] = useState<{
+    readonly sheetId: DocumentId;
+    readonly areas: readonly CellExtent[];
+    readonly draft: DataValidationDraft;
+  }>();
+  const [validationViolation, setValidationViolation] = useState<ValidationViolationHandlers>();
   const [editSparklineDraft, setEditSparklineDraft] = useState<{
     readonly mode: 'group' | 'single';
     readonly groupId: DocumentId;
@@ -828,6 +858,9 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     setMenu(undefined);
     setBorderTool(undefined);
     setBrush(undefined);
+    setValidationCircleSheets(new Set());
+    setValidationDialogDraft(undefined);
+    setValidationViolation(undefined);
     editing.selectionChanged();
     editing.clearCut();
     editing.clearStatus();
@@ -1927,6 +1960,138 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       return undefined;
     } catch (err: unknown) {
       return err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  function openDataValidationDialog() {
+    if (!editing.commit()) return;
+    const areas = selectionAreas(selection).map(a => ({
+      row: a.top,
+      column: a.left,
+      rows: a.bottom - a.top + 1,
+      columns: a.right - a.left + 1,
+    }));
+    const existing = findDataValidationAt(sheet, selection.anchor);
+    const hasMatchingPeers = existing
+      ? (sheet.dataValidations ?? []).some(r => r.id !== existing.id && dataValidationSettingsEqual(r, existing))
+      : false;
+    setValidationDialogDraft({
+      sheetId: sheet.id,
+      areas,
+      draft: createInitialDataValidationDraft(existing, hasMatchingPeers),
+    });
+  }
+
+  function handlePickValidationFormula(field: 'formula1' | 'formula2') {
+    if (!validationDialogDraft) return;
+    const raw = validationDialogDraft.draft[field].trim();
+    setRangePicker({
+      initial: raw ? (raw.startsWith('=') ? raw : `=${raw}`) : '',
+      onDone: picked => {
+        setRangePicker(undefined);
+        if (picked) {
+          const formatted = picked.startsWith('=') ? picked : `=${picked}`;
+          setValidationDialogDraft(current => current ? {
+            ...current,
+            draft: { ...current.draft, [field]: formatted },
+          } : undefined);
+        }
+      },
+    });
+  }
+
+  function handleDataValidationSubmit(nextDraft: DataValidationDraft): string | undefined {
+    if (!validationDialogDraft) return undefined;
+    try {
+      const basis = session.capture();
+      if (nextDraft.type === 'any' && !nextDraft.inputTitle.trim() && !nextDraft.inputMessage.trim()) {
+        if (nextDraft.applyToMatching && nextDraft.existingRuleId) {
+          applyStructure(basis, updateDataValidationRule(
+            basis,
+            validationDialogDraft.sheetId,
+            nextDraft.existingRuleId,
+            { type: 'any', inputTitle: '', inputMessage: '' },
+            true,
+          ), validationDialogDraft.sheetId);
+        } else {
+          applyStructure(basis, clearDataValidation(
+            basis,
+            validationDialogDraft.sheetId,
+            { ranges: validationDialogDraft.areas },
+          ), validationDialogDraft.sheetId);
+        }
+      } else {
+        const needOp = ruleRequiresOperator(nextDraft.type);
+        const needF2 = needOp && operatorRequiresSecondFormula(nextDraft.operator);
+        const input: DataValidationRuleInput = {
+          type: nextDraft.type,
+          ...(needOp ? { operator: nextDraft.operator } : {}),
+          ...(nextDraft.type !== 'any' && nextDraft.formula1.trim() ? { formula1: nextDraft.formula1.trim() } : {}),
+          ...(needF2 && nextDraft.formula2.trim() ? { formula2: nextDraft.formula2.trim() } : {}),
+          allowBlank: nextDraft.allowBlank,
+          ...(nextDraft.type === 'list' ? { showDropDown: nextDraft.showDropDown } : {}),
+          showInputMessage: nextDraft.showInputMessage,
+          ...(nextDraft.inputTitle.trim() ? { inputTitle: nextDraft.inputTitle.trim() } : {}),
+          ...(nextDraft.inputMessage.trim() ? { inputMessage: nextDraft.inputMessage.trim() } : {}),
+          showErrorMessage: nextDraft.showErrorMessage,
+          errorStyle: nextDraft.errorStyle,
+          ...(nextDraft.errorTitle.trim() ? { errorTitle: nextDraft.errorTitle.trim() } : {}),
+          ...(nextDraft.errorMessage.trim() ? { errorMessage: nextDraft.errorMessage.trim() } : {}),
+        };
+        if (nextDraft.applyToMatching && nextDraft.existingRuleId) {
+          applyStructure(basis, updateDataValidationRule(
+            basis,
+            validationDialogDraft.sheetId,
+            nextDraft.existingRuleId,
+            input,
+            true,
+          ), validationDialogDraft.sheetId);
+        } else {
+          applyStructure(basis, setDataValidation(
+            basis,
+            validationDialogDraft.sheetId,
+            validationDialogDraft.areas,
+            input,
+            makeId,
+          ), validationDialogDraft.sheetId);
+        }
+      }
+      setValidationDialogDraft(undefined);
+      scheduleFocusGrid();
+      return undefined;
+    } catch (err: unknown) {
+      return err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  function handleCircleInvalidData() {
+    setValidationCircleSheets(prev => {
+      const next = new Set(prev);
+      next.add(sheet.id);
+      return next;
+    });
+  }
+
+  function handleClearValidationCircles() {
+    setValidationCircleSheets(prev => {
+      if (!prev.has(sheet.id)) return prev;
+      const next = new Set(prev);
+      next.delete(sheet.id);
+      return next;
+    });
+  }
+
+  function handleCommitValidationValue(point: Coordinate, value: string) {
+    try {
+      const basis = session.capture();
+      const target = { sheetId: sheet.id, row: point.row, column: point.column };
+      const validated = commitValidatedCellEdit(basis, target, value, makeId, { locale, confirmWarning: true });
+      if (validated.ok) {
+        const outcome = session.execute(validated.command);
+        if (outcome.changed) workbookChanged(false);
+      }
+    } catch (err: unknown) {
+      editing.reject(err);
     }
   }
 
@@ -4471,6 +4636,12 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         filter={filterCommands} onSort={ribbonHandlers.onSort} onToggleFilter={ribbonHandlers.onToggleFilter}
         onClearFilter={ribbonHandlers.onClearFilter} onReapplyFilter={ribbonHandlers.onReapplyFilter}
         conditionalFormatting={conditionalFormattingRibbon}
+        dataValidation={{
+          circlesVisible: validationCircleSheets.has(sheet.id),
+          onOpenDialog: openDataValidationDialog,
+          onCircleInvalid: handleCircleInvalidData,
+          onClearCircles: handleClearValidationCircles,
+        }}
       />
 
       <main className="workbook" aria-label="Workbook" inert={backstageOpen || !!workspaceConflict}>
@@ -4574,6 +4745,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
               setPivotFilterMenu({ pivotId, kind, fieldNames, anchor });
             }}
             onPivotDrillDown={handlePivotDrillDown}
+            showValidationCircles={validationCircleSheets.has(sheet.id)}
+            onCommitValidationValue={handleCommitValidationValue}
           />
           {pythonOpen && <>
             <div className="python-divider" role="separator" aria-label="Resize Python workspace"
@@ -4938,6 +5111,34 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         initialValue={customAxisSparklineDraft.initialValue}
         onSubmit={handleCustomAxisSubmit}
         onCancel={() => { setCustomAxisSparklineDraft(undefined); scheduleFocusGrid(); }}
+      />}
+      {validationDialogDraft && <DataValidationDialog
+        draft={validationDialogDraft.draft}
+        suspended={rangePicker !== undefined}
+        onChange={nextDraft => setValidationDialogDraft(current => current ? { ...current, draft: nextDraft } : undefined)}
+        onPickFormula={handlePickValidationFormula}
+        onSubmit={handleDataValidationSubmit}
+        onCancel={() => { setValidationDialogDraft(undefined); scheduleFocusGrid(); }}
+      />}
+      {validationViolation && <ValidationErrorDialog
+        errorStyle={validationViolation.violation.errorStyle}
+        title={validationViolation.violation.title}
+        message={validationViolation.violation.message}
+        onRetry={() => {
+          const handlers = validationViolation;
+          setValidationViolation(undefined);
+          handlers.retry();
+        }}
+        onAccept={() => {
+          const handlers = validationViolation;
+          setValidationViolation(undefined);
+          handlers.accept();
+        }}
+        onCancel={() => {
+          const handlers = validationViolation;
+          setValidationViolation(undefined);
+          handlers.cancel();
+        }}
       />}
       {fieldSettingsModal && settingsPivot && <FieldSettingsDialog
         key={`${fieldSettingsModal.pivotId}:${fieldSettingsModal.request.mode}:${fieldSettingsModal.request.mode === 'value' ? fieldSettingsModal.request.field.id : `${fieldSettingsModal.request.area}:${fieldSettingsModal.request.field.fieldName}`}`}

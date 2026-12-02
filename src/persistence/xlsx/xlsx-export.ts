@@ -4,6 +4,7 @@ import { columnLetters } from '../../core/formula-references';
 import { validateWorkbook } from '../../core/workbook-validation';
 import { PackageException } from '../native';
 import { writeSheetConditionalFormats } from './xlsx-conditional-formats';
+import { writeSheetDataValidations } from './xlsx-data-validations';
 import { writeSheetSparklines } from './xlsx-sparklines';
 import { createStyleWriter } from './xlsx-styles';
 import { escapeAttribute, escapeText } from './xlsx-xml';
@@ -43,7 +44,7 @@ export function inspectXlsxExport(document: WorkbookDocument): XlsxReport {
   report.add(exchangeCodes.unevaluatedFormulas,
     'Formula text and stored caches are written. Formulas are not evaluated. Unsupported formula text is not replaced with zero.');
   report.add(exchangeCodes.omittedObjects,
-    'Charts, pivots, comments, tables, defined names, validations, drawings and macros are not exported.');
+    'Charts, pivots, comments, tables, defined names, drawings and macros are not exported.');
   if (document.names.some(name => !name.isTable)) {
     report.add(exchangeCodes.definedNames, 'Workbook named ranges and comments are omitted from XLSX. Native .exlt retains them.');
   }
@@ -264,8 +265,9 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
   const merges = sheet.merges.map(merge => `<mergeCell ref="${address(merge.row, merge.column)}:` +
     `${address(merge.row + merge.rows - 1, merge.column + merge.columns - 1)}"/>`).join('');
   const { standardXml, extXml: cfExtXml } = writeSheetConditionalFormats(sheet, dxfIndexOf);
+  const { standardXml: dvStandardXml, extXml: dvExtXml } = writeSheetDataValidations(sheet);
   const sparklineExtXml = writeSheetSparklines(sheet);
-  const combinedExt = cfExtXml + sparklineExtXml;
+  const combinedExt = cfExtXml + sparklineExtXml + dvExtXml;
   const extLstXml = combinedExt ? `<extLst>${combinedExt}</extLst>` : '';
 
   return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
@@ -277,6 +279,7 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
     `<sheetData>${rowsXml}</sheetData>` +
     (merges ? `<mergeCells count="${sheet.merges.length}">${merges}</mergeCells>` : '') +
     standardXml +
+    dvStandardXml +
     extLstXml +
     '</worksheet>';
 }

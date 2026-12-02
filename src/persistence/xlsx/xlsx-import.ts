@@ -27,6 +27,7 @@ import { supportedFunctions } from '../../calculation/formula-functions';
 import { desktopZipBudget } from '../bounded-zip';
 import { PackageException } from '../native';
 import { readSheetConditionalFormats } from './xlsx-conditional-formats';
+import { readSheetDataValidations } from './xlsx-data-validations';
 import { readDynamicArrayMetadata, sheetMetadataRelType } from './xlsx-metadata';
 import { readSheetSparklines } from './xlsx-sparklines';
 import { readStyles } from './xlsx-styles';
@@ -659,7 +660,7 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
     report.add(exchangeCodes.filterFreeze, 'Excel AutoFilter criteria/sort indicators are omitted; manually hidden rows remain hidden.');
   }
   if (firstChild(raw, 'sheetProtection')) report.add(exchangeCodes.protection, 'Worksheet protection is not retained.');
-  if (firstChild(raw, 'dataValidations')) report.add(exchangeCodes.validations, 'Data validations were not imported.');
+  const dataValidations = readSheetDataValidations(raw, makeId, report);
   const conditionalFormats = readSheetConditionalFormats(raw, styles, makeId, report);
   const sparklineGroups = readSheetSparklines(raw, makeId, report);
   if (firstChild(raw, 'hyperlinks')) report.add(exchangeCodes.hyperlinks, 'Hyperlinks are imported as cell text only; link targets are omitted.');
@@ -673,6 +674,7 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
     merges,
     frozenPanes: freeze,
     ...(sheetFilter ? { filter: sheetFilter } : {}),
+    ...(dataValidations.length > 0 ? { dataValidations } : {}),
     ...(conditionalFormats.length > 0 ? { conditionalFormats } : {}),
     ...(sparklineGroups.length > 0 ? { sparklineGroups } : {}),
   };
@@ -1288,12 +1290,6 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
   const sheets: SheetDocument[] = sheetMetas.map(meta =>
     readWorksheet(meta.root, meta.id, meta.name, meta.merges, tables, filterBySheetId.get(meta.id),
       dynamicArrayCm, shared, styles, use1904, report, makeId, counters));
-
-  if (counters.formulas > 0) {
-    report.add(exchangeCodes.unevaluatedFormulas,
-      'Formula text and caches were imported. Formulas were not evaluated. Unsupported formula text is not replaced with zero.');
-  }
-  report.add(exchangeCodes.newIds, 'XLSX has no stable sheet or cell ids. New ids were assigned and are kept only in .exlt.');
 
   const baseDocument: WorkbookDocument = {
     id: makeId(),

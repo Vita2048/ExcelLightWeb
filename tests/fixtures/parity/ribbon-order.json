@@ -7,7 +7,7 @@
     "Home": ["Clipboard", "Font", "Alignment", "Number", "Styles", "Cells", "Editing"],
     "Insert": ["Tables", "Charts", "Sparklines"],
     "Formulas": ["Function Library", "Formula Auditing", "Defined Names", "Calculation", "Python"],
-    "Data": ["Sort & Filter"],
+    "Data": ["Sort & Filter", "Data Tools"],
     "View": ["Show", "Zoom", "Window"]
   },
   "menus": [
@@ -46,6 +46,7 @@
     { "tab": "Formulas", "trigger": "More Functions", "items": ["Statistical", "Information"] },
     { "tab": "Formulas", "trigger": "Define Name", "items": ["Define Name..."] },
     { "tab": "Formulas", "trigger": "Calculation Options", "choices": true, "items": ["Automatic", "Manual"] },
+    { "tab": "Data", "trigger": "Data Validation", "items": ["Data Validation...", "Circle Invalid Data", "Clear Validation Circles"] },
     { "tab": "View", "trigger": "Freeze Panes", "items": ["Freeze Panes", "Freeze Top Row", "Freeze First Column"] }
   ],
   "nested": [

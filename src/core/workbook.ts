@@ -168,6 +168,7 @@ export interface PythonBlock {
 
 import type { ChartDocument } from './chart';
 import type { ConditionalFormatRule } from './conditional-format';
+import type { DataValidationRule } from './data-validation';
 import type { PivotTableDocument } from './pivot';
 import type { SparklineGroup } from './sparkline';
 
@@ -201,6 +202,7 @@ export interface SheetDocument {
   readonly filter?: SheetFilter;
   readonly conditionalFormats?: readonly ConditionalFormatRule[];
   readonly sparklineGroups?: readonly SparklineGroup[];
+  readonly dataValidations?: readonly DataValidationRule[];
 }
 export interface WorkbookDocument {
   readonly id: DocumentId;

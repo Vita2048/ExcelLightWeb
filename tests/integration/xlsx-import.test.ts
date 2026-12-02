@@ -84,7 +84,7 @@ it('imports the desktop extended style fixture with gradients, borders, rotation
   expect(stacked?.style?.textRotation).toBe(255);
   expect(stacked?.style?.fillDetails).toEqual({ pattern: 'none', gradientRgb: '2288AA', shading: 'center', variant: 2 });
 
-  expect(report.issues.map(issue => issue.code)).toEqual(['column-width', 'new-ids']);
+  expect(report.issues.map(issue => issue.code)).toEqual(['column-width']);
   expect(report.has('merged-cells')).toBe(false);
 });
 
@@ -161,8 +161,8 @@ it('imports scalar types, explicit empty text, constant errors and typed formula
   expect(report.has('constant-error')).toBe(true);
   expect(report.has('unsupported-formulas')).toBe(true);
   expect(report.has('missing-cache')).toBe(true);
-  expect(report.has('unevaluated-formulas')).toBe(true);
-  expect(report.has('new-ids')).toBe(true);
+  expect(report.has('unevaluated-formulas')).toBe(false);
+  expect(report.has('new-ids')).toBe(false);
 });
 
 it('resolves shared formulas by shifting relative references for each dependent cell', async () => {

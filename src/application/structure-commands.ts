@@ -5,6 +5,10 @@ import {
   shiftConditionalFormats, withConditionalFormats,
 } from '../core/conditional-format';
 import {
+  cloneDataValidationsForSheetCopy, rewriteDataValidationsForAxisEdit,
+  rewriteDataValidationsForSheetChange, withDataValidations, type DataValidationRule,
+} from '../core/data-validation';
+import {
   cloneSparklineGroupsForSheetCopy, rewriteSparklineGroupsForSheetChange,
   shiftSparklineGroups, withSparklineGroups,
 } from '../core/sparkline';
@@ -45,9 +49,13 @@ export function changeSheet(basis: WorkbookSnapshot, id: string, change: SheetCh
         next,
         rewriteConditionalFormatsForSheetChange(next.conditionalFormats, target.name, undefined, originalOrder),
       );
-      return withSparklineGroups(
+      const updatedSparklines = withSparklineGroups(
         updatedCf,
         rewriteSparklineGroupsForSheetChange(updatedCf.sparklineGroups, target.name, undefined, originalOrder),
+      );
+      return withDataValidations(
+        updatedSparklines,
+        rewriteDataValidationsForSheetChange(updatedSparklines.dataValidations, target.name, undefined, originalOrder),
       );
     });
     names = names.map(name => name.area.sheetId === id ? { ...name, area: { ...name.area, invalid: true } } : name);
@@ -81,7 +89,11 @@ export function changeSheet(basis: WorkbookSnapshot, id: string, change: SheetCh
           updatedCf,
           rewriteSparklineGroupsForSheetChange(updatedCf.sparklineGroups, target.name, name),
         );
-        return sheet.id === id ? { ...updatedSparklines, name } : updatedSparklines;
+        const updatedValidations = withDataValidations(
+          updatedSparklines,
+          rewriteDataValidationsForSheetChange(updatedSparklines.dataValidations, target.name, name),
+        );
+        return sheet.id === id ? { ...updatedValidations, name } : updatedValidations;
       });
       if (charts) {
         charts = charts.map(chart => rewriteChartFormulaRefs(chart, source => rewriteSheetReferences(source, target.name, name)));
@@ -113,7 +125,8 @@ export function changeSheet(basis: WorkbookSnapshot, id: string, change: SheetCh
       const copy = rewriteCells(target, source => rewriteSheetReferences(source, target.name, name));
       const copiedCf = cloneConditionalFormatsForSheetCopy(target.conditionalFormats, target.name, name, makeId);
       const copiedSparklines = cloneSparklineGroupsForSheetCopy(target.sparklineGroups, target.name, name, makeId);
-      next = withSparklineGroups(
+      const copiedValidations = cloneDataValidationsForSheetCopy(target.dataValidations, target.name, name, makeId);
+      next = withDataValidations(withSparklineGroups(
         withConditionalFormats({ ...copy, id: active, name, cells: copy.cells.map(cell => {
           if (cell.spillKind === 'pivot') {
             const { spillOwner: _owner, spillKind: _kind, ...rest } = cell;
@@ -128,7 +141,7 @@ export function changeSheet(basis: WorkbookSnapshot, id: string, change: SheetCh
           return { ...cell, id: makeId(), content };
         }) }, copiedCf),
         copiedSparklines,
-      );
+      ), copiedValidations);
       const used = new Set(names.map(entry => ordinalNameKey(entry.name)));
       const copies = names.filter(entry => entry.area.sheetId === id).map(entry => {
         let suffix = 2;
@@ -274,13 +287,18 @@ export function editAxis(basis: WorkbookSnapshot, id: string, edit: AxisEdit): S
       edit,
       sheetOrder,
     );
+    const nextValidations: readonly DataValidationRule[] | undefined = rewriteDataValidationsForAxisEdit(
+      sheet.dataValidations,
+      edit,
+      target.name,
+      sheet.name,
+      sheetOrder,
+    );
+    const withOverlays = (s: SheetDocument) =>
+      withDataValidations(withSparklineGroups(withConditionalFormats(s, nextCf), nextSparklines), nextValidations);
     if (sheet.id !== id) {
-      return withSparklineGroups(
-        withConditionalFormats(
-          rewriteCells(sheet, source => shiftReferences(source, sheet.name, target.name, edit, sheetOrder)),
-          nextCf,
-        ),
-        nextSparklines,
+      return withOverlays(
+        rewriteCells(sheet, source => shiftReferences(source, sheet.name, target.name, edit, sheetOrder)),
       );
     }
     const cells = sheet.cells.flatMap(cell => {
@@ -303,12 +321,12 @@ export function editAxis(basis: WorkbookSnapshot, id: string, edit: AxisEdit): S
     });
     const { filter, ...rest } = sheet;
     const owner = tables.find(table => ownsTableFilter(filter, table));
-    if (edit.lane && !owner) return withSparklineGroups(withConditionalFormats({ ...sheet, cells }, nextCf), nextSparklines);
+    if (edit.lane && !owner) return withOverlays({ ...sheet, cells });
     if (owner && names.find(name => name.id === owner.id)?.area.invalid) {
-      return withSparklineGroups(withConditionalFormats({ ...rest, cells, merges, [key]: dimensions }, nextCf), nextSparklines);
+      return withOverlays({ ...rest, cells, merges, [key]: dimensions });
     }
     const nextFilter = filter && rangeShift(edit, filter);
-    if (!filter || !nextFilter) return withSparklineGroups(withConditionalFormats({ ...rest, cells, merges, [key]: dimensions }, nextCf), nextSparklines);
+    if (!filter || !nextFilter) return withOverlays({ ...rest, cells, merges, [key]: dimensions });
     const { sort, criteria } = filter;
     const shiftColumns = edit.axis === 'column' && (!edit.lane || edit.lane[0] <= filter.row && edit.lane[1] >= lastRow(filter));
     const column = sort && (shiftColumns ? shiftIndex(edit, sort.column) : sort.column);
@@ -316,9 +334,9 @@ export function editAxis(basis: WorkbookSnapshot, id: string, edit: AxisEdit): S
       const column = shiftIndex(edit, criterion.column);
       return column === undefined ? [] : [{ ...criterion, column }];
     });
-    return withSparklineGroups(withConditionalFormats({ ...rest, cells, merges, [key]: dimensions, filter: {
+    return withOverlays({ ...rest, cells, merges, [key]: dimensions, filter: {
       ...nextFilter, criteria: nextCriteria, ...(sort && column !== undefined && { sort: { ...sort, column } }),
-    } }, nextCf), nextSparklines);
+    } });
   });
   const sheetsById = new Map(basis.document.sheets.map(sheet => [sheet.id, sheet.name]));
   const charts = basis.document.charts?.map(chart => {

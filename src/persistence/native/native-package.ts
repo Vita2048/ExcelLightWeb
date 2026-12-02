@@ -18,6 +18,10 @@ import type {
   IconSetName, IconSetThreshold, TextRuleOperator,
 } from '../../core/conditional-format';
 import type {
+  DataValidationErrorStyle, DataValidationImeMode, DataValidationOperator,
+  DataValidationRule, DataValidationType,
+} from '../../core/data-validation';
+import type {
   PivotAggregation, PivotAxisField, PivotFilterField, PivotReportLayout, PivotShowValuesAs,
   PivotSortRule, PivotStyleId, PivotSubtotalPosition, PivotTableDocument, PivotValueField,
 } from '../../core/pivot';
@@ -879,7 +883,7 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
   rejectUnknown(
     rootObj,
     'sheetId', 'name', 'cells', 'rows', 'columns', 'filter', 'freeze', 'merges',
-    'conditionalFormats', 'sparklineGroups',
+    'conditionalFormats', 'sparklineGroups', 'dataValidations',
   );
 
   const id = requireGuid(requireProperty(rootObj, 'sheetId'), 'sheetId');
@@ -906,6 +910,7 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
   const filter = readFilter(rootObj);
   const conditionalFormats = readConditionalFormats(rootObj);
   const sparklineGroups = readSparklineGroups(rootObj);
+  const dataValidations = readDataValidations(rootObj);
 
   return {
     id,
@@ -918,6 +923,7 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
     ...(filter !== undefined ? { filter } : {}),
     ...(conditionalFormats !== undefined && conditionalFormats.length > 0 ? { conditionalFormats } : {}),
     ...(sparklineGroups !== undefined && sparklineGroups.length > 0 ? { sparklineGroups } : {}),
+    ...(dataValidations !== undefined && dataValidations.length > 0 ? { dataValidations } : {}),
   };
 }
 
@@ -1556,6 +1562,10 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
         sheetObj.sparklineGroups = sheet.sparklineGroups.map(serializeSparklineGroup);
       }
 
+      if (sheet.dataValidations && sheet.dataValidations.length > 0) {
+        sheetObj.dataValidations = sheet.dataValidations.map(serializeDataValidationRule);
+      }
+
       await writer.add(`sheets/${sheet.id}.json`, new TextReader(JSON.stringify(sheetObj, null, 2)));
     }
   } catch (err) {
@@ -2109,5 +2119,75 @@ function serializeSparklineGroup(group: SparklineGroup): Record<string, unknown>
     ...(group.manualMin !== undefined ? { manualMin: group.manualMin } : {}),
     ...(group.manualMax !== undefined ? { manualMax: group.manualMax } : {}),
     ...(group.colors !== undefined ? { colors: { ...group.colors } } : {}),
+  };
+}
+
+function readDataValidations(root: Record<string, unknown>): readonly DataValidationRule[] | undefined {
+  if (!Object.hasOwn(root, 'dataValidations')) return undefined;
+  const val = root.dataValidations;
+  if (!Array.isArray(val)) {
+    throw new PackageException('dataValidations must be an array.');
+  }
+  return val.map(readDataValidationRule);
+}
+
+function readDataValidationRule(raw: unknown): DataValidationRule {
+  const obj = requireObject(raw, 'dataValidation');
+  rejectUnknown(
+    obj,
+    'id', 'sqref', 'type', 'operator', 'formula1', 'formula2',
+    'allowBlank', 'showDropDown', 'showInputMessage', 'inputTitle', 'inputMessage',
+    'showErrorMessage', 'errorStyle', 'errorTitle', 'errorMessage', 'imeMode',
+  );
+  const id = requireGuid(requireProperty(obj, 'id'), 'id');
+  const sqrefRaw = requireProperty(obj, 'sqref');
+  if (!Array.isArray(sqrefRaw)) {
+    throw new PackageException('dataValidation.sqref must be an array.');
+  }
+  const sqref = sqrefRaw.map((item, idx) => readPivotExtent(item, `sqref[${idx}]`));
+  const type = requireString(requireProperty(obj, 'type'), 'type') as DataValidationType;
+  return {
+    id,
+    sqref,
+    type,
+    ...(Object.hasOwn(obj, 'operator') ? { operator: requireString(obj.operator, 'operator') as DataValidationOperator } : {}),
+    ...(Object.hasOwn(obj, 'formula1') ? { formula1: requireString(obj.formula1, 'formula1') } : {}),
+    ...(Object.hasOwn(obj, 'formula2') ? { formula2: requireString(obj.formula2, 'formula2') } : {}),
+    ...(Object.hasOwn(obj, 'allowBlank') ? { allowBlank: requireBool(obj.allowBlank, 'allowBlank') } : {}),
+    ...(Object.hasOwn(obj, 'showDropDown') ? { showDropDown: requireBool(obj.showDropDown, 'showDropDown') } : {}),
+    ...(Object.hasOwn(obj, 'showInputMessage') ? { showInputMessage: requireBool(obj.showInputMessage, 'showInputMessage') } : {}),
+    ...(Object.hasOwn(obj, 'inputTitle') ? { inputTitle: requireString(obj.inputTitle, 'inputTitle') } : {}),
+    ...(Object.hasOwn(obj, 'inputMessage') ? { inputMessage: requireString(obj.inputMessage, 'inputMessage') } : {}),
+    ...(Object.hasOwn(obj, 'showErrorMessage') ? { showErrorMessage: requireBool(obj.showErrorMessage, 'showErrorMessage') } : {}),
+    ...(Object.hasOwn(obj, 'errorStyle') ? { errorStyle: requireString(obj.errorStyle, 'errorStyle') as DataValidationErrorStyle } : {}),
+    ...(Object.hasOwn(obj, 'errorTitle') ? { errorTitle: requireString(obj.errorTitle, 'errorTitle') } : {}),
+    ...(Object.hasOwn(obj, 'errorMessage') ? { errorMessage: requireString(obj.errorMessage, 'errorMessage') } : {}),
+    ...(Object.hasOwn(obj, 'imeMode') ? { imeMode: requireString(obj.imeMode, 'imeMode') as DataValidationImeMode } : {}),
+  };
+}
+
+function serializeDataValidationRule(rule: DataValidationRule): Record<string, unknown> {
+  return {
+    id: rule.id,
+    sqref: rule.sqref.map(area => ({
+      row: area.row,
+      column: area.column,
+      rows: area.rows,
+      columns: area.columns,
+    })),
+    type: rule.type,
+    ...(rule.operator !== undefined ? { operator: rule.operator } : {}),
+    ...(rule.formula1 !== undefined ? { formula1: rule.formula1 } : {}),
+    ...(rule.formula2 !== undefined ? { formula2: rule.formula2 } : {}),
+    ...(rule.allowBlank !== undefined ? { allowBlank: rule.allowBlank } : {}),
+    ...(rule.showDropDown !== undefined ? { showDropDown: rule.showDropDown } : {}),
+    ...(rule.showInputMessage !== undefined ? { showInputMessage: rule.showInputMessage } : {}),
+    ...(rule.inputTitle !== undefined ? { inputTitle: rule.inputTitle } : {}),
+    ...(rule.inputMessage !== undefined ? { inputMessage: rule.inputMessage } : {}),
+    ...(rule.showErrorMessage !== undefined ? { showErrorMessage: rule.showErrorMessage } : {}),
+    ...(rule.errorStyle !== undefined ? { errorStyle: rule.errorStyle } : {}),
+    ...(rule.errorTitle !== undefined ? { errorTitle: rule.errorTitle } : {}),
+    ...(rule.errorMessage !== undefined ? { errorMessage: rule.errorMessage } : {}),
+    ...(rule.imeMode !== undefined ? { imeMode: rule.imeMode } : {}),
   };
 }

@@ -1,4 +1,9 @@
 import { useRef, useState } from 'react';
+import {
+  commitValidatedCellEdit,
+  validatePendingCellEdit,
+  type PendingValidationOutcome,
+} from '../../application/data-validation-commands';
 import { autoSum, captureClipboard, clear, clipboardText, editorEntryText, expandMerges, fill, parseEntry, pasteBlock, pasteText,
   type Aggregate, type ClearMode, type ClipboardBlock, type EditRange, type FillDirection, type PasteMode,
 } from '../../application/editing-commands';
@@ -46,12 +51,21 @@ interface ManualPaste {
 
 const clipboardType = 'application/x-excellight-cells';
 
+export type ValidationViolationHandlers = {
+  readonly violation: Extract<PendingValidationOutcome, { readonly allowed: false }>;
+  readonly retry: () => void;
+  readonly accept: () => void;
+  readonly cancel: () => void;
+};
+
 export function useWorksheetEditing(
   session: WorkbookSession, changed: (compound: boolean, history?: boolean) => void, separator: ',' | ';', locale: string,
-  makeId: () => string, focusGrid: () => void, focusEditor: (surface: EditSurface) => void,
+  makeId: () => string, focusGrid: () => void, focusEditor: (surface: EditSurface, reset?: boolean) => void,
+  onValidationViolation?: (handlers: ValidationViolationHandlers) => void,
 ) {
   const liveDraft = useRef<Draft | null>(null);
   const composing = useRef(false);
+  const validationAlertOpen = useRef(false);
   const [draft, renderDraft] = useState<Draft | null>(null);
   const [status, setStatus] = useState('');
   const localClipboard = useRef<LocalClipboard | null>(null);
@@ -150,19 +164,92 @@ export function useWorksheetEditing(
     if (!current) return true;
     if (composing.current) return false;
     try {
+      const basis = session.capture();
+      const actual = findReferencedCell(basis.document, current.target);
+      const actualStyle = resolvedStyleAt(basis.document, current.target, actual);
+      const canonical = actualStyle?.numberFormat === '@' ? current.text : presentFormula(current.text, separator, ',');
       if (current.text !== editorText(current.original, current.originalStyle)) {
-        const basis = session.capture();
-        const actual = findReferencedCell(basis.document, current.target);
-        const actualStyle = resolvedStyleAt(basis.document, current.target, actual);
         requireDocument(current.sessionId === basis.sessionId && actual?.id === current.original?.id &&
           equalDto(actual?.content, current.original?.content) && equalDto(actual?.style, current.original?.style) &&
           equalDto(actualStyle, current.originalStyle),
         'The cell changed while you were editing it.');
-        const outcome = session.execute({ kind: 'set-cells', label: 'Edit cell', edits: [{
-          target: current.target, content: parseEntry(actualStyle?.numberFormat === '@' ? current.text :
-            presentFormula(current.text, separator, ','), actualStyle, locale, { makeId, existing: actual?.content }),
-        }] });
+        const validated = commitValidatedCellEdit(basis, current.target, canonical, makeId, { locale });
+        if (!validated.ok) {
+          if (onValidationViolation) {
+            validationAlertOpen.current = true;
+            onValidationViolation({
+              violation: validated.violation,
+              retry: () => {
+                requestAnimationFrame(() => {
+                  focusEditor(current.surface, true);
+                  validationAlertOpen.current = false;
+                });
+              },
+              accept: () => {
+                validationAlertOpen.current = false;
+                try {
+                  const freshBasis = session.capture();
+                  const forced = commitValidatedCellEdit(freshBasis, current.target, canonical, makeId, {
+                    locale,
+                    confirmWarning: true,
+                  });
+                  if (forced.ok) {
+                    const outcome = session.execute(forced.command);
+                    if (outcome.changed) changed(false);
+                  }
+                  showDraft(null);
+                  setStatus('');
+                  requestAnimationFrame(focusGrid);
+                } catch (err) {
+                  reject(err);
+                  validationAlertOpen.current = true;
+                  requestAnimationFrame(() => {
+                    focusEditor(current.surface);
+                    validationAlertOpen.current = false;
+                  });
+                }
+              },
+              cancel: () => {
+                validationAlertOpen.current = false;
+                cancel();
+                requestAnimationFrame(focusGrid);
+              },
+            });
+            return false;
+          }
+          throw new Error(validated.violation.message);
+        }
+        const outcome = session.execute(validated.command);
         if (outcome.changed) changed(false);
+      } else {
+        const validation = validatePendingCellEdit(basis.document, current.target.sheetId, current.target, canonical, { locale });
+        if (!validation.allowed) {
+          if (onValidationViolation) {
+            validationAlertOpen.current = true;
+            onValidationViolation({
+              violation: validation,
+              retry: () => {
+                requestAnimationFrame(() => {
+                  focusEditor(current.surface, true);
+                  validationAlertOpen.current = false;
+                });
+              },
+              accept: () => {
+                validationAlertOpen.current = false;
+                showDraft(null);
+                setStatus('');
+                requestAnimationFrame(focusGrid);
+              },
+              cancel: () => {
+                validationAlertOpen.current = false;
+                cancel();
+                requestAnimationFrame(focusGrid);
+              },
+            });
+            return false;
+          }
+          throw new Error(validation.message);
+        }
       }
       showDraft(null);
       setStatus('');
@@ -177,12 +264,45 @@ export function useWorksheetEditing(
   function commitFormula(target: CellReference, localizedFormula: string): boolean {
     try {
       const basis = session.capture();
-      const actual = findReferencedCell(basis.document, target);
-      const actualStyle = resolvedStyleAt(basis.document, target, actual);
       const canonical = presentFormula(localizedFormula, separator, ',');
-      const outcome = session.execute({ kind: 'set-cells', label: 'Edit cell', edits: [{
-        target, content: parseEntry(canonical, actualStyle, locale, { makeId, existing: actual?.content }),
-      }] });
+      const validated = commitValidatedCellEdit(basis, target, canonical, makeId, { locale });
+      if (!validated.ok) {
+        if (onValidationViolation) {
+          validationAlertOpen.current = true;
+          onValidationViolation({
+            violation: validated.violation,
+            retry: () => {
+              validationAlertOpen.current = false;
+              requestAnimationFrame(focusGrid);
+            },
+            accept: () => {
+              validationAlertOpen.current = false;
+              try {
+                const forced = commitValidatedCellEdit(session.capture(), target, canonical, makeId, {
+                  locale,
+                  confirmWarning: true,
+                });
+                if (forced.ok) {
+                  const outcome = session.execute(forced.command);
+                  if (outcome.changed) changed(false);
+                }
+                setStatus('');
+                requestAnimationFrame(focusGrid);
+              } catch (err) {
+                reject(err);
+              }
+            },
+            cancel: () => {
+              validationAlertOpen.current = false;
+              setStatus('');
+              requestAnimationFrame(focusGrid);
+            },
+          });
+          return false;
+        }
+        throw new Error(validated.violation.message);
+      }
+      const outcome = session.execute(validated.command);
       if (outcome.changed) changed(false);
       setStatus('');
       return true;
@@ -193,6 +313,7 @@ export function useWorksheetEditing(
   }
 
   function cancel() {
+    validationAlertOpen.current = false;
     composing.current = false;
     showDraft(null);
     setStatus('');
@@ -311,12 +432,14 @@ export function useWorksheetEditing(
   return {
     draft, status, begin, update, commit, commitFormula, cancel, moveHistory, run, manualPaste, closeManualPaste, submitManualPaste,
     pickSlot, beginReferencePick, showCrossSheetDraft,
-    blur: (surface: EditSurface) => { if (liveDraft.current?.surface === surface) commit(); },
+    blur: (surface: EditSurface) => {
+      if (!validationAlertOpen.current && liveDraft.current?.surface === surface) commit();
+    },
     editorText, reject, report: (message: string) => setStatus(message), clearStatus: () => setStatus(''),
     composing: () => composing.current,
     compose: (active: boolean) => { composing.current = active; },
     keepCaret: () => { if (liveDraft.current?.direct) showDraft({ ...liveDraft.current, direct: false }); },
-    selectionChanged: () => { intent.current++; },
+    selectionChanged: () => { validationAlertOpen.current = false; intent.current++; },
     clearCut: () => { if (localClipboard.current?.block.cut) localClipboard.current = null; },
   };
 }

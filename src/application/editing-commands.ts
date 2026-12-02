@@ -3,6 +3,10 @@ import {
   rewriteConditionalFormatFormulas, subtractExtent, subtractExtents, type ConditionalFormatRule,
 } from '../core/conditional-format';
 import {
+  clearDataValidationsInExtents, dataValidationLimits, rewriteDataValidationRuleFormulas,
+  type DataValidationRule,
+} from '../core/data-validation';
+import {
   extentContainsPoint,
   removeSparklinesInExtents,
   rewriteSparklineFormula,
@@ -346,11 +350,15 @@ export function pasteBlock(basis: WorkbookSnapshot, target: EditRange, block: Cl
   const sparklineGroups = mode === 'all'
     ? updateSparklineGroupsForPaste(basis.document.sheets, sourceSheet, sheet, boxToExtent(from), boxToExtent(into), dr, dc, block.cut, move, makeId)
     : undefined;
+  const dataValidations = mode === 'all'
+    ? updateDataValidationsForPaste(basis.document.sheets, sourceSheet, sheet, boxToExtent(from), boxToExtent(into), dr, dc, block.cut, move, makeId)
+    : undefined;
   return { ...command(block.cut ? 'Move cells' : 'Paste cells', [...edits.values()]),
     ...(names && { names }),
     ...(merges.size > 0 && { merges: [...merges].map(([sheetId, ranges]) => ({ sheetId, ranges })) }),
     ...(conditionalFormats && conditionalFormats.length > 0 && { conditionalFormats }),
     ...(sparklineGroups && sparklineGroups.length > 0 && { sparklineGroups }),
+    ...(dataValidations && dataValidations.length > 0 && { dataValidations }),
   };
 }
 
@@ -380,6 +388,7 @@ export function fill(basis: WorkbookSnapshot, range: EditRange, direction: FillD
   }
   const cfRules = updateConditionalFormatsForFill(sheet, range, direction);
   const sparkGroups = updateSparklineGroupsForFill(sheet, range, direction);
+  const dvRules = updateDataValidationsForFill(sheet, range, direction);
   return {
     ...command('Fill ' + direction, edits),
     ...(cfRules !== sheet.conditionalFormats && {
@@ -387,6 +396,9 @@ export function fill(basis: WorkbookSnapshot, range: EditRange, direction: FillD
     }),
     ...(sparkGroups !== sheet.sparklineGroups && {
       sparklineGroups: [{ sheetId: sheet.id, groups: sparkGroups ?? [] }],
+    }),
+    ...(dvRules !== sheet.dataValidations && {
+      dataValidations: [{ sheetId: sheet.id, rules: dvRules ?? [] }],
     }),
   };
 }
@@ -430,6 +442,7 @@ export function clear(basis: WorkbookSnapshot, selections: readonly EditRange[],
     const edits: CellEdit[] = [];
     const cfUpdates: { readonly sheetId: string; readonly rules: readonly ConditionalFormatRule[] }[] = [];
     const sparklineUpdates: { readonly sheetId: string; readonly groups: readonly SparklineGroup[] }[] = [];
+    const dvUpdates: { readonly sheetId: string; readonly rules: readonly DataValidationRule[] }[] = [];
     for (const [sheet, sheetAreas] of bySheet) {
       if (mode !== 'contents' && sheet.conditionalFormats?.length) {
         const nextRules = clearRulesInExtents(sheet.conditionalFormats, sheetAreas);
@@ -441,6 +454,12 @@ export function clear(basis: WorkbookSnapshot, selections: readonly EditRange[],
         const nextGroups = removeSparklinesInExtents(sheet.sparklineGroups, sheetAreas);
         if (nextGroups !== sheet.sparklineGroups) {
           sparklineUpdates.push({ sheetId: sheet.id, groups: nextGroups ?? [] });
+        }
+      }
+      if (mode === 'all' && sheet.dataValidations?.length) {
+        const nextValidations = clearDataValidationsInExtents(sheet.dataValidations, sheetAreas);
+        if (nextValidations !== sheet.dataValidations) {
+          dvUpdates.push({ sheetId: sheet.id, rules: nextValidations });
         }
       }
       const areas = sheetAreas.map(box);
@@ -525,6 +544,7 @@ export function clear(basis: WorkbookSnapshot, selections: readonly EditRange[],
       ...command(label, edits),
       ...(cfUpdates.length > 0 && { conditionalFormats: cfUpdates }),
       ...(sparklineUpdates.length > 0 && { sparklineGroups: sparklineUpdates }),
+      ...(dvUpdates.length > 0 && { dataValidations: dvUpdates }),
     };
   }
 
@@ -681,13 +701,17 @@ export function clear(basis: WorkbookSnapshot, selections: readonly EditRange[],
     const nextSparklines = mode === 'all' && sheet.sparklineGroups?.length
       ? removeSparklinesInExtents(sheet.sparklineGroups, sheetAreas)
       : sheet.sparklineGroups;
-    const { conditionalFormats: _prevCf, sparklineGroups: _prevSp, ...sheetWithoutOverlays } = sheet;
+    const nextValidations = mode === 'all' && sheet.dataValidations?.length
+      ? clearDataValidationsInExtents(sheet.dataValidations, sheetAreas)
+      : sheet.dataValidations;
+    const { conditionalFormats: _prevCf, sparklineGroups: _prevSp, dataValidations: _prevDv, ...sheetWithoutOverlays } = sheet;
     nextSheets.set(sheet.id, {
       ...sheetWithoutOverlays,
       rows: [...rowDims.values()].sort((a, b) => a.index - b.index),
       columns: [...colDims.values()].sort((a, b) => a.index - b.index),
       ...(nextCf && nextCf.length > 0 ? { conditionalFormats: nextCf } : {}),
       ...(nextSparklines && nextSparklines.length > 0 ? { sparklineGroups: nextSparklines } : {}),
+      ...(nextValidations && nextValidations.length > 0 ? { dataValidations: nextValidations } : {}),
     });
   }
   return {
@@ -781,12 +805,43 @@ function clearRulesInExtents(
   return changed ? normalizeRulePriorities(next) : rules;
 }
 
-function updateConditionalFormatsForFill(
+interface AreaRuleAdapter<T extends { readonly id: string }> {
+  readonly getRules: (sheet: SheetDocument) => readonly T[] | undefined;
+  readonly getAreas: (rule: T) => readonly CellExtent[];
+  readonly withAreas: (rule: T, areas: readonly CellExtent[]) => T;
+  readonly cloneForPaste: (rule: T, id: string, areas: readonly CellExtent[]) => T;
+  readonly rewrite: (rule: T, fn: (source: string) => string) => T;
+  readonly finalize: (rules: readonly T[]) => readonly T[];
+  readonly maxAreas: number;
+}
+
+const cfRuleAdapter: AreaRuleAdapter<ConditionalFormatRule> = {
+  getRules: s => s.conditionalFormats,
+  getAreas: r => r.appliesTo,
+  withAreas: (r, appliesTo) => ({ ...r, appliesTo }),
+  cloneForPaste: (r, id, appliesTo) => ({ ...r, id, appliesTo }),
+  rewrite: rewriteConditionalFormatFormulas,
+  finalize: normalizeRulePriorities,
+  maxAreas: conditionalFormatLimits.areasPerRule,
+};
+
+const dvRuleAdapter: AreaRuleAdapter<DataValidationRule> = {
+  getRules: s => s.dataValidations,
+  getAreas: r => r.sqref,
+  withAreas: (r, sqref) => ({ ...r, sqref }),
+  cloneForPaste: (r, id, sqref) => ({ ...r, id, sqref }),
+  rewrite: rewriteDataValidationRuleFormulas,
+  finalize: rules => rules,
+  maxAreas: dataValidationLimits.areasPerRule,
+};
+
+function updateAreaRulesForFill<T extends { readonly id: string }>(
   sheet: SheetDocument,
   range: CellExtent,
   direction: FillDirection,
-): readonly ConditionalFormatRule[] | undefined {
-  const existing = sheet.conditionalFormats;
+  adapter: AreaRuleAdapter<T>,
+): readonly T[] | undefined {
+  const existing = adapter.getRules(sheet);
   if (!existing || existing.length === 0) return existing;
   const vertical = direction === 'down' || direction === 'up';
   if ((vertical && range.rows <= 1) || (!vertical && range.columns <= 1)) return existing;
@@ -799,29 +854,125 @@ function updateConditionalFormatsForFill(
   if (!fillTarget) return existing;
 
   let changed = false;
-  const next: ConditionalFormatRule[] = [];
+  const next: T[] = [];
   for (const rule of existing) {
-    const hits = rule.appliesTo.flatMap(a => {
+    const ruleAreas = adapter.getAreas(rule);
+    const hits = ruleAreas.flatMap(a => {
       const h = intersectExtent(a, sourceEdge);
       return h ? [h] : [];
     });
-    const base = subtractExtents(rule.appliesTo, [fillTarget]);
+    const base = subtractExtents(ruleAreas, [fillTarget]);
     if (hits.length === 0) {
-      if (base.length !== rule.appliesTo.length || base.some((a, i) => a !== rule.appliesTo[i])) {
+      if (base.length !== ruleAreas.length || base.some((a, i) => a !== ruleAreas[i])) {
         changed = true;
       }
-      if (base.length > 0) next.push({ ...rule, appliesTo: base });
+      if (base.length > 0) next.push(adapter.withAreas(rule, base));
       continue;
     }
     const extended = hits.map(hit => vertical
       ? { row: range.row, column: hit.column, rows: range.rows, columns: hit.columns }
       : { row: hit.row, column: range.column, rows: hit.rows, columns: range.columns });
     const dedupedBase = subtractExtents(base, extended);
-    const appliesTo = [...dedupedBase, ...extended].slice(0, conditionalFormatLimits.areasPerRule);
-    if (!equalDto(appliesTo, rule.appliesTo)) changed = true;
-    next.push({ ...rule, appliesTo });
+    const updatedAreas = [...dedupedBase, ...extended].slice(0, adapter.maxAreas);
+    if (!equalDto(updatedAreas, ruleAreas)) changed = true;
+    next.push(adapter.withAreas(rule, updatedAreas));
   }
-  return changed ? normalizeRulePriorities(next) : existing;
+  return changed ? adapter.finalize(next) : existing;
+}
+
+function updateAreaRulesForPaste<T extends { readonly id: string }>(
+  sheets: readonly SheetDocument[],
+  sourceSheet: SheetDocument,
+  destSheet: SheetDocument,
+  from: CellExtent,
+  into: CellExtent,
+  dr: number,
+  dc: number,
+  cut: boolean,
+  move: ReferenceMove,
+  makeId: () => string,
+  adapter: AreaRuleAdapter<T>,
+): readonly { readonly sheetId: string; readonly rules: readonly T[] }[] {
+  const bySheet = new Map<string, readonly T[]>();
+  for (const s of sheets) {
+    let rules = adapter.getRules(s) ?? [];
+    if (cut && rules.length > 0) {
+      rules = rules.map(r => adapter.rewrite(r, src => moveReferences(src, s.name, s.name, move)));
+    }
+    bySheet.set(s.id, rules);
+  }
+
+  const srcRules = bySheet.get(sourceSheet.id) ?? [];
+  if (sourceSheet.id === destSheet.id) {
+    const next: T[] = [];
+    for (const rule of srcRules) {
+      const ruleAreas = adapter.getAreas(rule);
+      const hits = ruleAreas.flatMap(a => {
+        const h = intersectExtent(a, from);
+        return h ? [h] : [];
+      });
+      const base = cut ? subtractExtents(ruleAreas, [from]) : ruleAreas;
+      const withoutInto = subtractExtents(base, [into]);
+      if (hits.length === 0) {
+        if (withoutInto.length > 0) next.push(adapter.withAreas(rule, withoutInto));
+        continue;
+      }
+      const shiftedHits = hits.map(h => ({ ...h, row: h.row + dr, column: h.column + dc }));
+      const deduped = subtractExtents(withoutInto, shiftedHits);
+      const updatedAreas = [...deduped, ...shiftedHits].slice(0, adapter.maxAreas);
+      next.push(adapter.withAreas(rule, updatedAreas));
+    }
+    bySheet.set(destSheet.id, adapter.finalize(next));
+  } else {
+    const destWithoutInto: T[] = [];
+    for (const r of bySheet.get(destSheet.id) ?? []) {
+      const remaining = subtractExtents(adapter.getAreas(r), [into]);
+      if (remaining.length > 0) destWithoutInto.push(adapter.withAreas(r, remaining));
+    }
+    const nextSrc: T[] = [];
+    const addedToDest: T[] = [];
+    for (const rule of srcRules) {
+      const ruleAreas = adapter.getAreas(rule);
+      const hits = ruleAreas.flatMap(a => {
+        const h = intersectExtent(a, from);
+        return h ? [h] : [];
+      });
+      if (cut) {
+        const remaining = subtractExtents(ruleAreas, [from]);
+        if (remaining.length > 0) nextSrc.push(adapter.withAreas(rule, remaining));
+      } else {
+        nextSrc.push(rule);
+      }
+      if (hits.length > 0) {
+        const shiftedHits = hits.map(h => ({ ...h, row: h.row + dr, column: h.column + dc }));
+        const rewritten = adapter.rewrite(
+          rule,
+          src => cut ? moveReferences(src, sourceSheet.name, destSheet.name, move) : copyReferences(src, dr, dc),
+        );
+        addedToDest.push(adapter.cloneForPaste(rewritten, makeId(), shiftedHits));
+      }
+    }
+    if (cut) bySheet.set(sourceSheet.id, adapter.finalize(nextSrc));
+    bySheet.set(destSheet.id, adapter.finalize([...destWithoutInto, ...addedToDest]));
+  }
+
+  const updates: { readonly sheetId: string; readonly rules: readonly T[] }[] = [];
+  for (const s of sheets) {
+    const next = bySheet.get(s.id) ?? [];
+    const prev = adapter.getRules(s) ?? [];
+    if (!equalDto(prev, next)) {
+      updates.push({ sheetId: s.id, rules: next });
+    }
+  }
+  return updates;
+}
+
+function updateConditionalFormatsForFill(
+  sheet: SheetDocument,
+  range: CellExtent,
+  direction: FillDirection,
+): readonly ConditionalFormatRule[] | undefined {
+  return updateAreaRulesForFill(sheet, range, direction, cfRuleAdapter);
 }
 
 function updateConditionalFormatsForPaste(
@@ -836,72 +987,30 @@ function updateConditionalFormatsForPaste(
   move: ReferenceMove,
   makeId: () => string,
 ): readonly { readonly sheetId: string; readonly rules: readonly ConditionalFormatRule[] }[] {
-  const bySheet = new Map<string, readonly ConditionalFormatRule[]>();
-  for (const s of sheets) {
-    let rules = s.conditionalFormats ?? [];
-    if (cut && rules.length > 0) {
-      rules = rules.map(r => rewriteConditionalFormatFormulas(r, src => moveReferences(src, s.name, s.name, move)));
-    }
-    bySheet.set(s.id, rules);
-  }
+  return updateAreaRulesForPaste(sheets, sourceSheet, destSheet, from, into, dr, dc, cut, move, makeId, cfRuleAdapter);
+}
 
-  const srcRules = bySheet.get(sourceSheet.id) ?? [];
-  if (sourceSheet.id === destSheet.id) {
-    const next: ConditionalFormatRule[] = [];
-    for (const rule of srcRules) {
-      const hits = rule.appliesTo.flatMap(a => {
-        const h = intersectExtent(a, from);
-        return h ? [h] : [];
-      });
-      const base = cut ? subtractExtents(rule.appliesTo, [from]) : rule.appliesTo;
-      const withoutInto = subtractExtents(base, [into]);
-      if (hits.length === 0) {
-        if (withoutInto.length > 0) next.push({ ...rule, appliesTo: withoutInto });
-        continue;
-      }
-      const shiftedHits = hits.map(h => ({ ...h, row: h.row + dr, column: h.column + dc }));
-      const deduped = subtractExtents(withoutInto, shiftedHits);
-      const appliesTo = [...deduped, ...shiftedHits].slice(0, conditionalFormatLimits.areasPerRule);
-      next.push({ ...rule, appliesTo });
-    }
-    bySheet.set(destSheet.id, normalizeRulePriorities(next));
-  } else {
-    const destWithoutInto = clearRulesInExtents(bySheet.get(destSheet.id) ?? [], [into]);
-    const nextSrc: ConditionalFormatRule[] = [];
-    const addedToDest: ConditionalFormatRule[] = [];
-    for (const rule of srcRules) {
-      const hits = rule.appliesTo.flatMap(a => {
-        const h = intersectExtent(a, from);
-        return h ? [h] : [];
-      });
-      if (cut) {
-        const remaining = subtractExtents(rule.appliesTo, [from]);
-        if (remaining.length > 0) nextSrc.push({ ...rule, appliesTo: remaining });
-      } else {
-        nextSrc.push(rule);
-      }
-      if (hits.length > 0) {
-        const shiftedHits = hits.map(h => ({ ...h, row: h.row + dr, column: h.column + dc }));
-        const rewritten = rewriteConditionalFormatFormulas(
-          rule,
-          src => cut ? moveReferences(src, sourceSheet.name, destSheet.name, move) : copyReferences(src, dr, dc),
-        );
-        addedToDest.push({ ...rewritten, id: makeId(), appliesTo: shiftedHits });
-      }
-    }
-    if (cut) bySheet.set(sourceSheet.id, normalizeRulePriorities(nextSrc));
-    bySheet.set(destSheet.id, normalizeRulePriorities([...destWithoutInto, ...addedToDest]));
-  }
+function updateDataValidationsForFill(
+  sheet: SheetDocument,
+  range: CellExtent,
+  direction: FillDirection,
+): readonly DataValidationRule[] | undefined {
+  return updateAreaRulesForFill(sheet, range, direction, dvRuleAdapter);
+}
 
-  const updates: { readonly sheetId: string; readonly rules: readonly ConditionalFormatRule[] }[] = [];
-  for (const s of sheets) {
-    const next = bySheet.get(s.id) ?? [];
-    const prev = s.conditionalFormats ?? [];
-    if (!equalDto(prev, next)) {
-      updates.push({ sheetId: s.id, rules: next });
-    }
-  }
-  return updates;
+function updateDataValidationsForPaste(
+  sheets: readonly SheetDocument[],
+  sourceSheet: SheetDocument,
+  destSheet: SheetDocument,
+  from: CellExtent,
+  into: CellExtent,
+  dr: number,
+  dc: number,
+  cut: boolean,
+  move: ReferenceMove,
+  makeId: () => string,
+): readonly { readonly sheetId: string; readonly rules: readonly DataValidationRule[] }[] {
+  return updateAreaRulesForPaste(sheets, sourceSheet, destSheet, from, into, dr, dc, cut, move, makeId, dvRuleAdapter);
 }
 
 function updateSparklineGroupsForFill(
