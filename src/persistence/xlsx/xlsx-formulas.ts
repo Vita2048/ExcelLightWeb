@@ -1,4 +1,14 @@
+import { parseFormula, type FormulaExpression } from '../../core/formula-references';
+
 const xlwsFunctions = new Set(['FILTER', 'SORT']);
+
+const dynamicArrayFunctions = new Set([
+  'FILTER', 'SORT', 'SORTBY', 'UNIQUE', 'SEQUENCE', 'RANDARRAY',
+  'VSTACK', 'HSTACK', 'TOROW', 'TOCOL', 'WRAPROWS', 'WRAPCOLS',
+  'TAKE', 'DROP', 'CHOOSEROWS', 'CHOOSECOLS', 'EXPAND', 'TEXTSPLIT',
+  'XLOOKUP', 'XMATCH', 'LET', 'LAMBDA', 'MAP', 'REDUCE', 'SCAN',
+  'BYROW', 'BYCOL', 'MAKEARRAY', 'MMULT', 'TRANSPOSE',
+]);
 
 const xlfnFunctions = new Set([
   'AGGREGATE', 'ARRAYTOTEXT', 'BYCOL', 'BYROW', 'CEILING.MATH', 'CHOOSECOLS', 'CHOOSEROWS',
@@ -72,4 +82,33 @@ export function addXlfnPrefixes(source: string): string {
     if (xlfnFunctions.has(upper)) return `_xlfn.${token}`;
     return token;
   });
+}
+
+function expressionUsesDynamicArray(node: FormulaExpression): boolean {
+  switch (node.kind) {
+    case 'spill':
+      return true;
+    case 'call':
+      return dynamicArrayFunctions.has(node.name.toUpperCase()) || node.args.some(expressionUsesDynamicArray);
+    case 'unary':
+      return expressionUsesDynamicArray(node.value);
+    case 'invoke':
+      return expressionUsesDynamicArray(node.callee) || node.args.some(expressionUsesDynamicArray);
+    case 'union':
+      return node.parts.some(expressionUsesDynamicArray);
+    case 'binary':
+      return expressionUsesDynamicArray(node.left) || expressionUsesDynamicArray(node.right);
+    default:
+      return false;
+  }
+}
+
+/** Returns true when a formula uses a dynamic-array function or a `#` spill reference. */
+export function isDynamicArrayFormula(source: string): boolean {
+  try {
+    const normalized = source.startsWith('=') ? source : '=' + source;
+    return expressionUsesDynamicArray(parseFormula(normalized).expression);
+  } catch {
+    return false;
+  }
 }

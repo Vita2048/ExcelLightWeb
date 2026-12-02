@@ -17,9 +17,9 @@ import {
 } from '../../core/pivot';
 import type {
   CellCache, CellDocument, CellExtent, CellStyle, DocumentId, IdFactory, SheetDocument, SheetFilter,
-  TableDesign, WorkbookDocument, WorkbookName,
+  SpillDimensions, TableDesign, WorkbookDocument, WorkbookName,
 } from '../../core/workbook';
-import { documentLimits, DocumentError, formulaErrors } from '../../core/workbook';
+import { cellKey, documentLimits, DocumentError, formulaErrors } from '../../core/workbook';
 import { newTableDesign } from '../../core/workbook-names';
 import { ordinalNameKey, overlaps, validateExtent, validateWorkbook } from '../../core/workbook-validation';
 import { materializePivotDocument } from '../../application/pivot-commands';
@@ -27,6 +27,7 @@ import { supportedFunctions } from '../../calculation/formula-functions';
 import { desktopZipBudget } from '../bounded-zip';
 import { PackageException } from '../native';
 import { readSheetConditionalFormats } from './xlsx-conditional-formats';
+import { readDynamicArrayMetadata, sheetMetadataRelType } from './xlsx-metadata';
 import { readSheetSparklines } from './xlsx-sparklines';
 import { readStyles } from './xlsx-styles';
 import {
@@ -46,6 +47,7 @@ const pivotCacheDefPart = /^xl\/pivotcache\/pivotcachedefinition[^/]*\.xml$/iu;
 const drawingPart = /^xl\/drawings\/[^/]+\.xml$/iu;
 const drawingRelsPart = /^xl\/drawings\/_rels\/[^/]+\.rels$/iu;
 const chartPart = /^xl\/charts\/chart[^/]*\.xml$/iu;
+const metadataPart = /^xl\/metadata[^/]*\.xml$/iu;
 const maxReportedNames = 12;
 
 export interface XlsxImport {
@@ -62,7 +64,7 @@ function isWantedPart(name: string): boolean {
   const lower = name.toLowerCase();
   return lower === '[content_types].xml' || lower === 'xl/workbook.xml' ||
     lower === 'xl/_rels/workbook.xml.rels' || lower === 'xl/sharedstrings.xml' ||
-    lower === 'xl/styles.xml' || worksheetPart.test(name) ||
+    lower === 'xl/styles.xml' || metadataPart.test(name) || worksheetPart.test(name) ||
     tablePart.test(name) || pivotTablePart.test(name) || pivotRelsPart.test(name) || pivotCacheDefPart.test(name) ||
     drawingPart.test(name) || drawingRelsPart.test(name) || chartPart.test(name) ||
     lower.endsWith('.rels') && lower.startsWith('xl/worksheets/_rels/');
@@ -300,9 +302,10 @@ interface RawCell {
   readonly address: string;
   readonly type?: string;
   readonly styleIndex?: number;
+  readonly cm?: number;
   readonly value?: string;
   readonly inline?: string;
-  readonly formula?: { readonly text?: string; readonly kind?: string; readonly si?: string };
+  readonly formula?: { readonly text?: string; readonly kind?: string; readonly si?: string; readonly ref?: string };
 }
 
 function parseArea(reference: string): CellExtent | undefined {
@@ -369,8 +372,43 @@ function readMerges(raw: Element): CellExtent[] {
   return merges;
 }
 
+function readCellCacheValue(
+  record: RawCell,
+  shared: readonly string[],
+  use1904: boolean,
+  dateFormatted: boolean,
+  allowDateType = false,
+): CellCache | undefined {
+  const numeric = record.type === undefined || record.type === 'n' ? record.value : undefined;
+  if (numeric !== undefined && numeric.trim().length > 0) {
+    let value = parseInvariantNumber(numeric, 'XLSX contains an invalid numeric value/cache.');
+    if (use1904 && dateFormatted) value += 1462;
+    return { kind: 'number', value };
+  }
+  if (record.type === 'b' && record.value !== undefined) {
+    return { kind: 'boolean', value: record.value === '1' || record.value === 'true' };
+  }
+  if (record.type === 'str' && record.value !== undefined) {
+    return { kind: 'text', value: record.value };
+  }
+  if (record.type === 's' && record.value !== undefined) {
+    return { kind: 'text', value: cellTextFromValue(record.value, shared) };
+  }
+  if (record.type === 'inlineStr') {
+    return { kind: 'text', value: record.inline ?? '' };
+  }
+  if (allowDateType && record.type === 'd') {
+    return { kind: 'number', value: workspaceSerial(record.value ?? '') };
+  }
+  if (record.type === 'e' && record.value !== undefined) {
+    return { kind: 'error', value: errorValue(record.value) };
+  }
+  return undefined;
+}
+
 function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, merges: readonly CellExtent[],
   tables: readonly WorkbookName[], sheetFilter: SheetFilter | undefined,
+  dynamicArrayCm: ReadonlySet<number>,
   shared: readonly string[], styles: ReturnType<typeof readStyles>,
   use1904: boolean, report: XlsxReport, makeId: IdFactory, counters: { cells: number; formulas: number }): SheetDocument {
   const sheetData = firstChild(raw, 'sheetData');
@@ -409,17 +447,21 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
           ...(textOf(formula) ? { text: textOf(formula)! } : {}),
           ...(attr(formula, 't') ? { kind: attr(formula, 't')! } : {}),
           ...(attr(formula, 'si') ? { si: attr(formula, 'si')! } : {}),
+          ...(attr(formula, 'ref') ? { ref: attr(formula, 'ref')! } : {}),
         };
       }
       const styleIndex = attr(cell, 's') === undefined ? undefined : Number(attr(cell, 's'));
       if (styleIndex !== undefined && (!Number.isInteger(styleIndex) || styleIndex < 0)) {
         throw new PackageException('XLSX style index is invalid. No document was adopted.');
       }
+      const rawCm = attr(cell, 'cm');
+      const cm = rawCm !== undefined && /^[1-9][0-9]*$/u.test(rawCm) ? Number(rawCm) : undefined;
       const inline = cellText(cell, shared);
       const record: RawCell = {
         row: parsed.row, column: parsed.column, address,
         ...(attr(cell, 't') ? { type: attr(cell, 't')! } : {}),
         ...(styleIndex !== undefined ? { styleIndex } : {}),
+        ...(cm !== undefined ? { cm } : {}),
         ...(textOf(firstChild(cell, 'v')) !== undefined ? { value: textOf(firstChild(cell, 'v'))! } : {}),
         ...(attr(cell, 't') === 'inlineStr' && inline !== undefined ? { inline } : {}),
         ...(formulaRecord ? { formula: formulaRecord } : {}),
@@ -427,7 +469,8 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
       if (formulaRecord?.kind === 'shared' && formulaRecord.si && formulaRecord.text) {
         masters.set(formulaRecord.si, record);
       }
-      if (formulaRecord?.kind === 'array') {
+      const isDynamicArray = formulaRecord?.kind === 'array' && cm !== undefined && dynamicArrayCm.has(cm);
+      if (formulaRecord?.kind === 'array' && !isDynamicArray) {
         report.add(exchangeCodes.arrayFormula, `${sheetName}!${address} is an array formula. Its text is kept and it is not evaluated.`);
       }
       rawCells.push(record);
@@ -444,13 +487,61 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
   const styledRows = new Set(dimensions.rows.filter(r => r.style !== undefined).map(r => r.index));
   const styledColumns = new Set(dimensions.columns.filter(c => c.style !== undefined).map(c => c.index));
 
+  const rawByCoord = new Map<number, RawCell>();
+  for (const record of rawCells) {
+    rawByCoord.set(cellKey(record), record);
+  }
+  const anchorSpills = new Map<number, { readonly id: DocumentId; readonly extent: SpillDimensions }>();
+  const spillOwnerByCoord = new Map<number, { readonly ownerId: DocumentId; readonly row: number; readonly column: number }>();
+  for (const record of rawCells) {
+    const isDynamicArray = record.formula?.kind === 'array' && record.cm !== undefined && dynamicArrayCm.has(record.cm);
+    if (!isDynamicArray || !record.formula?.ref || !record.formula.text) continue;
+    const normalized = stripXlfnPrefixes(record.formula.text.startsWith('=') ? record.formula.text.slice(1) : record.formula.text);
+    const source = '=' + normalized;
+    if (source.length > documentLimits.formulaLength) continue;
+    if (formulaNeedsExternalCalculation(source, tables, sheetId, record.row, record.column)) continue;
+    const area = parseArea(record.formula.ref);
+    if (!area || area.row !== record.row || area.column !== record.column) continue;
+    if (area.rows * area.columns <= 1 || area.rows * area.columns > 100_000) continue;
+    if (area.row + area.rows - 1 > documentLimits.rows || area.column + area.columns - 1 > documentLimits.columns) continue;
+    if (merges.some(merge => overlaps(merge, area))) continue;
+    if (tables.some(table => table.isTable && !table.area.invalid && table.area.sheetId === sheetId && overlaps(table.area, area))) continue;
+    let canClaim = true;
+    for (let r = area.row; r < area.row + area.rows && canClaim; r++) {
+      for (let c = area.column; c < area.column + area.columns; c++) {
+        const key = cellKey({ row: r, column: c });
+        if (r === record.row && c === record.column) {
+          if (spillOwnerByCoord.has(key) || anchorSpills.has(key)) { canClaim = false; break; }
+          continue;
+        }
+        if (spillOwnerByCoord.has(key) || anchorSpills.has(key) || rawByCoord.get(key)?.formula !== undefined) {
+          canClaim = false;
+          break;
+        }
+      }
+    }
+    if (!canClaim) continue;
+    const anchorId = makeId();
+    anchorSpills.set(cellKey(record), { id: anchorId, extent: { rows: area.rows, columns: area.columns } });
+    for (let r = area.row; r < area.row + area.rows; r++) {
+      for (let c = area.column; c < area.column + area.columns; c++) {
+        if (r === record.row && c === record.column) continue;
+        spillOwnerByCoord.set(cellKey({ row: r, column: c }), { ownerId: anchorId, row: r, column: c });
+      }
+    }
+  }
+
   const cells: CellDocument[] = [];
+  const emittedCoords = new Set<number>();
   for (const record of rawCells) {
     const rawStyle = styles.cellStyle(record.styleIndex);
     const hasAxisStyle = styledRows.has(record.row) || styledColumns.has(record.column);
     const style = rawStyle ?? (record.styleIndex !== undefined && hasAxisStyle ? {} : undefined);
     const effectiveStyleIndex = record.styleIndex ?? dimensions.rowStyleByIndex.get(record.row) ?? dimensions.colStyleByIndex.get(record.column);
     const dateFormatted = styles.isDateFormatted(effectiveStyleIndex);
+    const coord = cellKey(record);
+    const spillOwner = spillOwnerByCoord.get(coord)?.ownerId;
+    const anchorSpill = anchorSpills.get(coord);
     let cache: CellCache | undefined;
     let content: CellDocument['content'];
     let requiresExternal = false;
@@ -481,22 +572,13 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
         throw new PackageException(`Formula at ${sheetName}!${record.address} exceeds ${documentLimits.formulaLength} characters. No document was adopted.`);
       }
       content = { kind: 'formula', source };
-      requiresExternal = requiresExternal || record.formula.kind === 'array' ||
+      const isDynamicArray = record.formula.kind === 'array' && record.cm !== undefined && dynamicArrayCm.has(record.cm);
+      requiresExternal = requiresExternal || (record.formula.kind === 'array' && !isDynamicArray) ||
         formulaNeedsExternalCalculation(source, tables, sheetId, record.row, record.column);
-      const numeric = record.type === undefined || record.type === 'n' ? record.value : undefined;
-      if (numeric !== undefined && numeric.trim().length > 0) {
-        let value = parseInvariantNumber(numeric, 'XLSX contains an invalid numeric value/cache.');
-        if (use1904 && dateFormatted) value += 1462;
-        cache = { kind: 'number', value };
-      } else if (record.type === 'b' && record.value !== undefined) {
-        cache = { kind: 'boolean', value: record.value === '1' || record.value === 'true' };
-      } else if (record.type === 'str' && record.value !== undefined) {
-        cache = { kind: 'text', value: record.value };
-      } else if (record.type === 's' && record.value !== undefined) {
-        cache = { kind: 'text', value: cellTextFromValue(record.value, shared) };
-      } else if (record.type === 'e' && record.value !== undefined) {
-        cache = { kind: 'error', value: errorValue(record.value) };
-      }
+      cache = readCellCacheValue(record, shared, use1904, dateFormatted);
+    } else if (spillOwner !== undefined) {
+      content = { kind: 'blank' };
+      cache = readCellCacheValue(record, shared, use1904, dateFormatted, true);
     } else {
       const type = record.type;
       if (type === 's') {
@@ -523,8 +605,11 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
       }
     }
 
-    if (content.kind === 'blank' && style === undefined) continue;
+    if (content.kind === 'blank' && style === undefined && spillOwner === undefined) continue;
     if (content.kind === 'text' && content.value.length > documentLimits.textLength) {
+      throw new PackageException(`Text at ${sheetName}!${record.address} exceeds ${documentLimits.textLength} characters. No document was adopted.`);
+    }
+    if (cache?.kind === 'text' && cache.value.length > documentLimits.textLength) {
       throw new PackageException(`Text at ${sheetName}!${record.address} exceeds ${documentLimits.textLength} characters. No document was adopted.`);
     }
     if (record.formula && cache === undefined) {
@@ -534,11 +619,27 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
       report.add(exchangeCodes.unsupportedFormulas,
         'Unsupported/array/external/name formulas retain source and unverified imported caches; they require Excel for calculation.');
     }
+    emittedCoords.add(coord);
     cells.push({
-      id: makeId(), row: record.row, column: record.column, content,
+      id: !requiresExternal && anchorSpill ? anchorSpill.id : makeId(),
+      row: record.row, column: record.column, content,
       ...(style ? { style } : {}),
       ...(cache ? { cache } : {}),
       ...(requiresExternal ? { requiresExternalCalculation: true } : {}),
+      ...(!requiresExternal && anchorSpill ? { spillExtent: anchorSpill.extent } : {}),
+      ...(spillOwner !== undefined ? { spillOwner, spillKind: 'formula' as const } : {}),
+    });
+  }
+
+  for (const [coord, info] of spillOwnerByCoord) {
+    if (emittedCoords.has(coord)) continue;
+    cells.push({
+      id: makeId(),
+      row: info.row,
+      column: info.column,
+      content: { kind: 'blank' },
+      spillOwner: info.ownerId,
+      spillKind: 'formula',
     });
   }
 
@@ -1122,12 +1223,17 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
   const workbook = parseXmlPart(workbookBytes, 'The XLSX workbook part');
   const relationships = parseXmlPart(relationshipBytes, 'The XLSX relationships part');
   const targets = new Map<string, string>();
+  let sheetMetadataTarget: string | undefined;
   for (const relationship of childElements(relationships.root, 'Relationship')) {
     const id = attr(relationship, 'Id');
     const target = attr(relationship, 'Target');
     if (!id || !target) continue;
     if (attr(relationship, 'TargetMode') === 'External') continue;
-    targets.set(id, resolveTarget(target));
+    const resolved = resolveTarget(target);
+    targets.set(id, resolved);
+    if (attr(relationship, 'Type') === sheetMetadataRelType) {
+      sheetMetadataTarget = resolved;
+    }
   }
 
   const use1904 = isTruthyAttribute(firstChild(workbook.root, 'workbookPr') ?? workbook.root, 'date1904');
@@ -1177,10 +1283,11 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
 
   const { tables, filterBySheetId, importedTableParts } = importTables(sheetMetas, parts, makeId);
 
+  const dynamicArrayCm = readDynamicArrayMetadata(parts.get((sheetMetadataTarget ?? 'xl/metadata.xml').toLowerCase()));
   const counters = { cells: 0, formulas: 0 };
   const sheets: SheetDocument[] = sheetMetas.map(meta =>
     readWorksheet(meta.root, meta.id, meta.name, meta.merges, tables, filterBySheetId.get(meta.id),
-      shared, styles, use1904, report, makeId, counters));
+      dynamicArrayCm, shared, styles, use1904, report, makeId, counters));
 
   if (counters.formulas > 0) {
     report.add(exchangeCodes.unevaluatedFormulas,

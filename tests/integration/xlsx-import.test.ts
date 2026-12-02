@@ -422,3 +422,156 @@ it('treats empty <v></v> or <v/> elements on formula and numeric cells as missin
   const badPkg = await simplePackage(worksheetXml('<row r="1"><c r="A1"><v>not-a-number</v></c></row>'));
   await expect(importXlsx(badPkg)).rejects.toThrow(/invalid numeric value\/cache/i);
 });
+
+const dynamicMetadataXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+  '<metadata xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ' +
+  'xmlns:xda="http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray">' +
+  '<metadataTypes count="1"><metadataType name="XLDAPR" minSupportedVersion="120000" copy="1" pasteAll="1" pasteValues="1" merge="1" splitFirst="1" rowColShift="1" clearFormats="1" clearComments="1" assign="1" coerce="1" cellMeta="1"/></metadataTypes>' +
+  '<futureMetadata name="XLDAPR" count="1"><bk><extLst><ext uri="{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}"><xda:dynamicArrayProperties fDynamic="1" fCollapsed="0"/></ext></extLst></bk></futureMetadata>' +
+  '<cellMetadata count="1"><bk><rc t="1" v="0"/></bk></cellMetadata>' +
+  '</metadata>';
+
+const dynamicContentTypes = '<?xml version="1.0" encoding="UTF-8"?>' +
+  '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+  '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+  '<Default Extension="xml" ContentType="application/xml"/>' +
+  '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+  '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
+  '<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>' +
+  '<Override PartName="/xl/metadata.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheetMetadata+xml"/>' +
+  '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+  '</Types>';
+
+const dynamicRelationships = '<?xml version="1.0" encoding="UTF-8"?>' +
+  '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+  '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+  '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+  '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>' +
+  '<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sheetMetadata" Target="metadata.xml"/>' +
+  '</Relationships>';
+
+it('imports supported Excel 365 dynamic array formulas (1x1 and multi-cell spills) without array-formula warnings and evaluates natively', async () => {
+  const styles = '<?xml version="1.0" encoding="UTF-8"?>' +
+    '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    '<numFmts count="1"><numFmt numFmtId="164" formatCode="$#,##0"/></numFmts>' +
+    '<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>' +
+    '<fills count="1"><fill><patternFill patternType="none"/></fill></fills>' +
+    '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
+    '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0"/></cellXfs>' +
+    '</styleSheet>';
+  const shared = '<?xml version="1.0" encoding="UTF-8"?>' +
+    '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    '<si><t>North</t></si><si><t>South</t></si><si><t>East</t></si>' +
+    '</sst>';
+  const sheet = worksheetXml(
+    '<row r="1">' +
+      '<c r="A1" t="s"><v>0</v></c><c r="B1"><v>10</v></c>' +
+      '<c r="D1" cm="1" t="str"><f t="array" ref="D1:E3">_xlfn.TAKE(_xlfn.SORTBY(_xlfn.HSTACK(A1:A3,B1:B3),B1:B3,-1),3)</f><v>South</v></c>' +
+      '<c r="E1" s="1"><v>30</v></c>' +
+      '<c r="G1" cm="1" t="str"><f t="array" ref="G1">INDEX(_xlfn.SORTBY(A1:A3,B1:B3,-1),1)</f><v>South</v></c>' +
+    '</row>' +
+    '<row r="2">' +
+      '<c r="A2" t="s"><v>1</v></c><c r="B2"><v>30</v></c>' +
+      '<c r="D2" t="s"><v>2</v></c><c r="E2" s="1"><v>20</v></c>' +
+    '</row>' +
+    '<row r="3">' +
+      '<c r="A3" t="s"><v>2</v></c><c r="B3"><v>20</v></c>' +
+      '<c r="D3" t="e"><v>#N/A</v></c>' + // intentionally test error cache + omitted E3 cell
+    '</row>',
+  );
+  const pkg = await packageOf({
+    '[Content_Types].xml': dynamicContentTypes,
+    'xl/workbook.xml': workbookXml('<sheet name="Dashboard" sheetId="1" r:id="rId1"/>'),
+    'xl/_rels/workbook.xml.rels': dynamicRelationships,
+    'xl/styles.xml': styles,
+    'xl/sharedStrings.xml': shared,
+    'xl/metadata.xml': dynamicMetadataXml,
+    'xl/worksheets/sheet1.xml': sheet,
+  });
+
+  const { document, report } = await importXlsx(pkg);
+  expect(report.has('array-formula')).toBe(false);
+  expect(report.has('unsupported-formulas')).toBe(false);
+  expect(report.has('constant-error')).toBe(false);
+
+  const dash = document.sheets[0]!;
+  const g1 = cell(dash, 1, 7)!;
+  expect(g1.content).toEqual({ kind: 'formula', source: '=INDEX(SORTBY(A1:A3,B1:B3,-1),1)' });
+  expect(g1.requiresExternalCalculation).toBeUndefined();
+  expect(g1.spillExtent).toBeUndefined();
+
+  const d1 = cell(dash, 1, 4)!;
+  expect(d1.requiresExternalCalculation).toBeUndefined();
+  expect(d1.spillExtent).toEqual({ rows: 3, columns: 2 });
+
+  const e1 = cell(dash, 1, 5)!;
+  expect(e1.content).toEqual({ kind: 'blank' });
+  expect(e1.spillOwner).toBe(d1.id);
+  expect(e1.spillKind).toBe('formula');
+  expect(e1.cache).toEqual({ kind: 'number', value: 30 });
+  expect(e1.style?.numberFormat).toBe('$#,##0');
+
+  const d3 = cell(dash, 3, 4)!;
+  expect(d3.content).toEqual({ kind: 'blank' });
+  expect(d3.spillOwner).toBe(d1.id);
+  expect(d3.spillKind).toBe('formula');
+  expect(d3.cache).toEqual({ kind: 'error', value: '#N/A' });
+
+  // Omitted E3 inside ref="D1:E3" is materialized so spillExtent invariant holds.
+  const e3 = cell(dash, 3, 5)!;
+  expect(e3.content).toEqual({ kind: 'blank' });
+  expect(e3.spillOwner).toBe(d1.id);
+  expect(e3.spillKind).toBe('formula');
+
+  // Native recalculation succeeds without #SPILL! and reflects live cell changes.
+  const recalc1 = runNativeGeneration(document, 'workbook');
+  expect(recalc1.updates.find(u => u.target.row === 1 && u.target.column === 7)?.cache)
+    .toEqual({ kind: 'text', value: 'South' });
+  const d1Update = recalc1.updates.find(u => u.target.row === 1 && u.target.column === 4);
+  expect(d1Update?.cache).toEqual({ kind: 'text', value: 'South' });
+  expect(d1Update?.spill?.rows).toBe(3);
+  expect(d1Update?.spill?.columns).toBe(2);
+
+  // Mutating B1 to 99 updates G1 to North on recalculation.
+  const updatedDoc = {
+    ...document,
+    sheets: [{
+      ...dash,
+      cells: dash.cells.map(c => (c.row === 1 && c.column === 2 ? { ...c, content: { kind: 'number' as const, value: 99 } } : c)),
+    }],
+  };
+  const recalc2 = runNativeGeneration(updatedDoc, 'workbook');
+  expect(recalc2.updates.find(u => u.target.row === 1 && u.target.column === 7)?.cache)
+    .toEqual({ kind: 'text', value: 'North' });
+});
+
+it('keeps unsupported dynamic arrays external and still flags legacy CSE array formulas', async () => {
+  const pkgUnsupportedDynamic = await packageOf({
+    '[Content_Types].xml': dynamicContentTypes,
+    'xl/workbook.xml': workbookXml('<sheet name="Sheet1" sheetId="1" r:id="rId1"/>'),
+    'xl/_rels/workbook.xml.rels': dynamicRelationships,
+    'xl/metadata.xml': dynamicMetadataXml,
+    'xl/worksheets/sheet1.xml': worksheetXml(
+      '<row r="1"><c r="A1" cm="1" t="str"><f t="array" ref="A1:A2">_xlfn.WEBSERVICE("https://example.com")</f><v>x</v></c></row>' +
+      '<row r="2"><c r="A2" t="str"><v>y</v></c></row>',
+    ),
+  });
+  const unsupportedRes = await importXlsx(pkgUnsupportedDynamic);
+  expect(unsupportedRes.report.has('array-formula')).toBe(false);
+  expect(unsupportedRes.report.has('unsupported-formulas')).toBe(true);
+  const a1Unsupported = cell(unsupportedRes.document.sheets[0]!, 1, 1)!;
+  expect(a1Unsupported.requiresExternalCalculation).toBe(true);
+  expect(a1Unsupported.spillExtent).toBeUndefined();
+  const a2Static = cell(unsupportedRes.document.sheets[0]!, 2, 1)!;
+  expect(a2Static.content).toEqual({ kind: 'text', value: 'y' });
+  expect(a2Static.spillOwner).toBeUndefined();
+
+  // Legacy CSE array formula (no cm / XLDAPR metadata) still reports array-formula.
+  const pkgLegacyCse = await simplePackage(worksheetXml(
+    '<row r="1"><c r="A1"><f t="array" ref="A1:A2">SUM(B1:B2*C1:C2)</f><v>5</v></c></row>',
+  ));
+  const cseRes = await importXlsx(pkgLegacyCse);
+  expect(cseRes.report.has('array-formula')).toBe(true);
+  expect(cseRes.report.has('unsupported-formulas')).toBe(true);
+  expect(cell(cseRes.document.sheets[0]!, 1, 1)?.requiresExternalCalculation).toBe(true);
+});

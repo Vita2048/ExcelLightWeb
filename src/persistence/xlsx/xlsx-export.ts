@@ -8,7 +8,8 @@ import { writeSheetSparklines } from './xlsx-sparklines';
 import { createStyleWriter } from './xlsx-styles';
 import { escapeAttribute, escapeText } from './xlsx-xml';
 import { exchangeCodes, XlsxReport } from './xlsx-report';
-import { addXlfnPrefixes } from './xlsx-formulas';
+import { addXlfnPrefixes, isDynamicArrayFormula } from './xlsx-formulas';
+import { sheetMetadataContentType, sheetMetadataRelType, writeDynamicArrayMetadataXml } from './xlsx-metadata';
 
 const spreadsheetNamespace = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 const relationshipNamespace = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -60,7 +61,7 @@ export function inspectXlsxExport(document: WorkbookDocument): XlsxReport {
   }
   if (document.sheets.some(sheet => sheet.cells.some(cell => cell.requiresExternalCalculation))) {
     report.add(exchangeCodes.unsupportedFormulas,
-      'Unsupported formula sources/caches are retained without evaluation. Array/spill semantics are not exported; formula text is written as a scalar formula. Native .exlt retains external-calculation metadata.');
+      'Unsupported/legacy array formula sources and caches are retained without evaluation; native .exlt retains external-calculation metadata.');
   }
   if (document.sheets.some(sheet => sheet.filter !== undefined)) {
     report.add(exchangeCodes.filterFreeze,
@@ -129,16 +130,30 @@ function cacheValue(cache: CellCache): { readonly value: string; readonly type?:
   }
 }
 
-function cellXml(cell: CellDocument, styleIndex: number, strings: SharedStrings, report: XlsxReport): string {
+function cellXml(cell: CellDocument, styleIndex: number, strings: SharedStrings, report: XlsxReport,
+  exportState: { hasDynamicArrays: boolean }): string {
   const reference = address(cell.row, cell.column);
   const style = cell.style !== undefined ? ` s="${styleIndex}"` : '';
   const content = cell.content;
   if (content.kind === 'formula') {
     const rawFormula = content.source.startsWith('=') ? content.source.slice(1) : content.source;
-    const formula = `<f>${escapeText(addXlfnPrefixes(rawFormula))}</f>`;
-    if (!cell.cache) return `<c r="${reference}"${style}>${formula}</c>`;
+    const isDynamic = !cell.requiresExternalCalculation &&
+      (cell.spillExtent !== undefined || isDynamicArrayFormula(content.source));
+    let formula: string;
+    let cmAttr = '';
+    if (isDynamic) {
+      exportState.hasDynamicArrays = true;
+      cmAttr = ' cm="1"';
+      const ref = cell.spillExtent && cell.spillExtent.rows * cell.spillExtent.columns > 1
+        ? `${reference}:${address(cell.row + cell.spillExtent.rows - 1, cell.column + cell.spillExtent.columns - 1)}`
+        : reference;
+      formula = `<f t="array" ref="${ref}">${escapeText(addXlfnPrefixes(rawFormula))}</f>`;
+    } else {
+      formula = `<f>${escapeText(addXlfnPrefixes(rawFormula))}</f>`;
+    }
+    if (!cell.cache) return `<c r="${reference}"${style}${cmAttr}>${formula}</c>`;
     const cache = cacheValue(cell.cache);
-    return `<c r="${reference}"${style}${cache.type ? ` t="${cache.type}"` : ''}>${formula}` +
+    return `<c r="${reference}"${style}${cmAttr}${cache.type ? ` t="${cache.type}"` : ''}>${formula}` +
       `<v>${cache.value}</v></c>`;
   }
   if (content.kind === 'python') {
@@ -152,6 +167,13 @@ function cellXml(cell: CellDocument, styleIndex: number, strings: SharedStrings,
   }
   switch (content.kind) {
     case 'blank':
+      if (cell.spillKind === 'formula' && cell.cache !== undefined) {
+        if (cell.cache.kind === 'text') {
+          return `<c r="${reference}"${style} t="s"><v>${strings.index(cell.cache.value)}</v></c>`;
+        }
+        const value = cacheValue(cell.cache);
+        return `<c r="${reference}"${style}${value.type ? ` t="${value.type}"` : ''}><v>${value.value}</v></c>`;
+      }
       if (cell.cache?.kind === 'error') {
         return `<c r="${reference}"${style} t="e"><v>${escapeText(cell.cache.value)}</v></c>`;
       }
@@ -175,7 +197,8 @@ function paneXml(sheet: SheetDocument): string {
 }
 
 function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | undefined) => number,
-  dxfIndexOf: (style: CellStyle) => number, strings: SharedStrings, report: XlsxReport): string {
+  dxfIndexOf: (style: CellStyle) => number, strings: SharedStrings, report: XlsxReport,
+  exportState: { hasDynamicArrays: boolean }): string {
   const dimensionRows = new Map(sheet.rows.map(row => [row.index, row]));
   const dimensionColumns = new Map(sheet.columns.map(column => [column.index, column]));
   const cellsByRow = new Map<number, CellDocument[]>();
@@ -200,7 +223,7 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
     }
     const rowCells = (cellsByRow.get(index) ?? [])
       .sort((left, right) => left.column - right.column)
-      .map(cell => cellXml(cell, styleIndexes(cell.style), strings, report)).join('');
+      .map(cell => cellXml(cell, styleIndexes(cell.style), strings, report, exportState)).join('');
     return `<row ${attributes.join(' ')}>${rowCells}</row>`;
   }).join('');
 
@@ -258,7 +281,7 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
     '</worksheet>';
 }
 
-function contentTypesXml(sheetCount: number, hasSharedStrings: boolean): string {
+function contentTypesXml(sheetCount: number, hasSharedStrings: boolean, hasDynamicArrays: boolean): string {
   return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
     '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
@@ -266,6 +289,7 @@ function contentTypesXml(sheetCount: number, hasSharedStrings: boolean): string 
     `<Override PartName="/xl/workbook.xml" ContentType="${workbookContentType}"/>` +
     `<Override PartName="/xl/styles.xml" ContentType="${stylesContentType}"/>` +
     (hasSharedStrings ? `<Override PartName="/xl/sharedStrings.xml" ContentType="${sharedStringsContentType}"/>` : '') +
+    (hasDynamicArrays ? `<Override PartName="/xl/metadata.xml" ContentType="${sheetMetadataContentType}"/>` : '') +
     Array.from({ length: sheetCount }, (_, index) =>
       `<Override PartName="/xl/worksheets/sheet${index + 1}.xml" ContentType="${worksheetContentType}"/>`).join('') +
     '</Types>';
@@ -282,13 +306,16 @@ function workbookXml(document: WorkbookDocument): string {
     '</workbook>';
 }
 
-function relationships(count: number, hasSharedStrings: boolean): string {
+function relationships(count: number, hasSharedStrings: boolean, hasDynamicArrays: boolean): string {
   let id = count + 1;
   const extra: string[] = [
     `<Relationship Id="rId${id++}" Type="${relationshipNamespace}/styles" Target="styles.xml"/>`,
   ];
   if (hasSharedStrings) {
     extra.push(`<Relationship Id="rId${id++}" Type="${relationshipNamespace}/sharedStrings" Target="sharedStrings.xml"/>`);
+  }
+  if (hasDynamicArrays) {
+    extra.push(`<Relationship Id="rId${id++}" Type="${sheetMetadataRelType}" Target="metadata.xml"/>`);
   }
   return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     `<Relationships xmlns="${packageRelationshipNamespace}">` +
@@ -302,21 +329,25 @@ export async function writeXlsx(document: WorkbookDocument): Promise<XlsxExport>
   const report = inspectXlsxExport(document);
   const styles = createStyleWriter();
   const strings = new SharedStrings();
+  const exportState = { hasDynamicArrays: false };
   const sheets = document.sheets.map(sheet =>
-    worksheetXml(sheet, style => styles.indexOf(style), dxf => styles.dxfIndexOf(dxf), strings, report));
+    worksheetXml(sheet, style => styles.indexOf(style), dxf => styles.dxfIndexOf(dxf), strings, report, exportState));
   const hasSharedStrings = strings.items.length > 0;
 
   const writer = new ZipWriter(new BlobWriter(exportMimeType), { useWebWorkers: false, zip64: false });
   try {
-    await writer.add('[Content_Types].xml', new TextReader(contentTypesXml(document.sheets.length, hasSharedStrings)));
+    await writer.add('[Content_Types].xml', new TextReader(
+      contentTypesXml(document.sheets.length, hasSharedStrings, exportState.hasDynamicArrays)));
     await writer.add('_rels/.rels', new TextReader('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
       `<Relationships xmlns="${packageRelationshipNamespace}">` +
       `<Relationship Id="rId1" Type="${relationshipNamespace}/officeDocument" Target="xl/workbook.xml"/>` +
       '</Relationships>'));
     await writer.add('xl/workbook.xml', new TextReader(workbookXml(document)));
-    await writer.add('xl/_rels/workbook.xml.rels', new TextReader(relationships(document.sheets.length, hasSharedStrings)));
+    await writer.add('xl/_rels/workbook.xml.rels', new TextReader(
+      relationships(document.sheets.length, hasSharedStrings, exportState.hasDynamicArrays)));
     await writer.add('xl/styles.xml', new TextReader(styles.toXml()));
     if (hasSharedStrings) await writer.add('xl/sharedStrings.xml', new TextReader(strings.xml));
+    if (exportState.hasDynamicArrays) await writer.add('xl/metadata.xml', new TextReader(writeDynamicArrayMetadataXml()));
     for (const [index, xml] of sheets.entries()) {
       await writer.add(`xl/worksheets/sheet${index + 1}.xml`, new TextReader(xml));
     }

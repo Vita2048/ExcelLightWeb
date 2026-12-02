@@ -4,6 +4,7 @@ import { expect, it } from 'vitest';
 import { pasteText } from '../../src/application/editing-commands';
 import { createPivotTable } from '../../src/application/pivot-commands';
 import { WorkbookSession } from '../../src/application/workbook-session';
+import { runNativeGeneration } from '../../src/calculation/native-generation';
 import { documentLimits, newWorkbook, type CellDocument, type SheetDocument, type WorkbookDocument } from '../../src/core/workbook';
 import { readProbeParts } from '../../src/persistence/bounded-zip';
 import { importXlsx, inspectXlsxExport, writeXlsx } from '../../src/persistence/xlsx';
@@ -270,4 +271,74 @@ it('writes exports for the desktop XLSX oracle when S19_XLSX_OUT is set', async 
     const { blob } = await writeXlsx(document);
     await writeFile(join(output, name), new Uint8Array(await blob.arrayBuffer()));
   }
+});
+
+it('exports dynamic array formulas with xl/metadata.xml and round-trips spills, caches, and styles cleanly', async () => {
+  const anchorId = makeId();
+  const doc = workbookOf([
+    {
+      id: anchorId, row: 1, column: 1,
+      content: { kind: 'formula', source: '=SEQUENCE(2,3)' },
+      cache: { kind: 'number', value: 1 },
+      spillExtent: { rows: 2, columns: 3 },
+      style: { bold: true },
+    },
+    { id: makeId(), row: 1, column: 2, content: { kind: 'blank' }, spillOwner: anchorId, spillKind: 'formula', cache: { kind: 'number', value: 2 }, style: { numberFormat: '0.0' } },
+    { id: makeId(), row: 1, column: 3, content: { kind: 'blank' }, spillOwner: anchorId, spillKind: 'formula', cache: { kind: 'number', value: 3 } },
+    { id: makeId(), row: 2, column: 1, content: { kind: 'blank' }, spillOwner: anchorId, spillKind: 'formula', cache: { kind: 'number', value: 4 } },
+    { id: makeId(), row: 2, column: 2, content: { kind: 'blank' }, spillOwner: anchorId, spillKind: 'formula', cache: { kind: 'number', value: 5 } },
+    { id: makeId(), row: 2, column: 3, content: { kind: 'blank' }, spillOwner: anchorId, spillKind: 'formula', cache: { kind: 'number', value: 6 } },
+    { id: makeId(), row: 4, column: 1, content: { kind: 'text', value: 'North' } },
+    { id: makeId(), row: 4, column: 2, content: { kind: 'number', value: 100 } },
+    { id: makeId(), row: 5, column: 1, content: { kind: 'text', value: 'South' } },
+    { id: makeId(), row: 5, column: 2, content: { kind: 'number', value: 250 } },
+    {
+      id: makeId(), row: 4, column: 4,
+      content: { kind: 'formula', source: '=INDEX(SORTBY(A4:A5,B4:B5,-1),1)' },
+      cache: { kind: 'text', value: 'South' },
+    },
+  ]);
+
+  const { blob } = await writeXlsx(doc);
+  const parts = await partsOf(blob);
+  expect(parts.has('xl/metadata.xml')).toBe(true);
+  expect(parts.get('xl/metadata.xml')).toContain('XLDAPR');
+  expect(parts.get('xl/metadata.xml')).toContain('fDynamic="1"');
+  expect(parts.get('[Content_Types].xml')).toContain('sheetMetadata+xml');
+  expect(parts.get('xl/_rels/workbook.xml.rels')).toContain('relationships/sheetMetadata');
+
+  const sheetXml = parts.get('xl/worksheets/sheet1.xml')!;
+  expect(sheetXml).toContain('<c r="A1" s="1" cm="1"><f t="array" ref="A1:C2">_xlfn.SEQUENCE(2,3)</f><v>1</v></c>');
+  expect(sheetXml).toContain('<c r="D4" cm="1" t="str"><f t="array" ref="D4">INDEX(_xlfn.SORTBY(A4:A5,B4:B5,-1),1)</f><v>South</v></c>');
+
+  const reimported = await importXlsx(blob);
+  expect(reimported.report.has('array-formula')).toBe(false);
+  expect(reimported.report.has('unsupported-formulas')).toBe(false);
+  const sheet = reimported.document.sheets[0]!;
+  const a1 = sheet.cells.find(c => c.row === 1 && c.column === 1)!;
+  expect(a1.spillExtent).toEqual({ rows: 2, columns: 3 });
+  expect(a1.requiresExternalCalculation).toBeUndefined();
+  const b1 = sheet.cells.find(c => c.row === 1 && c.column === 2)!;
+  expect(b1.spillOwner).toBe(a1.id);
+  expect(b1.spillKind).toBe('formula');
+  expect(b1.cache).toEqual({ kind: 'number', value: 2 });
+  expect(b1.style?.numberFormat).toBe('0.0');
+  const d4 = sheet.cells.find(c => c.row === 4 && c.column === 4)!;
+  expect(d4.requiresExternalCalculation).toBeUndefined();
+
+  const recalc = runNativeGeneration(reimported.document, 'workbook');
+  expect(recalc.updates.find(u => u.target.row === 4 && u.target.column === 4)?.cache)
+    .toEqual({ kind: 'text', value: 'South' });
+  expect(recalc.updates.find(u => u.target.row === 1 && u.target.column === 1)?.spill?.rows).toBe(2);
+});
+
+it('omits xl/metadata.xml when exporting a workbook with no dynamic array formulas', async () => {
+  const doc = workbookOf([
+    { id: makeId(), row: 1, column: 1, content: { kind: 'number', value: 10 } },
+    { id: makeId(), row: 2, column: 1, content: { kind: 'formula', source: '=SUM(A1:A1)' }, cache: { kind: 'number', value: 10 } },
+  ]);
+  const parts = await partsOf((await writeXlsx(doc)).blob);
+  expect(parts.has('xl/metadata.xml')).toBe(false);
+  expect(parts.get('[Content_Types].xml')).not.toContain('sheetMetadata');
+  expect(parts.get('xl/_rels/workbook.xml.rels')).not.toContain('sheetMetadata');
 });
