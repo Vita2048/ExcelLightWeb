@@ -1,5 +1,5 @@
 import type { AxisEdit } from './axis-edit';
-import { remapExtentsForSort, shiftExtentWithClamp, subtractExtents } from './conditional-format';
+import { remapExtentsForRemovedRows, remapExtentsForSort, shiftExtentWithClamp, subtractExtents } from './conditional-format';
 import {
   rewriteSheetReferences, sameSheet, shiftReferences,
 } from './formula-references';
@@ -308,5 +308,37 @@ export function remapDataValidationsForSort(
     changed = true;
     return { ...rule, sqref: nextAreas };
   });
+  return changed ? nextRules : rules;
+}
+
+/** Remaps rule `sqref` extents when duplicate rows are removed and kept rows compact upward. */
+export function remapDataValidationsForRemovedRows(
+  rules: readonly DataValidationRule[] | undefined,
+  firstRow: number,
+  lastWorkRow: number,
+  firstCol: number,
+  lastWorkCol: number,
+  rowMap: ReadonlyMap<number, number>,
+): readonly DataValidationRule[] | undefined {
+  if (!rules?.length) return rules;
+  let changed = false;
+  const nextRules: DataValidationRule[] = [];
+  for (const rule of rules) {
+    const nextAreas = remapExtentsForRemovedRows(
+      rule.sqref,
+      firstRow,
+      lastWorkRow,
+      firstCol,
+      lastWorkCol,
+      rowMap,
+      dataValidationLimits.areasPerRule,
+    );
+    if (!nextAreas) {
+      nextRules.push(rule);
+      continue;
+    }
+    changed = true;
+    if (nextAreas.length > 0) nextRules.push({ ...rule, sqref: nextAreas });
+  }
   return changed ? nextRules : rules;
 }

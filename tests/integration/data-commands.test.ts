@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  columnValues, compareSortKeys, currentRegion, filterKey, filterRange, filteredRows, headerLabel, localeTextOrder,
-  looksLikeHeader, recordSummary, setFilter, sortData, sortKeyFor,
+  columnValues, compareSortKeys, currentRegion, duplicateKeyFor, filterKey, filterRange, filteredRows, flashFill,
+  headerLabel, localeTextOrder, looksLikeHeader, recordSummary, removeDuplicates, setFilter, sortData, sortKeyFor,
 } from '../../src/application/data-commands';
 import { changeDimensions } from '../../src/application/structure-commands';
 import { WorkbookSession } from '../../src/application/workbook-session';
@@ -389,5 +389,379 @@ describe('sort keys', () => {
       { kind: 'text', number: 0, text: 'B', flag: false, index: 2 }, true, false, order)).toBeLessThan(0);
     expect(filterKey(cell(1, 1, { kind: 'boolean', value: true }))).toBe('TRUE');
     expect(filterKey(undefined)).toBe('');
+  });
+});
+
+describe('remove duplicates', () => {
+  it('removes duplicate rows by one or multiple columns, keeps first occurrence, compacts rows and clears bottom', () => {
+    const { session, sheetId } = book([
+      cell(1, 1, { kind: 'text', value: 'Region' }), cell(1, 2, { kind: 'text', value: 'Product' }), cell(1, 3, { kind: 'text', value: 'Qty' }),
+      cell(2, 1, { kind: 'text', value: 'East' }), cell(2, 2, { kind: 'text', value: 'Pen' }), cell(2, 3, { kind: 'number', value: 10 }),
+      cell(3, 1, { kind: 'text', value: 'east' }), cell(3, 2, { kind: 'text', value: 'PEN' }), cell(3, 3, { kind: 'number', value: 99 }),
+      cell(4, 1, { kind: 'text', value: 'East' }), cell(4, 2, { kind: 'text', value: 'Book' }), cell(4, 3, { kind: 'number', value: 5 }),
+      cell(5, 1, { kind: 'text', value: 'West' }), cell(5, 2, { kind: 'text', value: 'Pen' }), cell(5, 3, { kind: 'number', value: 7 }),
+      cell(3, 4, { kind: 'text', value: 'Adjacent' }),
+    ]);
+    const before = session.active;
+    const result = removeDuplicates(session.capture(), range(sheetId, 1, 1, 5, 3), [1, 2], true);
+    expect(result.removedCount).toBe(1);
+    expect(result.uniqueCount).toBe(3);
+    expect(result.command).toBeDefined();
+    session.execute(result.command!);
+
+    expect(text(session.active, 1, 1)).toEqual({ kind: 'text', value: 'Region' });
+    expect(text(session.active, 2, 1)).toEqual({ kind: 'text', value: 'East' });
+    expect(text(session.active, 2, 3)).toEqual({ kind: 'number', value: 10 });
+    expect(text(session.active, 3, 1)).toEqual({ kind: 'text', value: 'East' });
+    expect(text(session.active, 3, 2)).toEqual({ kind: 'text', value: 'Book' });
+    expect(text(session.active, 4, 1)).toEqual({ kind: 'text', value: 'West' });
+    expect(text(session.active, 4, 2)).toEqual({ kind: 'text', value: 'Pen' });
+    // Vacated row 5 cleared inside range; adjacent column D untouched.
+    expect(text(session.active, 5, 1)).toBeUndefined();
+    expect(text(session.active, 5, 2)).toBeUndefined();
+    expect(text(session.active, 5, 3)).toBeUndefined();
+    expect(text(session.active, 3, 4)).toEqual({ kind: 'text', value: 'Adjacent' });
+
+    // Single atomic undo and redo.
+    expect(session.undo()).toBe(true);
+    expect(session.active).toEqual(before);
+    expect(session.redo()).toBe(true);
+    expect(text(session.active, 4, 1)).toEqual({ kind: 'text', value: 'West' });
+  });
+
+  it('normalizes duplicate keys consistently (case-insensitive text, unformatted numbers, blank vs empty string, booleans, errors, formulas)', () => {
+    expect(duplicateKeyFor(cell(1, 1, { kind: 'text', value: 'Alpha' }))).toBe(
+      duplicateKeyFor(cell(2, 1, { kind: 'text', value: 'alpha' })),
+    );
+    expect(duplicateKeyFor(cell(1, 1, { kind: 'number', value: 42 }, { numberFormat: '$#,##0.00' }))).toBe(
+      duplicateKeyFor(cell(2, 1, { kind: 'number', value: 42 })),
+    );
+    expect(duplicateKeyFor(cell(1, 1, { kind: 'number', value: -0 }))).toBe(
+      duplicateKeyFor(cell(2, 1, { kind: 'number', value: 0 })),
+    );
+    expect(duplicateKeyFor(undefined)).toBe(duplicateKeyFor(cell(1, 1, { kind: 'text', value: '' })));
+    expect(duplicateKeyFor(cell(1, 1, { kind: 'number', value: 1 }))).not.toBe(
+      duplicateKeyFor(cell(2, 1, { kind: 'text', value: '1' })),
+    );
+    expect(duplicateKeyFor(cell(1, 1, { kind: 'boolean', value: true }))).not.toBe(
+      duplicateKeyFor(cell(2, 1, { kind: 'text', value: 'TRUE' })),
+    );
+    expect(duplicateKeyFor(cell(1, 1, { kind: 'formula', source: '=1/0' }, undefined, { kind: 'error', value: '#DIV/0!' }))).toBe(
+      duplicateKeyFor(cell(2, 1, { kind: 'formula', source: '=2/0' }, undefined, { kind: 'error', value: '#DIV/0!' })),
+    );
+  });
+
+  it('relocates relative formula references on shifted kept rows and supports hasHeader = false', () => {
+    const { session, sheetId } = book([
+      cell(1, 1, { kind: 'text', value: 'A' }), cell(1, 2, { kind: 'formula', source: '=A1&"!"' }, undefined, { kind: 'text', value: 'A!' }),
+      cell(2, 1, { kind: 'text', value: 'a' }), cell(2, 2, { kind: 'formula', source: '=A2&"?"' }, undefined, { kind: 'text', value: 'a?' }),
+      cell(3, 1, { kind: 'text', value: 'B' }), cell(3, 2, { kind: 'formula', source: '=A3&"*"' }, undefined, { kind: 'text', value: 'B*' }),
+    ]);
+    const result = removeDuplicates(session.capture(), range(sheetId, 1, 1, 3, 2), [1], false);
+    expect(result.removedCount).toBe(1);
+    expect(result.uniqueCount).toBe(2);
+    session.execute(result.command!);
+    expect(text(session.active, 2, 1)).toEqual({ kind: 'text', value: 'B' });
+    expect(text(session.active, 2, 2)).toEqual({ kind: 'formula', source: '=A2&"*"' });
+    expect(text(session.active, 3, 1)).toBeUndefined();
+  });
+
+  it('returns command: undefined without adding undo history when no duplicates exist', () => {
+    const { session, sheetId } = book([
+      cell(1, 1, { kind: 'text', value: 'Item' }),
+      cell(2, 1, { kind: 'text', value: 'One' }),
+      cell(3, 1, { kind: 'text', value: 'Two' }),
+    ]);
+    const undoBefore = session.undoCount;
+    const result = removeDuplicates(session.capture(), range(sheetId, 1, 1, 3, 1), [1], true);
+    expect(result.removedCount).toBe(0);
+    expect(result.uniqueCount).toBe(2);
+    expect(result.command).toBeUndefined();
+    expect(session.undoCount).toBe(undoBefore);
+  });
+
+  it('shrinks an Excel Table, updates its owned filter and relocates its Total Row SUBTOTAL', () => {
+    const { session, makeId, sheetId } = book([
+      cell(1, 1, { kind: 'text', value: 'Name' }), cell(1, 2, { kind: 'text', value: 'Amount' }),
+      cell(2, 1, { kind: 'text', value: 'Tea' }), cell(2, 2, { kind: 'number', value: 10 }),
+      cell(3, 1, { kind: 'text', value: 'tea' }), cell(3, 2, { kind: 'number', value: 20 }),
+      cell(4, 1, { kind: 'text', value: 'Coffee' }), cell(4, 2, { kind: 'number', value: 30 }),
+    ]);
+    const table: WorkbookName = {
+      id: 'sales', name: 'SalesTable', isTable: true,
+      area: { sheetId, row: 1, column: 1, rows: 4, columns: 2 },
+    };
+    session.execute(createTable(session.capture(), table, true, makeId));
+    session.execute(changeTableDesign(session.capture(), 'sales', { totalRow: true }, makeId));
+    expect(session.active.names.find(n => n.id === 'sales')?.area).toEqual({ sheetId, row: 1, column: 1, rows: 5, columns: 2 });
+
+    const result = removeDuplicates(session.capture(), range(sheetId, 1, 1, 5, 2), [1], true);
+    expect(result.removedCount).toBe(1);
+    expect(result.uniqueCount).toBe(2);
+    session.execute(result.command!);
+
+    const updatedTable = session.active.names.find(n => n.id === 'sales')!;
+    expect(updatedTable.area).toEqual({ sheetId, row: 1, column: 1, rows: 4, columns: 2 });
+    expect(session.active.sheets[0]!.filter).toMatchObject({ row: 1, column: 1, rows: 3, columns: 2 });
+    expect(text(session.active, 2, 1)).toEqual({ kind: 'text', value: 'Tea' });
+    expect(text(session.active, 3, 1)).toEqual({ kind: 'text', value: 'Coffee' });
+    expect(text(session.active, 4, 1)).toEqual({ kind: 'text', value: 'Total' });
+    expect(text(session.active, 4, 2)).toEqual({ kind: 'formula', source: '=SUBTOTAL(109,B2:B3)' });
+    expect(text(session.active, 5, 1)).toBeUndefined();
+    expect(text(session.active, 5, 2)).toBeUndefined();
+
+    const calc = calculateNative(session.active).updates.find(u => u.target.row === 4 && u.target.column === 2)?.cache;
+    expect(calc).toEqual({ kind: 'number', value: 40 });
+  });
+
+  it('remaps conditional formats, data validations and sparklines when duplicate rows are removed', () => {
+    const { session, sheetId } = book([
+      cell(1, 1, { kind: 'text', value: 'Key' }), cell(1, 2, { kind: 'text', value: 'Val' }),
+      cell(2, 1, { kind: 'text', value: 'A' }), cell(2, 2, { kind: 'number', value: 1 }),
+      cell(3, 1, { kind: 'text', value: 'A' }), cell(3, 2, { kind: 'number', value: 2 }),
+      cell(4, 1, { kind: 'text', value: 'B' }), cell(4, 2, { kind: 'number', value: 3 }),
+    ]);
+    const sheet = session.active.sheets[0]!;
+    const enriched = {
+      ...sheet,
+      conditionalFormats: [{
+        id: 'cf1',
+        priority: 1,
+        kind: 'cellIs' as const,
+        operator: 'greaterThan' as const,
+        formula1: '0',
+        dxf: { fillRgb: 'FF0000' },
+        appliesTo: [{ row: 2, column: 2, rows: 3, columns: 1 }],
+      }],
+      dataValidations: [{
+        id: 'dv1',
+        sqref: [{ row: 2, column: 2, rows: 3, columns: 1 }],
+        type: 'whole' as const,
+        operator: 'greaterThan' as const,
+        formula1: '0',
+      }],
+      sparklineGroups: [{
+        id: 'sg1',
+        type: 'line' as const,
+        sparklines: [
+          { location: { row: 2, column: 3 }, formula: 'B2:B2' },
+          { location: { row: 3, column: 3 }, formula: 'B3:B3' },
+          { location: { row: 4, column: 3 }, formula: 'B4:B4' },
+        ],
+      }],
+    };
+    const nextDoc = { ...session.active, sheets: [enriched] };
+    session.execute({ kind: 'structure', label: 'Seed metadata', document: nextDoc });
+
+    const result = removeDuplicates(session.capture(), range(sheetId, 1, 1, 4, 3), [1], true);
+    expect(result.removedCount).toBe(1);
+    session.execute(result.command!);
+
+    const after = session.active.sheets[0]!;
+    expect(after.conditionalFormats?.[0]?.appliesTo).toEqual([{ row: 2, column: 2, rows: 2, columns: 1 }]);
+    expect(after.dataValidations?.[0]?.sqref).toEqual([{ row: 2, column: 2, rows: 2, columns: 1 }]);
+    expect(after.sparklineGroups?.[0]?.sparklines).toEqual([
+      { location: { row: 2, column: 3 }, formula: 'B2:B2' },
+      { location: { row: 3, column: 3 }, formula: 'B3:B3' },
+    ]);
+  });
+
+  it('rejects empty key columns, merged ranges, Python/Pivot spills and partial table records', () => {
+    const { session, makeId, sheetId } = book([
+      cell(1, 1, { kind: 'text', value: 'Name' }), cell(1, 2, { kind: 'text', value: 'Val' }),
+      cell(2, 1, { kind: 'text', value: 'a' }), cell(2, 2, { kind: 'number', value: 1 }),
+      cell(3, 1, { kind: 'text', value: 'a' }), cell(3, 2, { kind: 'number', value: 2 }),
+    ]);
+    expect(() => removeDuplicates(session.capture(), range(sheetId, 1, 1, 3, 2), [], true)).toThrow(/at least one column/i);
+    expect(() => removeDuplicates(session.capture(), range(sheetId, 1, 1, 3, 2), [3], true)).toThrow(/inside the selection/i);
+
+    const table: WorkbookName = {
+      id: 't1', name: 'Tbl', isTable: true,
+      area: { sheetId, row: 1, column: 1, rows: 3, columns: 2 },
+    };
+    session.execute(createTable(session.capture(), table, true, makeId));
+    expect(() => removeDuplicates(session.capture(), range(sheetId, 1, 1, 3, 1), [1], true)).toThrow(/complete table records/i);
+
+    const mergedDoc = {
+      ...session.active,
+      names: [],
+      sheets: [{
+        ...session.active.sheets[0]!,
+        cells: session.active.sheets[0]!.cells.filter(c => !(c.row === 2 && c.column === 2)),
+        merges: [{ row: 2, column: 1, rows: 1, columns: 2 }],
+      }],
+    };
+    session.execute({ kind: 'structure', label: 'Add merge', document: mergedDoc });
+    expect(() => removeDuplicates(session.capture(), range(sheetId, 1, 1, 3, 2), [1], true)).toThrow(/Unmerge/i);
+
+    const spillDoc = {
+      ...session.active,
+      sheets: [{
+        ...session.active.sheets[0]!,
+        merges: [],
+        cells: [
+          ...session.active.sheets[0]!.cells.filter(c => c.column !== 1 || (c.row !== 2 && c.row !== 3)),
+          {
+            id: 'sp-anchor',
+            row: 2,
+            column: 1,
+            content: { kind: 'formula' as const, source: '=SEQUENCE(2)' },
+            spillExtent: { rows: 2, columns: 1 },
+            cache: { kind: 'number' as const, value: 1 },
+          },
+          {
+            id: 'sp-child',
+            row: 3,
+            column: 1,
+            content: { kind: 'blank' as const },
+            spillKind: 'formula' as const,
+            spillOwner: 'sp-anchor',
+            cache: { kind: 'number' as const, value: 2 },
+          },
+        ],
+      }],
+    };
+    const spillOutcome = session.execute({ kind: 'structure', label: 'Add spill', document: spillDoc });
+    expect(spillOutcome.changed).toBe(true);
+    expect(() => removeDuplicates(session.capture(), range(sheetId, 1, 1, 3, 2), [1], true)).toThrow(/spill/i);
+  });
+});
+
+describe('flash fill', () => {
+  it('fills blank cells below an example, preserves headers, parses numeric results, and undoes atomically', () => {
+    const { session, makeId, sheetId } = book([
+      cell(1, 1, { kind: 'text', value: 'Full Name' }), cell(1, 2, { kind: 'text', value: 'First' }),
+      cell(2, 1, { kind: 'text', value: 'John Smith' }), cell(2, 2, { kind: 'text', value: 'John' }),
+      cell(3, 1, { kind: 'text', value: 'Jane Doe' }),
+      cell(4, 1, { kind: 'text', value: 'Alan Turing' }),
+    ]);
+    const before = session.active;
+    const result = flashFill(session.capture(), range(sheetId, 3, 2, 1, 1), makeId, 'en-US');
+    expect(result.filledCount).toBe(2);
+    expect(result.range).toEqual({ row: 1, column: 2, rows: 4, columns: 1 });
+    session.execute(result.command);
+
+    expect(text(session.active, 1, 2)).toEqual({ kind: 'text', value: 'First' });
+    expect(text(session.active, 2, 2)).toEqual({ kind: 'text', value: 'John' });
+    expect(text(session.active, 3, 2)).toEqual({ kind: 'text', value: 'Jane' });
+    expect(text(session.active, 4, 2)).toEqual({ kind: 'text', value: 'Alan' });
+
+    expect(session.undo()).toBe(true);
+    expect(session.active).toEqual(before);
+    expect(session.redo()).toBe(true);
+    expect(text(session.active, 4, 2)).toEqual({ kind: 'text', value: 'Alan' });
+  });
+
+  it('works when active cell is on the example, uses source columns on the right, and preserves leading zeros', () => {
+    const { session, makeId, sheetId } = book([
+      cell(1, 2, { kind: 'text', value: 'Order #0042' }), cell(1, 1, { kind: 'text', value: '0042' }),
+      cell(2, 2, { kind: 'text', value: 'Order #0099' }),
+      cell(3, 2, { kind: 'text', value: 'Order #1200' }),
+    ]);
+    const result = flashFill(session.capture(), range(sheetId, 1, 1, 1, 1), makeId, 'en-US');
+    expect(result.filledCount).toBe(2);
+    session.execute(result.command);
+
+    expect(text(session.active, 2, 1)).toEqual({ kind: 'text', value: '0099' });
+    expect(text(session.active, 3, 1)).toEqual({ kind: 'number', value: 1200 });
+  });
+
+  it('reads formatted values from adjacent source columns and respects multi-example disambiguation', () => {
+    const { session, makeId, sheetId } = book([
+      cell(1, 1, { kind: 'number', value: 12 }, { numberFormat: '000' }),
+      cell(1, 2, { kind: 'text', value: 'A' }),
+      cell(1, 3, { kind: 'text', value: '012-A' }),
+      cell(2, 1, { kind: 'number', value: 5 }, { numberFormat: '000' }),
+      cell(2, 2, { kind: 'text', value: 'B' }),
+    ]);
+    const result = flashFill(session.capture(), range(sheetId, 2, 3, 1, 1), makeId, 'en-US');
+    expect(result.filledCount).toBe(1);
+    session.execute(result.command);
+    expect(text(session.active, 2, 3)).toEqual({ kind: 'text', value: '005-B' });
+  });
+
+  it('operates inside an Excel Table excluding header and total rows', () => {
+    const { session, makeId, sheetId } = book([
+      cell(1, 1, { kind: 'text', value: 'Full' }), cell(1, 2, { kind: 'text', value: 'Initials' }),
+      cell(2, 1, { kind: 'text', value: 'John Smith' }), cell(2, 2, { kind: 'text', value: 'JS' }),
+      cell(3, 1, { kind: 'text', value: 'Ada Lovelace' }),
+    ]);
+    const table: WorkbookName = {
+      id: 'tbl1', name: 'People', isTable: true,
+      area: { sheetId, row: 1, column: 1, rows: 3, columns: 2 },
+    };
+    session.execute(createTable(session.capture(), table, true, makeId));
+    session.execute(changeTableDesign(session.capture(), 'tbl1', { totalRow: true }, makeId));
+
+    const result = flashFill(session.capture(), range(sheetId, 3, 2, 1, 1), makeId, 'en-US');
+    expect(result.filledCount).toBe(1);
+    session.execute(result.command);
+    expect(text(session.active, 3, 2)).toEqual({ kind: 'text', value: 'AL' });
+    // Total row at row 4 untouched.
+    expect(text(session.active, 4, 1)).toEqual({ kind: 'text', value: 'Total' });
+  });
+
+  it('rejects multi-column selections, already-filled columns, merges, spills, and uninferable patterns', () => {
+    const { session, makeId, sheetId } = book([
+      cell(1, 1, { kind: 'text', value: 'abc' }), cell(1, 2, { kind: 'text', value: 'xyz' }),
+      cell(2, 1, { kind: 'text', value: 'def' }),
+    ]);
+    expect(() => flashFill(session.capture(), range(sheetId, 1, 1, 2, 2), makeId)).toThrow(/single-column/i);
+    expect(() => flashFill(session.capture(), range(sheetId, 2, 2, 1, 1), makeId)).toThrow(/didn't see a pattern/i);
+
+    const filledBook = book([
+      cell(1, 1, { kind: 'text', value: 'John' }), cell(1, 2, { kind: 'text', value: 'J' }),
+    ]);
+    expect(() => flashFill(filledBook.session.capture(), range(filledBook.sheetId, 1, 2, 1, 1), filledBook.makeId))
+      .toThrow(/already contain values/i);
+
+    const mergedDoc = {
+      ...session.active,
+      sheets: [{
+        ...session.active.sheets[0]!,
+        cells: [cell(1, 1, { kind: 'text', value: 'John' }), cell(2, 1, { kind: 'text', value: 'Jane' })],
+        merges: [{ row: 2, column: 2, rows: 1, columns: 2 }],
+      }],
+    };
+    session.execute({ kind: 'structure', label: 'Add merge', document: mergedDoc });
+    expect(() => flashFill(session.capture(), range(sheetId, 1, 2, 1, 1), makeId)).toThrow(/Unmerge/i);
+
+    const spillDoc = {
+      ...session.active,
+      sheets: [{
+        ...session.active.sheets[0]!,
+        merges: [],
+        cells: [
+          cell(1, 1, { kind: 'text', value: 'John Smith' }),
+          cell(1, 2, { kind: 'text', value: 'John' }),
+          cell(2, 1, { kind: 'text', value: 'Jane Doe' }),
+          {
+            id: 'sp-a',
+            row: 3,
+            column: 1,
+            content: { kind: 'text' as const, value: 'Ada Lovelace' },
+          },
+          {
+            id: 'sp-b',
+            row: 3,
+            column: 2,
+            content: { kind: 'formula' as const, source: '=SEQUENCE(2)' },
+            spillExtent: { rows: 2, columns: 1 },
+            cache: { kind: 'number' as const, value: 1 },
+          },
+          {
+            id: 'sp-c',
+            row: 4,
+            column: 2,
+            content: { kind: 'blank' as const },
+            spillKind: 'formula' as const,
+            spillOwner: 'sp-b',
+            cache: { kind: 'number' as const, value: 2 },
+          },
+        ],
+      }],
+    };
+    session.execute({ kind: 'structure', label: 'Add spill', document: spillDoc });
+    expect(() => flashFill(session.capture(), range(sheetId, 1, 2, 1, 1), makeId)).toThrow(/spill/i);
   });
 });

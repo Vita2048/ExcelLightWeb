@@ -33,8 +33,8 @@ import { activeFormatBrush, captureFormatBrush, formatStyles, paintStyles, type 
 import { underlinePatch, updateAppearance, type AppearancePatch } from '../core/formats/appearance';
 import { changeDimensions, changeSheet, editAxis } from '../application/structure-commands';
 import {
-  columnValues, currentRegion, filterRange, filteredRows, headerLabel, localeTextOrder, looksLikeHeader, rangeLabel,
-  recordSummary, setFilter, sortData, sortKeyFor, type FilterValue,
+  columnValues, currentRegion, filterRange, filteredRows, flashFill, headerLabel, localeTextOrder, looksLikeHeader,
+  rangeLabel, recordSummary, removeDuplicates, setFilter, sortData, sortKeyFor, type FilterValue,
 } from '../application/data-commands';
 import {
   emptySearchHistory, findMatches, matchLabel, rememberSearch, replaceMatches, searchResultRows,
@@ -46,6 +46,9 @@ import { ZoomDialog } from '../features/view/ZoomDialog';
 import { columnLetters } from '../core/formula-references';
 import type { RowMask } from '../core/row-mask';
 import { FilterDropdown } from '../features/data/FilterDropdown';
+import {
+  RemoveDuplicatesDialog, RemoveDuplicatesResultDialog, RemoveDuplicatesWarningDialog,
+} from '../features/data/RemoveDuplicatesDialog';
 import { SortDialog, SortOptionsDialog, SortWarningDialog, type SortDraft, type SortExtent } from '../features/data/SortDialog';
 import type { WorkbookSnapshot } from '../application/workbook-protocol';
 import { loadNativePackage, saveNativePackage } from '../persistence/native';
@@ -400,6 +403,15 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const [sortOptions, setSortOptions] = useState<{ basis: WorkbookSnapshot; range: SortExtent; draft: SortDraft }>();
   const [sortWarning, setSortWarning] = useState<{
     selection: SortExtent; region: SortExtent; resume: (expand: boolean | null) => void;
+  }>();
+  const [removeDuplicatesDialog, setRemoveDuplicatesDialog] = useState<{
+    basis: WorkbookSnapshot; range: SortExtent; hasHeaders: boolean;
+  }>();
+  const [removeDuplicatesWarning, setRemoveDuplicatesWarning] = useState<{
+    selection: SortExtent; region: SortExtent; resume: (expand: boolean | null) => void;
+  }>();
+  const [removeDuplicatesResult, setRemoveDuplicatesResult] = useState<{
+    removedCount: number; uniqueCount: number;
   }>();
   const [filterMenu, setFilterMenu] = useState<{
     basis: WorkbookSnapshot; column: number; header: string; textColumn: boolean; values: readonly FilterValue[];
@@ -3039,6 +3051,107 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     setSortOptions(undefined);
   }
 
+  function requestRemoveDuplicates(choice?: 'expand' | 'current') {
+    if (!editing.commit()) return;
+    let selectedRange: EditRange;
+    try {
+      const chosen = ranges();
+      requireDocument(chosen.length === 1, 'Select one contiguous range to remove duplicates.');
+      selectedRange = chosen[0]!;
+    } catch (error) { editing.reject(error); return; }
+    try {
+      const basis = session.capture();
+      const current = basis.document.sheets.find(item => item.id === sheet.id)!;
+      const origin = activeTable ? activeTable.area : currentRegion(basis.document, selectedRange);
+      const top = Math.min(origin.row, selectedRange.row);
+      const left = Math.min(origin.column, selectedRange.column);
+      const region: SortExtent = {
+        row: top,
+        column: left,
+        rows: Math.max(lastRow(origin), lastRow(selectedRange)) - top + 1,
+        columns: Math.max(lastColumn(origin), lastColumn(selectedRange)) - left + 1,
+      };
+      let range: SortExtent;
+      if (selectedRange.rows * selectedRange.columns === 1) range = region;
+      else if (region.row < selectedRange.row || lastRow(region) > lastRow(selectedRange) ||
+          region.column < selectedRange.column || lastColumn(region) > lastColumn(selectedRange)) {
+        if (choice === undefined) {
+          setRemoveDuplicatesWarning({
+            selection: selectedRange,
+            region,
+            resume: expand => {
+              setRemoveDuplicatesWarning(undefined);
+              if (expand !== null) requestRemoveDuplicates(expand ? 'expand' : 'current');
+              else scheduleFocusGrid();
+            },
+          });
+          return;
+        }
+        range = choice === 'expand' ? region : selectedRange;
+      } else range = selectedRange;
+
+      const hasData = current.cells.some(cell =>
+        extentContains(range, cell) &&
+        cell.content.kind !== 'blank' &&
+        !(cell.content.kind === 'text' && cell.content.value.length === 0));
+      requireDocument(activeTable || hasData, 'Select a range containing data to remove duplicates.');
+
+      const filterHeader = current.filter && range.row === current.filter.row && lastRow(range) === lastRow(current.filter);
+      const hasHeaders = activeTable
+        ? tableDesign(activeTable).headerRow
+        : !!(filterHeader || looksLikeHeader(basis, { sheetId: sheet.id, ...range }));
+      setRemoveDuplicatesDialog({ basis, range, hasHeaders });
+    } catch (error) { editing.reject(error); }
+  }
+
+  function submitRemoveDuplicates(columns: readonly number[], hasHeaders: boolean) {
+    const open = removeDuplicatesDialog;
+    if (!open) return;
+    setRemoveDuplicatesDialog(undefined);
+    try {
+      requireDocument(session.isCurrentAuthored(open.basis), 'The workbook changed. Open Remove Duplicates again.');
+      const result = removeDuplicates(open.basis, { sheetId: sheet.id, ...open.range }, columns, hasHeaders);
+      if (result.command) {
+        const outcome = session.execute(result.command);
+        if (outcome.changed) {
+          editing.selectionChanged();
+          editing.clearCut();
+          workbookChanged(true);
+        }
+      }
+      const summary = result.removedCount === 0
+        ? 'No duplicate values found.'
+        : `${result.removedCount} duplicate ${result.removedCount === 1 ? 'value' : 'values'} found and removed; ${result.uniqueCount} unique ${result.uniqueCount === 1 ? 'value' : 'values'} remain.`;
+      editing.report(summary);
+      setRemoveDuplicatesResult({ removedCount: result.removedCount, uniqueCount: result.uniqueCount });
+    } catch (error) { editing.reject(error); }
+  }
+
+  function runFlashFill() {
+    if (!editing.commit()) return;
+    let selectedRange: EditRange;
+    try {
+      const chosen = ranges();
+      requireDocument(chosen.length === 1, 'Select a single cell or single-column range to use Flash Fill.');
+      selectedRange = chosen[0]!;
+    } catch (error) { editing.reject(error); return; }
+    try {
+      const basis = session.capture();
+      const result = flashFill(basis, selectedRange, makeId, locale);
+      const outcome = session.execute(result.command);
+      if (outcome.changed) {
+        editing.selectionChanged();
+        editing.clearCut();
+        workbookChanged(true);
+      }
+      editing.report(
+        'Flash Fill filled ' + result.filledCount + (result.filledCount === 1 ? ' cell in ' : ' cells in ') +
+        rangeLabel(result.range) + '.',
+      );
+      scheduleFocusGrid();
+    } catch (error) { editing.reject(error); }
+  }
+
   function toggleFilter() {
     if (!editing.commit()) return;
     try {
@@ -3227,12 +3340,26 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
 
   const searchRequest = useRef<(replace: boolean) => void>(() => {});
   searchRequest.current = openSearch;
+  const flashFillRequest = useRef<() => void>(() => {});
+  flashFillRequest.current = runFlashFill;
+  const flashFillBlocked = useRef(false);
+  flashFillBlocked.current = backstageOpen || !!workspaceConflict;
   useEffect(() => {
     function keydown(event: globalThis.KeyboardEvent) {
       const key = event.key.toLowerCase();
-      if (!(event.ctrlKey || event.metaKey) || event.altKey || (key !== 'f' && key !== 'h')) return;
-      event.preventDefault();
-      searchRequest.current(key === 'h');
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+      if (key === 'f' || key === 'h') {
+        event.preventDefault();
+        searchRequest.current(key === 'h');
+        return;
+      }
+      if (key === 'e') {
+        if (flashFillBlocked.current || document.querySelector('dialog[open]')) return;
+        const target = event.target;
+        if (target instanceof Element && target.closest('input, textarea, select, [contenteditable], .monaco-editor')) return;
+        event.preventDefault();
+        flashFillRequest.current();
+      }
     }
     document.addEventListener('keydown', keydown);
     return () => document.removeEventListener('keydown', keydown);
@@ -4234,6 +4361,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onToggleFilter: toggleFilter,
     onClearFilter: clearFilter,
     onReapplyFilter: reapplyFilter,
+    onFlashFill: () => runFlashFill(),
+    onRemoveDuplicates: () => requestRemoveDuplicates(),
   });
   ribbonLatest.current = {
     onFileBackstage: () => setBackstageOpen(true),
@@ -4302,6 +4431,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onToggleFilter: toggleFilter,
     onClearFilter: clearFilter,
     onReapplyFilter: reapplyFilter,
+    onFlashFill: () => runFlashFill(),
+    onRemoveDuplicates: () => requestRemoveDuplicates(),
   };
   const ribbonHandlers = useMemo(() => ({
     onFileBackstage: () => ribbonLatest.current.onFileBackstage(),
@@ -4345,6 +4476,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onToggleFilter: () => ribbonLatest.current.onToggleFilter(),
     onClearFilter: () => ribbonLatest.current.onClearFilter(),
     onReapplyFilter: () => ribbonLatest.current.onReapplyFilter(),
+    onFlashFill: () => ribbonLatest.current.onFlashFill(),
+    onRemoveDuplicates: () => ribbonLatest.current.onRemoveDuplicates(),
   }), []);
   const ribbonBorders = useMemo(() => ({
     action: borderAction, style: lineStyle, color: lineColor, mode: borderTool?.mode,
@@ -4635,6 +4768,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         onNameManagerClick={ribbonHandlers.onNameManagerClick} onDefineNameClick={ribbonHandlers.onDefineNameClick}
         filter={filterCommands} onSort={ribbonHandlers.onSort} onToggleFilter={ribbonHandlers.onToggleFilter}
         onClearFilter={ribbonHandlers.onClearFilter} onReapplyFilter={ribbonHandlers.onReapplyFilter}
+        onFlashFill={ribbonHandlers.onFlashFill}
+        onRemoveDuplicates={ribbonHandlers.onRemoveDuplicates}
         conditionalFormatting={conditionalFormattingRibbon}
         dataValidation={{
           circlesVisible: validationCircleSheets.has(sheet.id),
@@ -5188,6 +5323,24 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         onSubmit={finishSortOptions} onCancel={cancelSortOptions} />}
       {sortWarning && <SortWarningDialog selection={sortWarning.selection} region={sortWarning.region}
         onChoose={expand => sortWarning.resume(expand)} onCancel={() => sortWarning.resume(null)} />}
+      {removeDuplicatesDialog && <RemoveDuplicatesDialog
+        sheet={removeDuplicatesDialog.basis.document.sheets.find(item => item.id === sheet.id)!}
+        range={removeDuplicatesDialog.range}
+        initialHasHeaders={removeDuplicatesDialog.hasHeaders}
+        onSubmit={submitRemoveDuplicates}
+        onCancel={() => { setRemoveDuplicatesDialog(undefined); scheduleFocusGrid(); }}
+      />}
+      {removeDuplicatesWarning && <RemoveDuplicatesWarningDialog
+        selection={removeDuplicatesWarning.selection}
+        region={removeDuplicatesWarning.region}
+        onChoose={expand => removeDuplicatesWarning.resume(expand)}
+        onCancel={() => removeDuplicatesWarning.resume(null)}
+      />}
+      {removeDuplicatesResult && <RemoveDuplicatesResultDialog
+        removedCount={removeDuplicatesResult.removedCount}
+        uniqueCount={removeDuplicatesResult.uniqueCount}
+        onClose={() => { setRemoveDuplicatesResult(undefined); scheduleFocusGrid(); }}
+      />}
       {searchDialog && <FindReplaceDialog replace={searchDialog.replace} history={searchHistory}
         initialLookIn={searchLook} onLookIn={setSearchLook}
         onFindAll={runFindAll} onFindNext={runFindNext} onReplace={runReplace} onSelect={showSearchMatch}

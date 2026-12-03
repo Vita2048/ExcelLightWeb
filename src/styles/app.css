@@ -2285,3 +2285,140 @@ button:disabled { cursor: default; opacity: .5; }
   .validation-input-tooltip { border-color: CanvasText; background: Canvas; color: CanvasText; }
   .validation-dropdown-option.active { background: Highlight; color: HighlightText; outline-color: Highlight; }
 }
+
+/* Remove Duplicates dialog & summary dialog */
+.paste-dialog.remove-duplicates-dialog {
+  width: min(460px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+}
+.remove-duplicates-desc {
+  margin: 4px 0 12px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text);
+}
+.remove-duplicates-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.paste-dialog button.remove-duplicates-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 4px 10px;
+  font-size: 12.5px;
+  background: var(--top-field);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+  cursor: pointer;
+}
+.paste-dialog button.remove-duplicates-tool-btn:hover {
+  background: var(--raised);
+  border-color: var(--accent);
+}
+.remove-duplicates-btn-icon { flex: none; }
+.paste-dialog label.remove-duplicates-header-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+}
+.paste-dialog label.remove-duplicates-header-check input[type='checkbox'],
+.paste-dialog label.remove-duplicates-column-row input[type='checkbox'] {
+  width: auto;
+  height: auto;
+  margin: 0;
+  flex: none;
+  accent-color: var(--accent);
+}
+.remove-duplicates-columns {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--sheet);
+  overflow: hidden;
+  margin-bottom: 14px;
+}
+.remove-duplicates-columns-header {
+  padding: 6px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--top-field);
+  border-bottom: 1px solid var(--border);
+}
+.remove-duplicates-columns-list {
+  min-height: 120px;
+  max-height: 196px;
+  overflow-y: auto;
+  padding: 4px 2px;
+  display: flex;
+  flex-direction: column;
+}
+.paste-dialog label.remove-duplicates-column-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  min-height: 26px;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+  border-radius: 2px;
+}
+.paste-dialog label.remove-duplicates-column-row span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.paste-dialog label.remove-duplicates-column-row:hover { background: var(--raised); }
+.remove-duplicates-dialog .dialog-actions button,
+.remove-duplicates-result-dialog .dialog-actions button { min-width: 82px; }
+.remove-duplicates-dialog .dialog-actions button[type='submit']:not(:disabled),
+.remove-duplicates-result-dialog .dialog-actions button[type='submit'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--top-bar);
+  font-weight: 600;
+}
+.remove-duplicates-dialog .dialog-actions button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.paste-dialog.remove-duplicates-result-dialog { width: min(400px, calc(100vw - 24px)); }
+.remove-duplicates-result-body {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 4px 14px;
+}
+.remove-duplicates-result-icon { flex: none; }
+.remove-duplicates-result-body p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+@media (forced-colors: active) {
+  .remove-duplicates-columns,
+  .remove-duplicates-columns-header { border-color: CanvasText; }
+  .paste-dialog label.remove-duplicates-column-row:hover {
+    background: Highlight;
+    color: HighlightText;
+  }
+  .remove-duplicates-dialog .dialog-actions button[type='submit']:not(:disabled),
+  .remove-duplicates-result-dialog .dialog-actions button[type='submit'] {
+    background: Highlight;
+    border-color: Highlight;
+    color: HighlightText;
+  }
+}

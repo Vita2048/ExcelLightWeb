@@ -578,3 +578,55 @@ export function remapExtentsForSort(
   }
   return areaChanged ? nextAreas.slice(0, maxAreas) : undefined;
 }
+
+export function remapExtentsForRemovedRows(
+  areas: readonly CellExtent[],
+  firstRow: number,
+  lastWorkRow: number,
+  firstCol: number,
+  lastWorkCol: number,
+  rowMap: ReadonlyMap<number, number>,
+  maxAreas: number,
+): readonly CellExtent[] | undefined {
+  let areaChanged = false;
+  const nextAreas: CellExtent[] = [];
+  for (const area of areas) {
+    const areaLastRow = area.row + area.rows - 1;
+    const areaLastCol = area.column + area.columns - 1;
+    if (areaLastRow < firstRow || area.row > lastWorkRow || areaLastCol < firstCol || area.column > lastWorkCol ||
+        (area.row < firstRow && areaLastRow > lastWorkRow)) {
+      nextAreas.push(area);
+      continue;
+    }
+    areaChanged = true;
+    const midLeft = Math.max(area.column, firstCol);
+    const midRight = Math.min(areaLastCol, lastWorkCol);
+    if (area.column < midLeft) {
+      nextAreas.push({ row: area.row, column: area.column, rows: area.rows, columns: midLeft - area.column });
+    }
+    if (midRight < areaLastCol) {
+      nextAreas.push({ row: area.row, column: midRight + 1, rows: area.rows, columns: areaLastCol - midRight });
+    }
+    const midCols = midRight - midLeft + 1;
+    const segments: [number, number][] = [];
+    if (area.row < firstRow) segments.push([area.row, firstRow - 1]);
+    const hitStart = Math.max(firstRow, area.row);
+    const hitEnd = Math.min(lastWorkRow, areaLastRow);
+    for (let r = hitStart; r <= hitEnd; r++) {
+      const dest = rowMap.get(r);
+      if (dest === undefined) continue;
+      const last = segments[segments.length - 1];
+      if (last && last[1] + 1 === dest) last[1] = dest;
+      else segments.push([dest, dest]);
+    }
+    if (areaLastRow > lastWorkRow) {
+      const last = segments[segments.length - 1];
+      if (last && last[1] + 1 === lastWorkRow + 1) last[1] = areaLastRow;
+      else segments.push([lastWorkRow + 1, areaLastRow]);
+    }
+    for (const [segStart, segEnd] of segments) {
+      nextAreas.push({ row: segStart, column: midLeft, rows: segEnd - segStart + 1, columns: midCols });
+    }
+  }
+  return areaChanged ? nextAreas.slice(0, maxAreas) : undefined;
+}

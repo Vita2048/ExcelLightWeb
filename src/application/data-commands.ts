@@ -1,7 +1,8 @@
 import {
-  conditionalFormatLimits, remapExtentsForSort, withConditionalFormats, type ConditionalFormatRule,
+  conditionalFormatLimits, remapExtentsForRemovedRows, remapExtentsForSort, withConditionalFormats, type ConditionalFormatRule,
 } from '../core/conditional-format';
-import { remapDataValidationsForSort, withDataValidations } from '../core/data-validation';
+import { remapDataValidationsForRemovedRows, remapDataValidationsForSort, withDataValidations } from '../core/data-validation';
+import { applyFlashFill, synthesizeFlashFill } from '../core/flash-fill';
 import { formatCellValue } from '../core/formats/cell-format';
 import { columnLetters, copyReferences } from '../core/formula-references';
 import { maskRows, RowMask } from '../core/row-mask';
@@ -10,11 +11,12 @@ import {
   withSparklineGroups,
   type SparklineGroup,
 } from '../core/sparkline';
-import { cellKey, documentLimits, findCell, resolvedCellStyle, worksheetViewport, type CellDocument, type CellExtent, type SheetDocument,
-  type SheetFilter, type WorkbookDocument } from '../core/workbook';
-import { extentContains, lastColumn, lastRow, tableDesign, tableInputExtent } from '../core/workbook-names';
+import { cellKey, documentLimits, findCell, resolvedCellStyle, worksheetViewport, type CellContent, type CellDocument, type CellExtent,
+  type IdFactory, type SheetDocument, type SheetFilter, type WorkbookDocument, type WorkbookName } from '../core/workbook';
+import { extentContains, lastColumn, lastRow, ownsTableFilter, tableDesign, tableInputExtent } from '../core/workbook-names';
 import { overlaps, requireDocument, validateExtent } from '../core/workbook-validation';
 import { rewritePythonContent } from '../python/references';
+import { parseEntry } from './editing-commands';
 import type { WorkbookSnapshot } from './workbook-protocol';
 import type { StructureCommand } from './workbook-session';
 
@@ -199,6 +201,271 @@ export function sortData(basis: WorkbookSnapshot, range: CellExtent & { readonly
     updated = { ...updated, filter: matches ? { ...filter, sort: { column: keyColumn, ascending } } : withoutSort };
   }
   return { kind: 'structure', label: 'Sort', document: replaceSheet(basis.document, updated) };
+}
+
+/** Normalized key matching Excel's Remove Duplicates equality (case-insensitive text, unformatted numbers). */
+export function duplicateKeyFor(cell: CellDocument | undefined): string {
+  if (!cell || cell.content.kind === 'blank') return 'z:';
+  const content = cell.content;
+  if (content.kind === 'number') return 'n:' + (content.value === 0 ? 0 : content.value);
+  if (content.kind === 'text') return content.value.length === 0 ? 'z:' : 's:' + content.value.toUpperCase();
+  if (content.kind === 'boolean') return 'b:' + (content.value ? 1 : 0);
+  const cache = cell.cache;
+  if (!cache) return 'z:';
+  if (cache.kind === 'number') return 'n:' + (cache.value === 0 ? 0 : cache.value);
+  if (cache.kind === 'boolean') return 'b:' + (cache.value ? 1 : 0);
+  if (cache.kind === 'error') return 'e:' + cache.value.toUpperCase();
+  return cache.value.length === 0 ? 'z:' : 's:' + cache.value.toUpperCase();
+}
+
+export interface RemoveDuplicatesResult {
+  readonly command: StructureCommand | undefined;
+  readonly removedCount: number;
+  readonly uniqueCount: number;
+  readonly range: CellExtent;
+}
+
+/**
+ * Deletes duplicate rows within a contiguous range by comparing the selected columns,
+ * keeping the first occurrence and shifting remaining rows upward inside the range.
+ */
+export function removeDuplicates(
+  basis: WorkbookSnapshot,
+  range: CellExtent & { readonly sheetId: string },
+  keyColumns: readonly number[],
+  hasHeader: boolean,
+): RemoveDuplicatesResult {
+  validateExtent(range);
+  const sheet = sheetById(basis.document, range.sheetId);
+  requireDocument(sheet, 'The worksheet no longer exists.');
+  requireDocument(
+    !sheet.cells.some(cell => extentContains(range, cell) &&
+      (cell.spillOwner || cell.spillExtent || (cell.content.kind === 'python' && cell.content.block?.spillActive))),
+    'Cannot remove duplicates in a range containing a spill or PivotTable.',
+  );
+  const columns = [...new Set(keyColumns)].sort((left, right) => left - right);
+  requireDocument(columns.length > 0, 'Select at least one column to check for duplicates.');
+  requireDocument(
+    columns.every(column => column >= range.column && column <= lastColumn(range)),
+    'Duplicate check columns must be inside the selection.',
+  );
+
+  let work = extentOf(range);
+  let matchedTable: WorkbookName | undefined;
+  for (const table of basis.document.names) {
+    if (!table.isTable || table.area.invalid || table.area.sheetId !== range.sheetId) continue;
+    const extent = extentOf(table.area);
+    if (!overlaps(extent, work)) continue;
+    const design = tableDesign(table);
+    if (design.totalRow && lastRow(work) >= lastRow(extent)) {
+      if (sameExtent(work, extent)) work = extentOf(tableInputExtent(table));
+      else throw new Error("Exclude the table's total row before removing duplicates.");
+    }
+    const firstData = hasHeader ? work.row + 1 : work.row;
+    if (firstData < extent.row + (design.headerRow ? 1 : 0) || lastRow(work) > lastRow(extent) ||
+        work.column !== extent.column || lastColumn(work) !== lastColumn(extent)) {
+      throw new Error('Remove duplicates across complete table records (all table columns), excluding its header and cells outside its extent.');
+    }
+    matchedTable = table;
+  }
+
+  const first = hasHeader ? work.row + 1 : work.row;
+  const lastWorkRow = lastRow(work);
+  requireDocument(first <= lastWorkRow, 'There are no records to check under the header.');
+  requireDocument(lastWorkRow - first + 1 <= documentLimits.cells, 'Remove duplicates selection is too large.');
+  requireDocument(!sheet.merges.some(merge => overlaps(merge, work)), 'Unmerge cells before removing duplicates in this range.');
+
+  const located = new Map(sheet.cells.map(cell => [cellKey(cell), cell]));
+  const seenKeys = new Set<string>();
+  const keptRows: number[] = [];
+  for (let row = first; row <= lastWorkRow; row++) {
+    const composite = columns.map(column => {
+      const key = duplicateKeyFor(located.get(cellKey({ row, column })));
+      return key.length + ':' + key;
+    }).join('|');
+    if (seenKeys.has(composite)) continue;
+    seenKeys.add(composite);
+    keptRows.push(row);
+  }
+
+  const totalRecords = lastWorkRow - first + 1;
+  const removedCount = totalRecords - keptRows.length;
+  if (removedCount === 0) {
+    return { command: undefined, removedCount: 0, uniqueCount: keptRows.length, range: work };
+  }
+
+  const matchedDesign = matchedTable ? tableDesign(matchedTable) : undefined;
+  const oldTotalRow = matchedTable && matchedDesign?.totalRow ? lastRow(matchedTable.area) : undefined;
+  const totalStartCol = matchedTable ? matchedTable.area.column : 0;
+  const totalEndCol = matchedTable ? lastColumn(matchedTable.area) : 0;
+
+  const block = new Map<number, CellDocument>();
+  const totalRowCells: CellDocument[] = [];
+  const rest: CellDocument[] = [];
+  for (const cell of sheet.cells) {
+    if (cell.row >= first && cell.row <= lastWorkRow && cell.column >= work.column && cell.column <= lastColumn(work)) {
+      block.set(cellKey(cell), cell);
+    } else if (oldTotalRow !== undefined && cell.row === oldTotalRow && cell.column >= totalStartCol && cell.column <= totalEndCol) {
+      totalRowCells.push(cell);
+    } else {
+      rest.push(cell);
+    }
+  }
+
+  const rowMap = new Map<number, number>();
+  const placed: CellDocument[] = [];
+  for (let index = 0; index < keptRows.length; index++) {
+    const source = keptRows[index]!;
+    const destination = first + index;
+    rowMap.set(source, destination);
+    for (let column = work.column; column <= lastColumn(work); column++) {
+      const cell = block.get(cellKey({ row: source, column }));
+      if (!cell) continue;
+      const content = destination === source ? cell.content : cell.content.kind === 'formula' ?
+        { kind: 'formula' as const, source: copyReferences(cell.content.source, destination - source, 0) } :
+        cell.content.kind === 'python' ?
+          rewritePythonContent(cell.content, reference => copyReferences(reference, destination - source, 0)) :
+        cell.content;
+      placed.push(destination === source && content === cell.content ? cell : { ...cell, row: destination, content });
+    }
+  }
+
+  if (matchedTable && oldTotalRow !== undefined && matchedDesign) {
+    const newTotalRow = oldTotalRow - removedCount;
+    const dataFirst = matchedTable.area.row + Number(matchedDesign.headerRow);
+    const newDataLast = newTotalRow - 1;
+    for (const cell of totalRowCells) {
+      const { cache: _cache, requiresExternalCalculation: _external, ...base } = cell;
+      if (cell.content.kind === 'formula') {
+        const subtotalMatch = /^=SUBTOTAL\(\s*(\d+)\s*,\s*[A-Z]+\d+\s*:\s*[A-Z]+\d+\s*\)$/iu.exec(cell.content.source);
+        const nextSource = subtotalMatch && dataFirst <= newDataLast
+          ? `=SUBTOTAL(${subtotalMatch[1]},${columnLetters(cell.column)}${dataFirst}:${columnLetters(cell.column)}${newDataLast})`
+          : copyReferences(cell.content.source, -removedCount, 0);
+        placed.push({ ...base, row: newTotalRow, content: { kind: 'formula', source: nextSource } });
+      } else if (cell.content.kind === 'python') {
+        placed.push({
+          ...base,
+          row: newTotalRow,
+          content: rewritePythonContent(cell.content, reference => copyReferences(reference, -removedCount, 0)),
+        });
+      } else {
+        placed.push({ ...cell, row: newTotalRow });
+      }
+    }
+  }
+
+  let updated: SheetDocument = withDataValidations(
+    withSparklineGroups(
+      withConditionalFormats(
+        { ...sheet, cells: [...rest, ...placed] },
+        remapConditionalFormatsForRemovedRows(sheet.conditionalFormats, first, lastWorkRow, work.column, lastColumn(work), rowMap),
+      ),
+      remapSparklineGroupsForRemovedRows(sheet.sparklineGroups, first, lastWorkRow, work.column, lastColumn(work), rowMap),
+    ),
+    remapDataValidationsForRemovedRows(sheet.dataValidations, first, lastWorkRow, work.column, lastColumn(work), rowMap),
+  );
+
+  const filter = sheet.filter;
+  if (filter && ((matchedTable && ownsTableFilter(filter, matchedTable)) ||
+      (filter.row === work.row && filter.column === work.column && filter.columns === work.columns &&
+        lastRow(filter) === lastWorkRow))) {
+    const nextRows = Math.max(1, filter.rows - removedCount);
+    updated = { ...updated, filter: { ...filter, rows: nextRows } };
+  }
+
+  let nextDocument = replaceSheet(basis.document, updated);
+  if (matchedTable) {
+    const resizedTable: WorkbookName = {
+      ...matchedTable,
+      area: { ...matchedTable.area, rows: matchedTable.area.rows - removedCount },
+    };
+    nextDocument = {
+      ...nextDocument,
+      names: nextDocument.names.map(name => name.id === matchedTable.id ? resizedTable : name),
+    };
+  }
+
+  return {
+    command: { kind: 'structure', label: 'Remove duplicates', document: nextDocument },
+    removedCount,
+    uniqueCount: keptRows.length,
+    range: work,
+  };
+}
+
+function remapConditionalFormatsForRemovedRows(
+  rules: readonly ConditionalFormatRule[] | undefined,
+  firstRow: number,
+  lastWorkRow: number,
+  firstCol: number,
+  lastWorkCol: number,
+  rowMap: ReadonlyMap<number, number>,
+): readonly ConditionalFormatRule[] | undefined {
+  if (!rules?.length) return rules;
+  let changed = false;
+  const nextRules: ConditionalFormatRule[] = [];
+  for (const rule of rules) {
+    const nextAreas = remapExtentsForRemovedRows(
+      rule.appliesTo,
+      firstRow,
+      lastWorkRow,
+      firstCol,
+      lastWorkCol,
+      rowMap,
+      conditionalFormatLimits.areasPerRule,
+    );
+    if (!nextAreas) {
+      nextRules.push(rule);
+      continue;
+    }
+    changed = true;
+    if (nextAreas.length > 0) nextRules.push({ ...rule, appliesTo: nextAreas });
+  }
+  return changed ? nextRules : rules;
+}
+
+function remapSparklineGroupsForRemovedRows(
+  groups: readonly SparklineGroup[] | undefined,
+  firstRow: number,
+  lastWorkRow: number,
+  firstCol: number,
+  lastWorkCol: number,
+  rowMap: ReadonlyMap<number, number>,
+): readonly SparklineGroup[] | undefined {
+  if (!groups?.length) return groups;
+  let changed = false;
+  const nextGroups: SparklineGroup[] = [];
+  for (const group of groups) {
+    let groupChanged = false;
+    const sparklines = [];
+    for (const item of group.sparklines) {
+      const { row, column } = item.location;
+      if (row < firstRow || row > lastWorkRow || column < firstCol || column > lastWorkCol) {
+        sparklines.push(item);
+        continue;
+      }
+      const destRow = rowMap.get(row);
+      if (destRow === undefined) {
+        groupChanged = true;
+        changed = true;
+        continue;
+      }
+      if (destRow === row) {
+        sparklines.push(item);
+        continue;
+      }
+      groupChanged = true;
+      changed = true;
+      const dr = destRow - row;
+      sparklines.push({
+        location: { row: destRow, column },
+        formula: rewriteSparklineFormula(item.formula, source => copyReferences(source, dr, 0)),
+      });
+    }
+    if (!groupChanged) nextGroups.push(group);
+    else if (sparklines.length > 0) nextGroups.push({ ...group, sparklines });
+  }
+  return changed ? nextGroups : groups;
 }
 
 function remapConditionalFormatsForSort(
@@ -410,4 +677,194 @@ export function rangeLabel(range: CellExtent): string {
   const first = columnLetters(range.column) + range.row;
   const last = columnLetters(lastColumn(range)) + lastRow(range);
   return range.rows === 1 && range.columns === 1 ? first : first + ':' + last;
+}
+
+export interface FlashFillResult {
+  readonly command: StructureCommand;
+  readonly filledCount: number;
+  readonly range: CellExtent;
+}
+
+const flashFillNoPatternMessage =
+  "We looked at all the data next to your selection and didn't see a pattern for filling in values for you. " +
+  'Enter one or two examples of the output you want, keep the active cell in that column, and try Flash Fill again.';
+
+/**
+ * Infers a string-transformation pattern from adjacent source column(s) and example cell(s)
+ * in the target column, then fills blank cells in the contiguous data block in one atomic command.
+ */
+export function flashFill(
+  basis: WorkbookSnapshot,
+  selection: CellExtent & { readonly sheetId: string },
+  makeId: IdFactory,
+  locale?: string,
+): FlashFillResult {
+  validateExtent(selection);
+  requireDocument(selection.columns === 1, 'Select a single cell or single-column range to use Flash Fill.');
+  const sheet = sheetById(basis.document, selection.sheetId);
+  requireDocument(sheet, 'The worksheet no longer exists.');
+
+  const targetCol = selection.column;
+  const located = new Map(sheet.cells.map(cell => [cellKey(cell), cell]));
+  const isCellPopulated = (row: number, col: number) => {
+    const cell = located.get(cellKey({ row, column: col }));
+    return !!cell && isPopulated(cell);
+  };
+
+  const enclosingTable = basis.document.names.find(name =>
+    name.isTable &&
+    !name.area.invalid &&
+    name.area.sheetId === selection.sheetId &&
+    extentContains(name.area, { row: selection.row, column: selection.column }) &&
+    extentContains(name.area, { row: lastRow(selection), column: lastColumn(selection) }));
+
+  let sourceCols: number[] = [];
+  let topRow: number;
+  let bottomRow: number;
+
+  if (enclosingTable) {
+    const design = tableDesign(enclosingTable);
+    const tableFirstData = enclosingTable.area.row + Number(design.headerRow);
+    const tableLastData = lastRow(enclosingTable.area) - Number(design.totalRow);
+    for (let col = enclosingTable.area.column; col <= lastColumn(enclosingTable.area); col++) {
+      if (col !== targetCol) sourceCols.push(col);
+    }
+    requireDocument(sourceCols.length > 0 && tableFirstData <= tableLastData, flashFillNoPatternMessage);
+    if (selection.rows > 1) {
+      topRow = Math.max(tableFirstData, selection.row);
+      bottomRow = Math.min(tableLastData, lastRow(selection));
+    } else {
+      topRow = tableFirstData;
+      bottomRow = tableLastData;
+    }
+  } else {
+    let anchorRow = selection.row;
+    if (selection.rows > 1) {
+      for (let r = selection.row; r <= lastRow(selection); r++) {
+        if (isCellPopulated(r, targetCol - 1) || isCellPopulated(r, targetCol + 1)) {
+          anchorRow = r;
+          break;
+        }
+      }
+    } else if (!isCellPopulated(selection.row, targetCol - 1) && !isCellPopulated(selection.row, targetCol + 1)) {
+      if (selection.row > 1 && (isCellPopulated(selection.row - 1, targetCol - 1) || isCellPopulated(selection.row - 1, targetCol + 1))) {
+        anchorRow = selection.row - 1;
+      }
+    }
+
+    const rowHasCol = (col: number) => {
+      if (selection.rows === 1) return isCellPopulated(anchorRow, col);
+      for (let r = selection.row; r <= lastRow(selection); r++) {
+        if (isCellPopulated(r, col)) return true;
+      }
+      return false;
+    };
+
+    const leftCols: number[] = [];
+    for (let col = targetCol - 1; col >= 1 && rowHasCol(col); col--) leftCols.push(col);
+    leftCols.reverse();
+
+    const rightCols: number[] = [];
+    for (let col = targetCol + 1; col <= worksheetViewport.columns && rowHasCol(col); col++) rightCols.push(col);
+
+    sourceCols = [...leftCols, ...rightCols];
+    requireDocument(sourceCols.length > 0, flashFillNoPatternMessage);
+
+    const rowHasSourceOrTarget = (row: number) =>
+      isCellPopulated(row, targetCol) || sourceCols.some(col => isCellPopulated(row, col));
+
+    if (selection.rows > 1) {
+      topRow = selection.row;
+      bottomRow = lastRow(selection);
+    } else {
+      topRow = anchorRow;
+      while (topRow > 1 && rowHasSourceOrTarget(topRow - 1)) topRow--;
+      bottomRow = anchorRow;
+      while (bottomRow < worksheetViewport.rows && rowHasSourceOrTarget(bottomRow + 1)) bottomRow++;
+    }
+  }
+
+  requireDocument(topRow <= bottomRow, flashFillNoPatternMessage);
+  requireDocument(bottomRow - topRow + 1 <= documentLimits.cells, 'Flash Fill selection is too large.');
+
+  const targetExtent: CellExtent = { row: topRow, column: targetCol, rows: bottomRow - topRow + 1, columns: 1 };
+  const sourceRegionLeft = Math.min(targetCol, ...sourceCols);
+  const sourceRegionRight = Math.max(targetCol, ...sourceCols);
+  const fullRegion: CellExtent = {
+    row: topRow,
+    column: sourceRegionLeft,
+    rows: bottomRow - topRow + 1,
+    columns: sourceRegionRight - sourceRegionLeft + 1,
+  };
+
+  requireDocument(!sheet.merges.some(merge => overlaps(merge, fullRegion)), 'Unmerge cells before using Flash Fill.');
+  requireDocument(
+    !sheet.cells.some(cell => extentContains(targetExtent, cell) &&
+      (cell.spillOwner || cell.spillExtent || (cell.content.kind === 'python' && cell.content.block?.spillActive))),
+    'Cannot use Flash Fill on a range containing a spill or PivotTable.',
+  );
+
+  const rowInputs = (row: number): string[] => sourceCols.map(col => {
+    const cell = located.get(cellKey({ row, column: col }));
+    return filterKey(cell, resolvedCellStyle(sheet, { row, column: col }, cell)?.numberFormat);
+  });
+
+  const examples: { readonly row: number; readonly inputs: readonly string[]; readonly output: string }[] = [];
+  const blankRows: number[] = [];
+
+  for (let row = topRow; row <= bottomRow; row++) {
+    const inputs = rowInputs(row);
+    const targetCell = located.get(cellKey({ row, column: targetCol }));
+    if (targetCell && isPopulated(targetCell)) {
+      const output = filterKey(targetCell, resolvedCellStyle(sheet, { row, column: targetCol }, targetCell)?.numberFormat);
+      if (inputs.some(val => val.length > 0) && output.length > 0) {
+        examples.push({ row, inputs, output });
+      }
+    } else if (inputs.some(val => val.length > 0)) {
+      blankRows.push(row);
+    }
+  }
+
+  requireDocument(blankRows.length > 0, 'All cells in the Flash Fill range already contain values.');
+  requireDocument(examples.length > 0, flashFillNoPatternMessage);
+
+  let program = synthesizeFlashFill(examples);
+  if (!program && !enclosingTable && examples.length >= 2 && examples[0]!.row === topRow) {
+    program = synthesizeFlashFill(examples.slice(1));
+  }
+  requireDocument(program !== null, flashFillNoPatternMessage);
+
+  const nextMap = new Map(sheet.cells.map(cell => [cellKey(cell), cell]));
+  let filledCount = 0;
+
+  for (const row of blankRows) {
+    const inputs = rowInputs(row);
+    const produced = applyFlashFill(program, inputs);
+    if (produced === null || produced.length === 0) continue;
+
+    const prior = nextMap.get(cellKey({ row, column: targetCol }));
+    const effectiveStyle = resolvedCellStyle(sheet, { row, column: targetCol }, prior);
+    const content: CellContent = effectiveStyle?.numberFormat === '@' || produced.startsWith('=') || /^0\d+$/.test(produced)
+      ? { kind: 'text', value: produced }
+      : parseEntry(produced, effectiveStyle, locale, { makeId });
+
+    const nextCell: CellDocument = {
+      id: prior?.id ?? makeId(),
+      row,
+      column: targetCol,
+      content,
+      ...(prior?.style !== undefined && { style: prior.style }),
+    };
+    nextMap.set(cellKey(nextCell), nextCell);
+    filledCount++;
+  }
+
+  requireDocument(filledCount > 0, flashFillNoPatternMessage);
+
+  const updated: SheetDocument = { ...sheet, cells: [...nextMap.values()] };
+  return {
+    command: { kind: 'structure', label: 'Flash Fill', document: replaceSheet(basis.document, updated) },
+    filledCount,
+    range: targetExtent,
+  };
 }

@@ -101,6 +101,8 @@ interface RibbonProps {
   readonly onToggleFilter: () => void;
   readonly onClearFilter: () => void;
   readonly onReapplyFilter: () => void;
+  readonly onFlashFill?: () => void;
+  readonly onRemoveDuplicates?: () => void;
   readonly onFind: () => void;
   readonly onReplace: () => void;
   readonly conditionalFormatting?: ConditionalFormattingRibbonProps;
@@ -138,7 +140,7 @@ function AutoSum({ onEdit }: { onEdit: RibbonProps['onEdit'] }) {
 export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBackstage, onAlign, onMerge, merged, view, onView, onZoomToSelection, onZoomDialog, frozen, onFreeze, onEdit, onStructure, calculationMode,
   onCalculationMode, onCalculate, pythonOpen, onPython, recentFunctions, onInsertFunction, onOpenInsertFunctionDialog, cell, style = cell?.style, onNumberFormat, onAppearance, onAppearanceError, onFormatDialog, painter, onPainter, borders, conditionalFormatting,
   activeTable, onTableRename, onTableResize, onTableChangeDesign, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onRecommendedCharts, onAllCharts, onInsertSparkline, sparklineRibbon, chartRibbon, pivotRibbon, onNameManagerClick, onDefineNameClick,
-  filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter, onFind, onReplace, dataValidation }: RibbonProps) {
+  filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter, onFlashFill, onRemoveDuplicates, onFind, onReplace, dataValidation }: RibbonProps) {
   const [active, setActive] = useState<string>('Home');
   const [trackedTableId, setTrackedTableId] = useState<string | undefined>(undefined);
   const [knownTables, setKnownTables] = useState<ReadonlySet<string>>(() => new Set());
@@ -579,6 +581,12 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
               onClearFilter={onClearFilter} onReapplyFilter={onReapplyFilter} />
             <fieldset>
               <legend>Data Tools</legend>
+              <button type="button" className="ribbon-command ribbon-large" title="Flash Fill (Ctrl+E)" onClick={onFlashFill}>
+                <RibbonGlyph name="Flash Fill" size={32} />Flash<br />Fill
+              </button>
+              <button type="button" className="ribbon-command ribbon-large" onClick={onRemoveDuplicates}>
+                <RibbonGlyph name="Remove Duplicates" size={32} />Remove<br />Duplicates
+              </button>
               <RibbonFlyout
                 label="Data Validation"
                 caption={<>Data<br />Validation</>}
