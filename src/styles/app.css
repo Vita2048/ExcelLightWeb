@@ -276,11 +276,19 @@ button:disabled { cursor: default; opacity: .5; }
 .sheet-navigation { display: flex; flex: none; }
 .sheet-tabs { display: flex; min-width: 0; gap: 4px; overflow-x: auto; scrollbar-width: thin; }
 .sheet-tabs button {
+  position: relative;
   border-radius: 0 0 4px 4px; border: 1px solid var(--border); white-space: nowrap;
   min-height: 28px; padding: 0 13px; background: var(--top-field);
 }
 .sheet-tabs button:hover { background: var(--raised); }
 .sheet-tabs button[aria-current] { border-bottom: 2px solid var(--accent); background: var(--sheet); font-weight: 600; }
+.sheet-tabs button[data-dragging='true'] { opacity: 0.55; cursor: grabbing; }
+.sheet-tabs button[data-drop-before='true']::before,
+.sheet-tabs button[data-drop-after='true']::after {
+  content: ''; position: absolute; top: 2px; bottom: 2px; width: 2px; background: var(--accent); pointer-events: none;
+}
+.sheet-tabs button[data-drop-before='true']::before { left: -3px; }
+.sheet-tabs button[data-drop-after='true']::after { right: -3px; }
 
 .status-bar {
   display: flex; flex: none; align-items: center; gap: 10px;
@@ -349,6 +357,8 @@ button:disabled { cursor: default; opacity: .5; }
   :focus-visible { outline-color: Highlight; }
   .brand-mark { background: Canvas; border: 1px solid CanvasText; }
   .ribbon-tabs button[aria-selected='true'], .sheet-tabs button[aria-current] { border-bottom-color: Highlight; }
+  .sheet-tabs button[data-drop-before='true']::before,
+  .sheet-tabs button[data-drop-after='true']::after { background: Highlight; }
   .worksheet-scroll { scrollbar-color: auto; }
   .worksheet:has(.worksheet-scroll:focus-visible)::after { box-shadow: none; border: 2px solid Highlight; }
 }
@@ -2260,9 +2270,9 @@ button:disabled { cursor: default; opacity: .5; }
   padding: 3px; display: flex; flex-direction: column; gap: 1px;
 }
 .validation-dropdown-option {
-  display: block; width: 100%; padding: 5px 8px;
+  display: block; flex: none; width: 100%; min-height: 26px; padding: 4px 8px;
   border: none; border-radius: 3px; background: transparent;
-  color: var(--text); font-size: 12px; text-align: left; cursor: pointer;
+  color: var(--text); font-size: 12px; line-height: 1.35; text-align: left; cursor: pointer;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .validation-dropdown-option:hover,

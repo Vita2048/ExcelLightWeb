@@ -199,8 +199,9 @@ test('uses the desktop File backstage and persists the Formulas calculation choi
   await expect(backstage.locator('.file-home-page')).toHaveCSS('padding-left', '32px');
   await expect(backstage.getByRole('button', { name: 'Blank workbook' })).toBeVisible();
   await expect(backstage.getByRole('button', { name: 'Example: Support SLA Dashboard' })).toBeVisible();
+  await expect(backstage.getByRole('button', { name: 'Example: Sales Dashboard' })).toBeVisible();
   await expect(backstage.locator('.file-new-gallery')).toHaveCSS('display', 'flex');
-  await expect(backstage.locator('.file-template-preview')).toHaveCount(2);
+  await expect(backstage.locator('.file-template-preview')).toHaveCount(3);
   await expect(page.getByText('No recent workbooks')).toBeVisible();
   await expect(backstage.locator('.file-backstage-nav button')).toHaveText([
     '‹ Back', 'Home', 'New', 'Open', 'Save', 'Save As', 'Export', 'Close', 'Options',
@@ -410,6 +411,45 @@ test('Save on a Support SLA template uses the normal first-save naming flow', as
 
   await expect(page.locator('.workbook-title')).toHaveText('Support SLA Saved');
   await expect.poll(() => readLocalWorkbook(page, 'Support SLA Saved')).toBe(true);
+});
+
+test('creates an unsaved, independent Sales Dashboard workbook and Save As stores that copy', async ({ page }) => {
+  await disableFileSystemPickers(page);
+  await page.goto(appPath);
+  await expect(page.getByRole('grid')).toBeVisible();
+  await openFileBackstage(page);
+  await page.getByRole('button', { name: 'Example: Sales Dashboard' }).click();
+
+  await expect(page.locator('.workbook-title')).toHaveText('Book1 *');
+  await expect(page.getByRole('button', { name: 'Dashboard', exact: true })).toHaveAttribute('aria-current', 'true');
+  await expect(page.getByRole('button', { name: 'Orders', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Pivot', exact: true })).toBeVisible();
+  const nameBox = page.getByRole('textbox', { name: 'Name box' });
+  await nameBox.fill('A1');
+  await nameBox.press('Enter');
+  await expect(page.locator('[role="gridcell"][id$="-A1"]')).toHaveAttribute('aria-label', /Sales Dashboard/u);
+  await nameBox.fill('C5');
+  await nameBox.press('Enter');
+  await expect(page.locator('[role="gridcell"][id$="-C5"]')).toHaveAttribute('aria-label', /150/u);
+  await nameBox.fill('A19');
+  await nameBox.press('Enter');
+  await expect(page.locator('[role="gridcell"][id$="-A19"]')).not.toHaveAttribute('aria-label', /#SPILL!/u);
+  await expect(page.locator('[role="gridcell"][id$="-A19"]')).toHaveAttribute('aria-label', /SO-1090/u);
+  await expect(page.locator('[role="gridcell"][id$="-B19"]')).toHaveAttribute('aria-label', /Developer Laptop 14/u);
+  await expect(page.locator('[role="gridcell"][id$="-D19"]')).toHaveAttribute('aria-label', /€6,966\.00/u);
+
+  await openFileBackstage(page);
+  const backstage = page.getByRole('dialog', { name: 'File Home' });
+  await backstage.getByRole('button', { name: 'Save As', exact: true }).click();
+  const saveAs = page.getByRole('dialog', { name: 'Save As' });
+  await expect(saveAs.getByRole('textbox', { name: 'Workbook name' })).toHaveValue('Book1');
+  await saveAs.getByRole('textbox', { name: 'Workbook name' }).fill('Sales Dashboard Copy');
+  await saveAs.getByRole('button', { name: 'Save', exact: true }).click();
+
+  await expect(page.locator('.workbook-title')).toHaveText('Sales Dashboard Copy');
+  await expect.poll(() => readLocalWorkbook(page, 'Sales Dashboard Copy')).toBe(true);
+  await openFileBackstage(page);
+  await expect(page.getByRole('button', { name: 'Open recent Sales Dashboard Copy' })).toBeVisible();
 });
 
 test('hides the blue Home status after native Save As is cancelled', async ({ page }) => {

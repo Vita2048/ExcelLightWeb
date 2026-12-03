@@ -1,6 +1,6 @@
 import type { LocalWorkspaceRecord } from '../../persistence/local';
 
-export type FileAction = 'new' | 'example' | 'open' | 'save' | 'saveAs' | 'export' | 'close' | 'options';
+export type FileAction = 'new' | 'example' | 'exampleSales' | 'open' | 'save' | 'saveAs' | 'export' | 'close' | 'options';
 
 export function FileBackstage({ open, busy, recent, activeWorkspaceId, storageError,
   onAction, onBack, onRecent, onRemoveRecent }: {
@@ -45,6 +45,13 @@ export function FileBackstage({ open, busy, recent, activeWorkspaceId, storageEr
             <SupportSlaDashboardPreview />
           </span>
           <span className="file-new-card-label">Example: Support SLA Dashboard</span>
+        </button>
+        <button type="button" className="file-new-card" aria-label="Example: Sales Dashboard" disabled={busy}
+          onClick={() => onAction('exampleSales')}>
+          <span className="file-template-preview sales-dashboard-preview" aria-hidden="true">
+            <SalesDashboardPreview />
+          </span>
+          <span className="file-new-card-label">Example: Sales Dashboard</span>
         </button>
       </div>
       <h2 className="recent-heading">Recent</h2>
@@ -143,5 +150,63 @@ function SupportSlaDashboardPreview() {
       <text x="24" y="257" fill="#425c73" fontSize="9">Pending tickets with time remaining are excluded from the rate.</text>
       <text x="24" y="276" fill="#425c73" fontSize="9">P90 resolution includes tickets resolved by the snapshot.</text>
     </g>
+  </svg>;
+}
+
+function SalesDashboardPreview() {
+  return <svg viewBox="0 0 560 320" role="presentation" focusable="false">
+    <rect width="560" height="320" fill="#0b0e12" />
+    <g fontFamily="Arial, sans-serif">
+      <text x="16" y="32" fill="#60cdff" fontSize="18" fontWeight="700">EU Sales Dashboard</text>
+      <text x="16" y="48" fill="#9fb2c7" fontSize="9">150 orders · YTD regional &amp; product performance</text>
+    </g>
+    <g>
+      <rect x="16" y="64" width="124" height="58" rx="3" fill="#12151a" stroke="#243040" />
+      <rect x="150" y="64" width="124" height="58" rx="3" fill="#12151a" stroke="#243040" />
+      <rect x="284" y="64" width="124" height="58" rx="3" fill="#12151a" stroke="#243040" />
+      <rect x="418" y="64" width="126" height="58" rx="3" fill="#12151a" stroke="#243040" />
+    </g>
+    <g fontFamily="Arial, sans-serif">
+      <g fill="#9fb2c7" fontSize="8" fontWeight="700">
+        <text x="26" y="81">TOTAL REVENUE</text><text x="160" y="81">ORDERS</text>
+        <text x="294" y="81">AVERAGE ORDER</text><text x="428" y="81">BEST REGION</text>
+      </g>
+      <g fontSize="18" fontWeight="700">
+        <text x="26" y="108" fill="#ffffff">$244,010</text><text x="160" y="108" fill="#60cdff">150</text>
+        <text x="294" y="108" fill="#ffffff">$1,627</text><text x="428" y="108" fill="#93dc83">Germany</text>
+      </g>
+    </g>
+    <g fontFamily="Arial, sans-serif">
+      <text x="16" y="144" fill="#60cdff" fontSize="10" fontWeight="700">Revenue by region</text>
+      <rect x="16" y="152" width="232" height="22" rx="2" fill="#156082" />
+      <g fill="#ffffff" fontSize="8" fontWeight="700">
+        <text x="24" y="166">Region</text><text x="116" y="166">Revenue</text><text x="184" y="166">Share</text>
+      </g>
+      <rect x="16" y="174" width="232" height="22" fill="#0d1014" />
+      <rect x="16" y="196" width="232" height="22" fill="#12151a" />
+      <rect x="16" y="218" width="232" height="22" fill="#0d1014" />
+      <rect x="16" y="240" width="232" height="22" fill="#12151a" />
+      <rect x="16" y="262" width="232" height="22" fill="#111820" />
+      <g fill="#e0e8f0" fontSize="8">
+        <text x="24" y="188">Germany</text><text x="116" y="188">$71,420</text><text x="184" y="188">29.3%</text>
+        <text x="24" y="210">France</text><text x="116" y="210">$58,910</text><text x="184" y="210">24.1%</text>
+        <text x="24" y="232">Netherlands</text><text x="116" y="232">$44,380</text><text x="184" y="232">18.2%</text>
+        <text x="24" y="254">Spain</text><text x="116" y="254">$36,890</text><text x="184" y="254">15.1%</text>
+      </g>
+      <g fill="#60cdff" fontSize="8" fontWeight="700">
+        <text x="24" y="276">Total</text><text x="116" y="276">$244,010</text><text x="184" y="276">100%</text>
+      </g>
+    </g>
+    <rect x="268" y="152" width="276" height="148" rx="3" fill="#12151a" stroke="#243040" />
+    <text x="282" y="172" fill="#e0e8f0" fontFamily="Arial, sans-serif" fontSize="10" fontWeight="700">Revenue by Region</text>
+    <g fill="#156082">
+      <rect x="292" y="192" width="32" height="84" rx="2" />
+      <rect x="338" y="206" width="32" height="70" rx="2" />
+      <rect x="384" y="224" width="32" height="52" rx="2" />
+      <rect x="430" y="236" width="32" height="40" rx="2" />
+      <rect x="476" y="244" width="32" height="32" rx="2" />
+    </g>
+    <rect x="292" y="192" width="32" height="84" rx="2" fill="#60cdff" opacity="0.85" />
+    <path d="M282 276 H526" stroke="#354659" strokeWidth="1" />
   </svg>;
 }

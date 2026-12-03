@@ -84,7 +84,7 @@ it('imports the desktop extended style fixture with gradients, borders, rotation
   expect(stacked?.style?.textRotation).toBe(255);
   expect(stacked?.style?.fillDetails).toEqual({ pattern: 'none', gradientRgb: '2288AA', shading: 'center', variant: 2 });
 
-  expect(report.issues.map(issue => issue.code)).toEqual(['column-width']);
+  expect(report.issues.map(issue => issue.code)).toEqual([]);
   expect(report.has('merged-cells')).toBe(false);
 });
 
@@ -160,7 +160,7 @@ it('imports scalar types, explicit empty text, constant errors and typed formula
 
   expect(report.has('constant-error')).toBe(true);
   expect(report.has('unsupported-formulas')).toBe(true);
-  expect(report.has('missing-cache')).toBe(true);
+  expect(report.has('missing-cache')).toBe(false);
   expect(report.has('unevaluated-formulas')).toBe(false);
   expect(report.has('new-ids')).toBe(false);
 });
@@ -417,7 +417,7 @@ it('treats empty <v></v> or <v/> elements on formula and numeric cells as missin
   expect(cell(sheet, 5, 5)?.cache).toBeUndefined();
   expect(cell(sheet, 6, 5)?.content).toEqual({ kind: 'formula', source: '=SUM(A1:A1)' });
   expect(cell(sheet, 6, 5)?.cache).toBeUndefined();
-  expect(report.has('missing-cache')).toBe(true);
+  expect(report.has('missing-cache')).toBe(false);
 
   const badPkg = await simplePackage(worksheetXml('<row r="1"><c r="A1"><v>not-a-number</v></c></row>'));
   await expect(importXlsx(badPkg)).rejects.toThrow(/invalid numeric value\/cache/i);

@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
 import { WorkbookSession } from '../../src/application/workbook-session';
+import { runNativeGeneration } from '../../src/calculation/native-generation';
 import { ownDto, type CellDocument, type CellStyle, type WorkbookDocument } from '../../src/core/workbook';
 import { equalDto } from '../../src/core/workbook-delta';
 import {
@@ -486,5 +487,68 @@ describe('WorkbookSession adoption and save safety', () => {
     const reloaded = await loadNativePackage(await saveNativePackage(withAxis));
     expect(equalDto(withAxis, reloaded)).toBe(true);
     expect(reloaded.sheets[0]!.cells.find(c => c.row === 3 && c.column === 2)?.style).toEqual({});
+  });
+
+  it('saves and reloads axis dimensions whose hidden field is omitted', async () => {
+    const base = await loadNativePackage(await readFixture('tests/fixtures/interchange/DesktopStyles.exlt'));
+    const sheet = base.sheets[0]!;
+    const omittedHidden: WorkbookDocument = ownDto({
+      ...base,
+      sheets: [{
+        ...sheet,
+        rows: [{ index: 5, size: 28, style: { bold: true } }],
+        columns: [{ index: 6, size: 120, style: { fillRgb: '0D1014' } }],
+      }],
+    });
+    const reloaded = await loadNativePackage(await saveNativePackage(omittedHidden));
+    expect(reloaded.sheets[0]!.rows).toEqual([{ index: 5, size: 28, hidden: false, style: { bold: true } }]);
+    expect(reloaded.sheets[0]!.columns).toEqual([{ index: 6, size: 120, hidden: false, style: { fillRgb: '0D1014' } }]);
+  });
+
+  it('loads and calculates SalesDashboard.exlt Top 5 orders spill without errors', async () => {
+    const doc = await loadNativePackage(await readFixture('docs/showcase/SalesDashboard.exlt'));
+    const session = new WorkbookSession(doc, { makeId: () => crypto.randomUUID() });
+    const generation = runNativeGeneration(session.active, 'workbook');
+    const request = session.beginNativeCalculation('sales-dashboard-check');
+    expect(session.tryCommitNativeCalculation({
+      ...request,
+      kind: 'native-calculated',
+      updates: generation.updates,
+    })).toBe(true);
+
+    const errorCells = session.active.sheets.flatMap(sheet =>
+      sheet.cells.filter(cell => cell.cache?.kind === 'error').map(cell => `${sheet.name}!R${cell.row}C${cell.column}`),
+    );
+    expect(errorCells).toEqual([]);
+
+    const dashboard = session.active.sheets.find(sheet => sheet.name === 'Dashboard');
+    expect(dashboard).toBeDefined();
+    const cellAt = (row: number, column: number) => dashboard!.cells.find(cell => cell.row === row && cell.column === column);
+
+    const a19 = cellAt(19, 1);
+    expect(a19?.content.kind).toBe('formula');
+    expect(a19?.cache?.kind).toBe('text');
+    expect(a19?.cache && a19.cache.kind === 'text' ? a19.cache.value : '').toMatch(/^SO-\d+$/);
+    expect(a19?.spillExtent).toEqual({ rows: 5, columns: 4 });
+
+    const b19 = cellAt(19, 2);
+    expect(b19?.spillKind).toBe('formula');
+    expect(b19?.spillOwner).toBe(a19?.id);
+    expect(b19?.content).toEqual({ kind: 'text', value: 'Developer Laptop 14' });
+
+    const c19 = cellAt(19, 3);
+    expect(c19?.spillKind).toBe('formula');
+    expect(c19?.spillOwner).toBe(a19?.id);
+    expect(c19?.content).toEqual({ kind: 'text', value: 'Jana Nováková' });
+
+    const d19 = cellAt(19, 4);
+    expect(d19?.spillKind).toBe('formula');
+    expect(d19?.spillOwner).toBe(a19?.id);
+    expect(d19?.content).toEqual({ kind: 'number', value: 6966 });
+
+    const a20 = cellAt(20, 1);
+    expect(a20?.spillKind).toBe('formula');
+    expect(a20?.spillOwner).toBe(a19?.id);
+    expect(a20?.content).toEqual({ kind: 'text', value: 'SO-1045' });
   });
 });

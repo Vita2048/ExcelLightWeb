@@ -138,3 +138,46 @@ test('headers resize selected columns together, fit content, and navigate over h
   await expect.poll(() => spacer.evaluate(element => Number.parseFloat((element as HTMLElement).style.height))).toBeGreaterThan(16_777_000);
   await expect.poll(() => spacer.evaluate(element => Number.parseFloat((element as HTMLElement).style.height))).toBeLessThan(16_777_216);
 });
+
+test('reorders sheet tabs by drag and drop and supports atomic Undo/Redo', async ({ page }) => {
+  await page.goto('/ExcelLightWeb/');
+  await page.getByRole('button', { name: 'New sheet' }).click();
+  await page.getByRole('button', { name: 'New sheet' }).click();
+
+  const tabStrip = page.locator('.sheet-tabs');
+  const tabNames = () => tabStrip.locator('[data-sheet-tab]').evaluateAll(nodes => nodes.map(n => n.textContent));
+  await expect.poll(tabNames).toEqual(['Sheet1', 'Sheet2', 'Sheet3']);
+
+  const sheet3 = tabStrip.locator('[data-sheet-tab]', { hasText: 'Sheet3' });
+  const sheet1 = tabStrip.locator('[data-sheet-tab]', { hasText: 'Sheet1' });
+  const box3 = (await sheet3.boundingBox())!;
+  const box1 = (await sheet1.boundingBox())!;
+
+  // Drag Sheet3 before Sheet1.
+  await page.mouse.move(box3.x + box3.width / 2, box3.y + box3.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box1.x + 4, box1.y + box1.height / 2, { steps: 10 });
+  await expect(sheet1).toHaveAttribute('data-drop-before', 'true');
+  await page.mouse.up();
+  await expect.poll(tabNames).toEqual(['Sheet3', 'Sheet1', 'Sheet2']);
+  await expect(sheet3).toHaveAttribute('aria-current', 'true');
+
+  // Drag Sheet1 to the end (past Sheet2's right half).
+  const box1After = (await sheet1.boundingBox())!;
+  const sheet2 = tabStrip.locator('[data-sheet-tab]', { hasText: 'Sheet2' });
+  const box2After = (await sheet2.boundingBox())!;
+  await page.mouse.move(box1After.x + box1After.width / 2, box1After.y + box1After.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box2After.x + box2After.width - 4, box2After.y + box2After.height / 2, { steps: 10 });
+  await expect(sheet2).toHaveAttribute('data-drop-after', 'true');
+  await page.mouse.up();
+  await expect.poll(tabNames).toEqual(['Sheet3', 'Sheet2', 'Sheet1']);
+
+  // Undo and Redo restore sheet order atomically.
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect.poll(tabNames).toEqual(['Sheet3', 'Sheet1', 'Sheet2']);
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect.poll(tabNames).toEqual(['Sheet1', 'Sheet2', 'Sheet3']);
+  await page.getByRole('button', { name: 'Redo', exact: true }).click();
+  await expect.poll(tabNames).toEqual(['Sheet3', 'Sheet1', 'Sheet2']);
+});

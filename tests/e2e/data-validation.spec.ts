@@ -263,3 +263,36 @@ test('aligns dialog checkboxes without divider lines, blocks empty commit when I
   await page.keyboard.press('Enter');
   await expect(page.getByRole('gridcell', { name: /^D4, \d{1,2}\/\d{1,2}\/\d{4}$/u })).toBeAttached();
 });
+
+test('keeps long data validation dropdown options un-squished and scrollable', async ({ page }) => {
+  await page.goto(path);
+  await expect(page.getByRole('grid')).toBeVisible();
+
+  await go(page, 'B2');
+  await openDataValidationMenu(page);
+  await page.getByRole('menuitem', { name: 'Data Validation...' }).click();
+
+  const dialog = page.getByRole('dialog', { name: 'Data Validation' });
+  await dialog.getByLabel('Allow:').selectOption('list');
+  const items = Array.from({ length: 20 }, (_, i) => `Customer ${i + 1}`);
+  await dialog.getByLabel('Source:').fill(items.join(','));
+  await dialog.getByRole('button', { name: 'OK' }).click();
+  await expect(dialog).toBeHidden();
+
+  await page.getByRole('button', { name: 'Open validation list' }).click();
+  const listbox = page.getByRole('listbox', { name: 'Validation list options' });
+  await expect(listbox).toBeVisible();
+
+  const metrics = await listbox.evaluate(node => {
+    const options = [...node.querySelectorAll('.validation-dropdown-option')];
+    return {
+      count: options.length,
+      minHeight: Math.min(...options.map(o => o.getBoundingClientRect().height)),
+      scrollHeight: node.scrollHeight,
+      clientHeight: node.clientHeight,
+    };
+  });
+  expect(metrics.count).toBe(20);
+  expect(metrics.minHeight).toBeGreaterThanOrEqual(24);
+  expect(metrics.scrollHeight).toBeGreaterThan(metrics.clientHeight);
+});

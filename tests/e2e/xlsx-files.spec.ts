@@ -34,7 +34,8 @@ test('imports an XLSX workbook through File → Open after reviewing the loss re
   await chooseXlsx(page);
   const importReport = page.getByRole('dialog', { name: 'XLSX import report' });
   await expect(importReport).toBeVisible();
-  await expect(importReport).toContainText('column-width');
+  await expect(importReport).not.toContainText('column-width');
+  await expect(importReport).not.toContainText('missing-cache');
   await expect(importReport).toContainText('default-dimensions');
   await importReport.getByRole('button', { name: 'Cancel' }).click();
   await expect(page.locator('.workbook-title')).toHaveText('Book1');

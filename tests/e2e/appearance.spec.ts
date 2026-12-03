@@ -254,8 +254,17 @@ test('Format Painter tiles a locked source across sheets, applies once in single
   await expect(painter).toHaveAttribute('aria-pressed', 'false');
   await expect.poll(() => fillAt(page, 8, 3)).toEqual([255, 255, 0, 255]);
   await painter.click();
+  await expect(grid).toHaveAttribute('data-paint-active', 'true');
+  await page.mouse.move(box.x + header + 48, box.y + 26 + 13);
+  await expect.poll(() => grid.evaluate(node => getComputedStyle(node).cursor)).toMatch(/^url\(.*format-painter\.svg|url\("data:image\/svg\+xml/);
   await page.getByRole('button', { name: 'Sheet1', exact: true }).click();
+  await expect(painter).toHaveAttribute('aria-pressed', 'true');
+  await expect(grid).toHaveAttribute('data-paint-active', 'true');
+  await go(page, 'D4');
+  await grid.press('Enter');
   await expect(painter).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(() => fillAt(page, 4, 4)).toEqual([255, 255, 0, 255]);
+  await expect.poll(() => grid.evaluate(node => (node as HTMLElement).style.cursor)).toBe('');
 });
 
 test('Format Cells tabs keep desktop order and edited panes on a narrow viewport', async ({ page }) => {

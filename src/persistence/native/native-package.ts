@@ -1426,6 +1426,17 @@ function serializeCache(cache: CellCache): { Kind: string; Text: string } {
   }
 }
 
+function normalizeAxisDimensionsForComparison(doc: WorkbookDocument): WorkbookDocument {
+  return {
+    ...doc,
+    sheets: doc.sheets.map(sheet => ({
+      ...sheet,
+      rows: sheet.rows.map(r => ({ ...r, hidden: r.hidden ?? false })),
+      columns: sheet.columns.map(c => ({ ...c, hidden: c.hidden ?? false })),
+    })),
+  };
+}
+
 export async function saveNativePackage(document: WorkbookDocument, request?: SaveRequest): Promise<Blob> {
   const owned = ownDto(document);
   validateWorkbook(owned);
@@ -1577,8 +1588,9 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
 
   // Verification step
   const loaded = await loadNativePackage(blob, limits);
-  if (!equalDto(owned, loaded)) {
-    throw new PackageException(`Saved package did not match the document at ${firstDtoDifference(owned, loaded) ?? 'an unknown field'}.`);
+  const expected = normalizeAxisDimensionsForComparison(owned);
+  if (!equalDto(expected, loaded)) {
+    throw new PackageException(`Saved package did not match the document at ${firstDtoDifference(expected, loaded) ?? 'an unknown field'}.`);
   }
 
   request?.beforeReplace?.();

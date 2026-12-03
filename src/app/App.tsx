@@ -178,6 +178,7 @@ const defaultView: SheetView = { zoom: 100, headings: true, gridlines: true, for
 const statisticsFormat = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 10, useGrouping: false });
 const makeId = () => crypto.randomUUID();
 const supportSlaTemplateUrl = new URL('../../docs/showcase/Support-SLA.exlt', import.meta.url).href;
+const salesDashboardTemplateUrl = new URL('../../docs/showcase/SalesDashboard.exlt', import.meta.url).href;
 async function acquireRecoveryLease(lease: WorkspaceLease, workbookId: string): Promise<boolean> {
   // A reload can race the previous page's asynchronous pagehide lease release.
   // Give that transaction time to commit while still refusing a workbook held by another tab.
@@ -397,6 +398,9 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const [tool, setBorderTool] = useState<{ mode: BorderMode; sessionId: string; sheetId: string }>();
   const [brush, setBrush] = useState<(FormatBrush & { readonly locked: boolean })>();
   const painter = activeFormatBrush(snapshot, brush);
+  const sheetDragRef = useRef<{ sheetId: string; pointerId: number; startX: number; active: boolean; targetIndex: number } | undefined>(undefined);
+  const suppressSheetClickRef = useRef(false);
+  const [sheetDrag, setSheetDrag] = useState<{ readonly draggingId: string; readonly dropIndex: number }>();
   const [structure, setStructure] = useState<{ action: DialogAction; target: StructureTarget; basis: WorkbookSnapshot }>();
   const [rename, setRename] = useState<{ id: string; basis: WorkbookSnapshot }>();
   const [sortDialog, setSortDialog] = useState<{ basis: WorkbookSnapshot; range: SortExtent; draft: SortDraft }>();
@@ -1157,9 +1161,9 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     setFileStatus(keepBackstage ? 'Workbook closed.' : 'New blank workbook.');
   }
 
-  async function createSupportSlaWorkbook() {
-    const response = await fetch(supportSlaTemplateUrl);
-    if (!response.ok) throw new LocalWorkspaceError('The Support SLA template could not be loaded.');
+  async function createExampleWorkbook(templateUrl: string, title: string) {
+    const response = await fetch(templateUrl);
+    if (!response.ok) throw new LocalWorkspaceError(`The ${title} template could not be loaded.`);
     const template = await loadNativePackage(await response.blob());
     const document = { ...template, id: makeId() };
     const previousId = session.active.id;
@@ -1175,7 +1179,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     setActiveFile({ name: 'Book1', source: 'untitled' });
     resetWorkbookUi(document);
     setBackstageOpen(false);
-    setFileStatus('New workbook from Support SLA Dashboard.');
+    setFileStatus(`New workbook from ${title}.`);
   }
 
   async function exportWorkbook() {
@@ -1269,7 +1273,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     await runFileOperation(action === 'saveAs' ? 'Save As' : action[0]!.toUpperCase() + action.slice(1), async () => {
       switch (action) {
         case 'new': await createBlankWorkbook(); break;
-        case 'example': await createSupportSlaWorkbook(); break;
+        case 'example': await createExampleWorkbook(supportSlaTemplateUrl, 'Support SLA Dashboard'); break;
+        case 'exampleSales': await createExampleWorkbook(salesDashboardTemplateUrl, 'Sales Dashboard'); break;
         case 'open': await openExternalWorkbook(); break;
         case 'save':
           await saveCurrentWithName();
@@ -1376,7 +1381,6 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       return;
     }
     editing.selectionChanged();
-    if (!painter?.locked) setBrush(undefined);
     setBorderTool(undefined);
     requestedFocus.current = true;
     setActiveSheetId(nextSheetId);
@@ -4941,32 +4945,106 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
               onMouseDown={keepEditorOnSheetClick} onClick={() => chooseAdjacent(1)}><ShellIcon icon="next" /></button>
           </div>
           <div className="sheet-tabs">
-            {sheets.map(item => rename?.id === item.id
-              ? <input key={item.id} className="sheet-rename" aria-label="Sheet name" defaultValue={item.name} maxLength={31}
-                autoFocus onFocus={event => event.currentTarget.select()} onBlur={event => finishRename(event.currentTarget.value)}
-                onKeyDown={event => {
-                  if (event.nativeEvent.isComposing) return;
-                  if (event.key === 'Enter' || event.key === 'Escape') {
+            {(() => {
+              const dragFromIndex = sheetDrag ? sheets.findIndex(s => s.id === sheetDrag.draggingId) : -1;
+              const showIndicator = sheetDrag !== undefined && dragFromIndex >= 0 &&
+                sheetDrag.dropIndex !== dragFromIndex && sheetDrag.dropIndex !== dragFromIndex + 1;
+              const finishSheetDrag = (itemId: string, pointerId: number, commit: boolean, currentTarget: HTMLElement) => {
+                const drag = sheetDragRef.current;
+                if (!drag || drag.sheetId !== itemId || drag.pointerId !== pointerId) return;
+                const wasActive = drag.active;
+                const dropIndex = drag.targetIndex;
+                sheetDragRef.current = undefined;
+                setSheetDrag(undefined);
+                if (currentTarget.hasPointerCapture(pointerId)) currentTarget.releasePointerCapture(pointerId);
+                if (!wasActive || !commit) return;
+                suppressSheetClickRef.current = true;
+                queueMicrotask(() => { suppressSheetClickRef.current = false; });
+                const fromIndex = sheets.findIndex(s => s.id === itemId);
+                if (fromIndex < 0 || dropIndex === fromIndex || dropIndex === fromIndex + 1) return;
+                if (!editing.commit()) return;
+                const basis = session.capture();
+                const currentSheets = basis.document.sheets;
+                const before = dropIndex >= currentSheets.length ? '' : currentSheets[dropIndex]!.id;
+                try {
+                  const next = changeSheet(basis, itemId, { kind: 'place', before, copy: false }, makeId);
+                  applyStructure(basis, next.command, next.active);
+                } catch (error) { editing.reject(error); }
+              };
+              return sheets.map((item, index) => rename?.id === item.id
+                ? <input key={item.id} className="sheet-rename" aria-label="Sheet name" defaultValue={item.name} maxLength={31}
+                  autoFocus onFocus={event => event.currentTarget.select()} onBlur={event => finishRename(event.currentTarget.value)}
+                  onKeyDown={event => {
+                    if (event.nativeEvent.isComposing) return;
+                    if (event.key === 'Enter' || event.key === 'Escape') {
+                      event.preventDefault();
+                      finishRename(event.key === 'Enter' ? event.currentTarget.value : undefined);
+                    }
+                  }} />
+                : <button type="button" key={item.id} data-sheet-tab={item.id}
+                  aria-current={item.id === sheet.id ? 'true' : undefined}
+                  data-dragging={sheetDrag?.draggingId === item.id ? 'true' : undefined}
+                  data-drop-before={showIndicator && sheetDrag.dropIndex === index ? 'true' : undefined}
+                  data-drop-after={showIndicator && sheetDrag.dropIndex === sheets.length && index === sheets.length - 1 ? 'true' : undefined}
+                  onMouseDown={keepEditorOnSheetClick}
+                  onPointerDown={event => {
+                    if (event.button !== 0 || !event.isPrimary || sheets.length < 2) return;
+                    sheetDragRef.current = {
+                      sheetId: item.id,
+                      pointerId: event.pointerId,
+                      startX: event.clientX,
+                      active: false,
+                      targetIndex: index,
+                    };
+                  }}
+                  onPointerMove={event => {
+                    const drag = sheetDragRef.current;
+                    if (!drag || drag.sheetId !== item.id || drag.pointerId !== event.pointerId) return;
+                    if (!drag.active) {
+                      if (Math.abs(event.clientX - drag.startX) < 6) return;
+                      drag.active = true;
+                      event.currentTarget.setPointerCapture(event.pointerId);
+                    }
+                    const container = event.currentTarget.parentElement;
+                    if (!container) return;
+                    const tabs = [...container.querySelectorAll<HTMLElement>('[data-sheet-tab]')];
+                    let dropIndex = tabs.length;
+                    for (let i = 0; i < tabs.length; i++) {
+                      const rect = tabs[i]!.getBoundingClientRect();
+                      if (event.clientX < rect.left + rect.width / 2) {
+                        dropIndex = i;
+                        break;
+                      }
+                    }
+                    drag.targetIndex = dropIndex;
+                    setSheetDrag(current => current && current.draggingId === item.id && current.dropIndex === dropIndex
+                      ? current : { draggingId: item.id, dropIndex });
+                  }}
+                  onPointerUp={event => finishSheetDrag(item.id, event.pointerId, true, event.currentTarget)}
+                  onPointerCancel={event => finishSheetDrag(item.id, event.pointerId, false, event.currentTarget)}
+                  onLostPointerCapture={event => finishSheetDrag(item.id, event.pointerId, false, event.currentTarget)}
+                  onClick={() => {
+                    if (suppressSheetClickRef.current) {
+                      suppressSheetClickRef.current = false;
+                      return;
+                    }
+                    chooseSheet(item.id);
+                  }}
+                  onDoubleClick={() => openStructure('rename-sheet', { id: item.id, ranges: [] })}
+                  onContextMenu={event => {
                     event.preventDefault();
-                    finishRename(event.key === 'Enter' ? event.currentTarget.value : undefined);
-                  }
-                }} />
-              : <button type="button" key={item.id} aria-current={item.id === sheet.id ? 'true' : undefined}
-                onMouseDown={keepEditorOnSheetClick} onClick={() => chooseSheet(item.id)}
-                onDoubleClick={() => openStructure('rename-sheet', { id: item.id, ranges: [] })}
-                onContextMenu={event => {
-                  event.preventDefault();
-                  if (editing.commit()) setMenu({ x: event.clientX, y: event.clientY, target: { id: item.id, ranges: [] },
-                    actions: ['insert-sheet', 'delete-sheet', 'rename-sheet', 'place-sheet'] });
-                }}
-                onKeyDown={event => {
-                  if (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey) {
-                    event.preventDefault();
-                    const bounds = event.currentTarget.getBoundingClientRect();
-                    if (editing.commit()) setMenu({ x: bounds.left, y: bounds.bottom, target: { id: item.id, ranges: [] },
+                    if (editing.commit()) setMenu({ x: event.clientX, y: event.clientY, target: { id: item.id, ranges: [] },
                       actions: ['insert-sheet', 'delete-sheet', 'rename-sheet', 'place-sheet'] });
-                  }
-                }}>{item.name}</button>)}
+                  }}
+                  onKeyDown={event => {
+                    if (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey) {
+                      event.preventDefault();
+                      const bounds = event.currentTarget.getBoundingClientRect();
+                      if (editing.commit()) setMenu({ x: bounds.left, y: bounds.bottom, target: { id: item.id, ranges: [] },
+                        actions: ['insert-sheet', 'delete-sheet', 'rename-sheet', 'place-sheet'] });
+                    }
+                  }}>{item.name}</button>);
+            })()}
             <button type="button" aria-label="New sheet" disabled={sheets.length >= 10} onClick={() => {
               if (!editing.commit()) return;
               const basis = session.capture();

@@ -36,6 +36,7 @@ import { figureLogicalRect, figurePlacementFromRect, figureScreenRect, logicalPo
   type FigureRect } from './figure-geometry';
 import drawBorderCursor from './cursors/draw-border.svg';
 import eraseBorderCursor from './cursors/erase-border.svg';
+import formatPainterCursor from './cursors/format-painter.svg';
 import selectColumnCursor from './cursors/select-column.svg';
 import selectRowCursor from './cursors/select-row.svg';
 import { address, capFromScrollport, clamp, contentOffset, GridAxis, gridMetrics, placeScroll, rowHeaderWidth, scrollSpacer } from './grid-geometry';
@@ -699,6 +700,16 @@ export function Worksheet(props: WorksheetProps) {
     }
   }, [props.borderTool]);
 
+  useLayoutEffect(() => {
+    const node = scroll.current;
+    if (!node || resize.current || borderDrag.current) return;
+    if (props.paintActive && !props.borderTool) {
+      node.style.cursor = `url("${formatPainterCursor}") 6 6, crosshair`;
+    } else if (!props.borderTool) {
+      node.style.cursor = '';
+    }
+  }, [props.paintActive, props.borderTool]);
+
   function borderHit(x: number, y: number, erase: boolean) {
     const node = scroll.current!;
     const origin = scrollOrigin(node);
@@ -822,7 +833,8 @@ export function Worksheet(props: WorksheetProps) {
     node.style.cursor = axis === 'row' ? 'row-resize' : axis === 'column' ? 'col-resize' :
       heading?.axis === 'row' ? `url("${selectRowCursor}") 14 8, default` :
       heading?.axis === 'column' ? `url("${selectColumnCursor}") 8 14, default` : props.borderTool === 'erase' ? `url("${eraseBorderCursor}") 7 17, cell` :
-      props.borderTool ? `url("${drawBorderCursor}") 2 18, crosshair` : props.paintActive ? 'crosshair' : '';
+      props.borderTool ? `url("${drawBorderCursor}") 2 18, crosshair` :
+      props.paintActive ? `url("${formatPainterCursor}") 6 6, crosshair` : '';
     const stroke = borderDrag.current;
     if (stroke?.id === event.pointerId) {
       if (stroke.mode === props.borderTool) updateBorder(stroke, event);
@@ -1121,6 +1133,7 @@ export function Worksheet(props: WorksheetProps) {
     <div className="worksheet">
       <div ref={scroll} className="worksheet-scroll" role="grid" aria-label={sheet.name} data-row-header={left}
         data-spill-range={activeSpillRange}
+        data-paint-active={props.paintActive ? 'true' : undefined}
         data-formula-highlights={props.formulaHighlights?.length || undefined}
         aria-rowcount={worksheetViewport.rows} aria-colcount={worksheetViewport.columns}
         aria-multiselectable="true" aria-activedescendant={cellId(selection.anchor)} tabIndex={0}

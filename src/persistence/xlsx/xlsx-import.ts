@@ -613,9 +613,6 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
     if (cache?.kind === 'text' && cache.value.length > documentLimits.textLength) {
       throw new PackageException(`Text at ${sheetName}!${record.address} exceeds ${documentLimits.textLength} characters. No document was adopted.`);
     }
-    if (record.formula && cache === undefined) {
-      report.add(exchangeCodes.missingCache, 'Some imported formulas have no stored cache; no zero is invented.');
-    }
     if (requiresExternal) {
       report.add(exchangeCodes.unsupportedFormulas,
         'Unsupported/array/external/name formulas retain source and unverified imported caches; they require Excel for calculation.');
@@ -757,8 +754,6 @@ function readDimensions(raw: Element, usedMaxRow: number, usedMaxColumn: number,
       report.add(exchangeCodes.dimensionLimits, 'Dimensions outside native bounds were clamped.');
     }
     const size = differs ? Math.min(4096, Math.max(4, pixels!)) : undefined;
-    if (size !== undefined) report.add(exchangeCodes.columnWidth,
-      'Column widths use a Calibri 11 / 96-DPI approximation; Excel widths depend on the normal font.');
     for (let index = min; index <= max; index++) {
       if (style !== undefined && colStyleIndex !== undefined) colStyleByIndex.set(index, colStyleIndex);
       if (size === undefined && !hidden && style === undefined) continue;
