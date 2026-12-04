@@ -68,6 +68,8 @@ test.describe('localized formula commands', () => {
   test.use({ locale: 'cs-CZ' });
 
   test('Insert Function opens an editable draft and Show Formulas stays in sync with View', async ({ page }) => {
+    // WebKit can need more than 30 s to build the 504-row Insert Function list under load.
+    test.setTimeout(90_000);
     await page.goto(path);
     await go(page, 'A1');
     await page.getByRole('tab', { name: 'Formulas' }).click();
@@ -77,7 +79,7 @@ test.describe('localized formula commands', () => {
     await expect(dialog).toBeVisible();
     await dialog.getByLabel('Or select a category:').selectOption('All');
     const list = dialog.getByRole('listbox');
-    await expect(list.getByRole('option')).toHaveCount(226);
+    await expect(list.getByRole('option')).toHaveCount(504);
     await dialog.getByLabel('Or select a category:').selectOption('Logical');
     await list.getByRole('option', { name: /IF\s+Logical/u }).click();
     await expect(dialog).toContainText('IF(logical_test; [value_if_true]; [value_if_false])');

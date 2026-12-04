@@ -1,0 +1,56 @@
+{
+  "id": "workbook-info-excel",
+  "description": "Sprint 2.5 CELL, INFO, SHEET and SHEETS verified against desktop Excel",
+  "cells": [
+    [
+      1,
+      1,
+      "hello"
+    ],
+    [
+      2,
+      1,
+      42
+    ],
+    [
+      3,
+      1,
+      true
+    ]
+  ],
+  "expressions": [
+    "=CELL(\"address\",A1)",
+    "=CELL(\"address\",A2)",
+    "=CELL(\"col\",A2)",
+    "=CELL(\"row\",A3)",
+    "=CELL(\"contents\",A1)",
+    "=CELL(\"contents\",A2)",
+    "=CELL(\"type\",A1)",
+    "=CELL(\"type\",A2)",
+    "=CELL(\"type\",A3)",
+    "=CELL(\"type\",A4)",
+    "=CELL(\"prefix\",A1)",
+    "=CELL(\"protect\",A1)",
+    "=CELL(\"format\",A1)",
+    "=CELL(\"format\",A2)",
+    "=CELL(\"color\",A1)",
+    "=CELL(\"parentheses\",A1)",
+    "=CELL(\"width\",A1)",
+    "=CELL(\"filename\",A1)",
+    "=CELL(\"bogus\",A1)",
+    "=INFO(\"numfile\")",
+    "=INFO(\"recalc\")",
+    "=INFO(\"system\")",
+    "=INFO(\"release\")",
+    "=INFO(\"memavail\")",
+    "=INFO(\"memused\")",
+    "=INFO(\"totmem\")",
+    "=INFO(\"bogus\")",
+    "=SHEET()",
+    "=SHEET(A1)",
+    "=SHEETS(A1)",
+    "=SHEET(\"Sheet1\")",
+    "=SHEET(\"Nope\")",
+    "=SHEETS(\"nope\")"
+  ]
+}

@@ -1,0 +1,645 @@
+{
+    "id":  "math-extended-excel",
+    "sourceSpec":  "tests/fixtures/formulas/specs/math-extended.spec.json",
+    "excelVersion":  "16.0",
+    "excelBuild":  "17932",
+    "capturedAt":  "2026-12-03T16:51:05.1848892+01:00",
+    "cells":  [
+                  [
+                      1,
+                      1,
+                      2
+                  ],
+                  [
+                      2,
+                      1,
+                      3
+                  ],
+                  [
+                      3,
+                      1,
+                      4
+                  ],
+                  [
+                      1,
+                      2,
+                      1
+                  ],
+                  [
+                      2,
+                      2,
+                      5
+                  ],
+                  [
+                      3,
+                      2,
+                      2
+                  ],
+                  [
+                      1,
+                      7,
+                      1
+                  ],
+                  [
+                      2,
+                      7,
+                      2
+                  ],
+                  [
+                      3,
+                      7,
+                      3
+                  ],
+                  [
+                      20,
+                      1,
+                      1
+                  ],
+                  [
+                      20,
+                      2,
+                      2
+                  ],
+                  [
+                      21,
+                      1,
+                      3
+                  ],
+                  [
+                      21,
+                      2,
+                      4
+                  ],
+                  [
+                      23,
+                      1,
+                      6
+                  ],
+                  [
+                      23,
+                      2,
+                      1
+                  ],
+                  [
+                      23,
+                      3,
+                      1
+                  ],
+                  [
+                      24,
+                      1,
+                      4
+                  ],
+                  [
+                      24,
+                      2,
+                      -2
+                  ],
+                  [
+                      24,
+                      3,
+                      5
+                  ],
+                  [
+                      25,
+                      1,
+                      2
+                  ],
+                  [
+                      25,
+                      2,
+                      8
+                  ],
+                  [
+                      25,
+                      3,
+                      7
+                  ],
+                  [
+                      27,
+                      1,
+                      "x"
+                  ],
+                  [
+                      27,
+                      2,
+                      8
+                  ]
+              ],
+    "other":  [
+
+              ],
+    "cases":  [
+                  {
+                      "expression":  "=SINH(0)",
+                      "kind":  "number",
+                      "value":  "0"
+                  },
+                  {
+                      "expression":  "=SINH(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=COSH(0)",
+                      "kind":  "number",
+                      "value":  "1"
+                  },
+                  {
+                      "expression":  "=COSH(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=TANH(0)",
+                      "kind":  "number",
+                      "value":  "0"
+                  },
+                  {
+                      "expression":  "=TANH(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=ASINH(0)",
+                      "kind":  "number",
+                      "value":  "0"
+                  },
+                  {
+                      "expression":  "=ASINH(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=ACOSH(1)",
+                      "kind":  "number",
+                      "value":  "0"
+                  },
+                  {
+                      "expression":  "=ACOSH(0)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=ATANH(0)",
+                      "kind":  "number",
+                      "value":  "0"
+                  },
+                  {
+                      "expression":  "=ATANH(1)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=CSC(PI()/2)",
+                      "kind":  "number",
+                      "value":  "1"
+                  },
+                  {
+                      "expression":  "=CSC(0)",
+                      "kind":  "error",
+                      "value":  "#DIV/0!"
+                  },
+                  {
+                      "expression":  "=CSCH(1)",
+                      "kind":  "number",
+                      "value":  "0.85091812823932156"
+                  },
+                  {
+                      "expression":  "=CSCH(0)",
+                      "kind":  "error",
+                      "value":  "#DIV/0!"
+                  },
+                  {
+                      "expression":  "=SEC(0)",
+                      "kind":  "number",
+                      "value":  "1"
+                  },
+                  {
+                      "expression":  "=SEC(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=SECH(0)",
+                      "kind":  "number",
+                      "value":  "1"
+                  },
+                  {
+                      "expression":  "=SECH(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=COT(PI()/4)",
+                      "kind":  "number",
+                      "value":  "1"
+                  },
+                  {
+                      "expression":  "=COT(0)",
+                      "kind":  "error",
+                      "value":  "#DIV/0!"
+                  },
+                  {
+                      "expression":  "=COTH(1)",
+                      "kind":  "number",
+                      "value":  "1.3130352854993315"
+                  },
+                  {
+                      "expression":  "=COTH(0)",
+                      "kind":  "error",
+                      "value":  "#DIV/0!"
+                  },
+                  {
+                      "expression":  "=ACOT(1)",
+                      "kind":  "number",
+                      "value":  "0.78539816339744828"
+                  },
+                  {
+                      "expression":  "=ACOT(0)",
+                      "kind":  "number",
+                      "value":  "1.5707963267948966"
+                  },
+                  {
+                      "expression":  "=ACOT(-1)",
+                      "kind":  "number",
+                      "value":  "2.3561944901923448"
+                  },
+                  {
+                      "expression":  "=ACOT(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=ACOTH(2)",
+                      "kind":  "number",
+                      "value":  "0.54930614433405489"
+                  },
+                  {
+                      "expression":  "=ACOTH(1)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=SQRTPI(1)",
+                      "kind":  "number",
+                      "value":  "1.7724538509055159"
+                  },
+                  {
+                      "expression":  "=SQRTPI(-1)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=FACTDOUBLE(7)",
+                      "kind":  "number",
+                      "value":  "105"
+                  },
+                  {
+                      "expression":  "=FACTDOUBLE(0)",
+                      "kind":  "number",
+                      "value":  "1"
+                  },
+                  {
+                      "expression":  "=FACTDOUBLE(-1)",
+                      "kind":  "number",
+                      "value":  "1"
+                  },
+                  {
+                      "expression":  "=FACTDOUBLE(-2)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=MULTINOMIAL(2,3,4)",
+                      "kind":  "number",
+                      "value":  "1259.9999999999991"
+                  },
+                  {
+                      "expression":  "=MULTINOMIAL(-1,2)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=COMBINA(4,3)",
+                      "kind":  "number",
+                      "value":  "20"
+                  },
+                  {
+                      "expression":  "=COMBINA(0,0)",
+                      "kind":  "number",
+                      "value":  "1"
+                  },
+                  {
+                      "expression":  "=COMBINA(0,1)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=PERMUTATIONA(3,2)",
+                      "kind":  "number",
+                      "value":  "9"
+                  },
+                  {
+                      "expression":  "=PERMUTATIONA(0,0)",
+                      "kind":  "number",
+                      "value":  "1"
+                  },
+                  {
+                      "expression":  "=PERMUTATIONA(-1,2)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=BASE(15,16)",
+                      "kind":  "text",
+                      "value":  "F"
+                  },
+                  {
+                      "expression":  "=BASE(15,2,8)",
+                      "kind":  "text",
+                      "value":  "00001111"
+                  },
+                  {
+                      "expression":  "=BASE(-1,2)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=DECIMAL(\"FF\",16)",
+                      "kind":  "number",
+                      "value":  "255"
+                  },
+                  {
+                      "expression":  "=DECIMAL(\"1G\",16)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=ARABIC(\"MCMXLIV\")",
+                      "kind":  "number",
+                      "value":  "1944"
+                  },
+                  {
+                      "expression":  "=ARABIC(\"xiv\")",
+                      "kind":  "number",
+                      "value":  "14"
+                  },
+                  {
+                      "expression":  "=ARABIC(\"\")",
+                      "kind":  "number",
+                      "value":  "0"
+                  },
+                  {
+                      "expression":  "=ARABIC(\"hello\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=ROMAN(499)",
+                      "kind":  "text",
+                      "value":  "CDXCIX"
+                  },
+                  {
+                      "expression":  "=ROMAN(499,0)",
+                      "kind":  "text",
+                      "value":  "CDXCIX"
+                  },
+                  {
+                      "expression":  "=ROMAN(499,1)",
+                      "kind":  "text",
+                      "value":  "LDVLIV"
+                  },
+                  {
+                      "expression":  "=ROMAN(499,2)",
+                      "kind":  "text",
+                      "value":  "XDIX"
+                  },
+                  {
+                      "expression":  "=ROMAN(499,3)",
+                      "kind":  "text",
+                      "value":  "VDIV"
+                  },
+                  {
+                      "expression":  "=ROMAN(499,4)",
+                      "kind":  "text",
+                      "value":  "ID"
+                  },
+                  {
+                      "expression":  "=ROMAN(2024,0)",
+                      "kind":  "text",
+                      "value":  "MMXXIV"
+                  },
+                  {
+                      "expression":  "=ROMAN(0)",
+                      "kind":  "text",
+                      "value":  ""
+                  },
+                  {
+                      "expression":  "=ROMAN(4000)",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=ROMAN(9,5)",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=SERIESSUM(2,1,1,G1:G3)",
+                      "kind":  "number",
+                      "value":  "34"
+                  },
+                  {
+                      "expression":  "=SERIESSUM(2,1,1,\"bad\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=SUMX2MY2(A1:A3,B1:B3)",
+                      "kind":  "number",
+                      "value":  "-1"
+                  },
+                  {
+                      "expression":  "=SUMX2PY2(A1:A3,B1:B3)",
+                      "kind":  "number",
+                      "value":  "59"
+                  },
+                  {
+                      "expression":  "=SUMXMY2(A1:A3,B1:B3)",
+                      "kind":  "number",
+                      "value":  "9"
+                  },
+                  {
+                      "expression":  "=SUMX2MY2(A1:A3,B1:B2)",
+                      "kind":  "error",
+                      "value":  "#N/A"
+                  },
+                  {
+                      "expression":  "=SUMX2PY2(A1:A3,B1:B2)",
+                      "kind":  "error",
+                      "value":  "#N/A"
+                  },
+                  {
+                      "expression":  "=SUMXMY2(A1:A3,B1:B2)",
+                      "kind":  "error",
+                      "value":  "#N/A"
+                  },
+                  {
+                      "expression":  "=SUMX2MY2(A1:A2,A27:B27)",
+                      "kind":  "number",
+                      "value":  "-55"
+                  },
+                  {
+                      "expression":  "=CEILING.PRECISE(4.3)",
+                      "kind":  "number",
+                      "value":  "5"
+                  },
+                  {
+                      "expression":  "=CEILING.PRECISE(-5.5,2)",
+                      "kind":  "number",
+                      "value":  "-4"
+                  },
+                  {
+                      "expression":  "=CEILING.PRECISE(4.3,-2)",
+                      "kind":  "number",
+                      "value":  "6"
+                  },
+                  {
+                      "expression":  "=CEILING.PRECISE(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=FLOOR.PRECISE(4.3)",
+                      "kind":  "number",
+                      "value":  "4"
+                  },
+                  {
+                      "expression":  "=FLOOR.PRECISE(-5.5,2)",
+                      "kind":  "number",
+                      "value":  "-6"
+                  },
+                  {
+                      "expression":  "=FLOOR.PRECISE(5,0)",
+                      "kind":  "number",
+                      "value":  "0"
+                  },
+                  {
+                      "expression":  "=FLOOR.PRECISE(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=ISO.CEILING(-5.5,2)",
+                      "kind":  "number",
+                      "value":  "-4"
+                  },
+                  {
+                      "expression":  "=ISO.CEILING(4.3,-2)",
+                      "kind":  "number",
+                      "value":  "6"
+                  },
+                  {
+                      "expression":  "=ISO.CEILING(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=MUNIT(2)",
+                      "kind":  "array",
+                      "rows":  2,
+                      "columns":  2,
+                      "matrix":  [
+                                     [
+                                         {
+                                             "kind":  "number",
+                                             "value":  "1"
+                                         },
+                                         {
+                                             "kind":  "number",
+                                             "value":  "0"
+                                         }
+                                     ],
+                                     [
+                                         {
+                                             "kind":  "number",
+                                             "value":  "0"
+                                         },
+                                         {
+                                             "kind":  "number",
+                                             "value":  "1"
+                                         }
+                                     ]
+                                 ]
+                  },
+                  {
+                      "expression":  "=MUNIT(0)",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=MUNIT(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=MDETERM(A20:B21)",
+                      "kind":  "number",
+                      "value":  "-2"
+                  },
+                  {
+                      "expression":  "=MDETERM(A23:C25)",
+                      "kind":  "number",
+                      "value":  "-306"
+                  },
+                  {
+                      "expression":  "=MDETERM(A20:B20)",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=MDETERM(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=MINVERSE(A20:B21)",
+                      "kind":  "array",
+                      "rows":  2,
+                      "columns":  2,
+                      "matrix":  [
+                                     [
+                                         {
+                                             "kind":  "number",
+                                             "value":  "-1.9999999999999998"
+                                         },
+                                         {
+                                             "kind":  "number",
+                                             "value":  "0.99999999999999989"
+                                         }
+                                     ],
+                                     [
+                                         {
+                                             "kind":  "number",
+                                             "value":  "1.4999999999999998"
+                                         },
+                                         {
+                                             "kind":  "number",
+                                             "value":  "-0.49999999999999989"
+                                         }
+                                     ]
+                                 ]
+                  },
+                  {
+                      "expression":  "=MINVERSE(A20:A21)",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=MINVERSE({1,1;1,1})",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  }
+              ]
+}

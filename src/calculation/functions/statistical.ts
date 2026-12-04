@@ -1,5 +1,6 @@
 import type { FormulaExpression } from '../../core/formula-references';
 import { error, finite, isArray, isError, isOmitted, isRange, type FormulaError, type Scalar } from '../formula-values';
+import { longTailStatisticalFunctions } from './stats-longtail';
 import {
   aggregate, aggregateInputs, averageIf, collectNumbers, conditional, medianOf, modeOf,
   multiConditional, nthExtreme, percentileOf,
@@ -447,4 +448,5 @@ export const statisticalFunctions: readonly FunctionSpec[] = [
       return isError(reg) ? reg : finite(reg.intercept + reg.slope * x);
     },
   },
+  ...longTailStatisticalFunctions,
 ];

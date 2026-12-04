@@ -2,59 +2,996 @@
   "captured": "2026-11-23",
   "source": "Desktop ExcelLight Menu-Structure.md and ribbon command inventory, captured during the port",
   "usage": "Cross-browser ribbon group, command and flyout order assertions. Command order comes from the captured desktop menus; iconlessItems records rows omitted from the current web glyph map.",
-  "tabs": ["File", "Home", "Insert", "Formulas", "Data", "View"],
+  "tabs": [
+    "File",
+    "Home",
+    "Insert",
+    "Formulas",
+    "Data",
+    "View"
+  ],
   "panels": {
-    "Home": ["Clipboard", "Font", "Alignment", "Number", "Styles", "Cells", "Editing"],
-    "Insert": ["Tables", "Charts", "Sparklines"],
-    "Formulas": ["Function Library", "Formula Auditing", "Defined Names", "Calculation", "Python"],
-    "Data": ["Sort & Filter", "Data Tools"],
-    "View": ["Show", "Zoom", "Window"]
+    "Home": [
+      "Clipboard",
+      "Font",
+      "Alignment",
+      "Number",
+      "Styles",
+      "Cells",
+      "Editing"
+    ],
+    "Insert": [
+      "Tables",
+      "Charts",
+      "Sparklines"
+    ],
+    "Formulas": [
+      "Function Library",
+      "Formula Auditing",
+      "Defined Names",
+      "Calculation",
+      "Python"
+    ],
+    "Data": [
+      "Sort & Filter",
+      "Data Tools"
+    ],
+    "View": [
+      "Show",
+      "Zoom",
+      "Window"
+    ]
   },
   "menus": [
-    { "tab": "Home", "trigger": "Paste options", "items": ["Paste", "Paste Values", "Paste Formulas"] },
-    { "tab": "Home", "trigger": "Underline options", "items": ["None", "Single", "Double", "Single Accounting", "Double Accounting"] },
-    { "tab": "Home", "trigger": "Orientation", "items": ["Angle Counterclockwise", "Angle Clockwise", "Vertical Text", "Rotate Text Up", "Rotate Text Down", "Format Cell Alignment"] },
-    { "tab": "Home", "trigger": "Merge options", "items": ["Merge & Center", "Merge Across", "Merge Cells", "Unmerge Cells"] },
-    { "tab": "Home", "trigger": "Number Format", "items": ["General", "Number", "Currency", "Accounting", "Short Date", "Long Date", "Time", "Percentage", "Fraction", "Scientific", "Text", "More Number Formats…"] },
-    { "tab": "Home", "trigger": "Currency", "items": ["Kč Czech", "$ English (United States)", "€ Euro (123 €)", "£ English (United Kingdom)", "€ Slovak", "zł Polish"] },
-    { "tab": "Home", "trigger": "Conditional Formatting", "items": ["Highlight Cells Rules", "Top/Bottom Rules", "Data Bars", "Color Scales", "Icon Sets", "New Rule...", "Clear Rules", "Manage Rules..."] },
-    { "tab": "Home", "trigger": "Insert", "items": ["Insert Cells…", "Insert Sheet Rows", "Insert Sheet Columns", "Insert Sheet"] },
-    { "tab": "Home", "trigger": "Delete", "items": ["Delete Cells…", "Delete Sheet Rows", "Delete Sheet Columns", "Delete Sheet"] },
-    { "tab": "Home", "trigger": "Format", "iconlessItems": ["AutoFit Row Height", "AutoFit Column Width"], "items": ["Row Height…", "AutoFit Row Height", "Column Width…", "AutoFit Column Width", "Hide & Unhide", "Rename Sheet", "Move or Copy Sheet…", "Format Cells…"] },
-    { "tab": "Home", "trigger": "AutoSum options", "iconlessItems": ["Average", "Count Numbers", "Max", "Min"], "items": ["Sum", "Average", "Count Numbers", "Max", "Min"] },
-    { "tab": "Home", "trigger": "Fill", "items": ["Down", "Right", "Up", "Left"] },
-    { "tab": "Home", "trigger": "Clear", "items": ["Clear All", "Clear Formats", "Clear Contents"] },
-    { "tab": "Home", "trigger": "Sort & Filter", "items": ["Sort A to Z", "Sort Z to A", "Custom Sort...", "Filter", "Clear", "Reapply"] },
-    { "tab": "Home", "trigger": "Find & Select", "items": ["Find...", "Replace..."] },
-    { "tab": "Insert", "trigger": "PivotTable", "items": ["From Table/Range"] },
-    { "tab": "Insert", "trigger": "Insert Column or Bar Chart", "items": ["Clustered Column", "Stacked Column", "100% Stacked Column", "Clustered Bar", "Stacked Bar", "100% Stacked Bar", "More Column Charts..."] },
-    { "tab": "Insert", "trigger": "Insert Hierarchy Chart", "items": ["Treemap", "Sunburst", "More Hierarchy Charts..."] },
-    { "tab": "Insert", "trigger": "Insert Waterfall, Funnel, Stock, or Radar Chart", "items": ["Waterfall", "Funnel", "High-Low-Close", "Open-High-Low-Close", "Volume-High-Low-Close", "Volume-Open-High-Low-Close", "Radar", "Radar with Markers", "Filled Radar", "More Stock Charts..."] },
-    { "tab": "Insert", "trigger": "Insert Line or Area Chart", "items": ["Line", "Stacked Line", "100% Stacked Line", "Line with Markers", "Stacked Line with Markers", "100% Stacked Line with Markers", "Area", "Stacked Area", "100% Stacked Area", "More Line Charts..."] },
-    { "tab": "Insert", "trigger": "Insert Statistic Chart", "items": ["Histogram", "Pareto", "Box and Whisker", "More Statistical Charts..."] },
-    { "tab": "Insert", "trigger": "Insert Combo Chart", "items": ["Clustered Column - Line", "Clustered Column - Line on Secondary Axis", "Stacked Area - Clustered Column", "Create Custom Combo Chart..."] },
-    { "tab": "Insert", "trigger": "Insert Pie or Doughnut Chart", "items": ["Pie", "Pie of Pie", "Bar of Pie", "Doughnut", "More Pie Charts..."] },
-    { "tab": "Insert", "trigger": "Insert Scatter (X, Y) or Bubble Chart", "items": ["Scatter", "Scatter with Smooth Lines and Markers", "Scatter with Smooth Lines", "Scatter with Straight Lines and Markers", "Scatter with Straight Lines", "Bubble", "More Scatter Charts..."] },
-    { "tab": "Formulas", "trigger": "AutoSum options", "iconlessItems": ["Average", "Count Numbers", "Max", "Min"], "items": ["Sum", "Average", "Count Numbers", "Max", "Min"] },
-    { "tab": "Formulas", "trigger": "Recently Used", "textOnly": true, "items": ["SUM", "AVERAGE", "IF", "XLOOKUP", "VLOOKUP", "FILTER", "COUNT", "MAX", "SUMIF", "TEXTJOIN", "Insert Function..."] },
-    { "tab": "Formulas", "trigger": "Financial", "textOnly": true, "items": ["DB", "DDB", "FV", "IPMT", "IRR", "NPER", "NPV", "PMT", "PPMT", "PV", "RATE", "SLN", "XIRR", "XNPV", "Insert Function..."] },
-    { "tab": "Formulas", "trigger": "Logical", "textOnly": true, "items": ["AND", "BYCOL", "BYROW", "FALSE", "IF", "IFERROR", "IFNA", "IFS", "LAMBDA", "LET", "MAKEARRAY", "MAP", "NOT", "OR", "REDUCE", "SCAN", "SWITCH", "TRUE", "XOR", "Insert Function..."] },
-    { "tab": "Formulas", "trigger": "Text", "textOnly": true, "items": ["ARRAYTOTEXT", "CHAR", "CLEAN", "CODE", "CONCAT", "CONCATENATE", "DOLLAR", "EXACT", "FIND", "FIXED", "LEFT", "LEN", "LOWER", "MID", "NUMBERVALUE", "PROPER", "REPLACE", "REPT", "RIGHT", "SEARCH", "SUBSTITUTE", "T", "TEXT", "TEXTAFTER", "TEXTBEFORE", "TEXTJOIN", "TEXTSPLIT", "TRIM", "UNICHAR", "UNICODE", "UPPER", "VALUE", "VALUETOTEXT", "Insert Function..."] },
-    { "tab": "Formulas", "trigger": "Date & Time", "textOnly": true, "items": ["DATE", "DATEDIF", "DATEVALUE", "DAY", "DAYS", "DAYS360", "EDATE", "EOMONTH", "HOUR", "ISOWEEKNUM", "MINUTE", "MONTH", "NETWORKDAYS", "NETWORKDAYS.INTL", "NOW", "SECOND", "TIME", "TIMEVALUE", "TODAY", "WEEKDAY", "WEEKNUM", "WORKDAY", "WORKDAY.INTL", "YEAR", "YEARFRAC", "Insert Function..."] },
-    { "tab": "Formulas", "trigger": "Lookup & Reference", "textOnly": true, "items": ["ADDRESS", "AREAS", "CHOOSE", "CHOOSECOLS", "CHOOSEROWS", "COLUMN", "COLUMNS", "DROP", "EXPAND", "FILTER", "FORMULATEXT", "GETPIVOTDATA", "HLOOKUP", "HSTACK", "HYPERLINK", "INDEX", "INDIRECT", "LOOKUP", "MATCH", "OFFSET", "ROW", "ROWS", "SORT", "SORTBY", "TAKE", "TOCOL", "TOROW", "TRANSPOSE", "UNIQUE", "VLOOKUP", "VSTACK", "WRAPCOLS", "WRAPROWS", "XLOOKUP", "XMATCH", "Insert Function..."] },
-    { "tab": "Formulas", "trigger": "Math & Trig", "textOnly": true, "items": ["ABS", "ACOS", "AGGREGATE", "ASIN", "ATAN", "ATAN2", "CEILING", "CEILING.MATH", "COMBIN", "COS", "DEGREES", "EVEN", "EXP", "FACT", "FLOOR", "FLOOR.MATH", "GCD", "INT", "LCM", "LN", "LOG", "LOG10", "MMULT", "MOD", "MROUND", "ODD", "PI", "POWER", "PRODUCT", "QUOTIENT", "RADIANS", "RAND", "RANDARRAY", "RANDBETWEEN", "ROUND", "ROUNDDOWN", "ROUNDUP", "SEQUENCE", "SIGN", "SIN", "SQRT", "SUBTOTAL", "SUM", "SUMIF", "SUMIFS", "SUMPRODUCT", "SUMSQ", "TAN", "TRUNC", "Insert Function..."] },
-    { "tab": "Formulas", "trigger": "More Functions", "items": ["Statistical", "Information"] },
-    { "tab": "Formulas", "trigger": "Define Name", "items": ["Define Name..."] },
-    { "tab": "Formulas", "trigger": "Calculation Options", "choices": true, "items": ["Automatic", "Manual"] },
-    { "tab": "Data", "trigger": "Data Validation", "items": ["Data Validation...", "Circle Invalid Data", "Clear Validation Circles"] },
-    { "tab": "View", "trigger": "Freeze Panes", "items": ["Freeze Panes", "Freeze Top Row", "Freeze First Column"] }
+    {
+      "tab": "Home",
+      "trigger": "Paste options",
+      "items": [
+        "Paste",
+        "Paste Values",
+        "Paste Formulas"
+      ]
+    },
+    {
+      "tab": "Home",
+      "trigger": "Underline options",
+      "items": [
+        "None",
+        "Single",
+        "Double",
+        "Single Accounting",
+        "Double Accounting"
+      ]
+    },
+    {
+      "tab": "Home",
+      "trigger": "Orientation",
+      "items": [
+        "Angle Counterclockwise",
+        "Angle Clockwise",
+        "Vertical Text",
+        "Rotate Text Up",
+        "Rotate Text Down",
+        "Format Cell Alignment"
+      ]
+    },
+    {
+      "tab": "Home",
+      "trigger": "Merge options",
+      "items": [
+        "Merge & Center",
+        "Merge Across",
+        "Merge Cells",
+        "Unmerge Cells"
+      ]
+    },
+    {
+      "tab": "Home",
+      "trigger": "Number Format",
+      "items": [
+        "General",
+        "Number",
+        "Currency",
+        "Accounting",
+        "Short Date",
+        "Long Date",
+        "Time",
+        "Percentage",
+        "Fraction",
+        "Scientific",
+        "Text",
+        "More Number Formats…"
+      ]
+    },
+    {
+      "tab": "Home",
+      "trigger": "Currency",
+      "items": [
+        "Kč Czech",
+        "$ English (United States)",
+        "€ Euro (123 €)",
+        "£ English (United Kingdom)",
+        "€ Slovak",
+        "zł Polish"
+      ]
+    },
+    {
+      "tab": "Home",
+      "trigger": "Conditional Formatting",
+      "items": [
+        "Highlight Cells Rules",
+        "Top/Bottom Rules",
+        "Data Bars",
+        "Color Scales",
+        "Icon Sets",
+        "New Rule...",
+        "Clear Rules",
+        "Manage Rules..."
+      ]
+    },
+    {
+      "tab": "Home",
+      "trigger": "Insert",
+      "items": [
+        "Insert Cells…",
+        "Insert Sheet Rows",
+        "Insert Sheet Columns",
+        "Insert Sheet"
+      ]
+    },
+    {
+      "tab": "Home",
+      "trigger": "Delete",
+      "items": [
+        "Delete Cells…",
+        "Delete Sheet Rows",
+        "Delete Sheet Columns",
+        "Delete Sheet"
+      ]
+    },
+    {
+      "tab": "Home",
+      "trigger": "Format",
+      "iconlessItems": [
+        "AutoFit Row Height",
+        "AutoFit Column Width"
+      ],
+      "items": [
+        "Row Height…",
+        "AutoFit Row Height",
+        "Column Width…",
+        "AutoFit Column Width",
+        "Hide & Unhide",
+        "Rename Sheet",
+        "Move or Copy Sheet…",
+        "Format Cells…"
+      ]
+    },
+    {
+      "tab": "Home",
+      "trigger": "AutoSum options",
+      "iconlessItems": [
+        "Average",
+        "Count Numbers",
+        "Max",
+        "Min"
+      ],
+      "items": [
+        "Sum",
+        "Average",
+        "Count Numbers",
+        "Max",
+        "Min"
+      ]
+    },
+    {
+      "tab": "Home",
+      "trigger": "Fill",
+      "items": [
+        "Down",
+        "Right",
+        "Up",
+        "Left"
+      ]
+    },
+    {
+      "tab": "Home",
+      "trigger": "Clear",
+      "items": [
+        "Clear All",
+        "Clear Formats",
+        "Clear Contents"
+      ]
+    },
+    {
+      "tab": "Home",
+      "trigger": "Sort & Filter",
+      "items": [
+        "Sort A to Z",
+        "Sort Z to A",
+        "Custom Sort...",
+        "Filter",
+        "Clear",
+        "Reapply"
+      ]
+    },
+    {
+      "tab": "Home",
+      "trigger": "Find & Select",
+      "items": [
+        "Find...",
+        "Replace..."
+      ]
+    },
+    {
+      "tab": "Insert",
+      "trigger": "PivotTable",
+      "items": [
+        "From Table/Range"
+      ]
+    },
+    {
+      "tab": "Insert",
+      "trigger": "Insert Column or Bar Chart",
+      "items": [
+        "Clustered Column",
+        "Stacked Column",
+        "100% Stacked Column",
+        "Clustered Bar",
+        "Stacked Bar",
+        "100% Stacked Bar",
+        "More Column Charts..."
+      ]
+    },
+    {
+      "tab": "Insert",
+      "trigger": "Insert Hierarchy Chart",
+      "items": [
+        "Treemap",
+        "Sunburst",
+        "More Hierarchy Charts..."
+      ]
+    },
+    {
+      "tab": "Insert",
+      "trigger": "Insert Waterfall, Funnel, Stock, or Radar Chart",
+      "items": [
+        "Waterfall",
+        "Funnel",
+        "High-Low-Close",
+        "Open-High-Low-Close",
+        "Volume-High-Low-Close",
+        "Volume-Open-High-Low-Close",
+        "Radar",
+        "Radar with Markers",
+        "Filled Radar",
+        "More Stock Charts..."
+      ]
+    },
+    {
+      "tab": "Insert",
+      "trigger": "Insert Line or Area Chart",
+      "items": [
+        "Line",
+        "Stacked Line",
+        "100% Stacked Line",
+        "Line with Markers",
+        "Stacked Line with Markers",
+        "100% Stacked Line with Markers",
+        "Area",
+        "Stacked Area",
+        "100% Stacked Area",
+        "More Line Charts..."
+      ]
+    },
+    {
+      "tab": "Insert",
+      "trigger": "Insert Statistic Chart",
+      "items": [
+        "Histogram",
+        "Pareto",
+        "Box and Whisker",
+        "More Statistical Charts..."
+      ]
+    },
+    {
+      "tab": "Insert",
+      "trigger": "Insert Combo Chart",
+      "items": [
+        "Clustered Column - Line",
+        "Clustered Column - Line on Secondary Axis",
+        "Stacked Area - Clustered Column",
+        "Create Custom Combo Chart..."
+      ]
+    },
+    {
+      "tab": "Insert",
+      "trigger": "Insert Pie or Doughnut Chart",
+      "items": [
+        "Pie",
+        "Pie of Pie",
+        "Bar of Pie",
+        "Doughnut",
+        "More Pie Charts..."
+      ]
+    },
+    {
+      "tab": "Insert",
+      "trigger": "Insert Scatter (X, Y) or Bubble Chart",
+      "items": [
+        "Scatter",
+        "Scatter with Smooth Lines and Markers",
+        "Scatter with Smooth Lines",
+        "Scatter with Straight Lines and Markers",
+        "Scatter with Straight Lines",
+        "Bubble",
+        "More Scatter Charts..."
+      ]
+    },
+    {
+      "tab": "Formulas",
+      "trigger": "AutoSum options",
+      "iconlessItems": [
+        "Average",
+        "Count Numbers",
+        "Max",
+        "Min"
+      ],
+      "items": [
+        "Sum",
+        "Average",
+        "Count Numbers",
+        "Max",
+        "Min"
+      ]
+    },
+    {
+      "tab": "Formulas",
+      "trigger": "Recently Used",
+      "textOnly": true,
+      "items": [
+        "SUM",
+        "AVERAGE",
+        "IF",
+        "XLOOKUP",
+        "VLOOKUP",
+        "FILTER",
+        "COUNT",
+        "MAX",
+        "SUMIF",
+        "TEXTJOIN",
+        "Insert Function..."
+      ]
+    },
+    {
+      "tab": "Formulas",
+      "trigger": "Financial",
+      "textOnly": true,
+      "items": [
+        "ACCRINT",
+        "ACCRINTM",
+        "AMORDEGRC",
+        "AMORLINC",
+        "COUPDAYBS",
+        "COUPDAYS",
+        "COUPDAYSNC",
+        "COUPNCD",
+        "COUPNUM",
+        "COUPPCD",
+        "CUMIPMT",
+        "CUMPRINC",
+        "DB",
+        "DDB",
+        "DISC",
+        "DOLLARDE",
+        "DOLLARFR",
+        "DURATION",
+        "EFFECT",
+        "FV",
+        "FVSCHEDULE",
+        "INTRATE",
+        "IPMT",
+        "IRR",
+        "ISPMT",
+        "MDURATION",
+        "MIRR",
+        "NOMINAL",
+        "NPER",
+        "NPV",
+        "ODDFPRICE",
+        "ODDFYIELD",
+        "ODDLPRICE",
+        "ODDLYIELD",
+        "PDURATION",
+        "PMT",
+        "PPMT",
+        "PRICE",
+        "PRICEDISC",
+        "PRICEMAT",
+        "PV",
+        "RATE",
+        "RECEIVED",
+        "RRI",
+        "SLN",
+        "SYD",
+        "TBILLEQ",
+        "TBILLPRICE",
+        "TBILLYIELD",
+        "VDB",
+        "XIRR",
+        "XNPV",
+        "YIELD",
+        "YIELDDISC",
+        "YIELDMAT",
+        "Insert Function..."
+      ]
+    },
+    {
+      "tab": "Formulas",
+      "trigger": "Logical",
+      "textOnly": true,
+      "items": [
+        "AND",
+        "BYCOL",
+        "BYROW",
+        "FALSE",
+        "IF",
+        "IFERROR",
+        "IFNA",
+        "IFS",
+        "LAMBDA",
+        "LET",
+        "MAKEARRAY",
+        "MAP",
+        "NOT",
+        "OR",
+        "REDUCE",
+        "SCAN",
+        "SWITCH",
+        "TRUE",
+        "XOR",
+        "Insert Function..."
+      ]
+    },
+    {
+      "tab": "Formulas",
+      "trigger": "Text",
+      "textOnly": true,
+      "items": [
+        "ARRAYTOTEXT",
+        "ASC",
+        "BAHTTEXT",
+        "CHAR",
+        "CLEAN",
+        "CODE",
+        "CONCAT",
+        "CONCATENATE",
+        "DBCS",
+        "DOLLAR",
+        "ENCODEURL",
+        "EXACT",
+        "FIND",
+        "FINDB",
+        "FIXED",
+        "JIS",
+        "LEFT",
+        "LEFTB",
+        "LEN",
+        "LENB",
+        "LOWER",
+        "MID",
+        "MIDB",
+        "NUMBERVALUE",
+        "PHONETIC",
+        "PROPER",
+        "REGEXEXTRACT",
+        "REGEXREPLACE",
+        "REGEXTEST",
+        "REPLACE",
+        "REPLACEB",
+        "REPT",
+        "RIGHT",
+        "RIGHTB",
+        "SEARCH",
+        "SEARCHB",
+        "SUBSTITUTE",
+        "T",
+        "TEXT",
+        "TEXTAFTER",
+        "TEXTBEFORE",
+        "TEXTJOIN",
+        "TEXTSPLIT",
+        "TRIM",
+        "UNICHAR",
+        "UNICODE",
+        "UPPER",
+        "VALUE",
+        "VALUETOTEXT",
+        "Insert Function..."
+      ]
+    },
+    {
+      "tab": "Formulas",
+      "trigger": "Date & Time",
+      "textOnly": true,
+      "items": [
+        "DATE",
+        "DATEDIF",
+        "DATEVALUE",
+        "DAY",
+        "DAYS",
+        "DAYS360",
+        "EDATE",
+        "EOMONTH",
+        "HOUR",
+        "ISOWEEKNUM",
+        "MINUTE",
+        "MONTH",
+        "NETWORKDAYS",
+        "NETWORKDAYS.INTL",
+        "NOW",
+        "SECOND",
+        "TIME",
+        "TIMEVALUE",
+        "TODAY",
+        "WEEKDAY",
+        "WEEKNUM",
+        "WORKDAY",
+        "WORKDAY.INTL",
+        "YEAR",
+        "YEARFRAC",
+        "Insert Function..."
+      ]
+    },
+    {
+      "tab": "Formulas",
+      "trigger": "Lookup & Reference",
+      "textOnly": true,
+      "items": [
+        "ADDRESS",
+        "AREAS",
+        "CHOOSE",
+        "CHOOSECOLS",
+        "CHOOSEROWS",
+        "COLUMN",
+        "COLUMNS",
+        "DROP",
+        "EXPAND",
+        "FILTER",
+        "FORMULATEXT",
+        "GETPIVOTDATA",
+        "GROUPBY",
+        "HLOOKUP",
+        "HSTACK",
+        "HYPERLINK",
+        "INDEX",
+        "INDIRECT",
+        "LOOKUP",
+        "MATCH",
+        "OFFSET",
+        "PIVOTBY",
+        "ROW",
+        "ROWS",
+        "SORT",
+        "SORTBY",
+        "TAKE",
+        "TOCOL",
+        "TOROW",
+        "TRANSPOSE",
+        "TRIMRANGE",
+        "UNIQUE",
+        "VLOOKUP",
+        "VSTACK",
+        "WRAPCOLS",
+        "WRAPROWS",
+        "XLOOKUP",
+        "XMATCH",
+        "Insert Function..."
+      ]
+    },
+    {
+      "tab": "Formulas",
+      "trigger": "Math & Trig",
+      "textOnly": true,
+      "items": [
+        "ABS",
+        "ACOS",
+        "ACOSH",
+        "ACOT",
+        "ACOTH",
+        "AGGREGATE",
+        "ARABIC",
+        "ASIN",
+        "ASINH",
+        "ATAN",
+        "ATAN2",
+        "ATANH",
+        "BASE",
+        "CEILING",
+        "CEILING.MATH",
+        "CEILING.PRECISE",
+        "COMBIN",
+        "COMBINA",
+        "COS",
+        "COSH",
+        "COT",
+        "COTH",
+        "CSC",
+        "CSCH",
+        "DECIMAL",
+        "DEGREES",
+        "EVEN",
+        "EXP",
+        "FACT",
+        "FACTDOUBLE",
+        "FLOOR",
+        "FLOOR.MATH",
+        "FLOOR.PRECISE",
+        "GCD",
+        "INT",
+        "ISO.CEILING",
+        "LCM",
+        "LN",
+        "LOG",
+        "LOG10",
+        "MDETERM",
+        "MINVERSE",
+        "MMULT",
+        "MOD",
+        "MROUND",
+        "MULTINOMIAL",
+        "MUNIT",
+        "ODD",
+        "PERCENTOF",
+        "PERMUTATIONA",
+        "PI",
+        "POWER",
+        "PRODUCT",
+        "QUOTIENT",
+        "RADIANS",
+        "RAND",
+        "RANDARRAY",
+        "RANDBETWEEN",
+        "ROMAN",
+        "ROUND",
+        "ROUNDDOWN",
+        "ROUNDUP",
+        "SEC",
+        "SECH",
+        "SEQUENCE",
+        "SERIESSUM",
+        "SIGN",
+        "SIN",
+        "SINH",
+        "SQRT",
+        "SQRTPI",
+        "SUBTOTAL",
+        "SUM",
+        "SUMIF",
+        "SUMIFS",
+        "SUMPRODUCT",
+        "SUMSQ",
+        "SUMX2MY2",
+        "SUMX2PY2",
+        "SUMXMY2",
+        "TAN",
+        "TANH",
+        "TRUNC",
+        "Insert Function..."
+      ]
+    },
+    {
+      "tab": "Formulas",
+      "trigger": "More Functions",
+      "items": [
+        "Statistical",
+        "Engineering",
+        "Information"
+      ]
+    },
+    {
+      "tab": "Formulas",
+      "trigger": "Define Name",
+      "items": [
+        "Define Name..."
+      ]
+    },
+    {
+      "tab": "Formulas",
+      "trigger": "Calculation Options",
+      "choices": true,
+      "items": [
+        "Automatic",
+        "Manual"
+      ]
+    },
+    {
+      "tab": "Data",
+      "trigger": "Data Validation",
+      "items": [
+        "Data Validation...",
+        "Circle Invalid Data",
+        "Clear Validation Circles"
+      ]
+    },
+    {
+      "tab": "View",
+      "trigger": "Freeze Panes",
+      "items": [
+        "Freeze Panes",
+        "Freeze Top Row",
+        "Freeze First Column"
+      ]
+    }
   ],
   "nested": [
-    { "tab": "Home", "trigger": "Conditional Formatting", "item": "Highlight Cells Rules", "iconlessItems": ["More Rules..."], "items": ["Greater Than...", "Less Than...", "Between...", "Equal To...", "Text that Contains...", "A Date Occurring...", "Duplicate Values...", "More Rules..."] },
-    { "tab": "Home", "trigger": "Conditional Formatting", "item": "Top/Bottom Rules", "iconlessItems": ["More Rules..."], "items": ["Top 10 Items...", "Top 10 %...", "Bottom 10 Items...", "Bottom 10 %...", "Above Average...", "Below Average...", "More Rules..."] },
-    { "tab": "Home", "trigger": "Conditional Formatting", "item": "Clear Rules", "iconlessItems": ["Clear Rules from Selected Cells", "Clear Rules from Entire Sheet", "Clear Rules from This Table", "Clear Rules from This PivotTable"], "items": ["Clear Rules from Selected Cells", "Clear Rules from Entire Sheet", "Clear Rules from This Table", "Clear Rules from This PivotTable"] },
-    { "tab": "Home", "trigger": "Format", "item": "Hide & Unhide", "iconlessItems": ["Hide Rows", "Hide Columns", "Unhide Rows", "Unhide Columns"], "items": ["Hide Rows", "Hide Columns", "Unhide Rows", "Unhide Columns"] },
-    { "tab": "Formulas", "trigger": "More Functions", "item": "Statistical", "textOnly": true, "items": ["AVERAGE", "AVERAGEIF", "AVERAGEIFS", "CORREL", "COUNT", "COUNTA", "COUNTBLANK", "COUNTIF", "COUNTIFS", "COVARIANCE.S", "FORECAST.LINEAR", "INTERCEPT", "LARGE", "MAX", "MAXIFS", "MEDIAN", "MIN", "MINIFS", "MODE", "MODE.SNGL", "PERCENTILE.EXC", "PERCENTILE.INC", "PERMUT", "QUARTILE.EXC", "QUARTILE.INC", "RANK", "RANK.AVG", "RANK.EQ", "SLOPE", "SMALL", "STDEV.P", "STDEV.S", "VAR.P", "VAR.S", "Insert Function..."] },
-    { "tab": "Formulas", "trigger": "More Functions", "item": "Information", "textOnly": true, "items": ["ERROR.TYPE", "ISBLANK", "ISERR", "ISERROR", "ISEVEN", "ISFORMULA", "ISLOGICAL", "ISNA", "ISNONTEXT", "ISNUMBER", "ISODD", "ISOMITTED", "ISREF", "ISTEXT", "N", "NA", "TYPE", "Insert Function..."] }
+    {
+      "tab": "Home",
+      "trigger": "Conditional Formatting",
+      "item": "Highlight Cells Rules",
+      "iconlessItems": [
+        "More Rules..."
+      ],
+      "items": [
+        "Greater Than...",
+        "Less Than...",
+        "Between...",
+        "Equal To...",
+        "Text that Contains...",
+        "A Date Occurring...",
+        "Duplicate Values...",
+        "More Rules..."
+      ]
+    },
+    {
+      "tab": "Home",
+      "trigger": "Conditional Formatting",
+      "item": "Top/Bottom Rules",
+      "iconlessItems": [
+        "More Rules..."
+      ],
+      "items": [
+        "Top 10 Items...",
+        "Top 10 %...",
+        "Bottom 10 Items...",
+        "Bottom 10 %...",
+        "Above Average...",
+        "Below Average...",
+        "More Rules..."
+      ]
+    },
+    {
+      "tab": "Home",
+      "trigger": "Conditional Formatting",
+      "item": "Clear Rules",
+      "iconlessItems": [
+        "Clear Rules from Selected Cells",
+        "Clear Rules from Entire Sheet",
+        "Clear Rules from This Table",
+        "Clear Rules from This PivotTable"
+      ],
+      "items": [
+        "Clear Rules from Selected Cells",
+        "Clear Rules from Entire Sheet",
+        "Clear Rules from This Table",
+        "Clear Rules from This PivotTable"
+      ]
+    },
+    {
+      "tab": "Home",
+      "trigger": "Format",
+      "item": "Hide & Unhide",
+      "iconlessItems": [
+        "Hide Rows",
+        "Hide Columns",
+        "Unhide Rows",
+        "Unhide Columns"
+      ],
+      "items": [
+        "Hide Rows",
+        "Hide Columns",
+        "Unhide Rows",
+        "Unhide Columns"
+      ]
+    },
+    {
+      "tab": "Formulas",
+      "trigger": "More Functions",
+      "item": "Statistical",
+      "textOnly": true,
+      "items": [
+        "AVEDEV",
+        "AVERAGE",
+        "AVERAGEA",
+        "AVERAGEIF",
+        "AVERAGEIFS",
+        "BETA.DIST",
+        "BETA.INV",
+        "BETADIST",
+        "BETAINV",
+        "BINOM.DIST",
+        "BINOM.DIST.RANGE",
+        "BINOM.INV",
+        "BINOMDIST",
+        "CHIDIST",
+        "CHIINV",
+        "CHISQ.DIST",
+        "CHISQ.DIST.RT",
+        "CHISQ.INV",
+        "CHISQ.INV.RT",
+        "CHISQ.TEST",
+        "CHITEST",
+        "CONFIDENCE",
+        "CONFIDENCE.NORM",
+        "CONFIDENCE.T",
+        "CORREL",
+        "COUNT",
+        "COUNTA",
+        "COUNTBLANK",
+        "COUNTIF",
+        "COUNTIFS",
+        "COVAR",
+        "COVARIANCE.P",
+        "COVARIANCE.S",
+        "CRITBINOM",
+        "DAVERAGE",
+        "DCOUNT",
+        "DCOUNTA",
+        "DEVSQ",
+        "DGET",
+        "DMAX",
+        "DMIN",
+        "DPRODUCT",
+        "DSTDEV",
+        "DSTDEVP",
+        "DSUM",
+        "DVAR",
+        "DVARP",
+        "EXPON.DIST",
+        "EXPONDIST",
+        "F.DIST",
+        "F.DIST.RT",
+        "F.INV",
+        "F.INV.RT",
+        "F.TEST",
+        "FDIST",
+        "FINV",
+        "FISHER",
+        "FISHERINV",
+        "FORECAST",
+        "FORECAST.ETS",
+        "FORECAST.ETS.CONFINT",
+        "FORECAST.ETS.SEASONALITY",
+        "FORECAST.ETS.STAT",
+        "FORECAST.LINEAR",
+        "FREQUENCY",
+        "FTEST",
+        "GAMMA",
+        "GAMMA.DIST",
+        "GAMMA.INV",
+        "GAMMADIST",
+        "GAMMAINV",
+        "GAMMALN",
+        "GAMMALN.PRECISE",
+        "GAUSS",
+        "GEOMEAN",
+        "GROWTH",
+        "HARMEAN",
+        "HYPGEOM.DIST",
+        "HYPGEOMDIST",
+        "INTERCEPT",
+        "KURT",
+        "LARGE",
+        "LINEST",
+        "LOGEST",
+        "LOGINV",
+        "LOGNORM.DIST",
+        "LOGNORM.INV",
+        "LOGNORMDIST",
+        "MAX",
+        "MAXA",
+        "MAXIFS",
+        "MEDIAN",
+        "MIN",
+        "MINA",
+        "MINIFS",
+        "MODE",
+        "MODE.MULT",
+        "MODE.SNGL",
+        "NEGBINOM.DIST",
+        "NEGBINOMDIST",
+        "NORM.DIST",
+        "NORM.INV",
+        "NORM.S.DIST",
+        "NORM.S.INV",
+        "NORMDIST",
+        "NORMINV",
+        "NORMSDIST",
+        "NORMSINV",
+        "PEARSON",
+        "PERCENTILE",
+        "PERCENTILE.EXC",
+        "PERCENTILE.INC",
+        "PERCENTRANK",
+        "PERCENTRANK.EXC",
+        "PERCENTRANK.INC",
+        "PERMUT",
+        "PHI",
+        "POISSON",
+        "POISSON.DIST",
+        "PROB",
+        "QUARTILE",
+        "QUARTILE.EXC",
+        "QUARTILE.INC",
+        "RANK",
+        "RANK.AVG",
+        "RANK.EQ",
+        "RSQ",
+        "SKEW",
+        "SKEW.P",
+        "SLOPE",
+        "SMALL",
+        "STANDARDIZE",
+        "STDEV",
+        "STDEV.P",
+        "STDEV.S",
+        "STDEVA",
+        "STDEVP",
+        "STDEVPA",
+        "STEYX",
+        "T.DIST",
+        "T.DIST.2T",
+        "T.DIST.RT",
+        "T.INV",
+        "T.INV.2T",
+        "T.TEST",
+        "TDIST",
+        "TINV",
+        "TREND",
+        "TRIMMEAN",
+        "TTEST",
+        "VAR",
+        "VAR.P",
+        "VAR.S",
+        "VARA",
+        "VARP",
+        "VARPA",
+        "WEIBULL",
+        "WEIBULL.DIST",
+        "Z.TEST",
+        "ZTEST",
+        "Insert Function..."
+      ]
+    },
+    {
+      "tab": "Formulas",
+      "trigger": "More Functions",
+      "item": "Information",
+      "textOnly": true,
+      "items": [
+        "CELL",
+        "ERROR.TYPE",
+        "INFO",
+        "ISBLANK",
+        "ISERR",
+        "ISERROR",
+        "ISEVEN",
+        "ISFORMULA",
+        "ISLOGICAL",
+        "ISNA",
+        "ISNONTEXT",
+        "ISNUMBER",
+        "ISODD",
+        "ISOMITTED",
+        "ISREF",
+        "ISTEXT",
+        "N",
+        "NA",
+        "SHEET",
+        "SHEETS",
+        "TYPE",
+        "Insert Function..."
+      ]
+    }
   ]
 }

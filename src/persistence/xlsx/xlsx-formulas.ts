@@ -8,6 +8,8 @@ const dynamicArrayFunctions = new Set([
   'TAKE', 'DROP', 'CHOOSEROWS', 'CHOOSECOLS', 'EXPAND', 'TEXTSPLIT',
   'XLOOKUP', 'XMATCH', 'LET', 'LAMBDA', 'MAP', 'REDUCE', 'SCAN',
   'BYROW', 'BYCOL', 'MAKEARRAY', 'MMULT', 'TRANSPOSE',
+  'MUNIT', 'MINVERSE', 'GROUPBY', 'PIVOTBY', 'TRIMRANGE',
+  'LINEST', 'LOGEST', 'TREND', 'GROWTH', 'FREQUENCY', 'MODE.MULT',
 ]);
 
 const xlfnFunctions = new Set([
@@ -20,9 +22,31 @@ const xlfnFunctions = new Set([
   'TAKE', 'TEXTAFTER', 'TEXTBEFORE', 'TEXTJOIN', 'TEXTSPLIT', 'TOCOL', 'TOROW',
   'UNICHAR', 'UNICODE', 'UNIQUE', 'VALUETOTEXT', 'VAR.P', 'VAR.S', 'VSTACK',
   'WORKDAY.INTL', 'WRAPCOLS', 'WRAPROWS', 'XLOOKUP', 'XMATCH', 'XOR',
+  'ACOT', 'ACOTH', 'CSC', 'CSCH', 'SEC', 'SECH', 'COT', 'COTH',
+  'CEILING.PRECISE', 'FLOOR.PRECISE', 'COMBINA', 'PERMUTATIONA', 'BASE', 'DECIMAL', 'ARABIC', 'MUNIT',
+  'GROUPBY', 'PIVOTBY', 'PERCENTOF', 'TRIMRANGE',
+  'BITAND', 'BITOR', 'BITXOR', 'BITLSHIFT', 'BITRSHIFT', 'ERF.PRECISE', 'ERFC.PRECISE',
+  'IMCOSH', 'IMCOT', 'IMCSC', 'IMCSCH', 'IMSEC', 'IMSECH', 'IMSINH', 'IMTAN',
+  'PDURATION', 'RRI', 'ENCODEURL', 'SHEET', 'SHEETS',
+  'REGEXTEST', 'REGEXEXTRACT', 'REGEXREPLACE',
+  'BETA.DIST', 'BETA.INV', 'BINOM.DIST', 'BINOM.DIST.RANGE', 'BINOM.INV',
+  'CHISQ.DIST', 'CHISQ.DIST.RT', 'CHISQ.INV', 'CHISQ.INV.RT', 'CHISQ.TEST',
+  'CONFIDENCE.NORM', 'CONFIDENCE.T', 'COVARIANCE.P',
+  'EXPON.DIST', 'F.DIST', 'F.DIST.RT', 'F.INV', 'F.INV.RT', 'F.TEST',
+  'FORECAST.ETS', 'FORECAST.ETS.CONFINT', 'FORECAST.ETS.SEASONALITY', 'FORECAST.ETS.STAT',
+  'GAMMA', 'GAMMA.DIST', 'GAMMA.INV', 'GAMMALN.PRECISE', 'GAUSS', 'PHI',
+  'HYPGEOM.DIST', 'LOGNORM.DIST', 'LOGNORM.INV', 'MODE.MULT', 'NEGBINOM.DIST',
+  'NORM.DIST', 'NORM.INV', 'NORM.S.DIST', 'NORM.S.INV',
+  'PERCENTRANK.EXC', 'PERCENTRANK.INC', 'POISSON.DIST', 'SKEW.P',
+  'T.DIST', 'T.DIST.2T', 'T.DIST.RT', 'T.INV', 'T.INV.2T', 'T.TEST',
+  'WEIBULL.DIST', 'Z.TEST',
 ]);
 
-function transformFormulaIdentifiers(source: string, mapCallName: (prefix: string, name: string) => string): string {
+function transformFormulaIdentifiers(
+  source: string,
+  mapCallName: (prefix: string, name: string) => string,
+  mapBareName?: (name: string) => string,
+): string {
   let out = '';
   let i = 0;
   while (i < source.length) {
@@ -57,7 +81,7 @@ function transformFormulaIdentifiers(source: string, mapCallName: (prefix: strin
         const mapped = mapCallName('', token);
         out += mapped;
       } else {
-        out += token;
+        out += mapBareName ? mapBareName(token) : token;
       }
       continue;
     }
@@ -69,8 +93,11 @@ function transformFormulaIdentifiers(source: string, mapCallName: (prefix: strin
 
 /** Strips OOXML `_xlfn._xlws.` and `_xlfn.` prefixes outside quoted strings and sheet identifiers. */
 export function stripXlfnPrefixes(source: string): string {
-  return transformFormulaIdentifiers(source, (_, token) =>
-    token.replace(/^_xlfn\.(?:_xlws\.)?/iu, ''));
+  return transformFormulaIdentifiers(
+    source,
+    (_, token) => token.replace(/^_xlfn\.(?:_xlws\.)?/iu, ''),
+    token => /^_xlfn\./iu.test(token) ? token.replace(/^_xlfn\.(?:_xlws\.)?/iu, '') : token,
+  );
 }
 
 /** Re-applies OOXML `_xlfn.` / `_xlfn._xlws.` prefixes to post-2007 Excel functions on XLSX export. */

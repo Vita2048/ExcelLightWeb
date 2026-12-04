@@ -38,7 +38,7 @@ describe('function library catalog', () => {
     for (const category of [...topLibraryCategories, ...moreLibraryCategories]) {
       expect(functionsByCategory[category].length).toBeGreaterThan(0);
     }
-    expect(dialogCategoryOptions).toEqual(['Most Recently Used', 'All', 'Financial', 'Date & Time', 'Math & Trig', 'Statistical', 'Lookup & Reference', 'Text', 'Logical', 'Information']);
+    expect(dialogCategoryOptions).toEqual(['Most Recently Used', 'All', 'Financial', 'Date & Time', 'Math & Trig', 'Statistical', 'Lookup & Reference', 'Text', 'Logical', 'Information', 'Engineering']);
   });
 
   it('searches across names and descriptions, and respects filters when query is empty', () => {

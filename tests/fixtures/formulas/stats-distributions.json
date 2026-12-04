@@ -1,0 +1,1020 @@
+{
+    "id":  "stats-distributions-excel",
+    "sourceSpec":  "tests/fixtures/formulas/specs/stats-distributions.spec.json",
+    "excelVersion":  "16.0",
+    "excelBuild":  "17932",
+    "capturedAt":  "2026-12-03T18:40:43.7032967+01:00",
+    "cells":  [
+                  [
+                      1,
+                      1,
+                      1
+                  ],
+                  [
+                      2,
+                      1,
+                      2
+                  ],
+                  [
+                      3,
+                      1,
+                      3
+                  ],
+                  [
+                      4,
+                      1,
+                      4
+                  ],
+                  [
+                      5,
+                      1,
+                      5
+                  ],
+                  [
+                      6,
+                      1,
+                      6
+                  ],
+                  [
+                      7,
+                      1,
+                      7
+                  ],
+                  [
+                      8,
+                      1,
+                      8
+                  ],
+                  [
+                      9,
+                      1,
+                      9
+                  ],
+                  [
+                      10,
+                      1,
+                      10
+                  ],
+                  [
+                      11,
+                      1,
+                      11
+                  ],
+                  [
+                      12,
+                      1,
+                      12
+                  ],
+                  [
+                      1,
+                      2,
+                      2
+                  ],
+                  [
+                      2,
+                      2,
+                      4
+                  ],
+                  [
+                      3,
+                      2,
+                      6
+                  ],
+                  [
+                      4,
+                      2,
+                      8
+                  ],
+                  [
+                      5,
+                      2,
+                      10
+                  ],
+                  [
+                      6,
+                      2,
+                      12
+                  ],
+                  [
+                      1,
+                      3,
+                      1
+                  ],
+                  [
+                      2,
+                      3,
+                      1
+                  ],
+                  [
+                      3,
+                      3,
+                      2
+                  ],
+                  [
+                      4,
+                      3,
+                      2
+                  ],
+                  [
+                      1,
+                      4,
+                      1
+                  ],
+                  [
+                      2,
+                      4,
+                      2
+                  ],
+                  [
+                      3,
+                      4,
+                      3
+                  ],
+                  [
+                      1,
+                      5,
+                      0.2
+                  ],
+                  [
+                      2,
+                      5,
+                      0.3
+                  ],
+                  [
+                      3,
+                      5,
+                      0.5
+                  ],
+                  [
+                      1,
+                      6,
+                      2
+                  ],
+                  [
+                      2,
+                      6,
+                      4
+                  ],
+                  [
+                      1,
+                      8,
+                      3
+                  ],
+                  [
+                      2,
+                      8,
+                      3
+                  ]
+              ],
+    "other":  [
+
+              ],
+    "cases":  [
+                  {
+                      "expression":  "=NORM.DIST(1,0,1,TRUE)",
+                      "kind":  "number",
+                      "value":  "0.84134474606854304"
+                  },
+                  {
+                      "expression":  "=NORM.DIST(1,0,0,TRUE)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=NORM.INV(0.5,10,2)",
+                      "kind":  "number",
+                      "value":  "10"
+                  },
+                  {
+                      "expression":  "=NORM.INV(0,0,1)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=NORM.S.DIST(1.5,TRUE)",
+                      "kind":  "number",
+                      "value":  "0.93319279873114191"
+                  },
+                  {
+                      "expression":  "=NORM.S.DIST(0,FALSE)",
+                      "kind":  "number",
+                      "value":  "0.3989422804014327"
+                  },
+                  {
+                      "expression":  "=NORM.S.DIST(\"bad\",TRUE)",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=NORM.S.INV(0.975)",
+                      "kind":  "number",
+                      "value":  "1.9599639845400536"
+                  },
+                  {
+                      "expression":  "=NORM.S.INV(0)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=T.DIST(1,10,TRUE)",
+                      "kind":  "number",
+                      "value":  "0.82955343384897007"
+                  },
+                  {
+                      "expression":  "=T.DIST(1,2.9,TRUE)",
+                      "kind":  "number",
+                      "value":  "0.78867513459481287"
+                  },
+                  {
+                      "expression":  "=T.DIST(1,0.5,TRUE)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=T.DIST.2T(1.5,10)",
+                      "kind":  "number",
+                      "value":  "0.16450732644544028"
+                  },
+                  {
+                      "expression":  "=T.DIST.2T(-1,10)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=T.DIST.RT(1.5,10)",
+                      "kind":  "number",
+                      "value":  "0.082253663222720139"
+                  },
+                  {
+                      "expression":  "=T.DIST.RT(-1,10)",
+                      "kind":  "number",
+                      "value":  "0.82955343384897007"
+                  },
+                  {
+                      "expression":  "=T.INV(0.75,10)",
+                      "kind":  "number",
+                      "value":  "0.69981206131243168"
+                  },
+                  {
+                      "expression":  "=T.INV(0,10)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=T.INV.2T(0.05,10)",
+                      "kind":  "number",
+                      "value":  "2.2281388519862744"
+                  },
+                  {
+                      "expression":  "=T.INV.2T(0,10)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=CHISQ.DIST(3,5,TRUE)",
+                      "kind":  "number",
+                      "value":  "0.3000141641213725"
+                  },
+                  {
+                      "expression":  "=CHISQ.DIST(3,5,FALSE)",
+                      "kind":  "number",
+                      "value":  "0.15418032980376931"
+                  },
+                  {
+                      "expression":  "=CHISQ.DIST(-1,4,TRUE)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=CHISQ.DIST.RT(3,5)",
+                      "kind":  "number",
+                      "value":  "0.6999858358786275"
+                  },
+                  {
+                      "expression":  "=CHISQ.DIST.RT(-1,4)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=CHISQ.INV(0.6,5)",
+                      "kind":  "number",
+                      "value":  "5.1318670744018213"
+                  },
+                  {
+                      "expression":  "=CHISQ.INV(0,4)",
+                      "kind":  "number",
+                      "value":  "0"
+                  },
+                  {
+                      "expression":  "=CHISQ.INV.RT(0.05,5)",
+                      "kind":  "number",
+                      "value":  "11.070497693516353"
+                  },
+                  {
+                      "expression":  "=CHISQ.INV.RT(0,4)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=F.DIST(2,5,10,TRUE)",
+                      "kind":  "number",
+                      "value":  "0.83580504910026121"
+                  },
+                  {
+                      "expression":  "=F.DIST(2,5,10,FALSE)",
+                      "kind":  "number",
+                      "value":  "0.16200574218011499"
+                  },
+                  {
+                      "expression":  "=F.DIST(-1,5,10,TRUE)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=F.DIST.RT(2,5,10)",
+                      "kind":  "number",
+                      "value":  "0.16419495089973879"
+                  },
+                  {
+                      "expression":  "=F.DIST.RT(-1,5,10)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=F.INV(0.6,5,10)",
+                      "kind":  "number",
+                      "value":  "1.1411892534544334"
+                  },
+                  {
+                      "expression":  "=F.INV(0,5,10)",
+                      "kind":  "number",
+                      "value":  "0"
+                  },
+                  {
+                      "expression":  "=F.INV.RT(0.05,5,10)",
+                      "kind":  "number",
+                      "value":  "3.325834530413013"
+                  },
+                  {
+                      "expression":  "=F.INV.RT(0,5,10)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=BETA.DIST(0.4,2,5,TRUE)",
+                      "kind":  "number",
+                      "value":  "0.76672000000000007"
+                  },
+                  {
+                      "expression":  "=BETA.DIST(0.4,2,5,FALSE)",
+                      "kind":  "number",
+                      "value":  "1.5551999999999999"
+                  },
+                  {
+                      "expression":  "=BETA.DIST(-1,2,3,TRUE)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=BETA.INV(0.4,2,5)",
+                      "kind":  "number",
+                      "value":  "0.22258353361542388"
+                  },
+                  {
+                      "expression":  "=BETA.INV(0,2,3)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=GAMMA(5)",
+                      "kind":  "number",
+                      "value":  "24"
+                  },
+                  {
+                      "expression":  "=GAMMA(0.5)",
+                      "kind":  "number",
+                      "value":  "1.7724538509055161"
+                  },
+                  {
+                      "expression":  "=GAMMA(0)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=GAMMA.DIST(2,3,2,TRUE)",
+                      "kind":  "number",
+                      "value":  "0.080301397071394193"
+                  },
+                  {
+                      "expression":  "=GAMMA.DIST(2,3,2,FALSE)",
+                      "kind":  "number",
+                      "value":  "0.091969860292860584"
+                  },
+                  {
+                      "expression":  "=GAMMA.DIST(-1,3,2,TRUE)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=GAMMA.INV(0.4,3,2)",
+                      "kind":  "number",
+                      "value":  "4.5701538080067623"
+                  },
+                  {
+                      "expression":  "=GAMMA.INV(0,3,2)",
+                      "kind":  "number",
+                      "value":  "0"
+                  },
+                  {
+                      "expression":  "=GAMMALN(5)",
+                      "kind":  "number",
+                      "value":  "3.1780538303479458"
+                  },
+                  {
+                      "expression":  "=GAMMALN(0)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=GAMMALN.PRECISE(5)",
+                      "kind":  "number",
+                      "value":  "3.1780538303479458"
+                  },
+                  {
+                      "expression":  "=GAMMALN.PRECISE(0)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=GAUSS(1)",
+                      "kind":  "number",
+                      "value":  "0.34134474606854304"
+                  },
+                  {
+                      "expression":  "=GAUSS(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=PHI(0)",
+                      "kind":  "number",
+                      "value":  "0.3989422804014327"
+                  },
+                  {
+                      "expression":  "=PHI(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=EXPON.DIST(1,2,TRUE)",
+                      "kind":  "number",
+                      "value":  "0.8646647167633873"
+                  },
+                  {
+                      "expression":  "=EXPON.DIST(1,2,FALSE)",
+                      "kind":  "number",
+                      "value":  "0.2706705664732254"
+                  },
+                  {
+                      "expression":  "=EXPON.DIST(-1,1,TRUE)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=WEIBULL.DIST(1,2,3,TRUE)",
+                      "kind":  "number",
+                      "value":  "0.1051606831856302"
+                  },
+                  {
+                      "expression":  "=WEIBULL.DIST(1,2,3,FALSE)",
+                      "kind":  "number",
+                      "value":  "0.19885318151430437"
+                  },
+                  {
+                      "expression":  "=WEIBULL.DIST(-1,2,3,TRUE)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=LOGNORM.DIST(2,0,1,TRUE)",
+                      "kind":  "number",
+                      "value":  "0.75589140421441736"
+                  },
+                  {
+                      "expression":  "=LOGNORM.DIST(2,0,1,FALSE)",
+                      "kind":  "number",
+                      "value":  "0.15687401927898109"
+                  },
+                  {
+                      "expression":  "=LOGNORM.DIST(0,0,1,TRUE)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=LOGNORM.INV(0.6,0,1)",
+                      "kind":  "number",
+                      "value":  "1.2883303827500074"
+                  },
+                  {
+                      "expression":  "=LOGNORM.INV(0,0,1)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=BINOM.DIST(3,10,0.4,TRUE)",
+                      "kind":  "number",
+                      "value":  "0.38228060159999988"
+                  },
+                  {
+                      "expression":  "=BINOM.DIST(3,10,0.4,FALSE)",
+                      "kind":  "number",
+                      "value":  "0.21499084800000007"
+                  },
+                  {
+                      "expression":  "=BINOM.DIST(3,2,0.5,TRUE)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=BINOM.DIST.RANGE(10,0.4,3,5)",
+                      "kind":  "number",
+                      "value":  "0.6664716288000001"
+                  },
+                  {
+                      "expression":  "=BINOM.DIST.RANGE(10,1.5,1)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=BINOM.INV(10,0.4,0.5)",
+                      "kind":  "number",
+                      "value":  "4"
+                  },
+                  {
+                      "expression":  "=BINOM.INV(10,0,0.5)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=NEGBINOM.DIST(2,4,0.4,TRUE)",
+                      "kind":  "number",
+                      "value":  "0.17920000000000005"
+                  },
+                  {
+                      "expression":  "=NEGBINOM.DIST(2,4,0.4,FALSE)",
+                      "kind":  "number",
+                      "value":  "0.092159999999999992"
+                  },
+                  {
+                      "expression":  "=NEGBINOM.DIST(-1,3,0.5,TRUE)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=HYPGEOM.DIST(2,5,8,20,TRUE)",
+                      "kind":  "number",
+                      "value":  "0.70381836945304443"
+                  },
+                  {
+                      "expression":  "=HYPGEOM.DIST(2,5,8,20,FALSE)",
+                      "kind":  "number",
+                      "value":  "0.39731682146542835"
+                  },
+                  {
+                      "expression":  "=HYPGEOM.DIST(5,4,5,20,FALSE)",
+                      "kind":  "number",
+                      "value":  "0"
+                  },
+                  {
+                      "expression":  "=POISSON.DIST(2,3,TRUE)",
+                      "kind":  "number",
+                      "value":  "0.42319008112684342"
+                  },
+                  {
+                      "expression":  "=POISSON.DIST(2,3,FALSE)",
+                      "kind":  "number",
+                      "value":  "0.22404180765538775"
+                  },
+                  {
+                      "expression":  "=POISSON.DIST(-1,3,TRUE)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=Z.TEST(A1:A6,3)",
+                      "kind":  "number",
+                      "value":  "0.2563453801309617"
+                  },
+                  {
+                      "expression":  "=Z.TEST(A1:A6,3,1.5)",
+                      "kind":  "number",
+                      "value":  "0.20710808912126255"
+                  },
+                  {
+                      "expression":  "=Z.TEST(A1:A6,3,0)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=T.TEST(A1:A6,B1:B6,2,1)",
+                      "kind":  "number",
+                      "value":  "0.0059335445175922605"
+                  },
+                  {
+                      "expression":  "=T.TEST(A1:A6,B1:B6,1,3)",
+                      "kind":  "number",
+                      "value":  "0.038835740676805806"
+                  },
+                  {
+                      "expression":  "=T.TEST(A1:A6,B1:B6,3,2)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=CHISQ.TEST(A1:A2,H1:H2)",
+                      "kind":  "number",
+                      "value":  "0.19670560245894692"
+                  },
+                  {
+                      "expression":  "=CHISQ.TEST(A1:A2,A1:B2)",
+                      "kind":  "error",
+                      "value":  "#N/A"
+                  },
+                  {
+                      "expression":  "=F.TEST(A1:A6,B1:B6)",
+                      "kind":  "number",
+                      "value":  "0.15437725048441348"
+                  },
+                  {
+                      "expression":  "=F.TEST(A1,B1)",
+                      "kind":  "error",
+                      "value":  "#DIV/0!"
+                  },
+                  {
+                      "expression":  "=CONFIDENCE.NORM(0.05,1.2,30)",
+                      "kind":  "number",
+                      "value":  "0.42940659449211754"
+                  },
+                  {
+                      "expression":  "=CONFIDENCE.NORM(0,1,20)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=CONFIDENCE.T(0.05,1.2,30)",
+                      "kind":  "number",
+                      "value":  "0.44808736410972022"
+                  },
+                  {
+                      "expression":  "=CONFIDENCE.T(0.05,1,1)",
+                      "kind":  "error",
+                      "value":  "#DIV/0!"
+                  },
+                  {
+                      "expression":  "=AVEDEV(A1:A6)",
+                      "kind":  "number",
+                      "value":  "1.5"
+                  },
+                  {
+                      "expression":  "=AVEDEV(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=DEVSQ(A1:A6)",
+                      "kind":  "number",
+                      "value":  "17.5"
+                  },
+                  {
+                      "expression":  "=DEVSQ(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=GEOMEAN(A1:A6)",
+                      "kind":  "number",
+                      "value":  "2.9937951655239088"
+                  },
+                  {
+                      "expression":  "=GEOMEAN(-1)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=HARMEAN(A1:A6)",
+                      "kind":  "number",
+                      "value":  "2.4489795918367352"
+                  },
+                  {
+                      "expression":  "=HARMEAN(0)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=TRIMMEAN(A1:A6,0.2)",
+                      "kind":  "number",
+                      "value":  "3.5"
+                  },
+                  {
+                      "expression":  "=TRIMMEAN(A1:A6,1)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=KURT(A1:A6)",
+                      "kind":  "number",
+                      "value":  "-1.2000000000000002"
+                  },
+                  {
+                      "expression":  "=KURT(1,2)",
+                      "kind":  "error",
+                      "value":  "#DIV/0!"
+                  },
+                  {
+                      "expression":  "=SKEW(A1:A6)",
+                      "kind":  "number",
+                      "value":  "0"
+                  },
+                  {
+                      "expression":  "=SKEW(1,2)",
+                      "kind":  "error",
+                      "value":  "#DIV/0!"
+                  },
+                  {
+                      "expression":  "=SKEW.P(A1:A6)",
+                      "kind":  "number",
+                      "value":  "0"
+                  },
+                  {
+                      "expression":  "=SKEW.P(1,2)",
+                      "kind":  "error",
+                      "value":  "#DIV/0!"
+                  },
+                  {
+                      "expression":  "=FISHER(0.5)",
+                      "kind":  "number",
+                      "value":  "0.54930614433405489"
+                  },
+                  {
+                      "expression":  "=FISHER(1)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=FISHERINV(0.5)",
+                      "kind":  "number",
+                      "value":  "0.46211715726000974"
+                  },
+                  {
+                      "expression":  "=FISHERINV(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=STANDARDIZE(10,4,2)",
+                      "kind":  "number",
+                      "value":  "3"
+                  },
+                  {
+                      "expression":  "=STANDARDIZE(10,5,0)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=PROB(D1:D3,E1:E3,1,2)",
+                      "kind":  "number",
+                      "value":  "0.5"
+                  },
+                  {
+                      "expression":  "=PROB(D1:D2,E1:E3,1)",
+                      "kind":  "error",
+                      "value":  "#N/A"
+                  },
+                  {
+                      "expression":  "=FREQUENCY(A1:A6,F1:F2)",
+                      "kind":  "array",
+                      "rows":  3,
+                      "columns":  1,
+                      "matrix":  [
+                                     [
+                                         {
+                                             "kind":  "number",
+                                             "value":  "2"
+                                         }
+                                     ],
+                                     [
+                                         {
+                                             "kind":  "number",
+                                             "value":  "2"
+                                         }
+                                     ],
+                                     [
+                                         {
+                                             "kind":  "number",
+                                             "value":  "2"
+                                         }
+                                     ]
+                                 ]
+                  },
+                  {
+                      "expression":  "=FREQUENCY(1/0,1)",
+                      "kind":  "error",
+                      "value":  "#DIV/0!"
+                  },
+                  {
+                      "expression":  "=MODE.MULT(C1:C4)",
+                      "kind":  "array",
+                      "rows":  2,
+                      "columns":  1,
+                      "matrix":  [
+                                     [
+                                         {
+                                             "kind":  "number",
+                                             "value":  "1"
+                                         }
+                                     ],
+                                     [
+                                         {
+                                             "kind":  "number",
+                                             "value":  "2"
+                                         }
+                                     ]
+                                 ]
+                  },
+                  {
+                      "expression":  "=MODE.MULT(A1:A6)",
+                      "kind":  "error",
+                      "value":  "#N/A"
+                  },
+                  {
+                      "expression":  "=PERCENTRANK.INC(A1:A6,3)",
+                      "kind":  "number",
+                      "value":  "0.40000000000000002"
+                  },
+                  {
+                      "expression":  "=PERCENTRANK.INC(A1:A6,3,4)",
+                      "kind":  "number",
+                      "value":  "0.40000000000000002"
+                  },
+                  {
+                      "expression":  "=PERCENTRANK.INC(A1:A6,0)",
+                      "kind":  "error",
+                      "value":  "#N/A"
+                  },
+                  {
+                      "expression":  "=PERCENTRANK.EXC(A1:A6,3)",
+                      "kind":  "number",
+                      "value":  "0.42799999999999999"
+                  },
+                  {
+                      "expression":  "=PERCENTRANK.EXC(A1:A6,0)",
+                      "kind":  "error",
+                      "value":  "#N/A"
+                  },
+                  {
+                      "expression":  "=COVARIANCE.P(A1:A6,B1:B6)",
+                      "kind":  "number",
+                      "value":  "5.833333333333333"
+                  },
+                  {
+                      "expression":  "=COVARIANCE.P(A1:A6,B1:B5)",
+                      "kind":  "error",
+                      "value":  "#N/A"
+                  },
+                  {
+                      "expression":  "=PEARSON(A1:A6,B1:B6)",
+                      "kind":  "number",
+                      "value":  "1"
+                  },
+                  {
+                      "expression":  "=PEARSON(1,2)",
+                      "kind":  "error",
+                      "value":  "#DIV/0!"
+                  },
+                  {
+                      "expression":  "=RSQ(A1:A6,B1:B6)",
+                      "kind":  "number",
+                      "value":  "1"
+                  },
+                  {
+                      "expression":  "=RSQ(1,2)",
+                      "kind":  "error",
+                      "value":  "#DIV/0!"
+                  },
+                  {
+                      "expression":  "=STEYX(B1:B6,A1:A6)",
+                      "kind":  "number",
+                      "value":  "0"
+                  },
+                  {
+                      "expression":  "=STEYX(A1:A2,B1:B2)",
+                      "kind":  "error",
+                      "value":  "#DIV/0!"
+                  },
+                  {
+                      "expression":  "=AVERAGEA(A1:A6)",
+                      "kind":  "number",
+                      "value":  "3.5"
+                  },
+                  {
+                      "expression":  "=AVERAGEA(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=MAXA(A1:A6)",
+                      "kind":  "number",
+                      "value":  "6"
+                  },
+                  {
+                      "expression":  "=MAXA(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=MINA(A1:A6)",
+                      "kind":  "number",
+                      "value":  "1"
+                  },
+                  {
+                      "expression":  "=MINA(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=STDEVA(A1:A6)",
+                      "kind":  "number",
+                      "value":  "1.8708286933869707"
+                  },
+                  {
+                      "expression":  "=STDEVA(1)",
+                      "kind":  "error",
+                      "value":  "#DIV/0!"
+                  },
+                  {
+                      "expression":  "=STDEVPA(A1:A6)",
+                      "kind":  "number",
+                      "value":  "1.707825127659933"
+                  },
+                  {
+                      "expression":  "=STDEVPA(1)",
+                      "kind":  "number",
+                      "value":  "0"
+                  },
+                  {
+                      "expression":  "=VARA(A1:A6)",
+                      "kind":  "number",
+                      "value":  "3.5"
+                  },
+                  {
+                      "expression":  "=VARA(1)",
+                      "kind":  "error",
+                      "value":  "#DIV/0!"
+                  },
+                  {
+                      "expression":  "=VARPA(A1:A6)",
+                      "kind":  "number",
+                      "value":  "2.9166666666666665"
+                  },
+                  {
+                      "expression":  "=VARPA(1)",
+                      "kind":  "number",
+                      "value":  "0"
+                  },
+                  {
+                      "expression":  "=T.DIST.RT(1,0)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=CHISQ.INV(1,1)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=F.INV(1,1,1)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=GAMMA.INV(1,1,1)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=HYPGEOM.DIST(1,3,1,2,FALSE)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=STDEVPA(\"x\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=VARPA(\"x\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  }
+              ]
+}

@@ -444,6 +444,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   ]))], [formatDraft]);
   const renaming = useRef(false);
   const sheet = sheets.find(candidate => candidate.id === activeSheetId) ?? sheets[0]!;
+  const activeSheetIdRef = useRef<DocumentId>(sheet.id);
+  useEffect(() => { activeSheetIdRef.current = sheet.id; }, [sheet.id]);
   const sheetIndex = sheets.indexOf(sheet);
   const borderTool = tool?.sessionId === snapshot.sessionId && tool.sheetId === sheet.id ? tool : undefined;
   const borderEditor = useMemo(() => formatDraft?.ranges.length === 1 ?
@@ -869,6 +871,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   function resetWorkbookUi(document: WorkbookDocument) {
     setSnapshot(session.capture());
     setRecoveryStatus('');
+    activeSheetIdRef.current = document.sheets[0]!.id;
     setActiveSheetId(document.sheets[0]!.id);
     setSelections(new Map());
     setMenu(undefined);
@@ -1439,9 +1442,10 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       workbookChanged(true);
     }
     setBorderTool(undefined);
-    if (active && active !== sheet.id) {
+    if (active && active !== activeSheetIdRef.current) {
       if (!painter?.locked) setBrush(undefined);
       requestedFocus.current = true;
+      activeSheetIdRef.current = active;
       setActiveSheetId(active);
     } else if (!preserveFocus) {
       scheduleFocusGrid();
@@ -5048,8 +5052,12 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             <button type="button" aria-label="New sheet" disabled={sheets.length >= 10} onClick={() => {
               if (!editing.commit()) return;
               const basis = session.capture();
+              if (basis.document.sheets.length >= 10) return;
+              const currentSheetId = basis.document.sheets.some(item => item.id === activeSheetIdRef.current)
+                ? activeSheetIdRef.current
+                : sheet.id;
               try {
-                const next = changeSheet(basis, sheet.id, { kind: 'add', after: true }, makeId);
+                const next = changeSheet(basis, currentSheetId, { kind: 'add', after: true }, makeId);
                 applyStructure(basis, next.command, next.active);
               } catch (error) { editing.reject(error); }
             }}>+</button>

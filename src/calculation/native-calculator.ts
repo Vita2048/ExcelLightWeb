@@ -202,8 +202,9 @@ export function prepareNativeGraph(document: WorkbookDocument) {
         case 'name': {
           if (!scope.has(expression.name.toUpperCase())) {
             const area = resolveWorkbookName(document, expression.name);
-            if (!area) unsupported = true;
-            else if (!area.invalid) {
+            if (!area) {
+              if (!supportedFunctions.has(expression.name.toUpperCase())) unsupported = true;
+            } else if (!area.invalid) {
               ranges.push({ sheetId: area.sheetId, top: area.row, left: area.column, bottom: lastRow(area), right: lastColumn(area) });
             }
           }
@@ -976,6 +977,9 @@ export function evaluateNative(inputs: ReturnType<typeof indexNativeInputs>, gra
                 const pivot = findPivotContainingCell(docView, pivotCell);
                 return pivot ? queryPivotData(docView, pivot, dataField, pairs, pivotCache) : error('#REF!');
               },
+              sheets: docView.sheets.map(entry => ({ id: entry.id, name: entry.name })),
+              columnWidth: (sheetId, column) =>
+                docView.sheets.find(entry => entry.id === sheetId)?.columns.find(entry => entry.index === column)?.size,
             });
           }
         }

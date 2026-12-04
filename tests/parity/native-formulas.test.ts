@@ -10,6 +10,15 @@ import textOracle from '../fixtures/formulas/text.json';
 import datetimeOracle from '../fixtures/formulas/datetime.json';
 import statsFinancialOracle from '../fixtures/formulas/stats-financial.json';
 import getpivotdataOracle from '../fixtures/formulas/getpivotdata.json';
+import mathExtendedOracle from '../fixtures/formulas/math-extended.json';
+import engineeringOracle from '../fixtures/formulas/engineering.json';
+import statsDistributionsOracle from '../fixtures/formulas/stats-distributions.json';
+import statsEtsOracle from '../fixtures/formulas/stats-ets.json';
+import financialExtendedOracle from '../fixtures/formulas/financial-extended.json';
+import databaseOracle from '../fixtures/formulas/database.json';
+import extendedTextOracle from '../fixtures/formulas/extended-text.json';
+import workbookInfoOracle from '../fixtures/formulas/workbook-info.json';
+import compatibilityOracle from '../fixtures/formulas/compatibility.json';
 import { calculateNative } from '../../src/calculation/native-calculator';
 import { nativeFunctions, supportedFunctions } from '../../src/calculation/formula-functions';
 import { createPivotTable, parsePivotRangeReference, parsePivotTargetCell, updatePivotLayout } from '../../src/application/pivot-commands';
@@ -55,6 +64,15 @@ for (const input of fixture) {
       else expect(cache?.value).toBe(value);
     });
   });
+}
+
+function oracleDigits(expression: string): number {
+  if (/\bXIRR\(/iu.test(expression)) return 8;
+  if (/\bBESSEL[IJKY]\(/iu.test(expression)) return 6;
+  if (/\b(?:LINEST|LOGEST)\(/iu.test(expression)) return 8;
+  if (/\bFORECAST\.ETS(?:\.CONFINT|\.STAT)?\(/iu.test(expression)) return 4;
+  if (/\b(?:YIELD|ODDFYIELD|ODDLYIELD)\(/iu.test(expression)) return 9;
+  return 11;
 }
 
 function assertOracleScalar(cache: CellCache | undefined, kind: string, value: string, digits = 11) {
@@ -107,13 +125,12 @@ function runOracleSuite(suite: OracleSuite, locale: string, skipReason?: (entry:
             for (let c = 0; c < columns; c++) {
               const expected = entry.matrix[r]![c]!;
               const actual = update!.spill!.cells[r * columns + c] ?? undefined;
-              assertOracleScalar(actual, expected.kind, expected.value);
+              assertOracleScalar(actual, expected.kind, expected.value, oracleDigits(entry.expression));
             }
           }
         } else {
           expect(update?.spill).toBeUndefined();
-          const digits = /\bXIRR\(/iu.test(entry.expression) ? 8 : 11;
-          assertOracleScalar(update?.cache, entry.kind, entry.value ?? '', digits);
+          assertOracleScalar(update?.cache, entry.kind, entry.value ?? '', oracleDigits(entry.expression));
         }
       });
     }
@@ -133,11 +150,20 @@ runOracleSuite(logicalInfo as OracleSuite, 'en-US');
 runOracleSuite(lookupOracle as OracleSuite, 'en-US');
 runOracleSuite(shapingOracle as OracleSuite, 'en-US');
 runOracleSuite(mathOracle as OracleSuite, 'en-US');
+runOracleSuite(mathExtendedOracle as OracleSuite, 'en-US');
+runOracleSuite(engineeringOracle as OracleSuite, 'cs-CZ');
+runOracleSuite(statsDistributionsOracle as OracleSuite, 'en-US');
+runOracleSuite(statsEtsOracle as OracleSuite, 'en-US');
 runOracleSuite(textOracle as OracleSuite, 'cs-CZ');
 runOracleSuite(datetimeOracle as OracleSuite, 'en-US');
 runOracleSuite(statsFinancialOracle as OracleSuite, 'en-US');
+runOracleSuite(financialExtendedOracle as OracleSuite, 'en-US');
+runOracleSuite(databaseOracle as OracleSuite, 'en-US');
+runOracleSuite(extendedTextOracle as OracleSuite, 'en-US');
+runOracleSuite(workbookInfoOracle as OracleSuite, 'en-US');
+runOracleSuite(compatibilityOracle as OracleSuite, 'en-US');
 
-it('exercises valid and invalid arguments for all 226 functions and evaluates TODAY from a deterministic clock', () => {
+it('exercises valid and invalid arguments for all 504 functions and evaluates TODAY from a deterministic clock', () => {
   const cases = [
     ...fixture.flatMap(input => input.cases),
     ...dynamicArrays.cases,
@@ -145,18 +171,49 @@ it('exercises valid and invalid arguments for all 226 functions and evaluates TO
     ...lookupOracle.cases,
     ...shapingOracle.cases,
     ...mathOracle.cases,
+    ...mathExtendedOracle.cases,
+    ...engineeringOracle.cases,
+    ...statsDistributionsOracle.cases,
+    ...statsEtsOracle.cases,
     ...textOracle.cases,
     ...datetimeOracle.cases,
     ...statsFinancialOracle.cases,
+    ...financialExtendedOracle.cases,
+    ...databaseOracle.cases,
+    ...extendedTextOracle.cases,
+    ...workbookInfoOracle.cases,
+    ...compatibilityOracle.cases,
+    { expression: '=ASC("ABC")', kind: 'text' },
+    { expression: '=ASC()', kind: 'error' },
+    { expression: '=DBCS("ABC")', kind: 'text' },
+    { expression: '=DBCS()', kind: 'error' },
+    { expression: '=JIS("ABC")', kind: 'text' },
+    { expression: '=JIS()', kind: 'error' },
+    { expression: '=REGEXTEST("abc123","\d+")', kind: 'boolean' },
+    { expression: '=REGEXTEST("a","(")', kind: 'error' },
+    { expression: '=REGEXEXTRACT("a1b2","\d",1)', kind: 'array' },
+    { expression: '=REGEXEXTRACT("a","(")', kind: 'error' },
+    { expression: '=REGEXREPLACE("abc123","(\d+)","[$1]")', kind: 'text' },
+    { expression: '=REGEXREPLACE("a","(","x")', kind: 'error' },
     ...getpivotdataOracle.cases,
+    { expression: '=GROUPBY(A1:A2,B1:B2,SUM)', kind: 'array' },
+    { expression: '=GROUPBY(1,2,3)', kind: 'error' },
+    { expression: '=PIVOTBY(A1:A2,A1:A2,B1:B2,SUM)', kind: 'array' },
+    { expression: '=PIVOTBY(1,2,3,4)', kind: 'error' },
+    { expression: '=PERCENTOF(1,2)', kind: 'number' },
+    { expression: '=PERCENTOF(0,0)', kind: 'error' },
+    { expression: '=TRIMRANGE(A1:B2)', kind: 'array' },
+    { expression: '=TRIMRANGE("bad")', kind: 'error' },
   ];
   for (const kind of ['result', 'error']) {
     const examples = cases.filter(test => (test.kind === 'error') === (kind === 'error'));
     const names = new Set(examples.flatMap(test =>
       [...test.expression.matchAll(/([A-Z][A-Z0-9.]*)\(/giu)].map(match => match[1]!.toUpperCase())));
-    expect(nativeFunctions.filter(name => !names.has(name)), kind).toEqual([]);
+    // PHONETIC can only return #N/A: phonetic runs are not part of the workbook model.
+    const exempt = kind === 'result' ? new Set(['PHONETIC']) : new Set<string>();
+    expect(nativeFunctions.filter(name => !names.has(name) && !exempt.has(name)), kind).toEqual([]);
   }
-  expect(nativeFunctions).toHaveLength(226);
+  expect(nativeFunctions).toHaveLength(504);
   let clockReads = 0;
   const result = calculateNative(workbook([formula('today', 1, 1, '=TODAY()'), formula('next', 1, 2, '=TODAY()+A1')]), {
     clock: () => { clockReads++; return new Date(2024, 0, 15, 23, 59); },

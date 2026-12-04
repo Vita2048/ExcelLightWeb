@@ -1,0 +1,229 @@
+{
+    "id":  "extended-text-excel",
+    "sourceSpec":  "tests/fixtures/formulas/specs/extended-text.spec.json",
+    "excelVersion":  "16.0",
+    "excelBuild":  "17932",
+    "capturedAt":  "2026-12-03T19:53:18.1625938+01:00",
+    "cells":  [
+                  [
+                      1,
+                      1,
+                      "日本"
+                  ],
+                  [
+                      2,
+                      1,
+                      "ＡＢＣ１２３"
+                  ],
+                  [
+                      3,
+                      1,
+                      "ｱｲｳｴｵ"
+                  ],
+                  [
+                      4,
+                      1,
+                      "ABC"
+                  ],
+                  [
+                      5,
+                      1,
+                      "a b\u0026c/d?e=f"
+                  ]
+              ],
+    "other":  [
+
+              ],
+    "cases":  [
+                  {
+                      "expression":  "=PHONETIC(A1)",
+                      "kind":  "error",
+                      "value":  "#N/A"
+                  },
+                  {
+                      "expression":  "=PHONETIC(A4)",
+                      "kind":  "error",
+                      "value":  "#N/A"
+                  },
+                  {
+                      "expression":  "=LENB(\"abc\")",
+                      "kind":  "number",
+                      "value":  "3"
+                  },
+                  {
+                      "expression":  "=LENB(\"\")",
+                      "kind":  "number",
+                      "value":  "0"
+                  },
+                  {
+                      "expression":  "=LENB(NA())",
+                      "kind":  "error",
+                      "value":  "#N/A"
+                  },
+                  {
+                      "expression":  "=LEFTB(\"abcd\",2)",
+                      "kind":  "text",
+                      "value":  "ab"
+                  },
+                  {
+                      "expression":  "=RIGHTB(\"abcd\",2)",
+                      "kind":  "text",
+                      "value":  "cd"
+                  },
+                  {
+                      "expression":  "=MIDB(\"abcd\",2,2)",
+                      "kind":  "text",
+                      "value":  "bc"
+                  },
+                  {
+                      "expression":  "=MIDB(\"abcd\",2,0)",
+                      "kind":  "text",
+                      "value":  ""
+                  },
+                  {
+                      "expression":  "=FINDB(\"b\",\"abc\")",
+                      "kind":  "number",
+                      "value":  "2"
+                  },
+                  {
+                      "expression":  "=FINDB(\"b\",\"abcabc\",3)",
+                      "kind":  "number",
+                      "value":  "5"
+                  },
+                  {
+                      "expression":  "=SEARCHB(\"B\",\"abc\")",
+                      "kind":  "number",
+                      "value":  "2"
+                  },
+                  {
+                      "expression":  "=SEARCHB(\"b*\",\"abc\")",
+                      "kind":  "number",
+                      "value":  "2"
+                  },
+                  {
+                      "expression":  "=REPLACEB(\"abcd\",2,2,\"X\")",
+                      "kind":  "text",
+                      "value":  "aXd"
+                  },
+                  {
+                      "expression":  "=REPLACEB(\"abcd\",5,0,\"X\")",
+                      "kind":  "text",
+                      "value":  "abcdX"
+                  },
+                  {
+                      "expression":  "=ENCODEURL(\"a b\u0026c/d?e=f\")",
+                      "kind":  "text",
+                      "value":  "a%20b%26c%2Fd%3Fe%3Df"
+                  },
+                  {
+                      "expression":  "=ENCODEURL(\"AZaz09-_.~\")",
+                      "kind":  "text",
+                      "value":  "AZaz09-_.%7E"
+                  },
+                  {
+                      "expression":  "=ENCODEURL(\"!*\u0027()\")",
+                      "kind":  "text",
+                      "value":  "%21%2A%27%28%29"
+                  },
+                  {
+                      "expression":  "=ENCODEURL(\"日\")",
+                      "kind":  "text",
+                      "value":  "%E6%97%A5"
+                  },
+                  {
+                      "expression":  "=ENCODEURL(\"\")",
+                      "kind":  "text",
+                      "value":  ""
+                  },
+                  {
+                      "expression":  "=BAHTTEXT(0)",
+                      "kind":  "text",
+                      "value":  "ศูนย์บาทถ้วน"
+                  },
+                  {
+                      "expression":  "=BAHTTEXT(1)",
+                      "kind":  "text",
+                      "value":  "หนึ่งบาทถ้วน"
+                  },
+                  {
+                      "expression":  "=BAHTTEXT(11)",
+                      "kind":  "text",
+                      "value":  "สิบเอ็ดบาทถ้วน"
+                  },
+                  {
+                      "expression":  "=BAHTTEXT(21)",
+                      "kind":  "text",
+                      "value":  "ยี่สิบเอ็ดบาทถ้วน"
+                  },
+                  {
+                      "expression":  "=BAHTTEXT(1234.56)",
+                      "kind":  "text",
+                      "value":  "หนึ่งพันสองร้อยสามสิบสี่บาทห้าสิบหกสตางค์"
+                  },
+                  {
+                      "expression":  "=BAHTTEXT(-1.5)",
+                      "kind":  "text",
+                      "value":  "ลบหนึ่งบาทห้าสิบสตางค์"
+                  },
+                  {
+                      "expression":  "=BAHTTEXT(1000000)",
+                      "kind":  "text",
+                      "value":  "หนึ่งล้านบาทถ้วน"
+                  },
+                  {
+                      "expression":  "=BAHTTEXT(1234567890123.45)",
+                      "kind":  "text",
+                      "value":  "หนึ่งล้านสองแสนสามหมื่นสี่พันห้าร้อยหกสิบเจ็ดล้านแปดแสนเก้าหมื่นหนึ่งร้อยยี่สิบสามบาทสี่สิบห้าสตางค์"
+                  },
+                  {
+                      "expression":  "=LEFTB(\"abc\",-1)",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=RIGHTB(\"abc\",-2)",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=MIDB(\"abc\",0,2)",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=MIDB(\"abc\",1,-1)",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=FINDB(\"x\",\"abc\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=SEARCHB(\"x\",\"abc\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=FINDB(\"a\",\"abc\",5)",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=BAHTTEXT(\"x\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=REPLACEB(\"abc\",0,1,\"X\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=ENCODEURL(NA())",
+                      "kind":  "error",
+                      "value":  "#N/A"
+                  }
+              ]
+}

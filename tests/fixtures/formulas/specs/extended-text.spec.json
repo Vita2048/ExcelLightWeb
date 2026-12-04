@@ -1,0 +1,71 @@
+{
+  "id": "extended-text-excel",
+  "description": "Sprint 2.5 extended text functions with locale-independent Excel results",
+  "cells": [
+    [
+      1,
+      1,
+      "\u65e5\u672c"
+    ],
+    [
+      2,
+      1,
+      "\uff21\uff22\uff23\uff11\uff12\uff13"
+    ],
+    [
+      3,
+      1,
+      "\uff71\uff72\uff73\uff74\uff75"
+    ],
+    [
+      4,
+      1,
+      "ABC"
+    ],
+    [
+      5,
+      1,
+      "a b&c/d?e=f"
+    ]
+  ],
+  "expressions": [
+    "=PHONETIC(A1)",
+    "=PHONETIC(A4)",
+    "=LENB(\"abc\")",
+    "=LENB(\"\")",
+    "=LENB(NA())",
+    "=LEFTB(\"abcd\",2)",
+    "=RIGHTB(\"abcd\",2)",
+    "=MIDB(\"abcd\",2,2)",
+    "=MIDB(\"abcd\",2,0)",
+    "=FINDB(\"b\",\"abc\")",
+    "=FINDB(\"b\",\"abcabc\",3)",
+    "=SEARCHB(\"B\",\"abc\")",
+    "=SEARCHB(\"b*\",\"abc\")",
+    "=REPLACEB(\"abcd\",2,2,\"X\")",
+    "=REPLACEB(\"abcd\",5,0,\"X\")",
+    "=ENCODEURL(\"a b&c/d?e=f\")",
+    "=ENCODEURL(\"AZaz09-_.~\")",
+    "=ENCODEURL(\"!*'()\")",
+    "=ENCODEURL(\"\u65e5\")",
+    "=ENCODEURL(\"\")",
+    "=BAHTTEXT(0)",
+    "=BAHTTEXT(1)",
+    "=BAHTTEXT(11)",
+    "=BAHTTEXT(21)",
+    "=BAHTTEXT(1234.56)",
+    "=BAHTTEXT(-1.5)",
+    "=BAHTTEXT(1000000)",
+    "=BAHTTEXT(1234567890123.45)",
+    "=LEFTB(\"abc\",-1)",
+    "=RIGHTB(\"abc\",-2)",
+    "=MIDB(\"abc\",0,2)",
+    "=MIDB(\"abc\",1,-1)",
+    "=FINDB(\"x\",\"abc\")",
+    "=SEARCHB(\"x\",\"abc\")",
+    "=FINDB(\"a\",\"abc\",5)",
+    "=BAHTTEXT(\"x\")",
+    "=REPLACEB(\"abc\",0,1,\"X\")",
+    "=ENCODEURL(NA())"
+  ]
+}

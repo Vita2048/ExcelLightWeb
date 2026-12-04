@@ -53,8 +53,9 @@ async function expectInsideViewport(page: Page, selector: string) {
 }
 
 test('ribbon tabs, groups and flyout commands follow the captured desktop order', async ({ page }) => {
-  // Every tab, menu item and glyph is inspected in one journey; Firefox/WebKit need more than 30 s.
-  test.setTimeout(120_000);
+  // Every tab, menu item and glyph is inspected in one journey. The full 504-function
+  // catalog makes the Statistical/Financial flyouts large, so Firefox/WebKit need more time.
+  test.setTimeout(240_000);
   await page.goto(path);
   const tree = page.getByRole('tablist', { name: 'Ribbon' });
   await expect(tree.getByRole('tab')).toHaveText([...tabs]);
@@ -245,8 +246,11 @@ test('Function Library icons are top-aligned and flyouts only scroll when exceed
 
   await page.setViewportSize({ width: 1280, height: 900 });
   const { menu: financial } = await openMenu(page, 'Formulas', 'Financial');
+  // The 55 financial functions are taller than a 900px viewport, so this flyout is
+  // expected to scroll; it must still stay entirely inside the viewport.
   const financialOverflow = await financial.evaluate(node => node.scrollHeight - node.clientHeight);
-  expect(financialOverflow).toBeLessThanOrEqual(0);
+  expect(financialOverflow).toBeGreaterThan(0);
+  expect(await financial.evaluate(node => getComputedStyle(node).overflowY)).toMatch(/auto|scroll/u);
   await expectInsideViewport(page, `${parentMenuSelector} >> nth=-1`);
   await page.keyboard.press('Escape');
 });

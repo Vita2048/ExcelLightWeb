@@ -1,0 +1,207 @@
+{
+    "id":  "workbook-info-excel",
+    "sourceSpec":  "tests/fixtures/formulas/specs/workbook-info.spec.json",
+    "excelVersion":  "16.0",
+    "excelBuild":  "17932",
+    "capturedAt":  "2026-12-03T20:01:01.1711328+01:00",
+    "cells":  [
+                  [
+                      1,
+                      1,
+                      "hello"
+                  ],
+                  [
+                      2,
+                      1,
+                      42
+                  ],
+                  [
+                      3,
+                      1,
+                      true
+                  ]
+              ],
+    "other":  [
+
+              ],
+    "cases":  [
+                  {
+                      "expression":  "=CELL(\"address\",A1)",
+                      "kind":  "text",
+                      "value":  "$A$1"
+                  },
+                  {
+                      "expression":  "=CELL(\"address\",A2)",
+                      "kind":  "text",
+                      "value":  "$A$2"
+                  },
+                  {
+                      "expression":  "=CELL(\"col\",A2)",
+                      "kind":  "number",
+                      "value":  "1"
+                  },
+                  {
+                      "expression":  "=CELL(\"row\",A3)",
+                      "kind":  "number",
+                      "value":  "3"
+                  },
+                  {
+                      "expression":  "=CELL(\"contents\",A1)",
+                      "kind":  "text",
+                      "value":  "hello"
+                  },
+                  {
+                      "expression":  "=CELL(\"contents\",A2)",
+                      "kind":  "number",
+                      "value":  "42"
+                  },
+                  {
+                      "expression":  "=CELL(\"type\",A1)",
+                      "kind":  "text",
+                      "value":  "l"
+                  },
+                  {
+                      "expression":  "=CELL(\"type\",A2)",
+                      "kind":  "text",
+                      "value":  "v"
+                  },
+                  {
+                      "expression":  "=CELL(\"type\",A3)",
+                      "kind":  "text",
+                      "value":  "v"
+                  },
+                  {
+                      "expression":  "=CELL(\"type\",A4)",
+                      "kind":  "text",
+                      "value":  "b"
+                  },
+                  {
+                      "expression":  "=CELL(\"prefix\",A1)",
+                      "kind":  "text",
+                      "value":  "\u0027"
+                  },
+                  {
+                      "expression":  "=CELL(\"protect\",A1)",
+                      "kind":  "number",
+                      "value":  "1"
+                  },
+                  {
+                      "expression":  "=CELL(\"format\",A1)",
+                      "kind":  "text",
+                      "value":  "G"
+                  },
+                  {
+                      "expression":  "=CELL(\"format\",A2)",
+                      "kind":  "text",
+                      "value":  "G"
+                  },
+                  {
+                      "expression":  "=CELL(\"color\",A1)",
+                      "kind":  "number",
+                      "value":  "0"
+                  },
+                  {
+                      "expression":  "=CELL(\"parentheses\",A1)",
+                      "kind":  "number",
+                      "value":  "0"
+                  },
+                  {
+                      "expression":  "=CELL(\"width\",A1)",
+                      "kind":  "array",
+                      "rows":  1,
+                      "columns":  2,
+                      "matrix":  [
+                                     [
+                                         {
+                                             "kind":  "number",
+                                             "value":  "8"
+                                         },
+                                         {
+                                             "kind":  "boolean",
+                                             "value":  "true"
+                                         }
+                                     ]
+                                 ]
+                  },
+                  {
+                      "expression":  "=CELL(\"filename\",A1)",
+                      "kind":  "text",
+                      "value":  ""
+                  },
+                  {
+                      "expression":  "=CELL(\"bogus\",A1)",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=INFO(\"numfile\")",
+                      "kind":  "number",
+                      "value":  "1"
+                  },
+                  {
+                      "expression":  "=INFO(\"recalc\")",
+                      "kind":  "text",
+                      "value":  "Automatic"
+                  },
+                  {
+                      "expression":  "=INFO(\"system\")",
+                      "kind":  "text",
+                      "value":  "pcdos"
+                  },
+                  {
+                      "expression":  "=INFO(\"release\")",
+                      "kind":  "text",
+                      "value":  "16.0"
+                  },
+                  {
+                      "expression":  "=INFO(\"memavail\")",
+                      "kind":  "error",
+                      "value":  "#N/A"
+                  },
+                  {
+                      "expression":  "=INFO(\"memused\")",
+                      "kind":  "error",
+                      "value":  "#N/A"
+                  },
+                  {
+                      "expression":  "=INFO(\"totmem\")",
+                      "kind":  "error",
+                      "value":  "#N/A"
+                  },
+                  {
+                      "expression":  "=INFO(\"bogus\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=SHEET()",
+                      "kind":  "number",
+                      "value":  "1"
+                  },
+                  {
+                      "expression":  "=SHEET(A1)",
+                      "kind":  "number",
+                      "value":  "1"
+                  },
+                  {
+                      "expression":  "=SHEETS(A1)",
+                      "kind":  "number",
+                      "value":  "1"
+                  },
+                  {
+                      "expression":  "=SHEET(\"Sheet1\")",
+                      "kind":  "number",
+                      "value":  "1"
+                  },
+                  {
+                      "expression":  "=SHEET(\"Nope\")",
+                      "kind":  "error",
+                      "value":  "#N/A"
+                  },
+                  {
+                      "expression":  "=SHEETS(\"nope\")",
+                      "kind":  "error",
+                      "value":  "#N/A"
+                  }
+              ]
+}

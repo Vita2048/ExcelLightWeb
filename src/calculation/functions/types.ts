@@ -22,6 +22,8 @@ export interface FunctionContext {
   readonly invokeLambda: (lambda: FormulaLambda, argValues: readonly FormulaValue[]) => FormulaValue;
   readonly arrayOf: (value: FormulaValue) => FormulaArray | undefined;
   readonly queryPivotData: (pivotCell: CellReference, dataField: string, pairs: readonly (readonly [string, Scalar])[]) => Scalar;
+  readonly sheets: readonly { readonly id: string; readonly name: string }[];
+  readonly columnWidth: (sheetId: string, column: number) => number | undefined;
 }
 
 type FormulaErrorLike = Extract<Scalar, { kind: 'error' }>;
@@ -37,7 +39,8 @@ export type FunctionCategory =
   | 'statistical'
   | 'financial'
   | 'dynamic-array'
-  | 'info';
+  | 'info'
+  | 'engineering';
 
 export interface FunctionSpec {
   readonly name: string;

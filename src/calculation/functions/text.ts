@@ -88,7 +88,7 @@ function parseExcelScalarText(raw: string, ctx: FunctionContext): number {
   return NaN;
 }
 
-function searchWildcard(pattern: string, within: string, startZeroBased: number): number {
+export function searchWildcard(pattern: string, within: string, startZeroBased: number): number {
   const tokens: { kind: 'lit' | 'one' | 'star'; ch?: string }[] = [];
   const pat = pattern.toUpperCase();
   for (let i = 0; i < pat.length; i++) {

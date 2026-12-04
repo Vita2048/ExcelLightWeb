@@ -5,6 +5,7 @@ import {
   type FormulaArray, type FormulaError, type FormulaValue, type Scalar,
 } from '../formula-values';
 import { logicalValue } from './helpers';
+import { groupingFunctions } from './grouping';
 import type { FunctionContext, FunctionSpec } from './types';
 
 function evalArray(expr: FormulaExpression, ctx: FunctionContext): FormulaArray | FormulaError {
@@ -781,4 +782,5 @@ export const shapingFunctions: readonly FunctionSpec[] = [
       return arrayFromMatrix(grid.length, maxCols, cells);
     },
   },
+  ...groupingFunctions,
 ];

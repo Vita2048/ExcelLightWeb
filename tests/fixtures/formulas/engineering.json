@@ -1,0 +1,719 @@
+{
+    "id":  "engineering-excel",
+    "sourceSpec":  "tests/fixtures/formulas/specs/engineering.spec.json",
+    "excelVersion":  "16.0",
+    "excelBuild":  "17932",
+    "capturedAt":  "2026-12-03T17:15:28.3333712+01:00",
+    "cells":  [
+                  [
+                      1,
+                      1,
+                      "1+2i"
+                  ],
+                  [
+                      2,
+                      1,
+                      "3+4i"
+                  ],
+                  [
+                      3,
+                      1,
+                      "1+j"
+                  ],
+                  [
+                      4,
+                      1,
+                      "bad"
+                  ]
+              ],
+    "other":  [
+
+              ],
+    "cases":  [
+                  {
+                      "expression":  "=BIN2DEC(\"1010\")",
+                      "kind":  "number",
+                      "value":  "10"
+                  },
+                  {
+                      "expression":  "=BIN2DEC(\"2\")",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=BIN2DEC(\"1111111111\")",
+                      "kind":  "number",
+                      "value":  "-1"
+                  },
+                  {
+                      "expression":  "=BIN2HEX(\"1111\")",
+                      "kind":  "text",
+                      "value":  "F"
+                  },
+                  {
+                      "expression":  "=BIN2HEX(\"2\")",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=BIN2HEX(\"1010\",4)",
+                      "kind":  "text",
+                      "value":  "000A"
+                  },
+                  {
+                      "expression":  "=BIN2OCT(\"1010\")",
+                      "kind":  "text",
+                      "value":  "12"
+                  },
+                  {
+                      "expression":  "=BIN2OCT(\"2\")",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=DEC2BIN(10)",
+                      "kind":  "text",
+                      "value":  "1010"
+                  },
+                  {
+                      "expression":  "=DEC2BIN(512)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=DEC2BIN(10,8)",
+                      "kind":  "text",
+                      "value":  "00001010"
+                  },
+                  {
+                      "expression":  "=DEC2BIN(-1)",
+                      "kind":  "text",
+                      "value":  "1111111111"
+                  },
+                  {
+                      "expression":  "=DEC2HEX(255)",
+                      "kind":  "text",
+                      "value":  "FF"
+                  },
+                  {
+                      "expression":  "=DEC2HEX(549755813888)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=DEC2HEX(255,4)",
+                      "kind":  "text",
+                      "value":  "00FF"
+                  },
+                  {
+                      "expression":  "=DEC2HEX(-1)",
+                      "kind":  "text",
+                      "value":  "FFFFFFFFFF"
+                  },
+                  {
+                      "expression":  "=DEC2OCT(64)",
+                      "kind":  "text",
+                      "value":  "100"
+                  },
+                  {
+                      "expression":  "=DEC2OCT(536870912)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=DEC2OCT(8,4)",
+                      "kind":  "text",
+                      "value":  "0010"
+                  },
+                  {
+                      "expression":  "=HEX2BIN(\"A\")",
+                      "kind":  "text",
+                      "value":  "1010"
+                  },
+                  {
+                      "expression":  "=HEX2BIN(\"G\")",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=HEX2DEC(\"FF\")",
+                      "kind":  "number",
+                      "value":  "255"
+                  },
+                  {
+                      "expression":  "=HEX2DEC(\"G\")",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=HEX2DEC(\"FFFFFFFFFF\")",
+                      "kind":  "number",
+                      "value":  "-1"
+                  },
+                  {
+                      "expression":  "=HEX2OCT(\"FF\")",
+                      "kind":  "text",
+                      "value":  "377"
+                  },
+                  {
+                      "expression":  "=HEX2OCT(\"G\")",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=OCT2BIN(\"12\")",
+                      "kind":  "text",
+                      "value":  "1010"
+                  },
+                  {
+                      "expression":  "=OCT2BIN(\"8\")",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=OCT2DEC(\"77\")",
+                      "kind":  "number",
+                      "value":  "63"
+                  },
+                  {
+                      "expression":  "=OCT2DEC(\"8\")",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=OCT2HEX(\"77\")",
+                      "kind":  "text",
+                      "value":  "3F"
+                  },
+                  {
+                      "expression":  "=OCT2HEX(\"8\")",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=BITAND(13,25)",
+                      "kind":  "number",
+                      "value":  "9"
+                  },
+                  {
+                      "expression":  "=BITAND(-1,1)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=BITOR(13,25)",
+                      "kind":  "number",
+                      "value":  "29"
+                  },
+                  {
+                      "expression":  "=BITOR(-1,1)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=BITXOR(13,25)",
+                      "kind":  "number",
+                      "value":  "20"
+                  },
+                  {
+                      "expression":  "=BITXOR(-1,1)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=BITLSHIFT(4,2)",
+                      "kind":  "number",
+                      "value":  "16"
+                  },
+                  {
+                      "expression":  "=BITLSHIFT(1,48)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=BITRSHIFT(13,2)",
+                      "kind":  "number",
+                      "value":  "3"
+                  },
+                  {
+                      "expression":  "=BITRSHIFT(-1,1)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=COMPLEX(3,4)",
+                      "kind":  "text",
+                      "value":  "3+4i"
+                  },
+                  {
+                      "expression":  "=COMPLEX(3,4,\"k\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=COMPLEX(0,1)",
+                      "kind":  "text",
+                      "value":  "i"
+                  },
+                  {
+                      "expression":  "=COMPLEX(3,-4,\"j\")",
+                      "kind":  "text",
+                      "value":  "3-4j"
+                  },
+                  {
+                      "expression":  "=COMPLEX(1,0)",
+                      "kind":  "text",
+                      "value":  "1"
+                  },
+                  {
+                      "expression":  "=IMABS(\"3+4i\")",
+                      "kind":  "number",
+                      "value":  "5"
+                  },
+                  {
+                      "expression":  "=IMABS(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=IMAGINARY(\"3+4i\")",
+                      "kind":  "number",
+                      "value":  "4"
+                  },
+                  {
+                      "expression":  "=IMAGINARY(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=IMREAL(\"3+4i\")",
+                      "kind":  "number",
+                      "value":  "3"
+                  },
+                  {
+                      "expression":  "=IMREAL(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=IMARGUMENT(\"1+i\")",
+                      "kind":  "number",
+                      "value":  "0.78539816339744828"
+                  },
+                  {
+                      "expression":  "=IMARGUMENT(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=IMCONJUGATE(\"3+4i\")",
+                      "kind":  "text",
+                      "value":  "3-4i"
+                  },
+                  {
+                      "expression":  "=IMCONJUGATE(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=IMSUM(A1:A2)",
+                      "kind":  "text",
+                      "value":  "4+6i"
+                  },
+                  {
+                      "expression":  "=IMSUM(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=IMSUM(\"1+i\",\"1+j\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=IMSUB(\"3+4i\",\"1+2i\")",
+                      "kind":  "text",
+                      "value":  "2+2i"
+                  },
+                  {
+                      "expression":  "=IMSUB(\"bad\",1)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=IMPRODUCT(\"1+2i\",\"3+4i\")",
+                      "kind":  "text",
+                      "value":  "-5+10i"
+                  },
+                  {
+                      "expression":  "=IMPRODUCT(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=IMDIV(\"1+2i\",\"3+4i\")",
+                      "kind":  "text",
+                      "value":  "0,44+0,08i"
+                  },
+                  {
+                      "expression":  "=IMDIV(1,0)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=IMPOWER(\"4\",2)",
+                      "kind":  "text",
+                      "value":  "16"
+                  },
+                  {
+                      "expression":  "=IMPOWER(\"bad\",2)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=IMSQRT(\"4\")",
+                      "kind":  "text",
+                      "value":  "2"
+                  },
+                  {
+                      "expression":  "=IMSQRT(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=IMEXP(1)",
+                      "kind":  "text",
+                      "value":  "2,71828182845905"
+                  },
+                  {
+                      "expression":  "=IMEXP(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=IMLN(\"1\")",
+                      "kind":  "text",
+                      "value":  "0"
+                  },
+                  {
+                      "expression":  "=IMLN(0)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=IMLOG10(\"100\")",
+                      "kind":  "text",
+                      "value":  "2"
+                  },
+                  {
+                      "expression":  "=IMLOG10(0)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=IMLOG2(\"8\")",
+                      "kind":  "text",
+                      "value":  "3"
+                  },
+                  {
+                      "expression":  "=IMLOG2(0)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=IMSIN(0)",
+                      "kind":  "text",
+                      "value":  "0"
+                  },
+                  {
+                      "expression":  "=IMSIN(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=IMSINH(0)",
+                      "kind":  "text",
+                      "value":  "0"
+                  },
+                  {
+                      "expression":  "=IMSINH(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=IMCOS(0)",
+                      "kind":  "text",
+                      "value":  "1"
+                  },
+                  {
+                      "expression":  "=IMCOS(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=IMCOSH(0)",
+                      "kind":  "text",
+                      "value":  "1"
+                  },
+                  {
+                      "expression":  "=IMCOSH(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=IMTAN(0)",
+                      "kind":  "text",
+                      "value":  "0"
+                  },
+                  {
+                      "expression":  "=IMTAN(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=IMCSC(PI()/2)",
+                      "kind":  "text",
+                      "value":  "1"
+                  },
+                  {
+                      "expression":  "=IMCSC(0)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=IMCSCH(1)",
+                      "kind":  "text",
+                      "value":  "0,850918128239322"
+                  },
+                  {
+                      "expression":  "=IMCSCH(0)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=IMSEC(0)",
+                      "kind":  "text",
+                      "value":  "1"
+                  },
+                  {
+                      "expression":  "=IMSEC(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=IMSECH(0)",
+                      "kind":  "text",
+                      "value":  "1"
+                  },
+                  {
+                      "expression":  "=IMSECH(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=IMCOT(PI()/4)",
+                      "kind":  "text",
+                      "value":  "1"
+                  },
+                  {
+                      "expression":  "=IMCOT(0)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=BESSELI(1.5,1)",
+                      "kind":  "number",
+                      "value":  "0.98166642847516605"
+                  },
+                  {
+                      "expression":  "=BESSELI(1,-1)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=BESSELJ(1.9,2)",
+                      "kind":  "number",
+                      "value":  "0.3299258286697852"
+                  },
+                  {
+                      "expression":  "=BESSELJ(1,-1)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=BESSELK(1.5,1)",
+                      "kind":  "number",
+                      "value":  "0.27738780363225868"
+                  },
+                  {
+                      "expression":  "=BESSELK(0,1)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=BESSELY(2.5,1)",
+                      "kind":  "number",
+                      "value":  "0.14591813750831284"
+                  },
+                  {
+                      "expression":  "=BESSELY(-1,1)",
+                      "kind":  "error",
+                      "value":  "#NUM!"
+                  },
+                  {
+                      "expression":  "=BESSELJ(10,2)",
+                      "kind":  "number",
+                      "value":  "0.25463021437175043"
+                  },
+                  {
+                      "expression":  "=BESSELI(3,2)",
+                      "kind":  "number",
+                      "value":  "2.2452124313471509"
+                  },
+                  {
+                      "expression":  "=BESSELK(0.2,0)",
+                      "kind":  "number",
+                      "value":  "1.7527038461539719"
+                  },
+                  {
+                      "expression":  "=BESSELY(8,2)",
+                      "kind":  "number",
+                      "value":  "-0.26303660470846746"
+                  },
+                  {
+                      "expression":  "=ERF(1)",
+                      "kind":  "number",
+                      "value":  "0.84270079294971489"
+                  },
+                  {
+                      "expression":  "=ERF(1,2)",
+                      "kind":  "number",
+                      "value":  "0.15262147206923782"
+                  },
+                  {
+                      "expression":  "=ERF(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=ERF.PRECISE(1)",
+                      "kind":  "number",
+                      "value":  "0.84270079294971489"
+                  },
+                  {
+                      "expression":  "=ERF.PRECISE(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=ERFC(1)",
+                      "kind":  "number",
+                      "value":  "0.15729920705028513"
+                  },
+                  {
+                      "expression":  "=ERFC(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=ERFC.PRECISE(1)",
+                      "kind":  "number",
+                      "value":  "0.15729920705028513"
+                  },
+                  {
+                      "expression":  "=ERFC.PRECISE(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=DELTA(5,5)",
+                      "kind":  "number",
+                      "value":  "1"
+                  },
+                  {
+                      "expression":  "=DELTA(5,4)",
+                      "kind":  "number",
+                      "value":  "0"
+                  },
+                  {
+                      "expression":  "=DELTA(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=GESTEP(5,4)",
+                      "kind":  "number",
+                      "value":  "1"
+                  },
+                  {
+                      "expression":  "=GESTEP(-1)",
+                      "kind":  "number",
+                      "value":  "0"
+                  },
+                  {
+                      "expression":  "=GESTEP(\"bad\")",
+                      "kind":  "error",
+                      "value":  "#VALUE!"
+                  },
+                  {
+                      "expression":  "=CONVERT(1,\"lbm\",\"kg\")",
+                      "kind":  "number",
+                      "value":  "0.45359237000000002"
+                  },
+                  {
+                      "expression":  "=CONVERT(68,\"F\",\"C\")",
+                      "kind":  "number",
+                      "value":  "20"
+                  },
+                  {
+                      "expression":  "=CONVERT(1,\"mi\",\"km\")",
+                      "kind":  "number",
+                      "value":  "1.6093440000000001"
+                  },
+                  {
+                      "expression":  "=CONVERT(1,\"gal\",\"l\")",
+                      "kind":  "number",
+                      "value":  "3.7854117839999999"
+                  },
+                  {
+                      "expression":  "=CONVERT(1,\"m\",\"kg\")",
+                      "kind":  "error",
+                      "value":  "#N/A"
+                  },
+                  {
+                      "expression":  "=CONVERT(1,\"km2\",\"m2\")",
+                      "kind":  "number",
+                      "value":  "1000000"
+                  },
+                  {
+                      "expression":  "=CONVERT(1,\"kibyte\",\"byte\")",
+                      "kind":  "number",
+                      "value":  "1024"
+                  },
+                  {
+                      "expression":  "=CONVERT(1,\"C\",\"K\")",
+                      "kind":  "number",
+                      "value":  "274.14999999999998"
+                  },
+                  {
+                      "expression":  "=CONVERT(1,\"mph\",\"m/s\")",
+                      "kind":  "number",
+                      "value":  "0.44703999999999999"
+                  },
+                  {
+                      "expression":  "=CONVERT(1,\"atm\",\"Pa\")",
+                      "kind":  "number",
+                      "value":  "101325"
+                  },
+                  {
+                      "expression":  "=CONVERT(1,\"HP\",\"W\")",
+                      "kind":  "number",
+                      "value":  "745.69987158227025"
+                  },
+                  {
+                      "expression":  "=CONVERT(1,\"day\",\"hr\")",
+                      "kind":  "number",
+                      "value":  "24"
+                  }
+              ]
+}
