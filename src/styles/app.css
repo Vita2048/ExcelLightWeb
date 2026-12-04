@@ -122,13 +122,20 @@ button:disabled { cursor: default; opacity: .5; }
 .python-figure-actions button { min-height: 26px; padding-inline: 7px; font-size: 11px; }
 .python-figure-status { margin: 6px 0 0; color: #ffcc80; overflow-wrap: anywhere; }
 .python-empty-result { color: var(--muted); margin: 8px 0 2px; }
-.python-trust-dialog { width: min(520px, calc(100% - 32px)); padding: 22px; color: var(--text);
-  background: var(--panel); border: 1px solid var(--accent); border-radius: 7px; box-shadow: 0 12px 40px #0009; }
+.python-trust-dialog { width: min(520px, calc(100% - 32px)); padding: 16px; color: var(--text); overflow-x: hidden;
+  background: var(--dialog-bg); border: 1px solid var(--accent); border-radius: 8px; box-shadow: 0 12px 40px #0009; }
 .python-trust-dialog::backdrop { background: #0009; }
-.python-trust-dialog h2 { margin: 0 0 12px; font-size: 18px; }
+.python-trust-dialog h2 { margin: 0 0 12px; font-size: 16px; font-weight: 600; }
 .python-trust-dialog p { color: var(--muted); line-height: 1.5; }
-.python-trust-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 20px; }
-.python-trust-actions button { min-height: 34px; padding: 5px 13px; }
+.python-trust-actions {
+  display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px;
+  margin: 16px -16px -16px; padding: 11px 16px;
+  background: var(--dialog-footer-bg); border-top: 1px solid var(--dialog-divider);
+}
+.python-trust-actions button { min-height: 32px; padding: 0 14px; border-radius: 4px; }
+.python-trust-actions .file-primary {
+  background: var(--accent); border-color: var(--accent); color: var(--top-bar); font-weight: 600;
+}
 .worksheet { position: relative; flex: 1; min-height: 0; background: var(--sheet); }
 .worksheet-scroll {
   position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain;
@@ -353,6 +360,11 @@ button:disabled { cursor: default; opacity: .5; }
     --muted: CanvasText;
     --border: GrayText;
     --accent: Highlight;
+    --dialog-bg: Canvas;
+    --dialog-footer-bg: Canvas;
+    --dialog-divider: CanvasText;
+    --dialog-tab-bg: Canvas;
+    --dialog-tab-surface: Canvas;
   }
   :focus-visible { outline-color: Highlight; }
   .brand-mark { background: Canvas; border: 1px solid CanvasText; }
@@ -364,16 +376,76 @@ button:disabled { cursor: default; opacity: .5; }
 }
 
 .paste-dialog {
-  position: fixed; color: var(--text); background: var(--panel); border: 1px solid var(--accent); border-radius: 8px;
-  width: min(400px, calc(100vw - 24px)); padding: 16px;
+  position: fixed; color: var(--text); background: var(--dialog-bg); border: 1px solid var(--accent); border-radius: 8px;
+  width: min(400px, calc(100vw - 24px)); padding: 16px; overflow-x: hidden;
 }
 .paste-dialog::backdrop { background: rgb(0 0 0 / 55%); }
-.paste-dialog h2 { margin: 0 0 12px; font-size: 16px; }
+.paste-dialog h2 { margin: 0 0 12px; font-size: 16px; font-weight: 600; }
 .paste-dialog label { display: grid; gap: 4px; }
 .paste-dialog textarea { background: var(--top-field); border: 1px solid var(--border); padding: 6px; resize: vertical; }
 .paste-dialog p { margin: 8px 0; min-height: 1em; }
-.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.paste-dialog fieldset {
+  background: transparent; border: 1px solid var(--dialog-divider); border-radius: 6px;
+}
+.paste-dialog fieldset > legend { padding: 0 6px; font-size: 13px; font-weight: 600; color: var(--text); }
+.el-dialog { padding: 0; overflow: hidden; }
+.el-dialog[open] { display: flex; flex-direction: column; }
+.el-dialog > form { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.el-dialog-sm { width: min(320px, calc(100vw - 24px)); }
+.el-dialog-md { width: min(460px, calc(100vw - 24px)); }
+.el-dialog-lg { width: min(660px, calc(100vw - 24px)); }
+.el-dialog > .format-dialog-heading,
+.el-dialog > form > .format-dialog-heading { padding: 12px 16px 4px; }
+.el-dialog-body { flex: 1; min-height: 0; overflow: auto; padding: 12px 16px 14px; }
+.dialog-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
+.dialog-actions-left { margin-right: auto; display: flex; align-items: center; gap: 8px; }
+.paste-dialog .dialog-actions {
+  flex: none; margin: 16px -16px -16px; padding: 11px 16px;
+  background: var(--dialog-footer-bg); border-top: 1px solid var(--dialog-divider);
+}
+:is(.el-dialog, .number-dialog, .options-dialog, .name-definition-dialog, .name-manager-dialog,
+  .cf-quick-dialog, .cf-manage-dialog, .cf-edit-rule-dialog, .shift-dialog, .merge-confirmation) .dialog-actions {
+  margin: 0;
+}
 .paste-dialog button { background: var(--top-field); border: 1px solid var(--border); border-radius: 4px; padding: 5px 14px; }
+.paste-dialog .dialog-actions button {
+  min-width: 84px; height: 32px; padding: 0 14px;
+  background: var(--raised); border: 1px solid var(--border); border-radius: 4px; color: var(--text);
+}
+.paste-dialog .dialog-actions button:hover:not(:disabled) { background: #3e3e3e; }
+.paste-dialog .dialog-actions button:disabled { opacity: 0.5; cursor: not-allowed; }
+.paste-dialog .dialog-actions button[type='submit']:not(:disabled),
+.paste-dialog .dialog-actions button[data-variant='primary']:not(:disabled),
+.paste-dialog .dialog-actions button.file-primary:not(:disabled),
+.paste-dialog .dialog-actions button.cf-primary-btn:not(:disabled),
+.paste-dialog .dialog-actions button.format-primary:not(:disabled),
+.gradient-dialog .format-primary {
+  background: var(--accent); border-color: var(--accent); color: var(--top-bar); font-weight: 600;
+}
+.paste-dialog .dialog-actions button[type='submit']:not(:disabled):hover,
+.paste-dialog .dialog-actions button[data-variant='primary']:not(:disabled):hover,
+.paste-dialog .dialog-actions button.file-primary:not(:disabled):hover,
+.paste-dialog .dialog-actions button.cf-primary-btn:not(:disabled):hover,
+.paste-dialog .dialog-actions button.format-primary:not(:disabled):hover,
+.gradient-dialog .format-primary:hover {
+  background: #8cddff; border-color: #8cddff;
+}
+@media (forced-colors: active) {
+  .paste-dialog .dialog-actions button[type='submit']:not(:disabled),
+  .paste-dialog .dialog-actions button[data-variant='primary']:not(:disabled),
+  .paste-dialog .dialog-actions button.file-primary:not(:disabled),
+  .paste-dialog .dialog-actions button.cf-primary-btn:not(:disabled),
+  .paste-dialog .dialog-actions button.format-primary:not(:disabled),
+  .gradient-dialog .format-primary {
+    background: Highlight; color: HighlightText; border-color: Highlight;
+  }
+  .paste-dialog .appearance-tabs button[aria-selected='true'],
+  .paste-dialog .find-tabs button[aria-selected='true'],
+  .paste-dialog .insert-chart-tabs button[aria-selected='true'],
+  .paste-dialog .insert-chart-tabs button.active {
+    border-color: Highlight; color: Highlight;
+  }
+}
 
 .structure-menu {
   position: fixed; z-index: 4; display: grid; gap: 2px; padding: 4px; max-height: 100vh; overflow: auto;
@@ -387,7 +459,6 @@ button:disabled { cursor: default; opacity: .5; }
   background: var(--top-field); border: 1px solid var(--border); color: var(--text); padding: 4px 6px;
 }
 .structure-dialog .structure-checkbox { display: flex; margin: 8px 0; }
-.structure-dialog .dialog-actions { margin-top: 12px; }
 .structure-dialog input[type='number'] { appearance: textfield; }
 .structure-dialog input[type='number']::-webkit-inner-spin-button,
 .structure-dialog input[type='number']::-webkit-outer-spin-button { appearance: none; margin: 0; }
@@ -409,12 +480,11 @@ button:disabled { cursor: default; opacity: .5; }
 .number-dialog option { padding: 2px 4px; }
 .number-dialog output { display: block; min-height: 30px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .number-dialog label.number-checkbox { display: flex; align-items: center; gap: 6px; }
-.number-dialog .dialog-actions { margin-top: 14px; }
 .ribbon-panel .font-ribbon { height: 65px; display: grid; align-content: center; gap: 2px; padding-inline: 6px; }
 .font-ribbon-row { display: flex; gap: 3px; align-items: center; }
 .font-ribbon-row input { background: var(--top-field); border-radius: 3px; padding-inline: 6px; }
-.appearance-tabs { display: flex; gap: 6px; margin-bottom: 12px; padding-bottom: 5px; border-bottom: 1px solid var(--border); }
-.appearance-tabs button[aria-selected='true'], .gradient-variants button[aria-pressed='true'] { border-color: var(--accent); }
+.appearance-tabs { display: flex; gap: 3px; margin: 0; padding: 0; border-bottom: 0; }
+.gradient-variants button[aria-pressed='true'] { border-color: var(--accent); }
 .appearance-fields { display: grid; align-content: start; gap: 12px; min-height: 330px; }
 .appearance-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .appearance-color { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
@@ -423,7 +493,7 @@ button:disabled { cursor: default; opacity: .5; }
 .paste-dialog .font-effects label { display: flex; align-items: center; }
 .appearance-preview { max-width: 100%; display: block; background: var(--top-field); border: 1px solid var(--border); }
 .appearance-popover, .gradient-dialog { width: min(360px, calc(100% - 24px)); max-height: calc(100dvh - 24px); }
-.appearance-popover fieldset, .gradient-dialog fieldset { margin: 10px 0; border: 1px solid var(--border); min-width: 0; }
+.appearance-popover fieldset, .gradient-dialog fieldset { margin: 10px 0; padding: 8px 10px; border: 1px solid var(--dialog-divider); min-width: 0; }
 .color-palette { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 3px; }
 .paste-dialog .color-palette button { width: 100%; aspect-ratio: 1; height: auto; padding: 0; }
 .custom-color { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
@@ -431,7 +501,6 @@ button:disabled { cursor: default; opacity: .5; }
 .gradient-dialog label { margin-top: 10px; }
 .gradient-variants { display: flex; flex-wrap: wrap; gap: 5px; }
 .gradient-variants button { padding: 2px; }
-.gradient-dialog .dialog-actions { margin-top: 12px; }
 @media (forced-colors: active) {
   .appearance-tabs button[aria-selected='true'], .gradient-variants button[aria-pressed='true'] { border-color: Highlight; }
   .color-swatch { forced-color-adjust: none; border-color: GrayText; }
@@ -448,18 +517,24 @@ button:disabled { cursor: default; opacity: .5; }
   cursor: move; touch-action: none; user-select: none;
 }
 .dialog-title-spaced { margin-bottom: 12px; }
-.format-dialog-heading h2 { margin: 0; }
-.number-dialog .format-dialog-heading { padding: 12px 16px; }
+.format-dialog-heading h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.number-dialog .format-dialog-heading { padding: 12px 16px 8px; }
 .paste-dialog .format-dialog-close { padding: 0; width: 30px; height: 30px; font-size: 19px; border-color: transparent; background: transparent; }
 .paste-dialog .format-dialog-close:hover { background: var(--raised); }
-.appearance-tabs { flex: none; gap: 2px; margin: 0 16px; padding: 0 4px; border-color: var(--accent); }
-.number-dialog .appearance-tabs button { min-height: 30px; padding: 4px 8px; border-radius: 6px 6px 0 0; border-bottom: 0; font-size: 13px; }
-.number-dialog .appearance-tabs button[aria-selected='true'] { background: var(--raised); font-weight: 600; }
-.format-dialog-panes { flex: 1; min-height: 0; overflow: auto; padding: 12px 22px; }
-.number-dialog > form > .dialog-actions { flex: none; margin: 0; padding: 11px 16px; background: var(--sheet); border-top: 1px solid var(--border); }
-.number-dialog .dialog-actions button { min-width: 84px; }
-.number-dialog .dialog-actions button[type='submit'], .gradient-dialog .format-primary {
-  background: var(--accent); border-color: var(--accent); color: var(--top-bar);
+.appearance-tabs { flex: none; gap: 3px; margin: 0 16px; padding: 0; }
+.number-dialog .appearance-tabs button {
+  min-height: 30px; padding: 5px 12px; border: 1px solid transparent; border-bottom: 0;
+  border-radius: 6px 6px 0 0; font-size: 13px; background: var(--dialog-tab-bg); color: var(--muted);
+}
+.number-dialog .appearance-tabs button:hover:not([aria-selected='true']) { background: var(--panel); color: var(--text); }
+.number-dialog .appearance-tabs button[aria-selected='true'] {
+  background: var(--dialog-tab-surface); color: var(--text); font-weight: 600;
+  border-color: var(--dialog-divider); border-bottom-color: var(--dialog-tab-surface);
+  position: relative; z-index: 1; margin-bottom: -1px;
+}
+.format-dialog-panes {
+  flex: 1; min-height: 0; overflow: auto; margin: 0 16px 14px; padding: 14px 16px;
+  background: var(--dialog-tab-surface); border: 1px solid var(--dialog-divider); border-radius: 0 6px 6px 6px;
 }
 .appearance-fields { min-height: 0; gap: 14px; }
 .appearance-choice { display: grid; min-width: 0; align-content: start; gap: 6px; }
@@ -505,7 +580,8 @@ button:disabled { cursor: default; opacity: .5; }
 .gradient-variants { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .paste-dialog .gradient-variants button { padding: 2px; }
 @media (max-width: 470px) {
-  .format-dialog-panes { padding-inline: 12px; }
+  .format-dialog-panes { margin-inline: 12px; padding-inline: 12px; }
+  .number-dialog .appearance-tabs { margin-inline: 12px; }
   .font-dialog-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .font-dialog-columns > :first-child { grid-column: span 2; }
   .fill-dialog-columns { grid-template-columns: minmax(0, 1fr); gap: 14px; }
@@ -514,9 +590,6 @@ button:disabled { cursor: default; opacity: .5; }
 @media (forced-colors: active) {
   .appearance-combo::after, .number-dialog label:has(> select:not([size]))::after { border-color: ButtonText; }
   .number-dialog .appearance-tabs button[aria-selected='true'] { border-color: Highlight; }
-  .number-dialog .dialog-actions button[type='submit'], .gradient-dialog .format-primary {
-    background: Highlight; color: HighlightText; border-color: Highlight;
-  }
 }
 
 .border-ribbon button { min-width: 29px; }
@@ -527,7 +600,7 @@ button:disabled { cursor: default; opacity: .5; }
 }
 .border-style-menu button[aria-pressed='true'] { background: var(--raised); border-color: var(--accent); }
 .border-dialog-columns { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 14px; }
-.border-dialog-columns fieldset { min-width: 0; margin: 0; padding: 8px 9px 9px; border: 1px solid var(--border); }
+.border-dialog-columns fieldset { min-width: 0; margin: 0; padding: 8px 9px 9px; border: 1px solid var(--dialog-divider); }
 .border-tab p { margin: 14px 0 0; }
 .border-dialog-controls { display: grid; gap: 14px; min-width: 0; }
 .border-style-picker {
@@ -682,16 +755,9 @@ button:disabled { cursor: default; opacity: .5; }
 }
 .shift-dialog .shift-options input:checked { border: 4px solid var(--accent); }
 .shift-dialog .shift-options input:focus-visible { outline-offset: 2px; }
-.shift-dialog .dialog-actions, .merge-confirmation .dialog-actions {
-  display: flex; justify-content: end; gap: 8px; margin: 0; padding: 11px 16px; background: var(--sheet);
-}
-.shift-dialog .dialog-actions button, .merge-confirmation .dialog-actions button { width: 88px; height: 32px; background: var(--raised); }
-.shift-dialog .dialog-actions button[type='submit'], .merge-confirmation .dialog-actions button[type='submit'] {
-  background: var(--accent); border-color: var(--accent); color: var(--top-bar);
-}
 .shift-dialog p, .merge-confirmation p { padding: 0 16px 10px; }
 .alignment-tab { display: grid; grid-template-columns: minmax(0, 1fr) 200px; gap: 8px 12px; }
-.alignment-tab fieldset { display: grid; align-content: start; min-width: 0; padding: 9px; margin: 0; border: 1px solid var(--border); }
+.alignment-tab fieldset { display: grid; align-content: start; min-width: 0; padding: 9px; margin: 0; border: 1px solid var(--dialog-divider); }
 .alignment-row { display: grid; grid-template-columns: minmax(0, 1fr) 100px; gap: 12px; margin-block-end: 7px; }
 .alignment-row input, .orientation-degrees input {
   width: 100%; background: var(--top-field); border: 1px solid var(--border); border-radius: 4px; padding: 2px 8px;
@@ -728,10 +794,10 @@ button:disabled { cursor: default; opacity: .5; }
 .table-style-swatch-row { height: 6px; border-radius: 1px; }
 
 /* Table & Name Dialogs */
-.name-definition-dialog { width: min(430px, calc(100vw - 24px)); padding: 0; border-radius: 9px; }
-.name-definition-dialog .format-dialog-heading, .name-manager-dialog .format-dialog-heading { padding: 11px 16px 3px; }
+.name-definition-dialog { width: min(430px, calc(100vw - 24px)); padding: 0; border-radius: 8px; }
+.name-definition-dialog .format-dialog-heading, .name-manager-dialog .format-dialog-heading { padding: 12px 16px 4px; }
 .name-definition-dialog .format-dialog-heading h2, .name-manager-dialog .format-dialog-heading h2 { margin: 0; font-size: 16px; }
-.name-definition-dialog .name-dialog-fields { padding: 8px 16px 4px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+.name-definition-dialog .name-dialog-fields { padding: 8px 16px 14px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
 .name-dialog-row { display: grid; grid-template-columns: 80px minmax(0, 1fr); column-gap: 12px; align-items: center; }
 .name-dialog-row textarea { width: 100%; height: 82px; resize: none; background: var(--top-field); border: 1px solid var(--border); color: var(--text); border-radius: 3px; padding: 4px 6px; }
 .name-dialog-row input[type="text"] { width: 100%; height: 28px; background: var(--top-field); border: 1px solid var(--border); color: var(--text); border-radius: 3px; padding: 2px 6px; }
@@ -746,17 +812,8 @@ button:disabled { cursor: default; opacity: .5; }
 .dialog-error { color: #f87171; margin: 4px 0; font-size: 12px; }
 
 /* Name Manager Dialog */
-.name-manager-dialog { width: min(660px, calc(100vw - 24px)); padding: 0; border-radius: 9px; }
-.name-manager-body { padding: 8px 16px 0; display: flex; flex-direction: column; gap: 10px; }
-.name-definition-dialog .dialog-actions, .name-manager-dialog .dialog-actions {
-  display: flex; justify-content: end; gap: 8px; margin: 0; padding: 11px 16px; background: var(--sheet);
-}
-.name-definition-dialog .dialog-actions button, .name-manager-dialog .dialog-actions button {
-  width: 88px; height: 32px; background: var(--raised);
-}
-.name-definition-dialog .dialog-actions button[type='submit'] {
-  background: var(--accent); border-color: var(--accent); color: var(--top-bar);
-}
+.name-manager-dialog { width: min(660px, calc(100vw - 24px)); padding: 0; border-radius: 8px; }
+.name-manager-body { padding: 8px 16px 14px; display: flex; flex-direction: column; gap: 10px; }
 .name-manager-toolbar { display: flex; justify-content: space-between; align-items: center; }
 .name-manager-actions { display: flex; gap: 8px; }
 .name-manager-btn { padding: 5px 14px; background: var(--top-field); border: 1px solid var(--border); color: var(--text); border-radius: 3px; cursor: pointer; }
@@ -799,10 +856,6 @@ button:disabled { cursor: default; opacity: .5; }
   .shift-dialog .shift-options input:checked, .ribbon-flyout button[aria-checked='true'] .ribbon-flyout-glyph { border-color: Highlight; }
   .ribbon-panel button[aria-pressed='true']:not(.ribbon-palette button, .border-menu button), .orientation-controls button[aria-pressed='true'] { border-color: Highlight; }
   .orientation-needle { stroke: Highlight; }
-  .shift-dialog .dialog-actions button[type='submit'], .merge-confirmation .dialog-actions button[type='submit'],
-  .name-definition-dialog .dialog-actions button[type='submit'] {
-    background: Highlight; color: HighlightText; border-color: Highlight;
-  }
   .table-style-preview-btn.selected { border-color: Highlight; outline-color: Highlight; }
   .ribbon-tabs button.ribbon-tab-contextual { color: CanvasText; }
   .ribbon-tabs button.ribbon-tab-contextual[aria-selected='true'] { border-bottom-color: Highlight; }
@@ -812,7 +865,6 @@ button:disabled { cursor: default; opacity: .5; }
 
 /* S15 sort, filter and worksheet funnels. */
 .sort-dialog { width: min(620px, calc(100vw - 24px)); }
-.sort-dialog > form > .dialog-actions, .sort-options-dialog .dialog-actions, .sort-warning-dialog .dialog-actions { margin-top: 12px; }
 .sort-tools { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; }
 .paste-dialog .sort-tools label, .paste-dialog .sort-check { display: flex; align-items: center; gap: 6px; min-height: 32px; }
 .sort-grid {
@@ -859,10 +911,22 @@ button:disabled { cursor: default; opacity: .5; }
 /* Find and Replace follows SearchDialog.cs: Find/Replace tabs, Options, the result table and equal footer buttons. */
 .find-dialog { width: min(820px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); display: flex; flex-direction: column; }
 .find-dialog > form, .find-dialog > .format-dialog-heading { flex: none; }
-.find-dialog .find-pane { display: grid; gap: 10px; min-width: 0; overflow: auto; }
-.find-tabs { display: flex; gap: 2px; margin: 0 0 12px; border-bottom: 1px solid var(--border); }
-.find-tabs button { background: transparent; border: 1px solid transparent; border-bottom: 0; border-radius: 6px 6px 0 0; padding: 5px 22px; }
-.find-tabs button[aria-selected='true'] { background: var(--raised); border-color: var(--border); font-weight: 600; }
+.find-dialog > .format-dialog-heading { margin-bottom: 10px; }
+.find-dialog .find-pane {
+  display: grid; gap: 10px; min-width: 0; overflow: auto;
+  padding: 14px; background: var(--dialog-tab-surface); border: 1px solid var(--dialog-divider);
+  border-radius: 0 6px 6px 6px;
+}
+.find-tabs { display: flex; gap: 3px; margin: 0; padding: 0; border-bottom: 0; }
+.find-tabs button {
+  background: var(--dialog-tab-bg); color: var(--muted);
+  border: 1px solid transparent; border-bottom: 0; border-radius: 6px 6px 0 0; padding: 5px 18px; font-size: 13px;
+}
+.find-tabs button:hover:not([aria-selected='true']) { background: var(--panel); color: var(--text); }
+.find-tabs button[aria-selected='true'] {
+  background: var(--dialog-tab-surface); color: var(--text); border-color: var(--dialog-divider);
+  border-bottom-color: var(--dialog-tab-surface); font-weight: 600; position: relative; z-index: 1; margin-bottom: -1px;
+}
 .find-field { display: grid; grid-template-columns: 95px minmax(0, 1fr); align-items: center; gap: 10px; }
 .find-field > label { display: block; }
 .find-combo { position: relative; display: flex; min-width: 0; }
@@ -904,7 +968,7 @@ button:disabled { cursor: default; opacity: .5; }
 .find-actions { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
 .find-actions-group { display: flex; gap: 8px; flex-wrap: wrap; }
 .find-dialog .find-actions button { min-width: 88px; }
-.find-dialog .find-primary, .zoom-dialog .dialog-actions button[type='submit'] {
+.find-dialog .find-primary {
   background: var(--accent); border-color: var(--accent); color: #00131f; font-weight: 600;
 }
 
@@ -912,7 +976,6 @@ button:disabled { cursor: default; opacity: .5; }
 .zoom-heading { margin: 0 0 6px; font-size: 13px; font-weight: 600; }
 .zoom-presets { display: grid; gap: 4px; }
 .paste-dialog .zoom-check { display: flex; align-items: center; gap: 6px; min-height: 28px; }
-.zoom-dialog .dialog-actions { margin-top: 10px; }
 .zoom-custom { display: flex; align-items: center; gap: 8px; min-height: 32px; }
 .zoom-custom input[type='number'] { width: 96px; background: var(--top-field); border: 1px solid var(--border); border-radius: 4px; color: inherit; padding: 4px 6px; }
 .zoom-error { margin: 6px 0; min-height: 1em; color: #ffb4b4; }
@@ -974,16 +1037,12 @@ button:disabled { cursor: default; opacity: .5; }
 .file-recent-remove:hover:not(:disabled) { background: var(--raised); }
 .file-recent-name { font-weight: 600; }
 .file-recent-location { color: var(--muted); font-size: 12px; }
-.file-modal { width: min(520px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; padding: 16px; }
+.file-modal { width: min(520px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow-y: auto; overflow-x: hidden; padding: 16px; }
 .file-modal::backdrop { background: rgb(0 0 0 / 58%); }
 .file-modal h2 { margin: 0; font-size: 16px; }
 .file-modal p { margin: 12px 0; line-height: 1.45; }
 .file-modal .format-dialog-heading { margin: -4px -4px 12px; }
-.file-modal .dialog-actions { margin-top: 16px; }
 .file-modal .dialog-actions button { min-width: 88px; }
-.file-modal .dialog-actions .file-primary { background: var(--accent); color: #001018; border-color: var(--accent); font-weight: 600; }
-.file-modal .dialog-actions button:hover { background: var(--raised); }
-.file-modal .dialog-actions .file-primary:hover { background: #8cddff; }
 .file-modal .dialog-actions .file-danger { background: #5c2323; color: #fff; border-color: #a64d4d; font-weight: 600; }
 .file-modal .dialog-actions .file-danger:hover { background: #752d2d; }
 .unsaved-dialog { width: min(485px, calc(100vw - 24px)); }
@@ -991,19 +1050,18 @@ button:disabled { cursor: default; opacity: .5; }
 .recovery-dialog { width: min(500px, calc(100vw - 24px)); }
 .options-dialog { width: min(520px, calc(100vw - 24px)); padding: 0; }
 .options-dialog > form { min-height: 320px; display: flex; flex-direction: column; }
-.options-dialog .format-dialog-heading { flex: none; margin: 0; padding: 14px 16px; border-bottom: 1px solid var(--border); }
+.options-dialog .format-dialog-heading { flex: none; margin: 0; padding: 12px 16px 4px; }
 .options-dialog .format-dialog-heading .format-dialog-close { margin-left: auto; }
-.options-body { display: block; flex: 1; min-height: 225px; padding: 18px 20px; }
+.options-body { display: block; flex: 1; min-height: 225px; padding: 14px 18px; }
 .options-pane { min-width: 0; }
-.options-pane h3 { margin: 0 0 16px; font-size: 14px; }
+.options-pane h3 { margin: 0 0 14px; font-size: 14px; }
 .save-as-name { display: grid; gap: 6px; margin-bottom: 6px; }
 .save-as-name input { min-height: 32px; padding: 5px 8px; color: var(--text); background: var(--top-field); border: 1px solid var(--border); border-radius: 3px; }
 .options-pane p { color: var(--muted); font-size: 12px; }
-.option-group { display: grid; gap: 6px; min-width: 0; margin: 0 0 14px; padding: 8px 10px 10px; border: 1px solid var(--border); }
-.option-group legend { padding-inline: 4px; color: var(--muted); }
+.option-group { display: grid; gap: 6px; min-width: 0; margin: 0 0 14px; padding: 10px 12px; border: 1px solid var(--dialog-divider); border-radius: 6px; background: transparent; }
+.option-group legend { padding: 0 6px; font-weight: 600; font-size: 13px; color: var(--text); }
 .option-group label { display: flex; align-items: center; gap: 7px; min-height: 24px; }
 .python-option-group { opacity: .72; }
-.options-dialog > form > .dialog-actions { flex: none; margin: 0; padding: 11px 16px; background: var(--sheet); border-top: 1px solid var(--border); }
 .save-as-dialog { width: min(440px, calc(100vw - 24px)); }
 .save-as-explanation { color: var(--muted); font-size: 12px; }
 .save-as-name { margin-top: 12px; }
@@ -1052,23 +1110,14 @@ button:disabled { cursor: default; opacity: .5; }
   .python-divider { background: ButtonFace; }
   .python-divider:focus-visible { outline: 2px solid Highlight; }
   .python-hide { color: ButtonText; background: ButtonFace; border-color: ButtonText; }
-  .insert-function-dialog .dialog-actions button[type='submit'] {
-    background: Highlight; color: HighlightText; border-color: Highlight;
-  }
   .insert-function-list { border-color: CanvasText; }
   .insert-function-option.selected { background: Highlight; color: HighlightText; }
-  .function-arguments-dialog .dialog-actions button[type='submit'] {
-    background: Highlight; color: HighlightText; border-color: Highlight;
-  }
   .function-args-fieldset { border-color: CanvasText; }
   .pivot-pane, .pivot-pane-header, .pivot-pane-footer, .pivot-area-box, .pivot-field-list, .pivot-chip-menu {
     background: Canvas; border-color: Highlight;
   }
   .pivot-chip { background: ButtonFace; color: ButtonText; border-color: ButtonText; }
   .pivot-pane-footer .file-primary,
-  .create-pivot-dialog .dialog-actions button[type='submit'],
-  .create-sparklines-dialog .dialog-actions button[type='submit'],
-  .field-settings-dialog .dialog-actions button[type='submit'],
   .field-settings-listbox .insert-function-option.selected {
     background: Highlight; color: HighlightText; border-color: Highlight;
   }
@@ -1109,11 +1158,6 @@ button:disabled { cursor: default; opacity: .5; }
 }
 .insert-function-signature { font-size: 13px; word-break: break-word; }
 .insert-function-desc { margin: 0; font-size: 12px; color: var(--muted); }
-.insert-function-dialog .dialog-actions button { min-width: 84px; }
-.insert-function-dialog .dialog-actions button[type='submit']:not(:disabled) {
-  background: var(--accent); border-color: var(--accent); color: var(--top-bar); font-weight: 600;
-}
-.insert-function-dialog .dialog-actions button:disabled { opacity: .5; cursor: not-allowed; }
 
 /* Excel-style Function Arguments modal dialog */
 .function-arguments-dialog { width: min(640px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); }
@@ -1123,8 +1167,8 @@ button:disabled { cursor: default; opacity: .5; }
 }
 .function-arguments-dialog .format-dialog-heading h2 { margin: 0; font-size: 16px; }
 .function-args-fieldset {
-  margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 4px;
-  max-height: min(260px, 40dvh); overflow-y: auto; background: var(--sheet);
+  margin: 0; padding: 10px 12px; border: 1px solid var(--dialog-divider); border-radius: 6px;
+  max-height: min(260px, 40dvh); overflow-y: auto; background: transparent;
 }
 .function-args-fieldset > legend { padding: 0 6px; font-weight: 600; font-size: 13px; color: var(--text); }
 .function-args-none { margin: 4px 0; font-size: 13px; color: var(--muted); }
@@ -1156,10 +1200,6 @@ button:disabled { cursor: default; opacity: .5; }
 .function-args-hint strong { color: var(--text); }
 .function-args-result { font-size: 13px; padding: 2px 4px; }
 .function-args-result strong { word-break: break-word; }
-.function-arguments-dialog .dialog-actions button { min-width: 84px; }
-.function-arguments-dialog .dialog-actions button[type='submit'] {
-  background: var(--accent); border-color: var(--accent); color: var(--top-bar); font-weight: 600;
-}
 
 /* PivotTable creation & field settings dialogs + docked PivotTable Fields pane */
 .create-pivot-dialog, .create-sparklines-dialog { width: min(460px, calc(100vw - 24px)); }
@@ -1173,7 +1213,7 @@ button:disabled { cursor: default; opacity: .5; }
 }
 .pivot-dialog-group {
   display: grid; gap: 8px; margin: 0; padding: 10px 12px;
-  border: 1px solid var(--border); border-radius: 4px; background: var(--sheet);
+  border: 1px solid var(--dialog-divider); border-radius: 6px; background: transparent;
 }
 .pivot-dialog-group > legend { padding: 0 6px; font-weight: 600; font-size: 13px; color: var(--text); }
 .pivot-dialog-range-row {
@@ -1190,12 +1230,6 @@ button:disabled { cursor: default; opacity: .5; }
 .pivot-dialog-radio label, .paste-dialog .pivot-dialog-radio label { display: inline; cursor: pointer; }
 .sparkline-hidden-option { margin: 10px 0 12px; }
 .pivot-dialog-location-row { padding-left: 22px; }
-.create-pivot-dialog .dialog-actions button, .create-sparklines-dialog .dialog-actions button, .field-settings-dialog .dialog-actions button { min-width: 84px; }
-.create-pivot-dialog .dialog-actions button[type='submit'],
-.create-sparklines-dialog .dialog-actions button[type='submit'],
-.field-settings-dialog .dialog-actions button[type='submit'] {
-  background: var(--accent); border-color: var(--accent); color: var(--top-bar); font-weight: 600;
-}
 
 /* Sparkline contextual ribbon, dialogs & context submenu */
 .sparkline-show-grid {
@@ -1262,8 +1296,20 @@ button:disabled { cursor: default; opacity: .5; }
   background: var(--top-field); border: 1px solid var(--border); border-radius: 3px; color: var(--text);
 }
 .field-settings-panel { display: grid; gap: 8px; }
-.field-settings-footer {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+.field-settings-dialog .find-tabs + .field-settings-panel {
+  margin-top: -12px; padding: 14px; background: var(--dialog-tab-surface);
+  border: 1px solid var(--dialog-divider); border-radius: 0 6px 6px 6px;
+}
+.field-settings-footer, .dv-dialog-footer, .select-data-bottom {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  margin: 16px -16px -16px; padding: 11px 16px;
+  background: var(--dialog-footer-bg); border-top: 1px solid var(--dialog-divider);
+}
+.field-settings-footer > button, .dv-dialog-footer > button, .select-data-bottom > button {
+  height: 32px; padding: 0 12px; background: var(--raised);
+}
+.field-settings-footer .dialog-actions, .dv-dialog-footer .dialog-actions, .select-data-bottom .dialog-actions {
+  margin: 0; padding: 0; background: transparent; border-top: 0;
 }
 .field-settings-label { font-size: 13px; color: var(--muted); }
 .field-settings-listbox {
@@ -1404,10 +1450,6 @@ button:disabled { cursor: default; opacity: .5; }
   display: flex; align-items: center; justify-content: space-between; margin: 0;
 }
 .pivot-options-dialog .format-dialog-heading h2 { margin: 0; font-size: 16px; }
-.pivot-options-dialog .dialog-actions button { min-width: 84px; }
-.pivot-options-dialog .dialog-actions button[type='submit'] {
-  background: var(--accent); border-color: var(--accent); color: var(--top-bar); font-weight: 600;
-}
 .pivot-options-row {
   display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; font-size: 13px;
 }
@@ -1449,17 +1491,23 @@ button:disabled { cursor: default; opacity: .5; }
 }
 .paste-dialog.insert-chart-dialog > form { display: flex; flex-direction: column; gap: 10px; }
 .paste-dialog.insert-chart-dialog .insert-chart-tabs {
-  display: flex; gap: 4px; border-bottom: 1px solid var(--border);
+  display: flex; gap: 3px; border-bottom: 0; margin: 0; padding: 0;
 }
 .paste-dialog.insert-chart-dialog .insert-chart-tabs button {
   padding: 6px 14px; min-height: 30px; border: 1px solid transparent; border-bottom: none;
-  border-radius: 4px 4px 0 0; background: transparent; color: var(--muted);
+  border-radius: 6px 6px 0 0; background: var(--dialog-tab-bg); color: var(--muted); font-size: 13px;
+}
+.paste-dialog.insert-chart-dialog .insert-chart-tabs button:hover:not(.active) {
+  background: var(--panel); color: var(--text);
 }
 .paste-dialog.insert-chart-dialog .insert-chart-tabs button.active {
-  background: var(--raised); border-color: var(--border); color: var(--text); font-weight: 600;
+  background: var(--dialog-tab-surface); border-color: var(--dialog-divider); border-bottom-color: var(--dialog-tab-surface);
+  color: var(--text); font-weight: 600; position: relative; z-index: 1; margin-bottom: -1px;
 }
 .paste-dialog.insert-chart-dialog .insert-chart-body {
   display: grid; grid-template-columns: 185px 1fr; gap: 14px; min-height: 330px; align-items: stretch;
+  margin-top: -10px; padding: 14px; background: var(--dialog-tab-surface);
+  border: 1px solid var(--dialog-divider); border-radius: 0 6px 6px 6px;
 }
 .paste-dialog.insert-chart-dialog .insert-chart-recommended-list,
 .paste-dialog.insert-chart-dialog .insert-chart-categories {
@@ -1733,8 +1781,6 @@ button:disabled { cursor: default; opacity: .5; }
 .select-data-inline-btns button { padding: 3px 10px; min-height: 26px; font-size: 12px; }
 .select-data-radio-col { display: flex; flex-direction: column; gap: 4px; }
 .select-data-radio-col label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
-.select-data-bottom { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.select-data-bottom .dialog-actions { margin-top: 0; }
 
 .paste-dialog.move-chart-dialog { width: min(380px, 95vw); }
 .paste-dialog.move-chart-dialog > form { display: flex; flex-direction: column; gap: 10px; }
@@ -1958,8 +2004,8 @@ button:disabled { cursor: default; opacity: .5; }
 .ribbon-flyout .cf-icon-tile { padding: 4px 6px; justify-content: flex-start; }
 
 .cf-quick-dialog { min-width: min(440px, calc(100vw - 24px)); }
-.paste-dialog.cf-quick-dialog { width: min(560px, calc(100vw - 24px)); max-width: calc(100vw - 24px); padding: 0; border-radius: 9px; }
-.cf-quick-dialog .format-dialog-heading { padding: 11px 16px 3px; }
+.paste-dialog.cf-quick-dialog { width: min(560px, calc(100vw - 24px)); max-width: calc(100vw - 24px); padding: 0; border-radius: 8px; }
+.cf-quick-dialog .format-dialog-heading { padding: 12px 16px 4px; }
 .cf-quick-dialog .format-dialog-heading h2 { margin: 0; font-size: 16px; }
 .cf-quick-fields { display: flex; flex-direction: column; gap: 10px; padding: 8px 16px 14px; font-size: 13px; }
 .cf-quick-prompt { margin: 0; font-size: 13px; color: var(--text); }
@@ -1992,14 +2038,11 @@ button:disabled { cursor: default; opacity: .5; }
 .cf-quick-dialog .cf-quick-style-row { display: flex; align-items: center; gap: 8px; font-size: 13px; width: 100%; flex: 0 0 auto; min-width: 0; }
 .cf-quick-dialog .cf-quick-row > .cf-quick-style-row { width: auto; flex: 1 1 220px; min-width: 0; }
 .cf-quick-dialog .cf-quick-style-row select { flex: 1 1 0; min-width: 140px; width: auto; }
-.cf-quick-dialog .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin: 0; padding: 11px 16px; background: var(--sheet); }
-.cf-quick-dialog .dialog-actions button { width: 88px; height: 32px; background: var(--raised); }
-.cf-quick-dialog .dialog-actions button[type='submit'] { background: var(--accent); border-color: var(--accent); color: var(--top-bar); }
 
-.paste-dialog.cf-manage-dialog { width: min(760px, calc(100vw - 24px)); max-width: calc(100vw - 24px); padding: 0; border-radius: 9px; }
+.paste-dialog.cf-manage-dialog { width: min(760px, calc(100vw - 24px)); max-width: calc(100vw - 24px); padding: 0; border-radius: 8px; }
 .cf-manage-body { display: flex; flex-direction: column; }
 .cf-manage-dialog .format-dialog-heading,
-.cf-edit-rule-dialog .format-dialog-heading { padding: 11px 16px 3px; }
+.cf-edit-rule-dialog .format-dialog-heading { padding: 12px 16px 4px; }
 .cf-manage-dialog .format-dialog-heading h2,
 .cf-edit-rule-dialog .format-dialog-heading h2 { margin: 0; font-size: 16px; }
 .cf-manage-content { display: flex; flex-direction: column; gap: 10px; padding: 8px 16px 12px; font-size: 13px; }
@@ -2057,8 +2100,8 @@ button:disabled { cursor: default; opacity: .5; }
 .cf-rule-type-option { padding: 4px 8px; border-radius: 2px; cursor: pointer; user-select: none; }
 .cf-rule-type-option:hover { background: var(--raised); }
 .cf-rule-type-option.selected { background: var(--accent); color: var(--top-bar); font-weight: 600; }
-.cf-rule-description { border: 1px solid var(--border); border-radius: 4px; margin: 0; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
-.cf-rule-description legend { font-size: 12px; color: var(--muted); padding: 0 4px; }
+.cf-rule-description { border: 1px solid var(--dialog-divider); border-radius: 6px; margin: 0; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; background: transparent; }
+.cf-rule-description legend { font-size: 13px; font-weight: 600; color: var(--text); padding: 0 6px; }
 .cf-desc-stack { display: flex; flex-direction: column; gap: 8px; }
 .cf-values-header-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .cf-edit-rule-dialog .cf-desc-inline-field { display: flex; align-items: center; gap: 8px; }
@@ -2157,18 +2200,6 @@ button:disabled { cursor: default; opacity: .5; }
   background: var(--top-field); border: 1px solid var(--border); color: var(--text); border-radius: 3px; cursor: pointer;
 }
 
-.cf-manage-dialog .dialog-actions,
-.cf-edit-rule-dialog .dialog-actions {
-  display: flex; justify-content: flex-end; gap: 8px; margin: 0; padding: 11px 16px; background: var(--sheet);
-}
-.cf-manage-dialog .dialog-actions button,
-.cf-edit-rule-dialog .dialog-actions button { width: 88px; height: 32px; background: var(--raised); }
-.cf-manage-dialog .dialog-actions button:disabled { opacity: 0.5; cursor: not-allowed; }
-.cf-manage-dialog .dialog-actions button.cf-primary-btn,
-.cf-edit-rule-dialog .dialog-actions button[type='submit'] {
-  background: var(--accent); border-color: var(--accent); color: var(--top-bar);
-}
-
 @media (forced-colors: active) {
   .ribbon-flyout .cf-gallery-tile:hover,
   .ribbon-flyout .cf-gallery-tile:focus-visible {
@@ -2186,8 +2217,12 @@ button:disabled { cursor: default; opacity: .5; }
 /* Data Validation dialog, alert dialog, in-cell dropdown & input message tooltip */
 .paste-dialog.data-validation-dialog { width: min(460px, calc(100vw - 24px)); max-width: none; }
 .data-validation-dialog > form { display: flex; flex-direction: column; gap: 10px; }
-.dv-tabs { margin-bottom: 2px; }
-.dv-tabpanel { min-height: 210px; display: flex; flex-direction: column; }
+.dv-tabs { margin: 0; }
+.dv-tabpanel {
+  min-height: 210px; display: flex; flex-direction: column;
+  margin-top: -10px; padding: 14px;
+  background: var(--dialog-tab-surface); border: 1px solid var(--dialog-divider); border-radius: 0 6px 6px 6px;
+}
 .dv-settings-pane,
 .dv-message-pane,
 .dv-error-pane { display: flex; flex-direction: column; gap: 10px; }
@@ -2236,13 +2271,6 @@ button:disabled { cursor: default; opacity: .5; }
 .dv-error-style-col { display: flex; flex-direction: column; gap: 14px; }
 .dv-error-icon-preview { display: flex; align-items: center; justify-content: center; padding: 6px 0; }
 .dv-error-fields-col { display: flex; flex-direction: column; gap: 10px; }
-
-.dv-dialog-footer {
-  display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--border);
-}
-.dv-dialog-footer .dialog-actions { margin: 0; }
-.dv-dialog-footer button { min-width: 82px; }
 
 .paste-dialog.validation-alert-dialog { width: min(400px, calc(100vw - 24px)); }
 .validation-alert-body {
@@ -2390,19 +2418,6 @@ button:disabled { cursor: default; opacity: .5; }
   white-space: nowrap;
 }
 .paste-dialog label.remove-duplicates-column-row:hover { background: var(--raised); }
-.remove-duplicates-dialog .dialog-actions button,
-.remove-duplicates-result-dialog .dialog-actions button { min-width: 82px; }
-.remove-duplicates-dialog .dialog-actions button[type='submit']:not(:disabled),
-.remove-duplicates-result-dialog .dialog-actions button[type='submit'] {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--top-bar);
-  font-weight: 600;
-}
-.remove-duplicates-dialog .dialog-actions button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
 .paste-dialog.remove-duplicates-result-dialog { width: min(400px, calc(100vw - 24px)); }
 .remove-duplicates-result-body {
   display: flex;
@@ -2423,12 +2438,6 @@ button:disabled { cursor: default; opacity: .5; }
   .remove-duplicates-columns-header { border-color: CanvasText; }
   .paste-dialog label.remove-duplicates-column-row:hover {
     background: Highlight;
-    color: HighlightText;
-  }
-  .remove-duplicates-dialog .dialog-actions button[type='submit']:not(:disabled),
-  .remove-duplicates-result-dialog .dialog-actions button[type='submit'] {
-    background: Highlight;
-    border-color: Highlight;
     color: HighlightText;
   }
 }

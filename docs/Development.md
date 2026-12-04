@@ -159,6 +159,10 @@ Remove-Item Env:PLAYWRIGHT_TEST_PORT
 
 It records cold worker start plus 20 warm unchanged sales-script runs under the pinned runtime in ignored `test-results/performance/python-timings.json`.
 
+## Dialog conventions
+
+New modal dialogs should use the shared primitives exported from `src/features/dialogs` (`ModalDialog`, `DialogTitleBar`, `DialogActions`) and the `--dialog-*` surface tokens in `src/styles/tokens.css`. Every modal dialog renders a full-bleed bottom footer strip (`--dialog-footer-bg` with a `--dialog-divider` top hairline), transparent `<fieldset>` group boxes bordered with `--dialog-divider`, and lifted `--dialog-tab-surface` tab pages when tabbed (`tests/unit/dialog-consistency.test.ts`).
+
 ## Workflow
 
 Update the affected [Features](Features.md) rows with test paths in the same change. Record pass/fail/skipped/unrun counts where available, not just "tested". A missing real-runtime or interop gate is a blocker for that capability claim. Fix introduced regressions before advancing. Do not add redundant implementation-mirroring tests merely to increase counts.

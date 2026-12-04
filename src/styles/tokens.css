@@ -6,6 +6,11 @@
   --sheet: #202020;
   --panel: #2b2b2b;
   --raised: #333333;
+  --dialog-bg: var(--panel);
+  --dialog-footer-bg: var(--sheet);
+  --dialog-divider: #3d3d3d;
+  --dialog-tab-bg: #242424;
+  --dialog-tab-surface: #323232;
   --text: #f5f5f5;
   --muted: #c8c8c8;
   --accent: #60cdff;

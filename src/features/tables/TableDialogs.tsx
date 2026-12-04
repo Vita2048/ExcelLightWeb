@@ -383,10 +383,10 @@ export function NameManagerDialog({
           </div>
           {error && <p className="dialog-error" role="alert">{error}</p>}
         </div>
+      </div>
 
-        <div className="dialog-actions">
-          <button type="button" onClick={onClose}>Close</button>
-        </div>
+      <div className="dialog-actions">
+        <button type="button" onClick={onClose}>Close</button>
       </div>
     </dialog>
   );
