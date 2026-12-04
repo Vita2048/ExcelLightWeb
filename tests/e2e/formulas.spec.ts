@@ -282,3 +282,24 @@ test('the production worker calculates a 1,000-formula chain and drops a reply s
     body: JSON.stringify({ browser: browser.version(), formulas: 1000, ...metrics }), contentType: 'application/json',
   });
 });
+
+test('ranks Insert Function search results by relevance and submits with Enter without Go', async ({ page }) => {
+  await page.goto(path);
+  await go(page, 'A1');
+  await page.getByRole('tab', { name: 'Formulas' }).click();
+  await page.getByRole('button', { name: 'Insert Function', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Insert Function' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Go', exact: true })).toHaveCount(0);
+
+  const search = dialog.getByRole('searchbox', { name: 'Search for a function:' });
+  await search.fill('sin');
+  const firstOption = dialog.getByRole('listbox').getByRole('option').first();
+  await expect(firstOption.locator('span')).toHaveText('SIN');
+  await expect(firstOption).toHaveAttribute('aria-selected', 'true');
+  await search.press('Enter');
+
+  const argsDialog = page.getByRole('dialog', { name: 'Function Arguments' });
+  await expect(argsDialog).toBeVisible();
+  await expect(argsDialog.locator('legend')).toHaveText('SIN');
+});

@@ -1134,7 +1134,7 @@ button:disabled { cursor: default; opacity: .5; }
 .insert-function-dialog .format-dialog-heading h2 { margin: 0; font-size: 16px; }
 .insert-function-body { display: grid; gap: 10px; }
 .insert-function-field { display: grid; gap: 4px; }
-.insert-function-search { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.insert-function-search { display: grid; grid-template-columns: minmax(0, 1fr); }
 .insert-function-search input, .insert-function-category select {
   height: 32px; padding: 0 8px; background: var(--top-field); border: 1px solid var(--border); border-radius: 4px; color: var(--text);
 }

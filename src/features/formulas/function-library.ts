@@ -641,8 +641,34 @@ export function searchFunctions(
 ): readonly NativeFunction[] {
   const trimmed = query.trim().toLowerCase();
   if (trimmed) {
-    return sortedAllFunctions.filter(name =>
-      name.toLowerCase().includes(trimmed) || catalog[name].description.toLowerCase().includes(trimmed));
+    const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+    const wholeWord = /^\w(?:.*\w)?$/u.test(trimmed) ? new RegExp(`\\b${escaped}\\b`, 'i') : undefined;
+    const tokens = trimmed.split(/\s+/u).filter(Boolean);
+    const multiToken = tokens.length > 1;
+    const tiers: NativeFunction[][] = [[], [], [], [], [], []];
+
+    for (const name of sortedAllFunctions) {
+      const lowerName = name.toLowerCase();
+      const desc = catalog[name].description;
+      const lowerDesc = desc.toLowerCase();
+      if (lowerName === trimmed) {
+        tiers[0]!.push(name);
+      } else if (lowerName.startsWith(trimmed)) {
+        tiers[1]!.push(name);
+      } else if (lowerName.includes(trimmed)) {
+        tiers[2]!.push(name);
+      } else if (wholeWord && wholeWord.test(desc)) {
+        tiers[3]!.push(name);
+      } else if (lowerDesc.includes(trimmed)) {
+        tiers[4]!.push(name);
+      } else if (multiToken) {
+        const haystack = `${lowerName} ${lowerDesc} ${functionCategory(name).toLowerCase()}`;
+        if (tokens.every(token => haystack.includes(token))) {
+          tiers[5]!.push(name);
+        }
+      }
+    }
+    return tiers.flat();
   }
   if (filter === 'Most Recently Used') return sanitizeRecentFunctions(recent);
   if (filter === 'All') return sortedAllFunctions;

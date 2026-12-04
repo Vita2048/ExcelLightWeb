@@ -47,6 +47,13 @@ describe('function library catalog', () => {
     expect(searchFunctions('', 'Logical')).toEqual(functionsByCategory.Logical);
     expect(searchFunctions('xlookup', 'Financial')).toContain('XLOOKUP');
     expect(searchFunctions('depreciation', 'Most Recently Used')).toEqual(expect.arrayContaining(['DB', 'DDB', 'SLN']));
+
+    const sinMatches = searchFunctions('sin', 'All');
+    expect(sinMatches[0]).toBe('SIN');
+    expect(sinMatches[1]).toBe('SINH');
+    expect(sinMatches.slice(2, 6)).toEqual(['ASIN', 'ASINH', 'IMSIN', 'IMSINH']);
+    expect(searchFunctions('sum', 'All')[0]).toBe('SUM');
+    expect(searchFunctions('present value', 'All')).toEqual(expect.arrayContaining(['PV', 'NPV']));
   });
 
   it('maintains a bounded deduplicated recently used list', () => {

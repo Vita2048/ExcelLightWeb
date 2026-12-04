@@ -28,7 +28,6 @@ export function InsertFunctionDialog({
   const listLabelId = useId();
   const optionPrefix = useId();
 
-  const [draftQuery, setDraftQuery] = useState('');
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<InsertFunctionFilter>(initialCategory);
 
@@ -37,6 +36,7 @@ export function InsertFunctionDialog({
     [query, category, recentFunctions],
   );
   const [selected, setSelected] = useState<NativeFunction | undefined>(() => matches[0]);
+  const lastQuery = useRef(query);
 
   useLayoutEffect(() => {
     if (!dialog.current?.open) dialog.current?.showModal();
@@ -45,8 +45,10 @@ export function InsertFunctionDialog({
   }, []);
 
   useEffect(() => {
-    setSelected(current => (current && matches.includes(current) ? current : matches[0]));
-  }, [matches]);
+    const queryChanged = lastQuery.current !== query;
+    lastQuery.current = query;
+    setSelected(current => ((!queryChanged && current && matches.includes(current)) ? current : matches[0]));
+  }, [matches, query]);
 
   useEffect(() => {
     if (!selected || !listbox.current) return;
@@ -54,17 +56,12 @@ export function InsertFunctionDialog({
     active?.scrollIntoView({ block: 'nearest' });
   }, [selected]);
 
-  function runSearch() {
-    setQuery(draftQuery);
-  }
-
   function handleCategoryChange(next: InsertFunctionFilter) {
     setCategory(next);
-    setDraftQuery('');
     setQuery('');
   }
 
-  function handleListKey(event: KeyboardEvent<HTMLDivElement>) {
+  function handleListKey(event: KeyboardEvent<HTMLElement>) {
     if (!matches.length) return;
     const current = selected ? matches.indexOf(selected) : -1;
     let next: number | undefined;
@@ -109,21 +106,11 @@ export function InsertFunctionDialog({
                 ref={searchInput}
                 id={searchId}
                 type="search"
-                placeholder="Type a brief description of what you want to do and then click Go"
-                value={draftQuery}
-                onChange={event => {
-                  const val = event.currentTarget.value;
-                  setDraftQuery(val);
-                  setQuery(val);
-                }}
-                onKeyDown={event => {
-                  if (event.key === 'Enter') {
-                    event.preventDefault();
-                    runSearch();
-                  }
-                }}
+                placeholder="Search by function name or description"
+                value={query}
+                onChange={event => setQuery(event.currentTarget.value)}
+                onKeyDown={handleListKey}
               />
-              <button type="button" onClick={runSearch}>Go</button>
             </div>
           </div>
 
