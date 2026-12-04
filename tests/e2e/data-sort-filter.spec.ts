@@ -272,3 +272,37 @@ test('opens the Sort dialog with the sort already applied to the table', async (
   await sort.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(sort).toBeHidden();
 });
+
+test('filters a column to (Blanks) only', async ({ page }) => {
+  await page.goto(path);
+  await enter(page, [
+    ['A1', 'Ticket'], ['B1', 'Reply hrs'],
+    ['A2', 'T-1'], ['B2', '2.5'],
+    ['A3', 'T-2'],
+    ['A4', 'T-3'], ['B4', '4.0'],
+  ]);
+  await go(page, 'A1');
+  await page.getByRole('tab', { name: 'Data', exact: true }).click();
+  await page.getByRole('button', { name: 'Filter', exact: true }).click();
+  await expect(page.locator('.edit-status')).toContainText('Filter applied to A1:B4.');
+
+  await page.getByRole('button', { name: 'Filter Reply hrs', exact: true }).click();
+  const dropdown = page.getByRole('dialog', { name: 'Filter Reply hrs', exact: true });
+  const ok = dropdown.getByRole('button', { name: 'OK', exact: true });
+  await dropdown.getByRole('checkbox', { name: '(Select All)' }).uncheck();
+  await expect(ok).toBeDisabled();
+  await dropdown.getByRole('checkbox', { name: '(Blanks)' }).check();
+  await expect(ok).toBeEnabled();
+  await ok.click();
+  await expect(dropdown).toBeHidden();
+
+  await expect(page.locator('.edit-status')).toContainText('Filtered Reply hrs. 1 of 3 records');
+  await expect(page.getByRole('gridcell', { name: 'A2, T-1' })).toHaveCount(0);
+  await expect(page.getByRole('gridcell', { name: 'A3, T-2' })).toBeAttached();
+  await expect(page.getByRole('gridcell', { name: 'A4, T-3' })).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Clear filter' }).click();
+  await expect(page.getByRole('gridcell', { name: 'A2, T-1' })).toBeAttached();
+  await expect(page.getByRole('gridcell', { name: 'A3, T-2' })).toBeAttached();
+  await expect(page.getByRole('gridcell', { name: 'A4, T-3' })).toBeAttached();
+});

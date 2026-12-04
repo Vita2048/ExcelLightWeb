@@ -25,7 +25,7 @@ export function FilterDropdown({ anchor, header, textColumn, values, selected, h
   const shown = query.trim().length === 0 ? values :
     values.filter(value => value.label.toLowerCase().includes(query.trim().toLowerCase()));
   const shownSelected = shown.filter(value => chosen.has(value.key)).length;
-  const selectedCount = values.filter(value => value.key.length > 0 && chosen.has(value.key)).length;
+  const selectedCount = values.filter(value => chosen.has(value.key)).length;
   const allChecked = shown.length > 0 && shownSelected === shown.length;
   const someChecked = shownSelected > 0 && !allChecked;
 
