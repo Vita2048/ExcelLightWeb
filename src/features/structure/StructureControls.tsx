@@ -6,7 +6,7 @@ import { DialogTitleBar } from '../dialogs/DialogTitleBar';
 import { DialogActions } from '../dialogs/DialogActions';
 
 export type StructureAction = 'insert-cells' | 'delete-cells' | 'insert-row' | 'insert-column' |
-  'delete-row' | 'delete-column' | 'insert-sheet' | 'delete-sheet' | 'rename-sheet' | 'place-sheet' |
+  'delete-row' | 'delete-column' | 'insert-sheet' | 'delete-sheet' | 'rename-sheet' | 'place-sheet' | 'hide-sheet' | 'unhide-sheet' |
   'format-cells' | 'size-row' | 'size-column' | 'fit-row' | 'fit-column' | 'hide-row' | 'hide-column' | 'show-row' | 'show-column';
 
 export const structureLabels: Record<StructureAction, string> = {
@@ -15,7 +15,7 @@ export const structureLabels: Record<StructureAction, string> = {
   'insert-row': 'Insert Sheet Rows', 'insert-column': 'Insert Sheet Columns',
   'delete-row': 'Delete Sheet Rows', 'delete-column': 'Delete Sheet Columns',
   'insert-sheet': 'Insert Sheet', 'delete-sheet': 'Delete Sheet', 'rename-sheet': 'Rename Sheet',
-  'place-sheet': 'Move or Copy Sheet…', 'size-row': 'Row Height…', 'size-column': 'Column Width…',
+  'place-sheet': 'Move or Copy Sheet…', 'hide-sheet': 'Hide', 'unhide-sheet': 'Unhide…', 'size-row': 'Row Height…', 'size-column': 'Column Width…',
   'fit-row': 'AutoFit Row Height', 'fit-column': 'AutoFit Column Width',
   'hide-row': 'Hide Rows', 'hide-column': 'Hide Columns', 'show-row': 'Unhide Rows', 'show-column': 'Unhide Columns',
 };
@@ -36,7 +36,7 @@ export function StructureRibbon({ onAction }: { onAction: (action: StructureActi
   </fieldset>;
 }
 
-export type DialogAction = 'insert-cells' | 'delete-cells' | 'delete-sheet' | 'place-sheet' | 'size-row' | 'size-column';
+export type DialogAction = 'insert-cells' | 'delete-cells' | 'delete-sheet' | 'place-sheet' | 'unhide-sheet' | 'size-row' | 'size-column';
 export interface StructureInput { readonly axis: Axis; readonly entire: boolean; readonly before: string; readonly copy: boolean; readonly size: number }
 export function StructureDialog({ action, target, sheets, initialSize, onSubmit, onCancel }: {
   action: DialogAction;
@@ -50,6 +50,9 @@ export function StructureDialog({ action, target, sheets, initialSize, onSubmit,
   const [error, setError] = useState('');
   const shift = action === 'insert-cells' || action === 'delete-cells';
   const place = action === 'place-sheet';
+  const unhide = action === 'unhide-sheet';
+  const hiddenSheets = sheets.filter(item => item.hidden);
+  const visibleSheets = sheets.filter(item => !item.hidden);
   const size = action === 'size-row' || action === 'size-column';
   const deleting = action === 'delete-cells';
   const title = shift ? deleting ? 'Delete' : 'Insert' : structureLabels[action].replace('…', '');
@@ -82,11 +85,15 @@ export function StructureDialog({ action, target, sheets, initialSize, onSubmit,
       </fieldset>}
       {place && <>
         <label>Before worksheet<select name="before" defaultValue={target.id} autoFocus>
-          {sheets.map(sheet => <option key={sheet.id} value={sheet.id}>{sheet.name}</option>)}
+          {visibleSheets.map(sheet => <option key={sheet.id} value={sheet.id}>{sheet.name}</option>)}
           <option value="">Move to end</option>
         </select></label>
         <label className="structure-checkbox"><input type="checkbox" name="copy" /> Create a copy</label>
       </>}
+      {unhide && <label>Unhide sheet<select name="before" size={Math.min(6, Math.max(2, hiddenSheets.length))}
+        defaultValue={hiddenSheets[0]?.id ?? ''} autoFocus>
+        {hiddenSheets.map(sheet => <option key={sheet.id} value={sheet.id}>{sheet.name}</option>)}
+      </select></label>}
       {size && <label>Size in pixels<input name="size" type="number" min="4" max="4096" step="any" required autoFocus defaultValue={initialSize} /></label>}
       {action === 'delete-sheet' && <p>Delete {target.name} and its contents? References to it become #REF!.</p>}
       {error && <p role="alert">{error}</p>}
@@ -101,8 +108,9 @@ export interface StructureSubmenuAction {
   readonly onSelect: () => void;
 }
 
-export function StructureMenu({ x, y, actions, sparklineActions, onAction, onClose }: {
+export function StructureMenu({ x, y, actions, disabledActions, sparklineActions, onAction, onClose }: {
   x: number; y: number; actions: readonly StructureAction[];
+  disabledActions?: readonly StructureAction[] | undefined;
   sparklineActions?: readonly StructureSubmenuAction[] | undefined;
   onAction: (action: StructureAction) => void; onClose: () => void;
 }) {
@@ -115,7 +123,7 @@ export function StructureMenu({ x, y, actions, sparklineActions, onAction, onClo
     const node = ref.current!;
     node.style.left = Math.max(0, Math.min(x, innerWidth - node.offsetWidth)) + 'px';
     node.style.top = Math.max(0, Math.min(y, innerHeight - node.offsetHeight)) + 'px';
-    node.querySelector('button')?.focus();
+    node.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
     function dismiss(event: PointerEvent) {
       const target = event.target as Node;
       if (!node.contains(target) && !subRef.current?.contains(target)) onClose();
@@ -145,12 +153,12 @@ export function StructureMenu({ x, y, actions, sparklineActions, onAction, onClo
       }
       if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
         event.preventDefault();
-        const buttons = [...event.currentTarget.querySelectorAll('button')];
+        const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
         const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
         buttons[(index + buttons.length + (event.key === 'ArrowUp' ? -1 : 1)) % buttons.length]?.focus();
       }
     }}>
-      {actions.map(action => <button key={action} type="button" onClick={() => onAction(action)}>{structureLabels[action]}</button>)}
+      {actions.map(action => <button key={action} type="button" disabled={disabledActions?.includes(action)} onClick={() => onAction(action)}>{structureLabels[action]}</button>)}
       {sparklineActions && sparklineActions.length > 0 && (
         <button
           ref={subTriggerRef}

@@ -20,6 +20,29 @@ function makeDoc(cells: readonly CellDocument[], rules: readonly DataValidationR
 }
 
 describe('data validation pure evaluator', () => {
+  it('lists and validates source values using the source cells number format (P1-P4)', () => {
+    const makeId = makeGuidFactory();
+    const sourceCells: CellDocument[] = [1, 2, 3, 4].map((value, i) => ({
+      id: makeId(), row: i + 2, column: 1, content: { kind: 'number' as const, value }, style: { numberFormat: 'P#' },
+    }));
+    const validators = { ...emptySheet(makeId(), 'Validators'), cells: sourceCells };
+    const doc = makeDoc([], [], [validators]);
+    const sheetId = doc.sheets[0]!.id;
+    const rule: DataValidationRule = {
+      id: makeId(), sqref: [{ row: 6, column: 5, rows: 1, columns: 1 }], type: 'list',
+      formula1: "='Validators'!$A$2:$A$5",
+    };
+    const at = { row: 6, column: 5 };
+    expect(resolveValidationListItems(doc, sheetId, at, rule)).toEqual(['P1', 'P2', 'P3', 'P4']);
+    const check = (content: CellDocument['content']) => evaluateDataValidationCell(doc, sheetId, at, { content }, rule).valid;
+    expect(check({ kind: 'text', value: 'P3' })).toBe(true);
+    expect(check({ kind: 'number', value: 3 })).toBe(true);
+    expect(check({ kind: 'text', value: 'P5' })).toBe(false);
+    expect(check({ kind: 'number', value: 5 })).toBe(false);
+
+    const named = { ...doc, names: [{ id: makeId(), name: 'Prio', area: { sheetId: validators.id, row: 2, column: 1, rows: 4, columns: 1 } }] };
+    expect(resolveValidationListItems(named, sheetId, at, { ...rule, formula1: '=Prio' })).toEqual(['P1', 'P2', 'P3', 'P4']);
+  });
   it('resolves inline lists, >4-row range lists, dynamic array spill lists, and cross-sheet lists', () => {
     const makeId = makeGuidFactory();
     const listCells: CellDocument[] = Array.from({ length: 7 }, (_, i) => ({

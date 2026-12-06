@@ -25,6 +25,8 @@ export type SheetChange =
   | { kind: 'add'; after: boolean }
   | { kind: 'rename'; name: string }
   | { kind: 'delete' }
+  | { kind: 'hide' }
+  | { kind: 'unhide' }
   | { kind: 'place'; before: string; copy: boolean };
 
 export function changeSheet(basis: WorkbookSnapshot, id: string, change: SheetChange, makeId: IdFactory) {
@@ -40,9 +42,10 @@ export function changeSheet(basis: WorkbookSnapshot, id: string, change: SheetCh
   let label: string;
   if (change.kind === 'delete') {
     requireDocument(sheets.length > 1, 'A workbook must retain at least one worksheet.');
+    requireDocument(sheets.some(sheet => sheet.id !== id && !sheet.hidden), 'A workbook must retain at least one visible worksheet.');
     const originalOrder = sheets.map(sheet => sheet.name);
     sheets.splice(index, 1);
-    active = sheets[Math.min(index, sheets.length - 1)]!.id;
+    active = nearestVisible(sheets, Math.min(index, sheets.length - 1)).id;
     sheets = sheets.map(sheet => {
       const next = rewriteCells(sheet, source => rewriteSheetReferences(source, target.name, undefined, originalOrder));
       const updatedCf = withConditionalFormats(
@@ -74,6 +77,18 @@ export function changeSheet(basis: WorkbookSnapshot, id: string, change: SheetCh
       charts = kept.length > 0 ? kept : undefined;
     }
     label = 'Delete Sheet';
+  } else if (change.kind === 'hide') {
+    requireDocument(sheets.filter(sheet => !sheet.hidden).length > 1, 'A workbook must retain at least one visible worksheet.');
+    requireDocument(!target.hidden, 'The worksheet is already hidden.');
+    sheets[index] = { ...target, hidden: true };
+    active = nearestVisible(sheets, index).id;
+    label = 'Hide Sheet';
+  } else if (change.kind === 'unhide') {
+    requireDocument(target.hidden, 'The worksheet is not hidden.');
+    const { hidden: _hidden, ...visible } = target;
+    sheets[index] = visible;
+    active = id;
+    label = 'Unhide Sheet';
   } else if (change.kind === 'rename') {
     const name = change.name.trim();
     requireDocument(name.length > 0 && name.length <= documentLimits.sheetNameLength &&
@@ -126,8 +141,9 @@ export function changeSheet(basis: WorkbookSnapshot, id: string, change: SheetCh
       const copiedCf = cloneConditionalFormatsForSheetCopy(target.conditionalFormats, target.name, name, makeId);
       const copiedSparklines = cloneSparklineGroupsForSheetCopy(target.sparklineGroups, target.name, name, makeId);
       const copiedValidations = cloneDataValidationsForSheetCopy(target.dataValidations, target.name, name, makeId);
+      const { hidden: _copyHidden, ...copyVisible } = copy;
       next = withDataValidations(withSparklineGroups(
-        withConditionalFormats({ ...copy, id: active, name, cells: copy.cells.map(cell => {
+        withConditionalFormats({ ...copyVisible, id: active, name, cells: copy.cells.map(cell => {
           if (cell.spillKind === 'pivot') {
             const { spillOwner: _owner, spillKind: _kind, ...rest } = cell;
             return { ...rest, id: makeId() };
@@ -180,6 +196,12 @@ export function changeSheet(basis: WorkbookSnapshot, id: string, change: SheetCh
   const { pivots: _oldPivots, charts: _oldCharts, ...restDoc } = document;
   const nextDoc = { ...restDoc, sheets, names, ...(pivots ? { pivots } : {}), ...(charts ? { charts } : {}) };
   return { active, command: { kind: 'structure', label, document: nextDoc } satisfies StructureCommand };
+}
+
+function nearestVisible(sheets: readonly SheetDocument[], index: number): SheetDocument {
+  for (let i = index; i < sheets.length; i++) if (!sheets[i]!.hidden) return sheets[i]!;
+  for (let i = Math.min(index, sheets.length) - 1; i >= 0; i--) if (!sheets[i]!.hidden) return sheets[i]!;
+  return sheets[0]!;
 }
 
 function rewriteCell(cell: CellDocument, rewrite: (source: string) => string): CellDocument {

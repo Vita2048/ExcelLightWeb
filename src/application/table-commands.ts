@@ -1,10 +1,10 @@
 import { rewriteChartFormulaRefs } from '../core/chart';
-import { rewriteConditionalFormatFormulas, withConditionalFormats } from '../core/conditional-format';
+import { normalizeRulePriorities, rewriteConditionalFormatFormulas, withConditionalFormats } from '../core/conditional-format';
 import { rewriteDataValidationRuleFormulas, withDataValidations } from '../core/data-validation';
 import { rewriteSparklineGroupFormulas, withSparklineGroups } from '../core/sparkline';
 import { columnLetters, parseFormula, quoteSheet, referenceBox, renameTableReferences, shiftEnclosedRows } from '../core/formula-references';
 import { formatCellValue } from '../core/formats/cell-format';
-import { cellKey, findCell, type CellContent, type CellDocument, type IdFactory, type SheetDocument,
+import { cellKey, findCell, type CellContent, type CellDocument, type CellExtent, type IdFactory, type SheetDocument,
   type TableDesign, type WorkbookDocument, type WorkbookName } from '../core/workbook';
 import { lastColumn, lastRow, ownsTableFilter, tableDesign, tableInputExtent } from '../core/workbook-names';
 import { ordinalNameKey, overlaps, requireDocument, validateExtent } from '../core/workbook-validation';
@@ -338,6 +338,94 @@ export function changeTableDesign(basis: WorkbookSnapshot, id: string, patch: Pa
   return { kind: 'structure', label: 'Table Design', document: syncFilter(put(document, table), table, prior) };
 }
 
+function syncTableColumnRules(document: WorkbookDocument, prior: WorkbookName, table: WorkbookName): WorkbookDocument {
+  if (prior.area.invalid || table.area.invalid || prior.area.sheetId !== table.area.sheetId) return document;
+  const sheet = tableSheet(document, table.area);
+  const oldDesign = tableDesign(prior);
+  const newDesign = tableDesign(table);
+  const oldDataTop = prior.area.row + (oldDesign.headerRow ? 1 : 0);
+  const oldDataBottom = lastRow(prior.area) - (oldDesign.totalRow ? 1 : 0);
+  const newDataTop = table.area.row + (newDesign.headerRow ? 1 : 0);
+  const newDataBottom = lastRow(table.area) - (newDesign.totalRow ? 1 : 0);
+  const oldFullTop = prior.area.row;
+  const oldFullBottom = lastRow(prior.area);
+  const newFullTop = table.area.row;
+  const newFullBottom = lastRow(table.area);
+  const oldLeft = prior.area.column;
+  const oldRight = lastColumn(prior.area);
+  const newLeft = table.area.column;
+  const newRight = lastColumn(table.area);
+
+  const remapExtent = (area: CellExtent): CellExtent | undefined => {
+    if (area.column < oldLeft || lastColumn(area) > oldRight) return area;
+    let targetTop: number;
+    let targetBottom: number;
+    if (oldDataTop <= oldDataBottom && area.row === oldDataTop && lastRow(area) === oldDataBottom) {
+      targetTop = newDataTop;
+      targetBottom = newDataBottom;
+    } else if (area.row === oldFullTop && lastRow(area) === oldFullBottom) {
+      targetTop = newFullTop;
+      targetBottom = newFullBottom;
+    } else {
+      return area;
+    }
+    if (targetTop > targetBottom) return undefined;
+    const allColumns = area.column === oldLeft && lastColumn(area) === oldRight;
+    const colLeft = allColumns ? newLeft : Math.max(area.column, newLeft);
+    const colRight = allColumns ? newRight : Math.min(lastColumn(area), newRight);
+    if (colLeft > colRight) return undefined;
+    const rows = targetBottom - targetTop + 1;
+    const columns = colRight - colLeft + 1;
+    if (area.row === targetTop && area.column === colLeft && area.rows === rows && area.columns === columns) {
+      return area;
+    }
+    return { row: targetTop, column: colLeft, rows, columns };
+  };
+
+  let updated = sheet;
+  if (sheet.conditionalFormats && sheet.conditionalFormats.length > 0) {
+    let cfChanged = false;
+    const nextCf = [];
+    for (const rule of sheet.conditionalFormats) {
+      let areasChanged = false;
+      const areas: CellExtent[] = [];
+      for (const area of rule.appliesTo) {
+        const mapped = remapExtent(area);
+        if (mapped !== area) areasChanged = true;
+        if (mapped) areas.push(mapped);
+      }
+      if (areasChanged) cfChanged = true;
+      if (areas.length > 0) {
+        nextCf.push(areasChanged ? { ...rule, appliesTo: areas } : rule);
+      }
+    }
+    if (cfChanged) {
+      updated = withConditionalFormats(updated, normalizeRulePriorities(nextCf));
+    }
+  }
+  if (updated.dataValidations && updated.dataValidations.length > 0) {
+    let dvChanged = false;
+    const nextDv = [];
+    for (const rule of updated.dataValidations) {
+      let sqrefChanged = false;
+      const sqref: CellExtent[] = [];
+      for (const area of rule.sqref) {
+        const mapped = remapExtent(area);
+        if (mapped !== area) sqrefChanged = true;
+        if (mapped) sqref.push(mapped);
+      }
+      if (sqrefChanged) dvChanged = true;
+      if (sqref.length > 0) {
+        nextDv.push(sqrefChanged ? { ...rule, sqref } : rule);
+      }
+    }
+    if (dvChanged) {
+      updated = withDataValidations(updated, nextDv);
+    }
+  }
+  return updated === sheet ? document : replaceSheet(document, updated);
+}
+
 export function resizeTable(basis: WorkbookSnapshot, entry: WorkbookName, makeId: IdFactory): StructureCommand {
   let { document } = basis;
   const prior = document.names.find(name => name.id === entry.id);
@@ -374,7 +462,7 @@ export function resizeTable(basis: WorkbookSnapshot, entry: WorkbookName, makeId
     });
     document = writeRow(document, area, lastRow(area), totals, makeId);
   }
-  document = put(normalizeHeaders(document, table, makeId), table);
+  document = syncTableColumnRules(put(normalizeHeaders(document, table, makeId), table), prior, table);
   return { kind: 'structure', label: 'Resize table', document: syncFilter(document, table, prior) };
 }
 

@@ -207,7 +207,19 @@ export function formatNumber(value: number, code?: string, locale?: string): For
   const culture = explicitFormatLocale(code) ?? formatLocale(locale);
   const unsigned = index === 1 || index === 0 && !!section.condition;
   const formatted = numberSection(unsigned ? Math.abs(value) : value, section, culture);
-  return { text: formatted, ...(!conditional && section.color && { color: section.color }) };
+  return { text: formatted, ...(section.color && { color: section.color }) };
+}
+
+export function formatText(value: string, code?: string): FormattedCell {
+  if (!code || /^general$/iu.test(code)) return { text: value };
+  const parsed = formatSections(code);
+  if (!parsed) return { text: value };
+  const section = parsed.length === 4 ? parsed[3]!
+    : parsed.length === 1 && parsed[0]!.tokens.some(token => symbol(token, '@')) ? parsed[0]! : undefined;
+  if (!section) return { text: value };
+  const text = section.tokens.map(token =>
+    symbol(token, '@') ? value : token.kind === 'digit' ? token.raw : literal(token)).join('');
+  return { text, ...(section.color && { color: section.color }) };
 }
 
 export function displayCellValue(cell: CellDocument | undefined, source = false): CellContent | CellCache | undefined {
@@ -238,7 +250,9 @@ export function formatCellValue(cell: CellDocument | undefined, code?: string): 
   let formatted: FormattedCell;
   if (!value || value.kind === 'blank' || value.kind === 'formula' || value.kind === 'python') formatted = emptyFormatted;
   else if (value.kind === 'number') formatted = formatNumber(value.value, effectiveCode);
-  else formatted = { text: value.kind === 'boolean' ? value.value ? 'TRUE' : 'FALSE' : value.value };
+  else if (value.kind === 'text') formatted = formatText(value.value, effectiveCode);
+  else if (value.kind === 'boolean') formatted = { text: value.value ? 'TRUE' : 'FALSE' };
+  else formatted = { text: value.value };
   if (useDefault && Object.isFrozen(cell)) formattedCache.set(cell, formatted);
   return formatted;
 }

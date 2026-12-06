@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { resolveValidationListItems } from '../../calculation/data-validation';
+import { resolveValidationListEntries } from '../../calculation/data-validation';
 import type { DataValidationRule } from '../../core/data-validation';
 import type { Coordinate, DocumentId, WorkbookDocument } from '../../core/workbook';
 
@@ -44,10 +44,12 @@ export function ValidationOverlay({
   const handledSignal = useRef(openSignal);
 
   const hasDropdown = rule.type === 'list' && rule.showDropDown !== false;
-  const items = useMemo(
-    () => (open && hasDropdown ? resolveValidationListItems(workbookDoc, sheetId, coord, rule) : []),
+  const entries = useMemo(
+    () => (open && hasDropdown ? resolveValidationListEntries(workbookDoc, sheetId, coord, rule) : []),
     [open, hasDropdown, workbookDoc, sheetId, coord.row, coord.column, rule],
   );
+
+  const items = useMemo(() => entries.map(entry => entry.display), [entries]);
 
   // Close when active cell or rule changes.
   useEffect(() => {
@@ -65,7 +67,8 @@ export function ValidationOverlay({
   // Focus listbox & initialize highlighted index when opened.
   useEffect(() => {
     if (!open) return;
-    const matchIdx = items.findIndex(item => item.toLowerCase() === currentValueText.toLowerCase());
+    const matchIdx = entries.findIndex(entry => entry.display.toLowerCase() === currentValueText.toLowerCase() ||
+      entry.raw.toLowerCase() === currentValueText.toLowerCase());
     setActiveIndex(matchIdx >= 0 ? matchIdx : 0);
     queueMicrotask(() => listboxRef.current?.focus());
   }, [open, items.length]);
@@ -106,9 +109,9 @@ export function ValidationOverlay({
     : cellRect.bottom + 6;
 
   function commitIndex(idx: number) {
-    const chosen = items[idx];
+    const chosen = entries[idx];
     setOpen(false);
-    if (chosen !== undefined) onSelectValue(chosen);
+    if (chosen !== undefined) onSelectValue(chosen.raw);
     onReturnFocus();
   }
 
@@ -190,7 +193,8 @@ export function ValidationOverlay({
             <div className="validation-dropdown-empty">(No items)</div>
           ) : (
             items.map((item, idx) => {
-              const selected = item.toLowerCase() === currentValueText.toLowerCase();
+              const selected = item.toLowerCase() === currentValueText.toLowerCase() ||
+                entries[idx]?.raw.toLowerCase() === currentValueText.toLowerCase();
               const highlighted = idx === activeIndex;
               return (
                 <button

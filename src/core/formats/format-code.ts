@@ -13,8 +13,25 @@ export interface FormatSection {
 const colors: Readonly<Record<string, string>> = {
   black: '000000', blue: '0000FF', cyan: '00FFFF', green: '008000', magenta: 'FF00FF', red: 'FF0000', white: 'FFFFFF', yellow: 'FFFF00',
 };
-const lexical = /"[^"]*"|\\.|[_*].|\[[^\]]*\]|general|am\/pm|a\/p|e[+-]|y+|m+|d+|h+|s+|g+|[0#?]|[1-9]\d*|[-+ /:!^&'~{}<>=(),.%$@;]|[^\x00-\x7f]/iyu;
+const indexedColors: readonly string[] = [
+  '000000', 'FFFFFF', 'FF0000', '00FF00', '0000FF', 'FFFF00', 'FF00FF', '00FFFF',
+  '800000', '008000', '000080', '808000', '800080', '008080', 'C0C0C0', '808080',
+  '9999FF', '993366', 'FFFFCC', 'CCFFFF', '660066', 'FF8080', '0066CC', 'CCCCFF',
+  '000080', 'FF00FF', 'FFFF00', '00FFFF', '800080', '800000', '008080', '0000FF',
+  '00CCFF', 'CCFFFF', 'CCFFCC', 'FFFF99', '99CCFF', 'FF99CC', 'CC99FF', 'FFCC99',
+  '3366FF', '33CCCC', '99CC00', 'FFCC00', 'FF9900', 'FF6600', '666699', '969696',
+  '003366', '339966', '003300', '333300', '993300', '993366', '333399', '333333',
+];
+const conditionDirective = /^(<>|<=|>=|[<>=])([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)$/iu;
+const lexical = /"[^"]*"|\\.|[_*].|\[[^\]]*\]|general|am\/pm|a\/p|e[+-]|[a-z]+|[0#?]|[1-9]\d*|[-+ /:!^&'~{}<>=(),.%$@;]|[^"\\_*[\];\x00-\x1f]/iyu;
 const cache = new Map<string, readonly FormatSection[] | null>();
+
+function directiveColor(text: string): string | undefined {
+  const named = colors[text.toLowerCase()];
+  if (named) return named;
+  const indexed = /^color\s*([1-9]|[1-4]\d|5[0-6])$/iu.exec(text);
+  return indexed ? indexedColors[Number(indexed[1]) - 1] : undefined;
+}
 
 function parseFormat(code: string): readonly FormatSection[] | null {
   if (!code || code.length > documentLimits.numberFormatLength || /[\x00-\x1f]/u.test(code)) return null;
@@ -35,14 +52,26 @@ function parseFormat(code: string): readonly FormatSection[] | null {
     else if (first === '*') add('fill', raw.slice(1));
     else if (first === '[') {
       const body = raw.slice(1, -1);
+      if (!body) return null;
       if (/^[hms]+$/iu.test(body)) add('elapsed', body.toLowerCase());
-      else add('directive', body);
+      else {
+        if (/^[<>=]/u.test(body) && !conditionDirective.test(body)) return null;
+        add('directive', body);
+      }
     } else if (/^[0#?]$/u.test(raw)) add('digit');
     else if (lower === 'general') add('general');
     else if (lower === 'am/pm' || lower === 'a/p') add('period');
     else if (/^e[+-]$/u.test(lower)) add('exponent');
-    else if (/^[ymdhsg]/u.test(lower)) add('date', lower);
-    else add('symbol');
+    else if (/^[a-z]+$/u.test(lower)) {
+      if (/^[ymdhsg]+$/u.test(lower)) {
+        for (const run of lower.match(/y+|m+|d+|h+|s+|g+/gu)!) {
+          sections.at(-1)!.push({ kind: 'date', text: run, raw: run });
+        }
+      } else {
+        add('literal', raw);
+      }
+    } else if (/^(?:[1-9]\d*|[-+ /:!^&'~{}<>=(),.%$@])$/u.test(raw)) add('symbol');
+    else add('literal', raw);
   }
   const parsed = sections.map(tokens => {
     const dateTokens = tokens.filter(token => token.kind === 'date' || token.kind === 'elapsed').map(token => token.text[0]);
@@ -50,9 +79,8 @@ function parseFormat(code: string): readonly FormatSection[] | null {
       dateTokens.includes('h') || dateTokens.includes('s');
     const date = dateTokens.includes('y') || dateTokens.includes('d') || !time && dateTokens.includes('m');
     const directives = tokens.filter(token => token.kind === 'directive');
-    const color = directives.map(token => colors[token.text.toLowerCase()]).find(Boolean);
-    const match = directives.map(token =>
-      /^(<>|<=|>=|[<>=])([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)$/iu.exec(token.text)).find(Boolean);
+    const color = directives.map(token => directiveColor(token.text)).find(Boolean);
+    const match = directives.map(token => conditionDirective.exec(token.text)).find(Boolean);
     let condition: FormatSection['condition'];
     if (match) {
       const [, operator, operand] = match;

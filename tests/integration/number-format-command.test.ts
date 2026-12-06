@@ -88,3 +88,15 @@ it('formats whole columns cleanly and invalidates filtered SUBTOTAL formulas whe
   const gen2 = runNativeGeneration(session.active, 'automatic', gen1.generation);
   expect(gen2.updates[0]?.cache).toEqual({ kind: 'number', value: 0 });
 });
+
+it('applies custom unquoted literal formats like P# and 0.00 pcs via applyNumberFormat', () => {
+  const { session, range, target, cell } = fixture();
+  session.execute({ kind: 'set-cells', edits: [
+    { target: target(1), content: { kind: 'number', value: 5 } },
+    { target: target(2), content: { kind: 'number', value: 12.3 } },
+  ] });
+  session.execute(applyNumberFormat(session.capture(), [{ ...range, rows: 1 }], { code: 'P#' }));
+  expect(cell(1)?.style?.numberFormat).toBe('P#');
+  session.execute(applyNumberFormat(session.capture(), [{ ...range, row: 2, rows: 1 }], { code: '0.00 pcs' }));
+  expect(cell(2)?.style?.numberFormat).toBe('0.00 pcs');
+});

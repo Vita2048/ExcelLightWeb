@@ -31,8 +31,8 @@
     {
       "path": "docs/showcase/Support-SLA.exlt",
       "sourcePath": "docs/showcase/sla/Support-SLA.exlt",
-      "sha256": "6a4e1258701b2be5c72bb14e710bbf92edc6f279f1241ac386313fb258d98c02",
-      "bytes": 403579,
+      "sha256": "ce64744b8a44d8118a6330db0d88247213ce36a0325231057b1414b107476dd2",
+      "bytes": 415647,
       "purpose": "Synthetic SLA tickets, workbook links and saved charts",
       "rights": "Authored for this repository by the project owner; no third-party redistribution rights apply to this bundled example.",
       "expectedValues": "tests/fixtures/sla/Expected-values.json"
@@ -88,7 +88,7 @@
     {
       "path": "tests/fixtures/sla/Expected-values.json",
       "sourcePath": "tests/ExcelLite.Tests/SlaShowcaseChecks.cs",
-      "sha256": "1a0b71a9a6eb20e7ecdfc9bf4cdce958ca9fc6610f16e495067383e82ea59323",
+      "sha256": "ef16b4c11164717f3dbc0911d392a007ae9a3ca4b6d77594eca5792f233ead6d",
       "bytes": 1180,
       "purpose": "Derived behavioral expectations",
       "expectedValues": "tests/ExcelLite.Tests/SlaShowcaseChecks.cs"

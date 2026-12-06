@@ -211,31 +211,46 @@ function parseTsv(text: string): Field[][] {
   return rows;
 }
 
-function destination(basis: WorkbookSnapshot, target: EditRange, rows: number, columns: number) {
+function destination(basis: WorkbookSnapshot, target: EditRange, rows: number, columns: number, cut = false) {
   const sheet = checkedSheet(basis, target);
-  const range = { ...target, rows, columns };
-  checkedSheet(basis, range);
   const scalarInMerge = rows === 1 && columns === 1 && sheet.merges.some(merge =>
     merge.row === target.row && merge.column === target.column &&
     (target.rows === 1 && target.columns === 1 || target.rows === merge.rows && target.columns === merge.columns));
-  requireDocument(scalarInMerge || target.rows === 1 && target.columns === 1 ||
-    target.rows === rows && target.columns === columns, 'Paste selection must match clipboard dimensions or be one cell.');
-  return { sheet, range, scalarInMerge };
+  const singleTarget = scalarInMerge || (target.rows === 1 && target.columns === 1);
+  const exactMatch = target.rows === rows && target.columns === columns;
+  const tiledMatch = !cut && target.rows % rows === 0 && target.columns % columns === 0;
+  requireDocument(singleTarget || exactMatch || tiledMatch,
+    'Paste selection must match clipboard dimensions, be an exact multiple for copy, or be one cell.');
+  const range = singleTarget ? { ...target, rows, columns } : target;
+  checkedSheet(basis, range);
+  return {
+    sheet,
+    range,
+    scalarInMerge,
+    tileRows: range.rows / rows,
+    tileColumns: range.columns / columns,
+  };
 }
 
 export function pasteText(basis: WorkbookSnapshot, target: EditRange, text: string, mode: PasteMode, locale: string,
   makeId: () => string): SetCellsCommand {
   const fields = parseTsv(text);
-  const { sheet, range } = destination(basis, target, fields.length, fields[0]!.length);
+  const blockRows = fields.length;
+  const blockColumns = fields[0]!.length;
+  const { sheet, range, tileRows, tileColumns } = destination(basis, target, blockRows, blockColumns, false);
   const edits: CellEdit[] = [];
-  fields.forEach((row, y) => row.forEach((field, x) => {
-    const formula = !field.quoted && field.text.startsWith('=');
-    if (mode === 'formulas' && !formula) return;
-    const at = point(range.sheetId, range.row + y, range.column + x);
-    const content: CellContent = field.quoted || mode === 'values' && formula ? { kind: 'text', value: field.text } :
-      parseEntry(field.text, mode === 'formulas' ? undefined : resolvedCellStyle(sheet, at), locale, { makeId });
-    edits.push({ target: at, content, resetCache: true });
-  }));
+  for (let tr = 0; tr < tileRows; tr++) {
+    for (let tc = 0; tc < tileColumns; tc++) {
+      fields.forEach((row, y) => row.forEach((field, x) => {
+        const formula = !field.quoted && field.text.startsWith('=');
+        if (mode === 'formulas' && !formula) return;
+        const at = point(range.sheetId, range.row + tr * blockRows + y, range.column + tc * blockColumns + x);
+        const content: CellContent = field.quoted || mode === 'values' && formula ? { kind: 'text', value: field.text } :
+          parseEntry(field.text, mode === 'formulas' ? undefined : resolvedCellStyle(sheet, at), locale, { makeId });
+        edits.push({ target: at, content, resetCache: true });
+      }));
+    }
+  }
   return command('Paste text', edits);
 }
 
@@ -281,23 +296,33 @@ export function pasteBlock(basis: WorkbookSnapshot, target: EditRange, block: Cl
   requireDocument(basis.sessionId === block.sessionId, 'The internal clipboard belongs to another workbook session.');
   requireDocument(!block.cut || mode === 'all' && block.authoredRevision === basis.authoredRevision,
     'Cut source changed or paste mode is not All. Cut the selection again.');
-  const { sheet, range, scalarInMerge } = destination(basis, target, block.range.rows, block.range.columns);
+  const { sheet, range, scalarInMerge, tileRows, tileColumns } = destination(
+    basis, target, block.range.rows, block.range.columns, block.cut,
+  );
   const sourceSheet = checkedSheet(basis, block.range);
   const from = box(block.range), into = box(range);
   const dr = range.row - block.range.row, dc = range.column - block.range.column;
   if (block.cut && sourceSheet === sheet && dr === 0 && dc === 0) return command('Move cells', []);
   const move: ReferenceMove = { sourceSheet: sourceSheet.name, destinationSheet: sheet.name, from, dr, dc };
-  const transfer: Transfer = {
+  const tileOffsets: readonly { readonly dr: number; readonly dc: number }[] = Array.from(
+    { length: tileRows * tileColumns },
+    (_, i) => {
+      const tr = Math.floor(i / tileColumns);
+      const tc = i % tileColumns;
+      return { dr: dr + tr * block.range.rows, dc: dc + tc * block.range.columns };
+    },
+  );
+  const transferFor = (tileDr: number, tileDc: number): Transfer => ({
     cut: block.cut,
-    rewrite: source => block.cut ? moveReferences(source, sourceSheet.name, sheet.name, move) : copyReferences(source, dr, dc),
+    rewrite: source => block.cut ? moveReferences(source, sourceSheet.name, sheet.name, move) : copyReferences(source, tileDr, tileDc),
     rewritePython: prior => {
       if (block.cut) return transformPythonBlock(prior, reference =>
         moveReferences(reference, sourceSheet.name, sheet.name, move));
       const id = makeId();
-      const translated = transformPythonBlock(prior, reference => copyReferences(reference, dr, dc));
+      const translated = transformPythonBlock(prior, reference => copyReferences(reference, tileDr, tileDc));
       return { ...translated, id, status: 'never', placements: [] };
     },
-  };
+  });
   const edits = new Map<string, CellEdit>();
   const add = (edit: CellEdit) => edits.set(edit.target.sheetId + ':' + cellKey(edit.target), edit);
 
@@ -306,11 +331,18 @@ export function pasteBlock(basis: WorkbookSnapshot, target: EditRange, block: Cl
       add({ target: point(sourceSheet.id, original.row, original.column), content: blank, preserveStyle: false });
     }
   }
-  block.cells.forEach((original, index) => {
-    const at = point(sheet.id, range.row + Math.floor(index / range.columns), range.column + index % range.columns);
-    const edit = transferredCell(original, at, mode, transfer);
-    if (edit) add(edit);
-  });
+  for (const { dr: tileDr, dc: tileDc } of tileOffsets) {
+    const transfer = transferFor(tileDr, tileDc);
+    block.cells.forEach((original, index) => {
+      const at = point(
+        sheet.id,
+        block.range.row + tileDr + Math.floor(index / block.range.columns),
+        block.range.column + tileDc + index % block.range.columns,
+      );
+      const edit = transferredCell(original, at, mode, transfer);
+      if (edit) add(edit);
+    });
+  }
 
   if (block.cut) {
     for (const current of basis.document.sheets) for (const cell of current.cells) {
@@ -336,7 +368,9 @@ export function pasteBlock(basis: WorkbookSnapshot, target: EditRange, block: Cl
       return false;
     });
     if (remaining.length !== previous.length || block.merges.length) {
-      merges.set(sheet.id, [...remaining, ...block.merges.map(merge => ({ ...merge, row: merge.row + dr, column: merge.column + dc }))]);
+      const tiledMerges = tileOffsets.flatMap(({ dr: tileDr, dc: tileDc }) =>
+        block.merges.map(merge => ({ ...merge, row: merge.row + tileDr, column: merge.column + tileDc })));
+      merges.set(sheet.id, [...remaining, ...tiledMerges]);
     }
   }
   const names = block.cut ? basis.document.names.map(name => {
@@ -345,13 +379,13 @@ export function pasteBlock(basis: WorkbookSnapshot, target: EditRange, block: Cl
     return { ...name, area: { ...name.area, sheetId: sheet.id, row: name.area.row + dr, column: name.area.column + dc } };
   }) : undefined;
   const conditionalFormats = mode === 'all'
-    ? updateConditionalFormatsForPaste(basis.document.sheets, sourceSheet, sheet, boxToExtent(from), boxToExtent(into), dr, dc, block.cut, move, makeId)
+    ? updateConditionalFormatsForPaste(basis.document.sheets, sourceSheet, sheet, boxToExtent(from), boxToExtent(into), dr, dc, block.cut, move, makeId, tileOffsets)
     : undefined;
   const sparklineGroups = mode === 'all'
-    ? updateSparklineGroupsForPaste(basis.document.sheets, sourceSheet, sheet, boxToExtent(from), boxToExtent(into), dr, dc, block.cut, move, makeId)
+    ? updateSparklineGroupsForPaste(basis.document.sheets, sourceSheet, sheet, boxToExtent(from), boxToExtent(into), dr, dc, block.cut, move, makeId, tileOffsets)
     : undefined;
   const dataValidations = mode === 'all'
-    ? updateDataValidationsForPaste(basis.document.sheets, sourceSheet, sheet, boxToExtent(from), boxToExtent(into), dr, dc, block.cut, move, makeId)
+    ? updateDataValidationsForPaste(basis.document.sheets, sourceSheet, sheet, boxToExtent(from), boxToExtent(into), dr, dc, block.cut, move, makeId, tileOffsets)
     : undefined;
   return { ...command(block.cut ? 'Move cells' : 'Paste cells', [...edits.values()]),
     ...(names && { names }),
@@ -892,6 +926,7 @@ function updateAreaRulesForPaste<T extends { readonly id: string }>(
   move: ReferenceMove,
   makeId: () => string,
   adapter: AreaRuleAdapter<T>,
+  tileOffsets: readonly { readonly dr: number; readonly dc: number }[] = [{ dr, dc }],
 ): readonly { readonly sheetId: string; readonly rules: readonly T[] }[] {
   const bySheet = new Map<string, readonly T[]>();
   for (const s of sheets) {
@@ -901,6 +936,18 @@ function updateAreaRulesForPaste<T extends { readonly id: string }>(
     }
     bySheet.set(s.id, rules);
   }
+
+  const expandHits = (hits: readonly CellExtent[]): readonly CellExtent[] => {
+    if (cut || tileOffsets.length <= 1) {
+      return hits.map(h => ({ ...h, row: h.row + dr, column: h.column + dc }));
+    }
+    if (hits.length === 1 && hits[0]!.row === from.row && hits[0]!.column === from.column &&
+        hits[0]!.rows === from.rows && hits[0]!.columns === from.columns) {
+      return [into];
+    }
+    return tileOffsets.flatMap(({ dr: tileDr, dc: tileDc }) =>
+      hits.map(h => ({ ...h, row: h.row + tileDr, column: h.column + tileDc })));
+  };
 
   const srcRules = bySheet.get(sourceSheet.id) ?? [];
   if (sourceSheet.id === destSheet.id) {
@@ -917,7 +964,7 @@ function updateAreaRulesForPaste<T extends { readonly id: string }>(
         if (withoutInto.length > 0) next.push(adapter.withAreas(rule, withoutInto));
         continue;
       }
-      const shiftedHits = hits.map(h => ({ ...h, row: h.row + dr, column: h.column + dc }));
+      const shiftedHits = expandHits(hits);
       const deduped = subtractExtents(withoutInto, shiftedHits);
       const updatedAreas = [...deduped, ...shiftedHits].slice(0, adapter.maxAreas);
       next.push(adapter.withAreas(rule, updatedAreas));
@@ -944,7 +991,7 @@ function updateAreaRulesForPaste<T extends { readonly id: string }>(
         nextSrc.push(rule);
       }
       if (hits.length > 0) {
-        const shiftedHits = hits.map(h => ({ ...h, row: h.row + dr, column: h.column + dc }));
+        const shiftedHits = expandHits(hits).slice(0, adapter.maxAreas);
         const rewritten = adapter.rewrite(
           rule,
           src => cut ? moveReferences(src, sourceSheet.name, destSheet.name, move) : copyReferences(src, dr, dc),
@@ -986,8 +1033,9 @@ function updateConditionalFormatsForPaste(
   cut: boolean,
   move: ReferenceMove,
   makeId: () => string,
+  tileOffsets?: readonly { readonly dr: number; readonly dc: number }[],
 ): readonly { readonly sheetId: string; readonly rules: readonly ConditionalFormatRule[] }[] {
-  return updateAreaRulesForPaste(sheets, sourceSheet, destSheet, from, into, dr, dc, cut, move, makeId, cfRuleAdapter);
+  return updateAreaRulesForPaste(sheets, sourceSheet, destSheet, from, into, dr, dc, cut, move, makeId, cfRuleAdapter, tileOffsets);
 }
 
 function updateDataValidationsForFill(
@@ -1009,8 +1057,9 @@ function updateDataValidationsForPaste(
   cut: boolean,
   move: ReferenceMove,
   makeId: () => string,
+  tileOffsets?: readonly { readonly dr: number; readonly dc: number }[],
 ): readonly { readonly sheetId: string; readonly rules: readonly DataValidationRule[] }[] {
-  return updateAreaRulesForPaste(sheets, sourceSheet, destSheet, from, into, dr, dc, cut, move, makeId, dvRuleAdapter);
+  return updateAreaRulesForPaste(sheets, sourceSheet, destSheet, from, into, dr, dc, cut, move, makeId, dvRuleAdapter, tileOffsets);
 }
 
 function updateSparklineGroupsForFill(
@@ -1079,6 +1128,7 @@ function updateSparklineGroupsForPaste(
   cut: boolean,
   move: ReferenceMove,
   makeId: () => string,
+  tileOffsets: readonly { readonly dr: number; readonly dc: number }[] = [{ dr, dc }],
 ): readonly { readonly sheetId: string; readonly groups: readonly SparklineGroup[] }[] {
   const bySheet = new Map<string, readonly SparklineGroup[]>();
   for (const s of sheets) {
@@ -1101,13 +1151,14 @@ function updateSparklineGroupsForPaste(
       nextSrc.push(remaining.length === group.sparklines.length ? group : { ...group, sparklines: remaining });
     }
     if (hits.length > 0) {
-      const shiftedItems: SparklineItem[] = hits.map(item => ({
-        location: { row: item.location.row + dr, column: item.location.column + dc },
-        formula: rewriteSparklineFormula(
-          item.formula,
-          src => cut ? moveReferences(src, sourceSheet.name, destSheet.name, move) : copyReferences(src, dr, dc),
-        ),
-      }));
+      const shiftedItems: SparklineItem[] = tileOffsets.flatMap(({ dr: tileDr, dc: tileDc }) =>
+        hits.map(item => ({
+          location: { row: item.location.row + tileDr, column: item.location.column + tileDc },
+          formula: rewriteSparklineFormula(
+            item.formula,
+            src => cut ? moveReferences(src, sourceSheet.name, destSheet.name, move) : copyReferences(src, tileDr, tileDc),
+          ),
+        })));
       const rewrittenGroup = rewriteSparklineGroupFormulas(
         group,
         src => cut ? moveReferences(src, sourceSheet.name, destSheet.name, move) : copyReferences(src, dr, dc),

@@ -193,7 +193,8 @@ interface StructureTarget {
   readonly ranges: readonly EditRange[];
   readonly header?: number;
 }
-const dialogActions: ReadonlySet<StructureAction> = new Set(['insert-cells', 'delete-cells', 'delete-sheet', 'place-sheet', 'size-row', 'size-column']);
+const sheetMenuActions: readonly StructureAction[] = ['insert-sheet', 'delete-sheet', 'rename-sheet', 'place-sheet', 'hide-sheet', 'unhide-sheet'];
+const dialogActions: ReadonlySet<StructureAction> = new Set(['insert-cells', 'delete-cells', 'delete-sheet', 'place-sheet', 'unhide-sheet', 'size-row', 'size-column']);
 
 interface ActiveFileContext {
   readonly name: string;
@@ -443,10 +444,12 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     ...item.columns.flatMap(dim => dim.style?.numberFormat ?? []),
   ]))], [formatDraft]);
   const renaming = useRef(false);
-  const sheet = sheets.find(candidate => candidate.id === activeSheetId) ?? sheets[0]!;
+  const sheet = sheets.find(candidate => candidate.id === activeSheetId && !candidate.hidden) ?? sheets.find(candidate => !candidate.hidden) ?? sheets[0]!;
+  const visibleSheets = sheets.filter(candidate => !candidate.hidden);
+  const hiddenSheetCount = sheets.length - visibleSheets.length;
   const activeSheetIdRef = useRef<DocumentId>(sheet.id);
   useEffect(() => { activeSheetIdRef.current = sheet.id; }, [sheet.id]);
-  const sheetIndex = sheets.indexOf(sheet);
+  const sheetIndex = visibleSheets.indexOf(sheet);
   const borderTool = tool?.sessionId === snapshot.sessionId && tool.sheetId === sheet.id ? tool : undefined;
   const borderEditor = useMemo(() => formatDraft?.ranges.length === 1 ?
     inspectBorders(formatDraft.basis, formatDraft.ranges[0]!) : undefined, [formatDraft]);
@@ -871,8 +874,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   function resetWorkbookUi(document: WorkbookDocument) {
     setSnapshot(session.capture());
     setRecoveryStatus('');
-    activeSheetIdRef.current = document.sheets[0]!.id;
-    setActiveSheetId(document.sheets[0]!.id);
+    activeSheetIdRef.current = (document.sheets.find(item => !item.hidden) ?? document.sheets[0]!).id;
+    setActiveSheetId(activeSheetIdRef.current);
     setSelections(new Map());
     setMenu(undefined);
     setBorderTool(undefined);
@@ -1403,7 +1406,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   }
 
   function chooseAdjacent(direction: number) {
-    const next = sheets[sheetIndex + direction];
+    const next = visibleSheets[sheetIndex + direction];
     if (next) chooseSheet(next.id);
   }
 
@@ -3656,8 +3659,10 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     if (action.endsWith('-sheet')) {
       const change = action === 'insert-sheet' ? { kind: 'add', after: false } as const :
         action === 'delete-sheet' ? { kind: 'delete' } as const :
+        action === 'hide-sheet' ? { kind: 'hide' } as const :
+        action === 'unhide-sheet' ? { kind: 'unhide' } as const :
         { kind: 'place', before: input!.before, copy: input!.copy } as const;
-      const next = changeSheet(basis, target.id, change, makeId);
+      const next = changeSheet(basis, action === 'unhide-sheet' ? input!.before : target.id, change, makeId);
       applyStructure(basis, next.command, next.active);
       return;
     }
@@ -4945,12 +4950,12 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           <div className="sheet-navigation">
             <button type="button" className="icon-button" aria-label="Previous sheet" disabled={sheetIndex === 0}
               onMouseDown={keepEditorOnSheetClick} onClick={() => chooseAdjacent(-1)}><ShellIcon icon="previous" /></button>
-            <button type="button" className="icon-button" aria-label="Next sheet" disabled={sheetIndex === sheets.length - 1}
+            <button type="button" className="icon-button" aria-label="Next sheet" disabled={sheetIndex === visibleSheets.length - 1}
               onMouseDown={keepEditorOnSheetClick} onClick={() => chooseAdjacent(1)}><ShellIcon icon="next" /></button>
           </div>
           <div className="sheet-tabs">
             {(() => {
-              const dragFromIndex = sheetDrag ? sheets.findIndex(s => s.id === sheetDrag.draggingId) : -1;
+              const dragFromIndex = sheetDrag ? visibleSheets.findIndex(s => s.id === sheetDrag.draggingId) : -1;
               const showIndicator = sheetDrag !== undefined && dragFromIndex >= 0 &&
                 sheetDrag.dropIndex !== dragFromIndex && sheetDrag.dropIndex !== dragFromIndex + 1;
               const finishSheetDrag = (itemId: string, pointerId: number, commit: boolean, currentTarget: HTMLElement) => {
@@ -4964,18 +4969,18 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
                 if (!wasActive || !commit) return;
                 suppressSheetClickRef.current = true;
                 queueMicrotask(() => { suppressSheetClickRef.current = false; });
-                const fromIndex = sheets.findIndex(s => s.id === itemId);
+                const fromIndex = visibleSheets.findIndex(s => s.id === itemId);
                 if (fromIndex < 0 || dropIndex === fromIndex || dropIndex === fromIndex + 1) return;
                 if (!editing.commit()) return;
                 const basis = session.capture();
-                const currentSheets = basis.document.sheets;
+                const currentSheets = basis.document.sheets.filter(s => !s.hidden);
                 const before = dropIndex >= currentSheets.length ? '' : currentSheets[dropIndex]!.id;
                 try {
                   const next = changeSheet(basis, itemId, { kind: 'place', before, copy: false }, makeId);
                   applyStructure(basis, next.command, next.active);
                 } catch (error) { editing.reject(error); }
               };
-              return sheets.map((item, index) => rename?.id === item.id
+              return visibleSheets.map((item, index) => rename?.id === item.id
                 ? <input key={item.id} className="sheet-rename" aria-label="Sheet name" defaultValue={item.name} maxLength={31}
                   autoFocus onFocus={event => event.currentTarget.select()} onBlur={event => finishRename(event.currentTarget.value)}
                   onKeyDown={event => {
@@ -4989,10 +4994,10 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
                   aria-current={item.id === sheet.id ? 'true' : undefined}
                   data-dragging={sheetDrag?.draggingId === item.id ? 'true' : undefined}
                   data-drop-before={showIndicator && sheetDrag.dropIndex === index ? 'true' : undefined}
-                  data-drop-after={showIndicator && sheetDrag.dropIndex === sheets.length && index === sheets.length - 1 ? 'true' : undefined}
+                  data-drop-after={showIndicator && sheetDrag.dropIndex === visibleSheets.length && index === visibleSheets.length - 1 ? 'true' : undefined}
                   onMouseDown={keepEditorOnSheetClick}
                   onPointerDown={event => {
-                    if (event.button !== 0 || !event.isPrimary || sheets.length < 2) return;
+                    if (event.button !== 0 || !event.isPrimary || visibleSheets.length < 2) return;
                     sheetDragRef.current = {
                       sheetId: item.id,
                       pointerId: event.pointerId,
@@ -5038,14 +5043,14 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
                   onContextMenu={event => {
                     event.preventDefault();
                     if (editing.commit()) setMenu({ x: event.clientX, y: event.clientY, target: { id: item.id, ranges: [] },
-                      actions: ['insert-sheet', 'delete-sheet', 'rename-sheet', 'place-sheet'] });
+                      actions: sheetMenuActions });
                   }}
                   onKeyDown={event => {
                     if (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey) {
                       event.preventDefault();
                       const bounds = event.currentTarget.getBoundingClientRect();
                       if (editing.commit()) setMenu({ x: bounds.left, y: bounds.bottom, target: { id: item.id, ranges: [] },
-                        actions: ['insert-sheet', 'delete-sheet', 'rename-sheet', 'place-sheet'] });
+                        actions: sheetMenuActions });
                     }
                   }}>{item.name}</button>);
             })()}
@@ -5125,6 +5130,10 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       {editing.manualPaste && <PasteTextDialog mode={editing.manualPaste.mode} error={editing.status}
         onSubmit={editing.submitManualPaste} onClose={editing.closeManualPaste} />}
       {menu && <StructureMenu {...menu}
+        disabledActions={[
+          ...(hiddenSheetCount === 0 ? ['unhide-sheet' as const] : []),
+          ...(visibleSheets.length <= 1 ? ['hide-sheet' as const, 'delete-sheet' as const] : []),
+        ].filter(action => menu.actions.includes(action))}
         sparklineActions={(() => {
           if (menu.target.id !== sheet.id || !menu.target.ranges.length) return undefined;
           if (menu.actions.some(a => a.endsWith('-row') || a.endsWith('-column') || a.endsWith('-sheet'))) return undefined;

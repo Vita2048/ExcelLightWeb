@@ -244,4 +244,26 @@ describe('data validation commands, edit enforcement, rewrites & .exlt v1 persis
     });
     await expect(loadNativePackage(badType)).rejects.toThrow(PackageException);
   });
+
+  it('stores the raw source value when a list item shown through a custom format is picked', async () => {
+    const { resolveValidationListEntries } = await import('../../src/calculation/data-validation');
+    const { session, makeId, sheetId } = makeSession(id => [1, 2, 3, 4].map((value, i) => ({
+      id: id(), row: i + 1, column: 1, content: { kind: 'number' as const, value }, style: { numberFormat: 'P#' },
+    })));
+    session.execute(setDataValidation(session.capture(), sheetId, [{ row: 1, column: 3, rows: 1, columns: 1 }],
+      { type: 'list', formula1: '=$A$1:$A$4', allowBlank: true, showDropDown: true }, makeId));
+    session.execute({ kind: 'set-cells', edits: [{ target: { sheetId, row: 1, column: 3 }, content: { kind: 'blank' },
+      style: { numberFormat: 'P#' }, preserveStyle: false }] });
+    const basis = session.capture();
+    const rule = findDataValidationAt(basis.document.sheets[0]!, { row: 1, column: 3 })!;
+    const entries = resolveValidationListEntries(basis.document, sheetId, { row: 1, column: 3 }, rule);
+    expect(entries.map(entry => entry.display)).toEqual(['P1', 'P2', 'P3', 'P4']);
+    const picked = commitValidatedCellEdit(basis, { sheetId, row: 1, column: 3 }, entries[2]!.raw, makeId);
+    expect(picked.ok).toBe(true);
+    if (!picked.ok) return;
+    session.execute(picked.command);
+    const cell = session.active.sheets[0]!.cells.find(item => item.row === 1 && item.column === 3)!;
+    expect(cell.content).toEqual({ kind: 'number', value: 3 });
+    expect(cell.style?.numberFormat).toBe('P#');
+  });
 });

@@ -883,7 +883,7 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
   rejectUnknown(
     rootObj,
     'sheetId', 'name', 'cells', 'rows', 'columns', 'filter', 'freeze', 'merges',
-    'conditionalFormats', 'sparklineGroups', 'dataValidations',
+    'conditionalFormats', 'sparklineGroups', 'dataValidations', 'hidden',
   );
 
   const id = requireGuid(requireProperty(rootObj, 'sheetId'), 'sheetId');
@@ -911,6 +911,7 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
   const conditionalFormats = readConditionalFormats(rootObj);
   const sparklineGroups = readSparklineGroups(rootObj);
   const dataValidations = readDataValidations(rootObj);
+  const hidden = Object.hasOwn(rootObj, 'hidden') ? requireBool(rootObj.hidden, 'hidden') : false;
 
   return {
     id,
@@ -920,6 +921,7 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
     columns,
     merges,
     frozenPanes,
+    ...(hidden ? { hidden: true } : {}),
     ...(filter !== undefined ? { filter } : {}),
     ...(conditionalFormats !== undefined && conditionalFormats.length > 0 ? { conditionalFormats } : {}),
     ...(sparklineGroups !== undefined && sparklineGroups.length > 0 ? { sparklineGroups } : {}),
@@ -1507,6 +1509,8 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
         name: sheet.name,
         cells: sheet.cells.map(serializeCell),
       };
+
+      if (sheet.hidden) sheetObj.hidden = true;
 
       if (sheet.merges && sheet.merges.length > 0) {
         sheetObj.merges = sheet.merges.map(m => ({

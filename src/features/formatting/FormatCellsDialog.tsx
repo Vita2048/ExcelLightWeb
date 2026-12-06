@@ -2,7 +2,7 @@ import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { formatCellValue, formatNumber } from '../../core/formats/cell-format';
 import { isNumberFormat, withoutLocale } from '../../core/formats/format-code';
 import { formatLocale, formatLocales, explicitFormatLocale } from '../../core/formats/format-locales';
-import { categories, currencies, currencyChoices, formatName, localeForCategory, numericFormat, numericOptions,
+import { categories, currencies, currencyChoices, customPresets, formatName, localeForCategory, numericFormat, numericOptions,
   presets, specialLocales, typeChoices, type CurrencyChoice, type NumberCategory } from '../../core/formats/number-catalog';
 import { documentLimits, type CellDocument, type CellStyle } from '../../core/workbook';
 import { isFontFamily, normalFont, parseFontSize, updateAppearance, type AppearancePatch } from '../../core/formats/appearance';
@@ -195,7 +195,7 @@ export function FormatCellsDialog({ cell, style = cell?.style, locale, usedCodes
             {category === 'Custom' && <>
               <label>Type<input maxLength={documentLimits.numberFormatLength} value={code} onChange={event => updateCode(event.currentTarget.value)} /></label>
               <label>Existing formats<select size={7} value={code} onChange={event => updateCode(event.currentTarget.value)}>
-                {[...new Set([...Object.values(presets), ...usedCodes, original])].map(item => <option key={item}>{item}</option>)}
+                {[...new Set([...customPresets, ...Object.values(presets), ...usedCodes, original])].map(item => <option key={item}>{item}</option>)}
               </select></label>
             </>}
           </div>

@@ -203,6 +203,7 @@ export interface SheetDocument {
   readonly conditionalFormats?: readonly ConditionalFormatRule[];
   readonly sparklineGroups?: readonly SparklineGroup[];
   readonly dataValidations?: readonly DataValidationRule[];
+  readonly hidden?: boolean;
 }
 export interface WorkbookDocument {
   readonly id: DocumentId;

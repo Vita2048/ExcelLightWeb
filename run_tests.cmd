@@ -1,7 +1,8 @@
+
 @echo off
 setlocal
 cd /d "%~dp0"
-
+call npm cache clean --force
 rem Optional argument: "fast" runs the production E2E suite in Chromium only.
 rem The default run and the worksheet suite still cover all three engines.
 set "FAST="

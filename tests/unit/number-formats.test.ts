@@ -1,8 +1,8 @@
 import { expect, it } from 'vitest';
-import { formatNumber } from '../../src/core/formats/cell-format';
+import { formatCellValue, formatNumber } from '../../src/core/formats/cell-format';
 import { isNumberFormat } from '../../src/core/formats/format-code';
 import { explicitFormatLocale, formatLocales, withFormatLocale } from '../../src/core/formats/format-locales';
-import { changeDecimals, commaStyle, formatName, presets, specialLocales, typeChoices } from '../../src/core/formats/number-catalog';
+import { changeDecimals, commaStyle, customPresets, formatName, presets, specialLocales, typeChoices } from '../../src/core/formats/number-catalog';
 import { parseTemporalEntry, temporalEntry } from '../../src/core/formats/temporal';
 
 it('validates catalog codes and preserves the selected LCID across roundtrips', () => {
@@ -42,10 +42,44 @@ it('rewrites decimal precision without changing grouping, literals, section cond
 });
 
 it('rejects malformed format codes and safely formats zero in scientific notation', () => {
-  for (const code of ['', '0\n', '0.0"missing', '0\\', '0[Red', '0;0;0;@;0', '0'.repeat(129)]) {
+  for (const code of ['', '0\n', '0.0"missing', '0\\', '0[Red', '0]', '[]', '0_', '0*', '[<abc]0', '0;0;0;@;0', '0'.repeat(129)]) {
     expect(isNumberFormat(code), code).toBe(false);
   }
   expect(formatNumber(0, '0.00E+00')).toEqual({ text: '0.00E+00' });
+});
+
+it('supports unquoted literal characters, conditional/indexed colors, text formats, and standard custom presets', () => {
+  for (const code of ['P#', 'Q0', '0K', '0.00 pcs', ...customPresets]) {
+    expect(isNumberFormat(code), code).toBe(true);
+  }
+  expect(formatNumber(5, 'P#')).toEqual({ text: 'P5' });
+  expect(formatNumber(0, 'P#')).toEqual({ text: 'P' });
+  expect(formatNumber(7, 'Q0')).toEqual({ text: 'Q7' });
+  expect(formatNumber(12, '0K')).toEqual({ text: '12K' });
+  expect(formatNumber(12.34, '0.00 pcs')).toEqual({ text: '12.34 pcs' });
+  expect(changeDecimals('P#', 1)).toBe('P#.0');
+  expect(changeDecimals('0.00 pcs', 1)).toBe('0.000 pcs');
+
+  expect(formatNumber(-5, '[Red][<0]0;[Green][>=0]0')).toEqual({ text: '5', color: 'FF0000' });
+  expect(formatNumber(5, '[Red][<0]0;[Green][>=0]0')).toEqual({ text: '5', color: '008000' });
+  expect(formatNumber(42, '[Color3]0')).toEqual({ text: '42', color: 'FF0000' });
+  expect(formatNumber(42, '[Color10]0')).toEqual({ text: '42', color: '008000' });
+
+  const textCell = (value: string, numberFormat?: string) => ({
+    id: 'c1', row: 1, column: 1, content: { kind: 'text' as const, value },
+    ...(numberFormat !== undefined && { style: { numberFormat } }),
+  });
+  expect(formatCellValue(textCell('123', '"ID-"@'))).toEqual({ text: 'ID-123' });
+  expect(formatCellValue(textCell('42', 'P@'))).toEqual({ text: 'P42' });
+  expect(formatCellValue(textCell('hello', '[Blue]@'))).toEqual({ text: 'hello', color: '0000FF' });
+  expect(formatCellValue(textCell('ok', '0;0;0;"Note: "@'))).toEqual({ text: 'Note: ok' });
+  expect(formatCellValue(textCell('plain', '0.00'))).toEqual({ text: 'plain' });
+  expect(formatCellValue({
+    id: 'e1', row: 1, column: 1, content: { kind: 'formula', source: '=1/0' },
+    cache: { kind: 'error', value: '#DIV/0!' }, style: { numberFormat: '0.00' },
+  })).toEqual({ text: '#DIV/0!' });
+  expect(formatCellValue({ id: 'b1', row: 1, column: 1, content: { kind: 'boolean', value: true } })).toEqual({ text: 'TRUE' });
+  expect(formatCellValue({ id: 'b2', row: 1, column: 1, content: { kind: 'boolean', value: false } })).toEqual({ text: 'FALSE' });
 });
 
 it('round-trips leap-day and localized temporal entry, rejects overflow, and retains hidden dates', () => {

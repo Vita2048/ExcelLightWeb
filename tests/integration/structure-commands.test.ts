@@ -168,4 +168,28 @@ describe('structural workbook commands', () => {
     expect(findCell(session.active.sheets[2]!, { row: 1, column: 1 })?.content)
       .toEqual({ kind: 'formula', source: '=SUM(Q2:Q3!B3:B5)' });
   });
+
+  it('hides and unhides sheets atomically, keeps formulas working, protects the last visible sheet and copies unhidden', async () => {
+    const { session, makeId } = fixture();
+    const before = session.capture();
+    const hidden = changeSheet(before, 'data', { kind: 'hide' }, makeId);
+    expect(hidden.active).toBe('totals');
+    session.execute(hidden.command);
+    expect(session.active.sheets[0]).toMatchObject({ id: 'data', hidden: true });
+    expect(calculateNative(session.active).updates.find(update => update.target.sheetId === 'totals' && update.target.row === 2)?.cache)
+      .toEqual({ kind: 'number', value: 22 });
+    expect(() => changeSheet(session.capture(), 'totals', { kind: 'hide' }, makeId)).toThrow(/visible/);
+    expect(() => changeSheet(session.capture(), 'totals', { kind: 'delete' }, makeId)).toThrow(/visible/);
+
+    const copy = changeSheet(session.capture(), 'data', { kind: 'place', before: '', copy: true }, makeId);
+    session.execute(copy.command);
+    expect(session.active.sheets.at(-1)?.hidden).toBeUndefined();
+    session.undo();
+
+    session.execute(changeSheet(session.capture(), 'data', { kind: 'unhide' }, makeId).command);
+    expect(session.active.sheets[0]?.hidden).toBeUndefined();
+    expect(() => changeSheet(session.capture(), 'data', { kind: 'unhide' }, makeId)).toThrow(/not hidden/);
+    expect(session.undo() && session.undo()).toBe(true);
+    expect(session.active).toEqual(before.document);
+  });
 });

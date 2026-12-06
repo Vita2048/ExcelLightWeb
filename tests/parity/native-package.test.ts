@@ -119,6 +119,15 @@ describe('NativePackage round-trip', () => {
     expect(copy?.content.kind).toBe('formula');
   });
 
+  it('round-trips hidden sheet visibility and omits the flag for visible sheets', async () => {
+    const original = await loadNativePackage(await readFixture('docs/showcase/Showcase.exlt'));
+    expect(original.sheets.length).toBeGreaterThan(1);
+    const hiddenDoc = { ...original, sheets: original.sheets.map((sheet, index) => index === 1 ? { ...sheet, hidden: true } : sheet) };
+    const reloaded = await loadNativePackage(await saveNativePackage(hiddenDoc));
+    expect(reloaded.sheets.map(sheet => sheet.hidden === true)).toEqual(hiddenDoc.sheets.map((_, index) => index === 1));
+    expect(equalDto(hiddenDoc, reloaded)).toBe(true);
+  });
+
   it('preserves empty text, caches, styles, and distinct missing cells', async () => {
     const originalBlob = await readFixture('tests/fixtures/interchange/DesktopStyles.exlt');
     const doc = await loadNativePackage(originalBlob);

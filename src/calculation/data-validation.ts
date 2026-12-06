@@ -4,16 +4,22 @@ import {
   type DataValidationOperator,
   type DataValidationRule,
 } from '../core/data-validation';
-import { copyReferences } from '../core/formula-references';
+import { formatNumber, formatText } from '../core/formats/cell-format';
+import { copyReferences, parseFormula, referenceBox, sameSheet } from '../core/formula-references';
 import {
   cellKey,
+  findCell,
+  resolvedCellStyle,
   type CellCache,
   type CellContent,
   type CellDocument,
   type Coordinate,
   type DocumentId,
+  type SheetDocument,
   type WorkbookDocument,
 } from '../core/workbook';
+import { resolveStructuredReference } from '../core/workbook-names';
+import { ordinalNameKey } from '../core/workbook-validation';
 import { parseDateText } from './formula-dates';
 import {
   evaluateFormulaValueAt,
@@ -190,6 +196,149 @@ function compareWithOperator(
   }
 }
 
+interface ListSourceArea {
+  readonly sheet: SheetDocument;
+  readonly top: number;
+  readonly left: number;
+  readonly rows: number;
+  readonly columns: number;
+}
+
+function resolveListSourceArea(
+  document: WorkbookDocument,
+  sheetId: DocumentId,
+  coord: Coordinate,
+  source: string,
+): ListSourceArea | undefined {
+  let parsed: ReturnType<typeof parseFormula>;
+  try {
+    parsed = parseFormula(source);
+  } catch {
+    return undefined;
+  }
+  const expr = parsed.expression;
+  if (expr.kind === 'reference') {
+    if (expr.reference.endSheet !== undefined) return undefined;
+    const sheet = expr.reference.sheet !== undefined
+      ? document.sheets.find(s => sameSheet(s.name, expr.reference.sheet!))
+      : document.sheets.find(s => s.id === sheetId);
+    if (!sheet) return undefined;
+    const box = referenceBox(expr.reference);
+    return {
+      sheet,
+      top: box.top,
+      left: box.left,
+      rows: box.bottom - box.top + 1,
+      columns: box.right - box.left + 1,
+    };
+  }
+  if (expr.kind === 'name') {
+    const entry = document.names.find(n => ordinalNameKey(n.name) === ordinalNameKey(expr.name));
+    if (!entry || entry.area.invalid) return undefined;
+    const sheet = document.sheets.find(s => s.id === entry.area.sheetId);
+    if (!sheet) return undefined;
+    return {
+      sheet,
+      top: entry.area.row,
+      left: entry.area.column,
+      rows: entry.area.rows,
+      columns: entry.area.columns,
+    };
+  }
+  if (expr.kind === 'structured') {
+    const area = resolveStructuredReference(document, expr.reference, { sheetId, ...coord });
+    if (!area || area.invalid) return undefined;
+    const sheet = document.sheets.find(s => s.id === area.sheetId);
+    if (!sheet) return undefined;
+    return {
+      sheet,
+      top: area.row,
+      left: area.column,
+      rows: area.rows,
+      columns: area.columns,
+    };
+  }
+  return undefined;
+}
+
+function formatSourceScalar(
+  entry: CellCache,
+  sheet: SheetDocument | undefined,
+  row: number,
+  column: number,
+  locale?: string,
+): string {
+  if (sheet) {
+    const cell = findCell(sheet, { row, column });
+    const fmt = resolvedCellStyle(sheet, { row, column }, cell)?.numberFormat;
+    if (fmt) {
+      if (entry.kind === 'number') return formatNumber(entry.value, fmt, locale).text;
+      if (entry.kind === 'text') return formatText(entry.value, fmt).text;
+    }
+  }
+  return scalarCacheToString(entry);
+}
+
+export interface ValidationListEntry {
+  /** Text shown in the dropdown (source cell number format applied). */
+  readonly display: string;
+  /** Underlying value stored in the cell when the entry is picked. */
+  readonly raw: string;
+}
+export function resolveValidationListEntries(
+  document: WorkbookDocument,
+  sheetId: DocumentId,
+  coord: Coordinate,
+  rule: DataValidationRule,
+  options?: CalculationOptions,
+  sharedInputs?: NativeInputs,
+): readonly ValidationListEntry[] {
+  if (rule.type !== 'list' || !rule.formula1) return [];
+  const trimmed = rule.formula1.trim();
+  if (!trimmed) return [];
+  if (!trimmed.startsWith('=')) {
+    const unquoted = trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2
+      ? trimmed.slice(1, -1)
+      : trimmed;
+    if (unquoted.length === 0) return [];
+    return unquoted.split(',').map(item => ({ display: item, raw: item }));
+  }
+  const source = translateRuleFormula(rule, coord, trimmed);
+  const res = evaluateFormulaValueAt(document, { sheetId, ...coord }, source, options, sharedInputs, true);
+  const srcArea = resolveListSourceArea(document, sheetId, coord, source);
+  if (res.spill) {
+    const entries: ValidationListEntry[] = [];
+    const canMapCoords = srcArea !== undefined && res.spill.columns === srcArea.columns && res.spill.rows <= srcArea.rows;
+    res.spill.cells.forEach((entry, index) => {
+      if (entry === null) {
+        if (rule.allowBlank === false) entries.push({ display: '', raw: '' });
+        return;
+      }
+      if (entry.kind === 'error') return;
+      const raw = scalarCacheToString(entry);
+      const display = canMapCoords
+        ? formatSourceScalar(
+            entry,
+            srcArea.sheet,
+            srcArea.top + Math.floor(index / res.spill!.columns),
+            srcArea.left + (index % res.spill!.columns),
+            options?.locale,
+          )
+        : raw;
+      if (display === '' && rule.allowBlank !== false) return;
+      entries.push({ display, raw });
+    });
+    return entries;
+  }
+  if (res.cache.kind === 'error') return [];
+  const raw = scalarCacheToString(res.cache);
+  const display = srcArea
+    ? formatSourceScalar(res.cache, srcArea.sheet, srcArea.top, srcArea.left, options?.locale)
+    : raw;
+  if (display === '' && rule.allowBlank !== false) return [];
+  return [{ display, raw }];
+}
+
 /** Resolves dropdown list items for a `'list'` validation rule at `coord`. */
 export function resolveValidationListItems(
   document: WorkbookDocument,
@@ -199,36 +348,7 @@ export function resolveValidationListItems(
   options?: CalculationOptions,
   sharedInputs?: NativeInputs,
 ): readonly string[] {
-  if (rule.type !== 'list' || !rule.formula1) return [];
-  const trimmed = rule.formula1.trim();
-  if (!trimmed) return [];
-  if (!trimmed.startsWith('=')) {
-    const unquoted = trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2
-      ? trimmed.slice(1, -1)
-      : trimmed;
-    if (unquoted.length === 0) return [];
-    return unquoted.split(',');
-  }
-  const source = translateRuleFormula(rule, coord, trimmed);
-  const res = evaluateFormulaValueAt(document, { sheetId, ...coord }, source, options, sharedInputs, true);
-  if (res.spill) {
-    const items: string[] = [];
-    for (const entry of res.spill.cells) {
-      if (entry === null) {
-        if (rule.allowBlank === false) items.push('');
-        continue;
-      }
-      if (entry.kind === 'error') continue;
-      const text = scalarCacheToString(entry);
-      if (text === '' && rule.allowBlank !== false) continue;
-      items.push(text);
-    }
-    return items;
-  }
-  if (res.cache.kind === 'error') return [];
-  const single = scalarCacheToString(res.cache);
-  if (single === '' && rule.allowBlank !== false) return [];
-  return [single];
+  return resolveValidationListEntries(document, sheetId, coord, rule, options, sharedInputs).map(entry => entry.display);
 }
 
 function resolveCandidate(
@@ -347,9 +467,11 @@ export function evaluateDataValidationCell(
 
   switch (rule.type) {
     case 'list': {
-      const items = resolveValidationListItems(document, sheetId, coord, rule, options, sharedInputs);
+      const entries = resolveValidationListEntries(document, sheetId, coord, rule, options, sharedInputs);
       const needle = resolvedToString(resolved.scalar).toLowerCase();
-      return items.some(item => item.toLowerCase() === needle) ? { valid: true } : fail();
+      return entries.some(entry => entry.display.toLowerCase() === needle || entry.raw.toLowerCase() === needle)
+        ? { valid: true }
+        : fail();
     }
     case 'whole':
     case 'decimal': {

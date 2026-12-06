@@ -125,10 +125,11 @@ export function replaceMatches(basis: WorkbookSnapshot, targets: readonly Search
     const sheet = basis.document.sheets.find(item => item.id === target.sheetId);
     const cell = sheet && findCell(sheet, target);
     requireDocument(sheet && cell, 'Search result is no longer available.');
-    const text = searchText(cell, options.lookIn, resolvedCellStyle(sheet, target, cell)?.numberFormat);
+    const style = resolvedCellStyle(sheet, target, cell);
+    const text = searchText(cell, options.lookIn, style?.numberFormat);
     requireDocument(matches(text, options), 'Search result changed. Find again.');
     const replaced = replaceText(text, options, replacement);
-    const content = cell.content.kind === 'text' ? { kind: 'text' as const, value: replaced } : parseEntry(replaced);
+    const content = parseEntry(replaced, style);
     return { target: { sheetId: target.sheetId, row: target.row, column: target.column }, content };
   });
   return { kind: 'set-cells', edits, label: 'Replace cells' };

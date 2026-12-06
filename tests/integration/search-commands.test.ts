@@ -4,6 +4,7 @@ import {
   searchResultRows, searchText, type SearchOptions,
 } from '../../src/application/search-commands';
 import { WorkbookSession } from '../../src/application/workbook-session';
+import { formatCellValue } from '../../src/core/formats/cell-format';
 import { findCell, newWorkbook, type CellDocument, type WorkbookDocument } from '../../src/core/workbook';
 
 function ids() {
@@ -117,6 +118,23 @@ describe('find and replace search', () => {
     session.execute(replaceMatches(session.capture(), whole, options({ query: '12', wholeCell: true }), 'done'));
     expect(findCell(session.active.sheets[0]!, { row: 1, column: 1 })?.content).toEqual({ kind: 'text', value: 'done' });
     expect(findCell(session.active.sheets[0]!, { row: 2, column: 1 })?.content).toEqual({ kind: 'text', value: '12 apples' });
+  });
+
+  it('re-parses replaced text into numbers so number formats apply, while keeping @ text cells as text', () => {
+    const { session, first } = book([
+      cell(1, 1, { kind: 'text', value: 'P1' }, { numberFormat: 'P#' }),
+      cell(2, 1, { kind: 'text', value: 'P3' }),
+      cell(3, 1, { kind: 'text', value: 'P4' }, { numberFormat: '@' }),
+    ]);
+    const opts = options({ query: 'P', lookIn: 'formulas', includeConstants: true });
+    const targets = findMatches(session.active, [first], opts);
+    session.execute(replaceMatches(session.capture(), targets, opts, ''));
+    const sheet = session.active.sheets[0]!;
+    expect(findCell(sheet, { row: 1, column: 1 })?.content).toEqual({ kind: 'number', value: 1 });
+    expect(formatCellValue(findCell(sheet, { row: 1, column: 1 })).text).toBe('P1');
+    expect(findCell(sheet, { row: 2, column: 1 })?.content).toEqual({ kind: 'number', value: 3 });
+    expect(formatCellValue(findCell(sheet, { row: 2, column: 1 }), 'P#').text).toBe('P3');
+    expect(findCell(sheet, { row: 3, column: 1 })?.content).toEqual({ kind: 'text', value: '4' });
   });
 
   it('refuses stale or no-longer-matching targets without touching the workbook', () => {

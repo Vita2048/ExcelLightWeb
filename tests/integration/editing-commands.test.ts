@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   autoSum, captureClipboard, clear, clipboardText, fill, parseEntry, pasteBlock, pasteText, type EditRange,
 } from '../../src/application/editing-commands';
+import { addConditionalFormatRule } from '../../src/application/conditional-format-commands';
+import { setDataValidation } from '../../src/application/data-validation-commands';
 import { WorkbookSession, type CellEdit } from '../../src/application/workbook-session';
 import { calculateNative } from '../../src/calculation/native-calculator';
 import { copyReferences } from '../../src/core/formula-references';
@@ -79,7 +81,7 @@ describe('S06 typed entry and TSV', () => {
     for (const [target, value] of [
       [range(1, 1), '1\t2\n3'], [range(1, 1), '"bad'], [range(1, 1), '"x"junk'],
       [range(documentLimits.rows, documentLimits.columns), '1\t2'], [range(1, 1), '1\t='], [range(1, 1), 'x'.repeat(4 * 1024 * 1024 + 1)],
-      [range(1, 1, 2, 2), '1\t2'],
+      [range(1, 1, 2, 3), '1\t2'],
     ] as const) {
       expect(() => s.execute(pasteText(before, target, value, 'all', 'en-US', makeId))).toThrow();
       expect(s.capture()).toBe(before);
@@ -253,5 +255,86 @@ describe('S06 Fill, Clear and AutoSum', () => {
     expect(find(1, 2)).toBeUndefined();
     expect(find(3, 1)?.content).toEqual(text('outside'));
     expect(s.undo() && s.active).toEqual(before.document);
+  });
+
+  it('tiles copied formulas, styles, CF, DV, and TSV across exact-multiple selections and rejects non-multiples or cut tiling', () => {
+    const { session: s, range, at, find, set, calculate, makeId } = workbook();
+    set(
+      { target: at(1, 1), content: number(10) },
+      { target: at(2, 1), content: number(20) },
+      { target: at(3, 1), content: number(30) },
+      { target: at(4, 1), content: number(40) },
+      { target: at(5, 1), content: number(50) },
+      { target: at(1, 2), content: formula('=A1+$A$1'), style, preserveStyle: false },
+    );
+    const sheetId = s.active.sheets[0]!.id;
+    s.execute(addConditionalFormatRule(s.capture(), sheetId, {
+      kind: 'cellIs',
+      operator: 'greaterThan',
+      formula1: '10',
+      appliesTo: [{ row: 1, column: 2, rows: 1, columns: 1 }],
+      dxf: { fillRgb: 'FF0000' },
+    }, makeId));
+    s.execute(setDataValidation(s.capture(), sheetId, [{ row: 1, column: 2, rows: 1, columns: 1 }], {
+      type: 'whole',
+      operator: 'greaterThan',
+      formula1: '0',
+    }, makeId));
+
+    const beforeCopy = s.capture();
+    const single = captureClipboard(beforeCopy, range(1, 2), false);
+    // 1x1 copy into 5x1 vertical range
+    s.execute(pasteBlock(s.capture(), range(2, 2, 4, 1), single, 'all', makeId));
+    calculate();
+    expect(find(2, 2)).toMatchObject({ content: formula('=A2+$A$1'), style, cache: number(30) });
+    expect(find(3, 2)).toMatchObject({ content: formula('=A3+$A$1'), style, cache: number(40) });
+    expect(find(4, 2)).toMatchObject({ content: formula('=A4+$A$1'), style, cache: number(50) });
+    expect(find(5, 2)).toMatchObject({ content: formula('=A5+$A$1'), style, cache: number(60) });
+    expect(s.active.sheets[0]!.conditionalFormats![0]!.appliesTo).toEqual([
+      { row: 1, column: 2, rows: 1, columns: 1 },
+      { row: 2, column: 2, rows: 4, columns: 1 },
+    ]);
+    expect(s.active.sheets[0]!.dataValidations![0]!.sqref).toEqual([
+      { row: 1, column: 2, rows: 1, columns: 1 },
+      { row: 2, column: 2, rows: 4, columns: 1 },
+    ]);
+
+    // 1x1 copy into 1x3 horizontal and 2x2 rectangular ranges
+    s.execute(pasteBlock(s.capture(), range(1, 3, 1, 3), single, 'formulas', makeId));
+    expect(find(1, 3)?.content).toEqual(formula('=B1+$A$1'));
+    expect(find(1, 4)?.content).toEqual(formula('=C1+$A$1'));
+    expect(find(1, 5)?.content).toEqual(formula('=D1+$A$1'));
+
+    s.execute(pasteBlock(s.capture(), range(3, 3, 2, 2), single, 'all', makeId));
+    expect(find(3, 3)?.content).toEqual(formula('=B3+$A$1'));
+    expect(find(3, 4)?.content).toEqual(formula('=C3+$A$1'));
+    expect(find(4, 3)?.content).toEqual(formula('=B4+$A$1'));
+    expect(find(4, 4)?.content).toEqual(formula('=C4+$A$1'));
+
+    // Atomic undo restores beforeCopy after undoing the three pastes
+    expect(s.undo() && s.undo() && s.undo()).toBe(true);
+    expect(s.active).toEqual(beforeCopy.document);
+    expect(s.redo() && s.active.sheets[0]!.dataValidations![0]!.sqref).toEqual([
+      { row: 1, column: 2, rows: 1, columns: 1 },
+      { row: 2, column: 2, rows: 4, columns: 1 },
+    ]);
+
+    // 2x1 copy into 4x2 exact multiple
+    const twoByOne = captureClipboard(s.capture(), range(1, 1, 2, 1), false);
+    s.execute(pasteBlock(s.capture(), range(7, 1, 4, 2), twoByOne, 'all', makeId));
+    expect(find(7, 1)?.content).toEqual(number(10));
+    expect(find(8, 1)?.content).toEqual(number(20));
+    expect(find(9, 2)?.content).toEqual(number(10));
+    expect(find(10, 2)?.content).toEqual(number(20));
+
+    // Rejects non-multiple copy and rejects cut tiling
+    expect(() => pasteBlock(s.capture(), range(12, 1, 3, 1), twoByOne, 'all', makeId)).toThrow(/clipboard dimensions/);
+    const cutSingle = captureClipboard(s.capture(), range(1, 2), true);
+    expect(() => pasteBlock(s.capture(), range(2, 2, 3, 1), cutSingle, 'all', makeId)).toThrow(/clipboard dimensions/);
+
+    // TSV pasteText tiles 1x1 into multi-cell selection
+    s.execute(pasteText(s.capture(), range(14, 1, 2, 2), '=A1*2', 'all', 'en-US', makeId));
+    expect(find(14, 1)?.content).toEqual(formula('=A1*2'));
+    expect(find(15, 2)?.content).toEqual(formula('=A1*2'));
   });
 });

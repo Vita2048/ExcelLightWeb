@@ -57,6 +57,36 @@ test('sheet context commands target the clicked sheet and restore cross-sheet re
   await expect(page.getByRole('gridcell', { name: 'A1, 12', exact: true })).toBeAttached();
 });
 
+test('sheet tabs hide and unhide from the context menu with Unhide disabled until a sheet is hidden', async ({ page }) => {
+  await page.goto('/ExcelLightWeb/');
+  await author(page, 'A1', '7');
+  await page.getByRole('button', { name: 'New sheet' }).click();
+  const menu = page.getByRole('group', { name: 'Structure commands' });
+  const sheet1 = page.getByRole('button', { name: 'Sheet1', exact: true });
+  const sheet2 = page.getByRole('button', { name: 'Sheet2', exact: true });
+
+  await sheet2.click({ button: 'right' });
+  await expect(menu.getByRole('button', { name: 'Hide', exact: true })).toBeEnabled();
+  await expect(menu.getByRole('button', { name: 'Unhide…', exact: true })).toBeDisabled();
+  await menu.getByRole('button', { name: 'Hide', exact: true }).click();
+  await expect(sheet2).toHaveCount(0);
+  await expect(page.getByRole('grid', { name: 'Sheet1' })).toBeVisible();
+
+  await sheet1.click({ button: 'right' });
+  await expect(menu.getByRole('button', { name: 'Hide', exact: true })).toBeDisabled();
+  await expect(menu.getByRole('button', { name: 'Unhide…', exact: true })).toBeEnabled();
+  await menu.getByRole('button', { name: 'Unhide…', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Unhide', exact: true });
+  await dialog.getByLabel('Unhide sheet').selectOption({ label: 'Sheet2' });
+  await dialog.getByRole('button', { name: 'OK' }).click();
+  await expect(sheet2).toBeVisible();
+
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(sheet2).toHaveCount(0);
+  await page.getByRole('button', { name: 'Redo' }).click();
+  await expect(sheet2).toBeVisible();
+});
+
 test('cell and axis commands shift populated cells and update absolute dependents', async ({ page }) => {
   await page.goto('/ExcelLightWeb/');
   await author(page, 'B2', '27');

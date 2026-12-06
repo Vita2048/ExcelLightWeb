@@ -541,6 +541,7 @@ function validateSheets(document: WorkbookDocument, addId: (id: DocumentId) => v
     addId(sheet.id);
     requireDocument(validText(sheet.name, limits.sheetNameLength) && sheet.name.trim() &&
       !/^'|'$|[\u0000-\u001f:\\/?*\[\]]/u.test(sheet.name), 'Invalid sheet name.');
+    requireDocument(sheet.hidden === undefined || typeof sheet.hidden === 'boolean', 'Invalid sheet visibility.');
     const normalizedName = ordinalNameKey(sheet.name);
     requireDocument(!sheetNames.has(normalizedName), 'Duplicate sheet name.');
     sheetNames.add(normalizedName);
@@ -1054,6 +1055,7 @@ export function validateWorkbook(document: WorkbookDocument): void {
     ids.add(id);
   }
   addId(document.id);
+  requireDocument(document.sheets.some(sheet => !sheet.hidden), 'A workbook must retain at least one visible worksheet.');
   validateSheets(document, addId);
   validateNames(document, addId);
   validatePivots(document, addId);

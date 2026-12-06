@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { addConditionalFormatRule } from '../../src/application/conditional-format-commands';
+import { setDataValidation } from '../../src/application/data-validation-commands';
 import { clear, pasteText } from '../../src/application/editing-commands';
 import { changeSheet } from '../../src/application/structure-commands';
 import {
@@ -266,6 +268,69 @@ describe('workbook names and tables', () => {
     expect(value(session, 1, 4)).toEqual({ kind: 'formula', source: '=SUM(Invoices[Amount])' });
     expect(calculateNative(session.active).updates.find(u => u.target.row === 1 && u.target.column === 4)?.cache)
       .toEqual({ kind: 'number', value: 30 });
+  });
+
+  it('extends and shrinks complete-column data validation and conditional formatting rules when resizing a table', () => {
+    const { session, makeId, sheetId } = book([
+      cell(1, 1, { kind: 'text', value: 'Item' }), cell(1, 2, { kind: 'text', value: 'Amount' }),
+      cell(2, 1, { kind: 'text', value: 'Pen' }), cell(2, 2, { kind: 'number', value: 12 }),
+      cell(3, 1, { kind: 'text', value: 'Pad' }), cell(3, 2, { kind: 'number', value: 18 }),
+    ]);
+    session.execute(createTable(session.capture(), table(sheetId, 'Orders', 1, 1, 3, 2, 'orders'), true, makeId));
+    session.execute(changeTableDesign(session.capture(), 'orders', { totalRow: true }, makeId));
+    // Table is now A1:B4 (row 1 header, rows 2-3 data, row 4 total)
+    session.execute(setDataValidation(session.capture(), sheetId, [{ row: 2, column: 2, rows: 2, columns: 1 }], {
+      type: 'whole',
+      operator: 'greaterThan',
+      formula1: '0',
+    }, makeId));
+    // Partial-column validation in col 1 (only row 2) should NOT auto-extend
+    session.execute(setDataValidation(session.capture(), sheetId, [{ row: 2, column: 1, rows: 1, columns: 1 }], {
+      type: 'textLength',
+      operator: 'greaterThan',
+      formula1: '1',
+    }, makeId));
+    // Complete-column CF on B2:B3 and full-table CF on A2:B3
+    session.execute(addConditionalFormatRule(session.capture(), sheetId, {
+      kind: 'cellIs',
+      operator: 'greaterThan',
+      formula1: '10',
+      appliesTo: [{ row: 2, column: 2, rows: 2, columns: 1 }],
+      dxf: { fillRgb: '00FF00' },
+    }, makeId));
+    session.execute(addConditionalFormatRule(session.capture(), sheetId, {
+      kind: 'duplicateUnique',
+      mode: 'duplicate',
+      appliesTo: [{ row: 2, column: 1, rows: 2, columns: 2 }],
+      dxf: { fillRgb: 'FF0000' },
+    }, makeId));
+
+    const beforeResize = session.capture();
+    // Grow table to A1:C6 (rows 2-5 data, row 6 total, added column 3)
+    const t1 = session.active.names[0]!;
+    session.execute(resizeTable(session.capture(), { ...t1, area: { ...t1.area, rows: 6, columns: 3 } }, makeId));
+    expect(session.active.sheets[0]!.dataValidations?.map(r => r.sqref)).toEqual([
+      [{ row: 2, column: 2, rows: 4, columns: 1 }],
+      [{ row: 2, column: 1, rows: 1, columns: 1 }],
+    ]);
+    expect(session.active.sheets[0]!.conditionalFormats?.map(r => r.appliesTo)).toEqual([
+      [{ row: 2, column: 1, rows: 4, columns: 3 }],
+      [{ row: 2, column: 2, rows: 4, columns: 1 }],
+    ]);
+
+    // Shrink table to A1:A3 (row 2 data, row 3 total, columns 2-3 removed)
+    const t2 = session.active.names[0]!;
+    session.execute(resizeTable(session.capture(), { ...t2, area: { ...t2.area, rows: 3, columns: 1 } }, makeId));
+    expect(session.active.sheets[0]!.dataValidations?.map(r => r.sqref)).toEqual([
+      [{ row: 2, column: 1, rows: 1, columns: 1 }],
+    ]);
+    expect(session.active.sheets[0]!.conditionalFormats?.map(r => r.appliesTo)).toEqual([
+      [{ row: 2, column: 1, rows: 1, columns: 1 }],
+    ]);
+
+    // Atomic undo restores previous extents
+    expect(session.undo() && session.undo()).toBe(true);
+    expect(session.active).toEqual(beforeResize.document);
   });
 
 });
