@@ -349,7 +349,11 @@ test('supports Excel Chart Chrome: Insert launcher parity, contextual Chart Desi
   await expect(formatPane).toBeVisible();
   await expect(formatPane.getByRole('heading', { name: 'Format Chart Area' })).toBeVisible();
 
+  const heightInput = page.getByRole('spinbutton', { name: 'Height', exact: true });
   const widthInput = page.getByRole('spinbutton', { name: 'Width', exact: true });
+  const heightBox = (await heightInput.boundingBox())!;
+  const widthBox = (await widthInput.boundingBox())!;
+  expect(Math.abs(heightBox.x - widthBox.x)).toBeLessThanOrEqual(1);
   await widthInput.fill('540');
   await widthInput.press('Enter');
   const resizedBox = (await chart.boundingBox())!;
@@ -429,6 +433,16 @@ test('supports Excel Chart Chrome: Insert launcher parity, contextual Chart Desi
 
   // Chart Design actions: Add Chart Element submenu icons, Switch Row/Column, Select Data category checkboxes, Change Chart Type, Move Chart to Sheet2
   await designTab.click();
+  const styleThumbs = page.locator('.chart-design-style-thumb');
+  const thumbCount = await styleThumbs.count();
+  expect(thumbCount).toBeGreaterThan(0);
+  for (let i = 0; i < thumbCount; i++) {
+    const thumb = styleThumbs.nth(i);
+    const btnBox = (await thumb.boundingBox())!;
+    const svgBox = (await thumb.locator('svg').boundingBox())!;
+    expect(Math.abs((btnBox.x + btnBox.width / 2) - (svgBox.x + svgBox.width / 2))).toBeLessThanOrEqual(1);
+    expect(Math.abs((btnBox.y + btnBox.height / 2) - (svgBox.y + svgBox.height / 2))).toBeLessThanOrEqual(1);
+  }
   await page.getByRole('button', { name: 'Add Chart Element', exact: true }).click();
   const addElementMenu = page.getByRole('menu', { name: 'Add Chart Element' });
   await addElementMenu.getByRole('menuitem', { name: 'Axis Titles', exact: true }).click();

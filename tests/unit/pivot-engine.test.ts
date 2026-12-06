@@ -222,7 +222,8 @@ describe('pivot engine', () => {
     });
     const outGrid = gridMap(evaluatePivotTable(doc, outline));
     expect(outGrid.get('1:0')?.content).toEqual({ kind: 'text', value: 'East' });
-    expect(outGrid.get('1:1')).toBeUndefined();
+    expect(outGrid.get('1:1')?.content).toEqual({ kind: 'blank' });
+    expect(outGrid.get('1:1')?.style?.fillRgb).toBe('1A3B63');
     expect(outGrid.get('2:0')?.content).toEqual({ kind: 'text', value: '' });
     expect(outGrid.get('2:1')?.content).toEqual({ kind: 'text', value: 'Hardware' });
 
@@ -402,5 +403,147 @@ describe('pivot engine', () => {
     const tabTexts = tabularRowsOnly.cells.map(c => c.content.kind === 'text' ? c.content.value : '');
     expect(tabTexts).not.toContain('Region');
     expect(tabularRowsOnly.cells.find(c => c.rowOffset === 0 && c.colOffset === 2)?.content).toEqual({ kind: 'text', value: 'Sum of Amount' });
+  });
+
+  it('keeps parent group row headers when subtotals are at bottom and applies rowHeaders fill when enabled', () => {
+    const doc = sampleWorkbook();
+
+    for (const reportLayout of ['compact', 'outline'] as const) {
+      const bottom = evaluatePivotTable(doc, makePivot(doc, {
+        columns: [],
+        rows: [{ fieldName: 'Region' }, { fieldName: 'Category' }],
+        reportLayout,
+        subtotals: 'bottom',
+        emptyCellText: '--',
+      }));
+      const col0 = bottom.cells
+        .filter(c => c.colOffset === 0 && c.rowOffset >= 1)
+        .sort((a, b) => a.rowOffset - b.rowOffset)
+        .map(c => ({ row: c.rowOffset, text: c.content.kind === 'text' ? c.content.value : '', role: c.role, key: c.collapsibleKey }));
+      const eastHeader = col0.find(c => c.text === 'East');
+      const eastTotal = col0.find(c => c.text === 'East Total');
+      const westHeader = col0.find(c => c.text === 'West');
+      const westTotal = col0.find(c => c.text === 'West Total');
+      expect(eastHeader?.role).toBe('rowLabel');
+      expect(eastHeader?.key).toBe('East');
+      expect(eastTotal?.role).toBe('subtotal');
+      expect(westHeader?.role).toBe('rowLabel');
+      expect(westHeader?.key).toBe('West');
+      expect(westTotal?.role).toBe('subtotal');
+      expect(eastHeader!.row).toBeLessThan(eastTotal!.row);
+      expect(eastTotal!.row).toBeLessThan(westHeader!.row);
+      expect(westHeader!.row).toBeLessThan(westTotal!.row);
+      // Parent header row keeps data cells blank instead of emptyCellText while carrying rowHeaderFill on header
+      expect(bottom.cells.some(c => c.rowOffset === eastHeader!.row && c.colOffset > 0 && c.content.kind !== 'blank')).toBe(false);
+      expect(bottom.cells.find(c => c.rowOffset === eastHeader!.row && c.colOffset === 0)?.style?.fillRgb).toBe('1A3B63');
+    }
+
+    const multiRowHeaders = evaluatePivotTable(doc, makePivot(doc, {
+      columns: [{ fieldName: 'Category' }],
+      rows: [{ fieldName: 'Region' }, { fieldName: 'Product' }],
+      subtotals: 'bottom',
+      style: 'Blue',
+      styleOptions: { rowHeaders: true, columnHeaders: true, bandedRows: false, bandedColumns: false },
+    }));
+    const eastRow = multiRowHeaders.cells.find(c => c.content.kind === 'text' && c.content.value === 'East')!.rowOffset;
+    const leafRow = multiRowHeaders.cells.find(c => c.content.kind === 'text' && c.content.value === 'Laptop')!.rowOffset;
+    expect(multiRowHeaders.cells.find(c => c.rowOffset === eastRow && c.colOffset === 0)?.style?.fillRgb).toBe('1A3B63');
+    expect(multiRowHeaders.cells.find(c => c.rowOffset === eastRow && c.colOffset === 1)?.style?.fillRgb).toBe('1A3B63');
+    expect(multiRowHeaders.cells.find(c => c.rowOffset === leafRow && c.colOffset === 0)?.style?.fillRgb).toBeUndefined();
+
+    const multiNoRowHeaders = evaluatePivotTable(doc, makePivot(doc, {
+      columns: [{ fieldName: 'Category' }],
+      rows: [{ fieldName: 'Region' }, { fieldName: 'Product' }],
+      subtotals: 'bottom',
+      style: 'Blue',
+      styleOptions: { rowHeaders: false, columnHeaders: true, bandedRows: false, bandedColumns: false },
+    }));
+    const noHdrEastRow = multiNoRowHeaders.cells.find(c => c.content.kind === 'text' && c.content.value === 'East')!.rowOffset;
+    expect(multiNoRowHeaders.cells.find(c => c.rowOffset === noHdrEastRow && c.colOffset === 0)?.style?.fillRgb).toBeUndefined();
+    expect(multiNoRowHeaders.cells.find(c => c.rowOffset === noHdrEastRow && c.colOffset === 1)?.style?.fillRgb).toBeUndefined();
+
+    const withRowHeaders = evaluatePivotTable(doc, makePivot(doc, {
+      columns: [],
+      rows: [{ fieldName: 'Region' }],
+      style: 'Blue',
+      styleOptions: { rowHeaders: true, columnHeaders: true, bandedRows: false, bandedColumns: false },
+    }));
+    const greenRowHeaders = evaluatePivotTable(doc, makePivot(doc, {
+      columns: [],
+      rows: [{ fieldName: 'Region' }],
+      style: 'Green',
+      styleOptions: { rowHeaders: true, columnHeaders: true, bandedRows: false, bandedColumns: false },
+    }));
+    const noRowHeaders = evaluatePivotTable(doc, makePivot(doc, {
+      columns: [],
+      rows: [{ fieldName: 'Region' }],
+      style: 'Blue',
+      styleOptions: { rowHeaders: false, columnHeaders: true, bandedRows: false, bandedColumns: false },
+    }));
+    expect(withRowHeaders.cells.find(c => c.role === 'rowLabel')?.style?.fillRgb).toBe('1A3B63');
+    expect(greenRowHeaders.cells.find(c => c.role === 'rowLabel')?.style?.fillRgb).toBe('1C422E');
+    expect(noRowHeaders.cells.find(c => c.role === 'rowLabel')?.style?.fillRgb).toBeUndefined();
+  });
+
+  it('fills Outline/Tabular banner and total row gaps and keeps parent header row Grand Total consistent with rowHeaders', () => {
+    const doc = sampleWorkbook();
+    for (const reportLayout of ['outline', 'tabular'] as const) {
+      const evalRes = evaluatePivotTable(doc, makePivot(doc, {
+        columns: [{ fieldName: 'Region' }],
+        rows: [{ fieldName: 'Category' }, { fieldName: 'Product' }],
+        reportLayout,
+        subtotals: 'bottom',
+        grandTotals: { rows: true, columns: true },
+        style: 'Blue',
+        styleOptions: { rowHeaders: true, columnHeaders: true, bandedRows: false, bandedColumns: false },
+      }));
+      const grid = gridMap(evalRes);
+      // Banner row col 1 between Sum of Revenue (0:0) and Column Labels (0:2) has header fill
+      expect(grid.get('0:1')?.role).toBe('header');
+      expect(grid.get('0:1')?.style?.fillRgb).toBe('1E4471');
+      // Subtotal row fills both label columns (col 0 and col 1) continuously
+      const subRow = evalRes.cells.find(c => c.content.kind === 'text' && c.content.value === 'Hardware Total')!.rowOffset;
+      expect(grid.get(`${subRow}:0`)?.style?.fillRgb).toBe('163150');
+      expect(grid.get(`${subRow}:1`)?.style?.fillRgb).toBe('163150');
+      expect(grid.get(`${subRow}:1`)?.content).toEqual({ kind: 'blank' });
+      // Grand Total row fills both label columns (col 0 and col 1) continuously
+      const gtRow = evalRes.cells.find(c => c.colOffset === 0 && c.role === 'grandTotal')!.rowOffset;
+      expect(grid.get(`${gtRow}:0`)?.style?.fillRgb).toBe('163150');
+      expect(grid.get(`${gtRow}:1`)?.style?.fillRgb).toBe('163150');
+      expect(grid.get(`${gtRow}:1`)?.content).toEqual({ kind: 'blank' });
+    }
+
+    // With rowHeaders ON: parent-header-only row extends rowHeaderFill through the Grand Total column cleanly
+    const withRowHdrGt = evaluatePivotTable(doc, makePivot(doc, {
+      columns: [{ fieldName: 'Region' }],
+      rows: [{ fieldName: 'Category' }, { fieldName: 'Product' }],
+      reportLayout: 'compact',
+      subtotals: 'bottom',
+      grandTotals: { rows: true, columns: true },
+      style: 'Blue',
+      styleOptions: { rowHeaders: true, columnHeaders: true, bandedRows: false, bandedColumns: false },
+    }));
+    const gtColHdr = withRowHdrGt.cells.find(c => c.role === 'grandTotal' && c.content.kind === 'text' && c.content.value === 'Grand Total')!;
+    const hwParentRow = withRowHdrGt.cells.find(c => c.content.kind === 'text' && c.content.value === 'Hardware')!.rowOffset;
+    const hwGrandCellOn = withRowHdrGt.cells.find(c => c.rowOffset === hwParentRow && c.colOffset === gtColHdr.colOffset);
+    expect(hwGrandCellOn?.style?.fillRgb).toBe('1A3B63');
+    expect(hwGrandCellOn?.style?.borderDetails).toBeUndefined();
+
+    // With rowHeaders OFF: parent-header-only row does NOT emit blue total rectangles in the Grand Total column
+    const withoutRowHdrGt = evaluatePivotTable(doc, makePivot(doc, {
+      columns: [{ fieldName: 'Region' }],
+      rows: [{ fieldName: 'Category' }, { fieldName: 'Product' }],
+      reportLayout: 'compact',
+      subtotals: 'bottom',
+      grandTotals: { rows: true, columns: true },
+      style: 'Blue',
+      styleOptions: { rowHeaders: false, columnHeaders: true, bandedRows: false, bandedColumns: false },
+    }));
+    const noHdrHwParentRow = withoutRowHdrGt.cells.find(c => c.content.kind === 'text' && c.content.value === 'Hardware')!.rowOffset;
+    const noHdrLeafRow = withoutRowHdrGt.cells.find(c => c.content.kind === 'text' && c.content.value === 'Laptop')!.rowOffset;
+    const noHdrGrandCell = withoutRowHdrGt.cells.find(c => c.rowOffset === noHdrHwParentRow && c.colOffset === gtColHdr.colOffset);
+    expect(noHdrGrandCell).toBeUndefined();
+    const leafGrandCell = withoutRowHdrGt.cells.find(c => c.rowOffset === noHdrLeafRow && c.colOffset === gtColHdr.colOffset);
+    expect(leafGrandCell?.style?.fillRgb).toBe('163150');
   });
 });
