@@ -54,7 +54,7 @@ export function resolveWorkbookName(document: WorkbookDocument, reference: strin
   return { ...entry.area, row: input.row + Number(input.headerRow), rows: input.rows - Number(input.headerRow) };
 }
 
-function tableColumnLabels(document: WorkbookDocument, table: WorkbookName): readonly string[] {
+export function tableColumnLabels(document: WorkbookDocument, table: WorkbookName): readonly string[] {
   const design = tableDesign(table);
   if (!design.headerRow) return table.headerLabels ?? [];
   const sheet = document.sheets.find(item => item.id === table.area.sheetId);

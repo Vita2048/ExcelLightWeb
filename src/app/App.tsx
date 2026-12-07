@@ -153,7 +153,7 @@ import { PasteTextDialog } from '../features/editing/PasteTextDialog';
 import { localeArgumentSeparator } from '../features/formulas/formula-presentation';
 import { InsertFunctionDialog } from '../features/formulas/InsertFunctionDialog';
 import { FunctionArgumentsDialog } from '../features/formulas/FunctionArgumentsDialog';
-import { formulaReferenceHighlights } from '../features/formulas/formula-highlights';
+import { formulaHighlightPalette, formulaReferenceHighlights, type FormulaReferenceHighlight } from '../features/formulas/formula-highlights';
 import { formatArgumentReference, initialFunctionArguments, recordRecentFunction, sanitizeRecentFunctions, type InsertFunctionFilter } from '../features/formulas/function-library';
 import { useWorksheetEditing, type AfterEditKey, type EditAction, type EditSurface, type ValidationViolationHandlers } from '../features/editing/useWorksheetEditing';
 import { Worksheet, type WorksheetHandle } from '../grid/Worksheet';
@@ -175,6 +175,7 @@ import {
 
 const defaultSelection = singleSelection();
 const defaultView: SheetView = { zoom: 100, headings: true, gridlines: true, formulaBar: true, showFormulas: false };
+const emptyFormulaHighlights: readonly FormulaReferenceHighlight[] = [];
 const statisticsFormat = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 10, useGrouping: false });
 const makeId = () => crypto.randomUUID();
 const supportSlaTemplateUrl = new URL('../../docs/showcase/Support-SLA.exlt', import.meta.url).href;
@@ -4268,18 +4269,34 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       },
     };
   }, [selectedChart, editing.draft, chartHighlights, sheet.id, sheet.name, session]);
+  type SheetHighlightItem = { readonly area: Area; readonly color: string };
+  const prevSheetHighlightsRef = useRef<readonly SheetHighlightItem[]>(emptyFormulaHighlights);
   const formulaHighlights = useMemo(
     () => (editing.draft && editing.draft.originalStyle?.numberFormat !== '@' && editing.draft.text.startsWith('=')
-      ? formulaReferenceHighlights(editing.draft.text, snapshot.document, editing.draft.target.sheetId)
-      : []),
+      ? formulaReferenceHighlights(editing.draft.text, snapshot.document, editing.draft.target.sheetId, editing.draft.target)
+      : emptyFormulaHighlights),
     [editing.draft, snapshot.document],
   );
-  const sheetFormulaHighlights = useMemo(
-    () => (formulaHighlights.length > 0
+  const sheetFormulaHighlights = useMemo<readonly SheetHighlightItem[]>(() => {
+    const filtered: readonly SheetHighlightItem[] = formulaHighlights.length > 0
       ? formulaHighlights.filter(item => item.sheetId === sheet.id)
-      : chartHighlights.filter(item => item.sheetId === sheet.id)),
-    [formulaHighlights, chartHighlights, sheet.id],
-  );
+      : chartHighlights.length > 0
+        ? chartHighlights.filter(item => item.sheetId === sheet.id)
+        : emptyFormulaHighlights;
+    const prev = prevSheetHighlightsRef.current;
+    if (
+      prev.length === filtered.length &&
+      prev.every((p, idx) => {
+        const n = filtered[idx]!;
+        return p.color === n.color &&
+          p.area.top === n.area.top && p.area.left === n.area.left &&
+          p.area.bottom === n.area.bottom && p.area.right === n.area.right;
+      })
+    ) {
+      return prev;
+    }
+    return (prevSheetHighlightsRef.current = filtered);
+  }, [formulaHighlights, chartHighlights, sheet.id]);
 
   function editorProps(surface: EditSurface): CellEditorProps {
     const cell = editing.draft ? editing.draft.original : findCell(sheet, selection.anchor);
@@ -4308,6 +4325,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       separator,
       textFormat: (editing.draft ? editing.draft.originalStyle : resolvedCellStyle(sheet, selection.anchor, cell))?.numberFormat === '@',
       highlights: formulaHighlights,
+      document: snapshot.document,
+      targetLocation: editing.draft?.target ?? activeTarget,
       onKeepCaret: editing.keepCaret,
     };
   }

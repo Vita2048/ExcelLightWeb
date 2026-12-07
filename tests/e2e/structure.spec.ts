@@ -126,6 +126,11 @@ test('headers resize selected columns together, fit content, and navigate over h
   await expect(grid).toHaveCSS('cursor', 'row-resize');
   await page.mouse.move(x + header + 40, y + 38);
   await expect(grid).toHaveCSS('cursor', 'auto');
+  const spacer = grid.locator('.worksheet-spacer');
+  const spacerWidth = () => spacer.evaluate(element => Number.parseFloat((element as HTMLElement).style.width));
+  const spacerHeight = () => spacer.evaluate(element => Number.parseFloat((element as HTMLElement).style.height));
+  const baseWidth = await spacerWidth();
+  const baseHeight = await spacerHeight();
   await page.mouse.click(x + header + 40, y + 10);
   await page.keyboard.down('Shift');
   await page.mouse.click(x + header + 96 + 40, y + 10);
@@ -135,14 +140,10 @@ test('headers resize selected columns together, fit content, and navigate over h
   await page.mouse.down();
   await page.mouse.move(x + columnEdge(1) + 29, y + 10);
   await page.mouse.up();
-  const spacer = grid.locator('.worksheet-spacer');
-  const baseWidth = header + 16_384 * 96;
-  const spacerWidth = () => spacer.evaluate(element => Number.parseFloat((element as HTMLElement).style.width));
-  // Chromium serializes a multi-million pixel length to six significant digits.
   await expect.poll(spacerWidth).toBeGreaterThan(baseWidth + 40);
   await expect.poll(spacerWidth).toBeLessThan(baseWidth + 80);
   await page.getByRole('button', { name: 'Undo' }).click();
-  await expect.poll(async () => Math.abs(await spacerWidth() - baseWidth)).toBeLessThan(20);
+  await expect.poll(async () => Math.abs(await spacerWidth() - baseWidth)).toBeLessThan(2);
 
   await author(page, 'B1', 'An entry long enough to make its column substantially wider');
   await page.mouse.dblclick(x + columnEdge(2) - 1, y + 10);
@@ -165,8 +166,8 @@ test('headers resize selected columns together, fit content, and navigate over h
   await expect(size).toHaveCSS('appearance', 'textfield');
   await size.fill('44');
   await sizeDialog.getByRole('button', { name: 'OK' }).click();
-  await expect.poll(() => spacer.evaluate(element => Number.parseFloat((element as HTMLElement).style.height))).toBeGreaterThan(16_777_000);
-  await expect.poll(() => spacer.evaluate(element => Number.parseFloat((element as HTMLElement).style.height))).toBeLessThan(16_777_216);
+  await expect.poll(spacerHeight).toBeGreaterThan(baseHeight + 14);
+  await expect.poll(spacerHeight).toBeLessThan(baseHeight + 22);
 });
 
 test('reorders sheet tabs by drag and drop and supports atomic Undo/Redo', async ({ page }) => {

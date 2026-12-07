@@ -717,6 +717,114 @@ export function renameTableReferences(source: string, oldName: string, newName: 
   return applySpanReplacements(source, edits);
 }
 
+export interface FormulaHighlightTokens {
+  readonly refs: readonly FormulaReference[];
+  readonly structuredRefs: readonly StructuredReference[];
+  readonly names: readonly { readonly start: number; readonly end: number; readonly name: string }[];
+}
+
+/**
+ * Tolerantly scans a formula (including incomplete F2 drafts) for A1 references,
+ * structured table references, and identifier tokens that may resolve to named ranges or tables.
+ */
+export function scanFormulaHighlightTokens(source: string): FormulaHighlightTokens {
+  if (!source.startsWith('=') || source.length > documentLimits.formulaLength) {
+    return { refs: [], structuredRefs: [], names: [] };
+  }
+  const refs: FormulaReference[] = [];
+  const structuredRefs: StructuredReference[] = [];
+  const names: { start: number; end: number; name: string }[] = [];
+
+  for (let start = 1; start < source.length;) {
+    if (source[start] === '"') {
+      let end = start + 1;
+      while (end < source.length) {
+        if (source[end] === '"') {
+          if (source[end + 1] === '"') end += 2;
+          else {
+            end += 1;
+            break;
+          }
+        } else end += 1;
+      }
+      start = end;
+      continue;
+    }
+
+    unsupportedReference.lastIndex = start;
+    if (unsupportedReference.exec(source)) {
+      start = unsupportedReference.lastIndex;
+      continue;
+    }
+
+    threeDReferences.lastIndex = start;
+    if (threeDReferences.exec(source)) {
+      start = threeDReferences.lastIndex;
+      continue;
+    }
+
+    references.lastIndex = start;
+    const match = references.exec(source);
+    if (match) {
+      const [, qualifier, body] = match;
+      const [first, last] = body!.split(/\s*:\s*/u);
+      const ref: FormulaReference = {
+        start, end: references.lastIndex,
+        first: endpoint(first!), last: endpoint(last ?? first!), range: last !== undefined,
+        prefix: qualifier ? qualifier + '!' : '',
+        ...(qualifier && { sheet: unquoteSheetToken(qualifier) }),
+      };
+      if (!ref.sheet || !/[\[\]:]/u.test(ref.sheet)) refs.push(ref);
+      start = references.lastIndex;
+      continue;
+    }
+
+    identifierPattern.lastIndex = start;
+    const idMatch = identifierPattern.exec(source);
+    if (idMatch) {
+      const nextIdx = identifierPattern.lastIndex;
+      if (source[nextIdx] === '[') {
+        try {
+          const bracketEnd = scanBracketGroup(source, nextIdx);
+          const structured = parseStructuredReference(source, start, nextIdx, bracketEnd, idMatch[0]);
+          structuredRefs.push(structured);
+          start = bracketEnd;
+          continue;
+        } catch {
+          start = nextIdx;
+          continue;
+        }
+      }
+      if (!/^\s*[(!]/u.test(source.slice(nextIdx))) {
+        names.push({ start, end: nextIdx, name: idMatch[0] });
+      }
+      start = nextIdx;
+      continue;
+    }
+
+    if (source[start] === '[') {
+      try {
+        const bracketEnd = scanBracketGroup(source, start);
+        const structured = parseStructuredReference(source, start, start, bracketEnd);
+        structuredRefs.push(structured);
+        start = bracketEnd;
+        continue;
+      } catch {
+        start += 1;
+        continue;
+      }
+    }
+
+    other.lastIndex = start;
+    if (other.exec(source)) {
+      start = other.lastIndex;
+      continue;
+    }
+    start += 1;
+  }
+  return { refs, structuredRefs, names };
+}
+
 export function scanFormulaReferences(source: string): readonly FormulaReference[] {
   if (!source.startsWith('=') || source.length > documentLimits.formulaLength) return [];
   const refs: FormulaReference[] = [];

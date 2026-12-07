@@ -1,5 +1,6 @@
-import { referenceBox, scanFormulaReferences } from '../../core/formula-references';
+import { referenceBox, scanFormulaHighlightTokens } from '../../core/formula-references';
 import { documentLimits, type WorkbookDocument } from '../../core/workbook';
+import { resolveStructuredReference, resolveWorkbookName } from '../../core/workbook-names';
 import { ordinalNameKey } from '../../core/workbook-validation';
 import type { Area } from '../../grid/grid-selection';
 
@@ -26,13 +27,13 @@ export function formulaReferenceHighlights(
   source: string,
   document: WorkbookDocument,
   targetSheetId: string,
+  formulaLocation?: { readonly sheetId: string; readonly row: number; readonly column: number },
 ): readonly FormulaReferenceHighlight[] {
-  const refs = scanFormulaReferences(source);
-  if (!refs.length) return [];
+  const { refs, structuredRefs, names } = scanFormulaHighlightTokens(source);
+  if (!refs.length && !structuredRefs.length && !names.length) return [];
 
   const sheetsByName = new Map(document.sheets.map(sheet => [ordinalNameKey(sheet.name), sheet.id]));
-  const colorByKey = new Map<string, string>();
-  const highlights: FormulaReferenceHighlight[] = [];
+  const raw: { start: number; end: number; sheetId: string; area: Area }[] = [];
 
   for (const ref of refs) {
     if (ref.endSheet !== undefined) continue;
@@ -40,13 +41,54 @@ export function formulaReferenceHighlights(
     if (!sheetId) continue;
     const area = referenceBox(ref);
     if (area.bottom > documentLimits.rows || area.right > documentLimits.columns) continue;
-    const key = `${sheetId}:${area.top}:${area.left}:${area.bottom}:${area.right}`;
+    raw.push({ start: ref.start, end: ref.end, sheetId, area });
+  }
+
+  for (const sRef of structuredRefs) {
+    const resolved = resolveStructuredReference(document, sRef, formulaLocation);
+    if (!resolved || resolved.invalid) continue;
+    raw.push({
+      start: sRef.start,
+      end: sRef.end,
+      sheetId: resolved.sheetId,
+      area: {
+        top: resolved.row,
+        left: resolved.column,
+        bottom: resolved.row + resolved.rows - 1,
+        right: resolved.column + resolved.columns - 1,
+      },
+    });
+  }
+
+  for (const nameSpan of names) {
+    const resolved = resolveWorkbookName(document, nameSpan.name);
+    if (!resolved || resolved.invalid) continue;
+    raw.push({
+      start: nameSpan.start,
+      end: nameSpan.end,
+      sheetId: resolved.sheetId,
+      area: {
+        top: resolved.row,
+        left: resolved.column,
+        bottom: resolved.row + resolved.rows - 1,
+        right: resolved.column + resolved.columns - 1,
+      },
+    });
+  }
+
+  if (!raw.length) return [];
+  raw.sort((a, b) => a.start - b.start);
+
+  const colorByKey = new Map<string, string>();
+  const highlights: FormulaReferenceHighlight[] = [];
+  for (const item of raw) {
+    const key = `${item.sheetId}:${item.area.top}:${item.area.left}:${item.area.bottom}:${item.area.right}`;
     let color = colorByKey.get(key);
     if (!color) {
       color = formulaHighlightPalette[colorByKey.size % formulaHighlightPalette.length]!;
       colorByKey.set(key, color);
     }
-    highlights.push({ start: ref.start, end: ref.end, sheetId, area, color });
+    highlights.push({ start: item.start, end: item.end, sheetId: item.sheetId, area: item.area, color });
   }
   return highlights;
 }

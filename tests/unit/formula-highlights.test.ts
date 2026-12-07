@@ -44,4 +44,74 @@ describe('formula range highlights', () => {
       color: formulaHighlightPalette[2],
     });
   });
+
+  it('highlights named ranges, tables, structured table columns, and implicit row references on F2', () => {
+    let id = 0;
+    const base = newWorkbook(() => `n-${++id}`);
+    const sheet1 = {
+      ...base.sheets[0]!,
+      cells: [
+        { id: 'c1', row: 1, column: 1, content: { kind: 'text' as const, value: 'Units' } },
+        { id: 'c2', row: 1, column: 2, content: { kind: 'text' as const, value: 'Unit Price' } },
+        { id: 'c3', row: 1, column: 3, content: { kind: 'text' as const, value: 'Total' } },
+        { id: 'c4', row: 2, column: 1, content: { kind: 'number' as const, value: 3 } },
+        { id: 'c5', row: 2, column: 2, content: { kind: 'number' as const, value: 10 } },
+        { id: 'c6', row: 3, column: 1, content: { kind: 'number' as const, value: 4 } },
+        { id: 'c7', row: 3, column: 2, content: { kind: 'number' as const, value: 20 } },
+      ],
+    };
+    const doc = {
+      ...base,
+      sheets: [sheet1],
+      names: [
+        {
+          id: 'nm1',
+          name: 'CustomRange',
+          area: { sheetId: sheet1.id, row: 2, column: 5, rows: 4, columns: 1 },
+        },
+        {
+          id: 'tb1',
+          name: 'Orders',
+          isTable: true,
+          area: { sheetId: sheet1.id, row: 1, column: 1, rows: 3, columns: 3 },
+          design: { headerRow: true, totalRow: false, style: 'Neutral' as const },
+        },
+      ],
+    };
+
+    // Named range + whole table + structured column
+    const sumFormula = '=SUM(CustomRange)+SUM(Orders[Unit Price])+COUNTA(Orders)';
+    const sumHighlights = formulaReferenceHighlights(sumFormula, doc, sheet1.id);
+    expect(sumHighlights).toHaveLength(3);
+    expect(sumHighlights[0]).toMatchObject({
+      start: 5, end: 16,
+      area: { top: 2, left: 5, bottom: 5, right: 5 },
+      color: formulaHighlightPalette[0],
+    });
+    expect(sumHighlights[1]).toMatchObject({
+      start: 22, end: 40,
+      area: { top: 2, left: 2, bottom: 3, right: 2 },
+      color: formulaHighlightPalette[1],
+    });
+    expect(sumHighlights[2]).toMatchObject({
+      start: 49, end: 55,
+      area: { top: 1, left: 1, bottom: 3, right: 3 },
+      color: formulaHighlightPalette[2],
+    });
+
+    // Implicit [@Column] row references resolve relative to the formula location inside the table
+    const rowFormula = '=[@Units]*[@[Unit Price]]';
+    const rowHighlights = formulaReferenceHighlights(rowFormula, doc, sheet1.id, { sheetId: sheet1.id, row: 3, column: 3 });
+    expect(rowHighlights).toHaveLength(2);
+    expect(rowHighlights[0]).toMatchObject({
+      start: 1, end: 9,
+      area: { top: 3, left: 1, bottom: 3, right: 1 },
+      color: formulaHighlightPalette[0],
+    });
+    expect(rowHighlights[1]).toMatchObject({
+      start: 10, end: 25,
+      area: { top: 3, left: 2, bottom: 3, right: 2 },
+      color: formulaHighlightPalette[1],
+    });
+  });
 });

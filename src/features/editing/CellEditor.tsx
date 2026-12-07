@@ -1,6 +1,8 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import type { WorkbookDocument } from '../../core/workbook';
 import type { TextSelection } from '../formulas/reference-pick';
+import { applyAutoComplete, formulaAutoComplete, type AutoCompleteItem, type AutoCompleteKind, type AutoCompleteResult } from './formula-autocomplete';
 import { formulaHint } from './formula-hints';
 import type { AfterEditKey, EditSurface } from './useWorksheetEditing';
 
@@ -28,16 +30,67 @@ export interface CellEditorProps {
   readonly separator: ',' | ';';
   readonly textFormat: boolean;
   readonly highlights?: readonly CellEditorHighlight[] | undefined;
+  readonly document?: WorkbookDocument;
+  readonly targetLocation?: { readonly sheetId: string; readonly row: number; readonly column: number };
   readonly onKeepCaret: () => void;
+}
+
+function AutoCompleteGlyph({ kind }: { readonly kind: AutoCompleteKind }) {
+  if (kind === 'function') {
+    return <span className="formula-autocomplete-icon formula-autocomplete-icon-fx" aria-hidden="true">fx</span>;
+  }
+  if (kind === 'column') {
+    return <span className="formula-autocomplete-icon formula-autocomplete-icon-col" aria-hidden="true">(…)</span>;
+  }
+  if (kind === 'specifier') {
+    return <span className="formula-autocomplete-icon" aria-hidden="true" />;
+  }
+  return (
+    <span className="formula-autocomplete-icon" aria-hidden="true">
+      <svg width="14" height="12" viewBox="0 0 14 12" fill="none" stroke="currentColor" strokeWidth="1.1">
+        <rect x="0.75" y="0.75" width="12.5" height="10.5" rx="1" />
+        <path d="M0.75 4.5h12.5M4.75 0.75v10.5M9.25 0.75v10.5" />
+        {kind === 'name'
+          ? <rect x="4.75" y="4.5" width="4.5" height="3.75" fill="#5ca8ff" stroke="none" />
+          : <rect x="1" y="1" width="12" height="3.2" fill="#5ca8ff" stroke="none" />}
+      </svg>
+    </span>
+  );
 }
 
 export function CellEditor(props: CellEditorProps) {
   const node = useRef<HTMLTextAreaElement>(null);
   const backdrop = useRef<HTMLDivElement>(null);
   const tip = useRef<HTMLDivElement>(null);
+  const popupRef = useRef<HTMLDivElement>(null);
+  const itemRefs = useRef<(HTMLLIElement | null)[]>([]);
+  const pendingCaretRef = useRef<number | null>(null);
   const tipId = useId();
+  const listId = useId();
   const [caret, setCaret] = useState<number | null>(null);
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [dismissedKey, setDismissedKey] = useState<string | null>(null);
   const hint = props.active && caret !== null && !props.textFormat ? formulaHint(props.value, caret, props.separator) : undefined;
+  const rawAutoComplete = useMemo(
+    () => (props.active && caret !== null && !props.textFormat && props.document
+      ? formulaAutoComplete(props.value, caret, props.document, props.targetLocation)
+      : undefined),
+    [props.active, caret, props.textFormat, props.document, props.value, props.targetLocation],
+  );
+  const currentKey = `${props.value}\0${caret ?? -1}`;
+  const autoComplete = rawAutoComplete && dismissedKey !== currentKey ? rawAutoComplete : undefined;
+  const clampedIndex = autoComplete ? Math.min(selectedIndex, autoComplete.items.length - 1) : 0;
+  const itemsSignature = autoComplete?.items.map(i => `${i.kind}:${i.label}`).join('\n') ?? '';
+
+  useEffect(() => {
+    setSelectedIndex(0);
+  }, [itemsSignature]);
+
+  useLayoutEffect(() => {
+    if (!autoComplete) return;
+    itemRefs.current[clampedIndex]?.scrollIntoView({ block: 'nearest' });
+  }, [autoComplete, clampedIndex]);
+
   const activeHighlights = useMemo(
     () => (props.active && !props.textFormat && props.highlights?.length ? props.highlights : []),
     [props.active, props.textFormat, props.highlights],
@@ -61,26 +114,53 @@ export function CellEditor(props: CellEditorProps) {
   }, [props.selectText]);
 
   useLayoutEffect(() => {
+    const pos = pendingCaretRef.current;
+    if (pos !== null && node.current) {
+      pendingCaretRef.current = null;
+      node.current.focus({ preventScroll: true });
+      node.current.setSelectionRange(pos, pos);
+      setCaret(pos);
+    }
     if (backdrop.current && node.current) {
       backdrop.current.scrollLeft = node.current.scrollLeft;
     }
   }, [props.value, activeHighlights, props.selectText]);
 
   useLayoutEffect(() => {
-    if (!hint) return;
+    if (!hint && !autoComplete) return;
     const input = node.current!;
-    const popup = tip.current!;
     const clip = input.closest('.inline-editor-layer');
     function position() {
       const editor = input.getBoundingClientRect();
       const viewport = document.documentElement;
       const visible = (clip ?? viewport).getBoundingClientRect();
-      popup.style.visibility = editor.bottom > visible.top && editor.top < visible.bottom &&
-        editor.right > visible.left && editor.left < visible.right ? 'visible' : 'hidden';
-      popup.style.left = Math.max(4, Math.min(editor.left, viewport.clientWidth - popup.offsetWidth - 4)) + 'px';
-      const below = editor.bottom + 2;
-      popup.style.top = (below + popup.offsetHeight <= viewport.clientHeight - 4
-        ? below : Math.max(4, editor.top - popup.offsetHeight - 2)) + 'px';
+      const editorVisible = editor.bottom > visible.top && editor.top < visible.bottom &&
+        editor.right > visible.left && editor.left < visible.right;
+
+      let popupTop = editor.bottom + 2;
+      const hintEl = tip.current;
+      if (hint && hintEl) {
+        hintEl.style.visibility = editorVisible ? 'visible' : 'hidden';
+        hintEl.style.left = Math.max(4, Math.min(editor.left, viewport.clientWidth - hintEl.offsetWidth - 4)) + 'px';
+        const below = editor.bottom + 2;
+        const placedTop = below + hintEl.offsetHeight <= viewport.clientHeight - 4
+          ? below : Math.max(4, editor.top - hintEl.offsetHeight - 2);
+        hintEl.style.top = placedTop + 'px';
+        if (placedTop >= editor.bottom) {
+          popupTop = placedTop + hintEl.offsetHeight + 2;
+        }
+      }
+
+      const acEl = popupRef.current;
+      if (autoComplete && acEl) {
+        acEl.style.visibility = editorVisible ? 'visible' : 'hidden';
+        acEl.style.left = Math.max(4, Math.min(editor.left, viewport.clientWidth - acEl.offsetWidth - 4)) + 'px';
+        const fitsBelow = popupTop + acEl.offsetHeight <= viewport.clientHeight - 4;
+        const finalTop = fitsBelow
+          ? popupTop
+          : Math.max(4, (hint && hintEl ? parseFloat(hintEl.style.top) : editor.top) - acEl.offsetHeight - 2);
+        acEl.style.top = finalTop + 'px';
+      }
     }
     position();
     let frame = 0;
@@ -95,10 +175,18 @@ export function CellEditor(props: CellEditorProps) {
       window.removeEventListener('resize', schedule);
       window.removeEventListener('scroll', schedule, true);
     };
-  }, [hint]);
+  }, [hint, autoComplete, clampedIndex]);
 
   function trackCaret(input: HTMLTextAreaElement) {
     if (document.activeElement === input && !props.isComposing()) setCaret(input.selectionStart);
+  }
+
+  function acceptAutoComplete(result: AutoCompleteResult, item: AutoCompleteItem) {
+    const next = applyAutoComplete(props.value, result, item);
+    pendingCaretRef.current = next.caret;
+    setDismissedKey(null);
+    props.onChange(next.text);
+    setCaret(next.caret);
   }
 
   function keyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -107,6 +195,29 @@ export function CellEditor(props: CellEditorProps) {
     if (props.isComposing()) {
       if (key === 'Enter' || key === 'Tab' || key === 'Escape') event.preventDefault();
       return;
+    }
+    if (autoComplete && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      if (key === 'ArrowDown') {
+        event.preventDefault();
+        setSelectedIndex(i => (i + 1) % autoComplete.items.length);
+        return;
+      }
+      if (key === 'ArrowUp') {
+        event.preventDefault();
+        setSelectedIndex(i => (i - 1 + autoComplete.items.length) % autoComplete.items.length);
+        return;
+      }
+      if (key === 'Tab') {
+        event.preventDefault();
+        const chosen = autoComplete.items[clampedIndex] ?? autoComplete.items[0]!;
+        acceptAutoComplete(autoComplete, chosen);
+        return;
+      }
+      if (key === 'Escape') {
+        event.preventDefault();
+        setDismissedKey(currentKey);
+        return;
+      }
     }
     if (key === 'Escape') {
       event.preventDefault();
@@ -148,6 +259,8 @@ export function CellEditor(props: CellEditorProps) {
     return parts;
   }, [hasHighlights, activeHighlights, props.value]);
 
+  const activeAutoCompleteItem = autoComplete?.items[clampedIndex];
+
   return <>
     <div className={props.surface === 'inline' ? 'inline-cell-editor-wrap' : 'formula-editor-wrap'}>
       {props.surface === 'inline' && (
@@ -156,7 +269,12 @@ export function CellEditor(props: CellEditorProps) {
       {hasHighlights && <div key="backdrop" ref={backdrop} className="formula-highlight-backdrop" aria-hidden="true">{renderedTokens}</div>}
       <textarea key="editor" ref={node} rows={1}
         className={(props.surface === 'inline' ? 'inline-cell-input' : 'formula-value') + (hasHighlights ? ' has-highlights' : '')}
-        aria-label={props.label} aria-describedby={hint ? tipId : undefined} data-cell-editor={props.surface} spellCheck={false}
+        aria-label={props.label}
+        aria-describedby={hint ? tipId : undefined}
+        aria-controls={autoComplete ? listId : undefined}
+        aria-activedescendant={autoComplete ? `${listId}-opt-${clampedIndex}` : undefined}
+        aria-autocomplete={autoComplete ? 'list' : undefined}
+        data-cell-editor={props.surface} spellCheck={false}
         value={props.value} onFocus={event => { props.onStart(); trackCaret(event.currentTarget); }}
         onSelect={event => trackCaret(event.currentTarget)}
         onScroll={event => { if (backdrop.current) backdrop.current.scrollLeft = event.currentTarget.scrollLeft; }}
@@ -179,6 +297,31 @@ export function CellEditor(props: CellEditorProps) {
           {index === hint.active ? <strong>{parameter}</strong> : parameter}
         </span>)}
         {hint.variadic && props.separator + ' …'})
+      </div>,
+      document.body,
+    )}
+    {autoComplete && createPortal(
+      <div ref={popupRef} className="formula-autocomplete">
+        <ul id={listId} role="listbox" aria-label="Formula suggestions" className="formula-autocomplete-list">
+          {autoComplete.items.map((item, idx) => (
+            <li
+              key={`${item.kind}:${item.label}`}
+              id={`${listId}-opt-${idx}`}
+              ref={el => { itemRefs.current[idx] = el; }}
+              role="option"
+              aria-selected={idx === clampedIndex}
+              className={'formula-autocomplete-item' + (idx === clampedIndex ? ' selected' : '')}
+              onMouseDown={event => event.preventDefault()}
+              onClick={() => acceptAutoComplete(autoComplete, item)}
+            >
+              <AutoCompleteGlyph kind={item.kind} />
+              <span className="formula-autocomplete-label">{item.label}</span>
+            </li>
+          ))}
+        </ul>
+        {activeAutoCompleteItem?.description && (
+          <div className="formula-autocomplete-desc">{activeAutoCompleteItem.description}</div>
+        )}
       </div>,
       document.body,
     )}

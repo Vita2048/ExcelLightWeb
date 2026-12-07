@@ -268,6 +268,42 @@ button:disabled { cursor: default; opacity: .5; }
   color: var(--text); background: var(--panel); font-size: 13px;
   pointer-events: none; overflow-wrap: anywhere;
 }
+.formula-autocomplete {
+  position: fixed; z-index: 6; display: flex; flex-direction: column;
+  width: min(290px, calc(100vw - 8px)); box-sizing: border-box;
+  border: 1px solid var(--border); border-radius: 4px;
+  background: var(--panel); color: var(--text); box-shadow: 0 6px 18px rgb(0 0 0 / 55%);
+  font-size: 13px;
+}
+.formula-autocomplete-list {
+  max-height: 220px; overflow-y: auto; padding: 3px; margin: 0; list-style: none;
+  scrollbar-width: thin;
+}
+.formula-autocomplete-item {
+  display: flex; align-items: center; gap: 7px; padding: 3px 6px; border-radius: 3px;
+  cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.formula-autocomplete-item:hover { background: var(--raised); }
+.formula-autocomplete-item.selected { background: var(--accent); color: var(--top-bar); font-weight: 600; }
+.formula-autocomplete-icon {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 18px; height: 16px; font-size: 11px; font-weight: 600; opacity: 0.9;
+}
+.formula-autocomplete-icon-fx { font-family: Georgia, serif; font-style: italic; color: #7cd4ff; }
+.formula-autocomplete-icon-col { font-family: Consolas, monospace; font-size: 10px; color: #b7c2d0; letter-spacing: -0.5px; }
+.formula-autocomplete-item.selected .formula-autocomplete-icon,
+.formula-autocomplete-item.selected .formula-autocomplete-icon-fx,
+.formula-autocomplete-item.selected .formula-autocomplete-icon-col { color: inherit; opacity: 1; }
+.formula-autocomplete-label { overflow: hidden; text-overflow: ellipsis; }
+.formula-autocomplete-desc {
+  padding: 5px 8px; border-top: 1px solid var(--border); background: var(--top-field);
+  color: var(--muted); font-size: 12px; line-height: 1.35; overflow-wrap: anywhere;
+}
+@media (forced-colors: active) {
+  .formula-autocomplete { border-color: CanvasText; background: Canvas; color: CanvasText; }
+  .formula-autocomplete-item.selected { background: Highlight; color: HighlightText; }
+  .formula-autocomplete-desc { border-top-color: CanvasText; background: Canvas; color: CanvasText; }
+}
 .worksheet-projection {
   position: absolute; top: 0; left: 0; width: 1px; height: 1px;
   margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap;

@@ -303,3 +303,82 @@ test('ranks Insert Function search results by relevance and submits with Enter w
   await expect(argsDialog).toBeVisible();
   await expect(argsDialog.locator('legend')).toHaveText('SIN');
 });
+
+test('shows Excel-style formula autocomplete for functions, custom ranges, and table columns and highlights F2 named/table references', async ({ page }) => {
+  await page.goto(path);
+  const grid = page.getByRole('grid');
+  const editor = page.getByRole('textbox', { name: 'Formula bar' });
+
+  // Seed data for CustomRange (E1:E2) and Table Orders (A1:B3)
+  await go(page, 'E1');
+  await editor.fill('10');
+  await editor.press('Enter');
+  await go(page, 'E2');
+  await editor.fill('20');
+  await editor.press('Enter');
+
+  // Create named range CustomRange on E1:E2 via Formulas -> Define Name
+  await go(page, 'E1');
+  const formulasTab = page.getByRole('tab', { name: 'Formulas' });
+  await formulasTab.click();
+  await page.getByRole('button', { name: 'Define Name', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Define Name...' }).click();
+  const defDialog = page.getByRole('dialog', { name: 'New Name' });
+  await defDialog.getByRole('textbox', { name: 'Name', exact: true }).fill('CustomRange');
+  await defDialog.getByRole('textbox', { name: 'Refers to' }).fill('=Sheet1!$E$1:$E$2');
+  await defDialog.getByRole('button', { name: 'OK', exact: true }).click();
+
+  // Seed Orders table A1:B2
+  await enter(page, 'A1', 'Item');
+  await enter(page, 'B1', 'Revenue');
+  await enter(page, 'A2', 'Widget');
+  await enter(page, 'B2', '42');
+
+  await go(page, 'A1');
+  await page.getByRole('tab', { name: 'Insert' }).click();
+  await page.getByRole('button', { name: 'Table', exact: true }).click();
+  const tableDialog = page.getByRole('dialog', { name: 'Create Table' });
+  await tableDialog.getByRole('textbox', { name: 'Range', exact: true }).fill("='Sheet1'!$A$1:$B$2");
+  await tableDialog.getByRole('checkbox', { name: 'My table has headers' }).check();
+  await tableDialog.getByRole('button', { name: 'OK', exact: true }).click();
+  await go(page, 'A1');
+  const tableNameBox = page.getByRole('textbox', { name: 'Table Name' });
+  await tableNameBox.fill('Orders');
+  await tableNameBox.press('Enter');
+
+  // Type =SUM(Cu in F1 -> autocomplete shows CUMIPMT + CustomRange; click completes CustomRange
+  await go(page, 'F1');
+  await page.keyboard.type('=SUM(Cu');
+  const acList = page.getByRole('listbox', { name: 'Formula suggestions' });
+  await expect(acList).toBeVisible();
+  await expect(acList.getByRole('option', { name: 'CUMIPMT' })).toBeVisible();
+  const customOpt = acList.getByRole('option', { name: 'CustomRange' });
+  await expect(customOpt).toBeVisible();
+  await customOpt.click();
+  const inlineInput = page.locator('[data-cell-editor="inline"]');
+  await expect(inlineInput).toHaveValue('=SUM(CustomRange');
+  await page.keyboard.type(')');
+  await inlineInput.press('Enter');
+  await expect(cell(page, 'F1', '30')).toBeAttached();
+
+  // F2 on F1 highlights CustomRange in the inline editor and on the grid canvas
+  await go(page, 'F1');
+  await grid.press('F2');
+  await expect(page.locator('.formula-highlight-token')).toHaveText(['CustomRange']);
+  await expect(grid).toHaveAttribute('data-formula-highlights', '1');
+  await inlineInput.press('Escape');
+
+  // Typing =SUM(Orders[ shows table columns and specifiers; Tab inserts Revenue]
+  await go(page, 'F2');
+  await page.keyboard.type('=SUM(Orders[');
+  await expect(acList).toBeVisible();
+  await expect(acList.getByRole('option', { name: 'Item' })).toBeVisible();
+  await expect(acList.getByRole('option', { name: 'Revenue' })).toBeVisible();
+  await expect(acList.getByRole('option', { name: '#All' })).toBeVisible();
+  await inlineInput.press('ArrowDown');
+  await inlineInput.press('Tab');
+  await expect(inlineInput).toHaveValue('=SUM(Orders[Revenue]');
+  await page.keyboard.type(')');
+  await inlineInput.press('Enter');
+  await expect(cell(page, 'F2', '42')).toBeAttached();
+});

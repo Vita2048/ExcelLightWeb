@@ -258,9 +258,10 @@ export function Worksheet(props: WorksheetProps) {
   const pointerHeld = useRef(false);
   const arrowHoldRef = useRef<'down' | 'right' | null>(null);
   type DrawArgs = Parameters<typeof drawWorksheet>[1];
-  type BaseDrawArgs = Omit<DrawArgs, 'view' | 'rows' | 'columns'>;
-  const drawContextRef = useRef<BaseDrawArgs | null>(null);
-  const lastPaintedRef = useRef<{ readonly base: BaseDrawArgs; readonly view: GridViewport } | null>(null);
+  type PaintSceneArgs = Omit<DrawArgs, 'view' | 'rows' | 'columns' | 'selection' | 'areas'>;
+  const paintSceneRef = useRef<PaintSceneArgs | null>(null);
+  const latestSelectionRef = useRef<{ readonly selection: GridSelection; readonly areas: readonly Area[] }>({ selection, areas: selectionAreas(selection) });
+  const lastPaintedRef = useRef<{ readonly scene: PaintSceneArgs; readonly selection: GridSelection; readonly view: GridViewport } | null>(null);
   const wheelHandlerRef = useRef<(event: globalThis.WheelEvent) => void>(() => {});
   const id = useId();
   const [view, setView] = useState(initialViewport);
@@ -549,16 +550,19 @@ export function Worksheet(props: WorksheetProps) {
     lastScroll.current = { left: node.scrollLeft, top: node.scrollTop };
     const origin = scrollOrigin(node);
     const next = { x: origin.x, y: origin.y, width: node.clientWidth, height: node.clientHeight };
-    const base = drawContextRef.current;
+    const scene = paintSceneRef.current;
     const targetCanvas = canvas.current;
-    if (base && targetCanvas) {
+    if (scene && targetCanvas) {
+      const sel = latestSelectionRef.current;
       drawWorksheet(targetCanvas, {
-        ...base,
+        ...scene,
+        selection: sel.selection,
+        areas: sel.areas,
         view: next,
         rows: rows.projected(next.y, next.height - top),
         columns: columns.projected(next.x, next.width - left),
       });
-      lastPaintedRef.current = { base, view: next };
+      lastPaintedRef.current = { scene, selection: sel.selection, view: next };
     }
     if (!scrollRaf.current) {
       scrollRaf.current = requestAnimationFrame(() => {
@@ -755,7 +759,7 @@ export function Worksheet(props: WorksheetProps) {
     }
     if (!moved && view.x === originX && view.y === originY && view.width === width && view.height === height) {
       scheduleShrink();
-      return;
+      return view;
     }
     const finalLeft = moved ? node.scrollLeft : currentLeft;
     const finalTop = moved ? node.scrollTop : currentTop;
@@ -773,6 +777,7 @@ export function Worksheet(props: WorksheetProps) {
     setView(current => current.x === next.x && current.y === next.y &&
       current.width === next.width && current.height === next.height ? current : next);
     scheduleShrink();
+    return next;
   }
 
   function focus() {
@@ -905,8 +910,8 @@ export function Worksheet(props: WorksheetProps) {
     return evaluateSheetInvalidValidationCells(baseDoc, sheet.id);
   }, [props.showValidationCircles, props.document, sheet]);
 
-  const baseDrawArgs = useMemo<BaseDrawArgs>(() => ({
-    sheet, rowAxis: rows, columnAxis: columns, selection, areas, scale, headings, gridlines,
+  const paintSceneArgs = useMemo<PaintSceneArgs>(() => ({
+    sheet, rowAxis: rows, columnAxis: columns, scale, headings, gridlines,
     showFormulas, staleCells, calculatingCells, separator, referenceArea: props.referenceArea,
     formulaHighlights: props.formulaHighlights, tables: props.tables, conditionalFormats, sparklines, invalidValidationCells,
     borderPreview: props.borderTool && borderPreview && ('area' in borderPreview ? {
@@ -915,20 +920,27 @@ export function Worksheet(props: WorksheetProps) {
     } : { segments: borderPreview.segments, pen: props.borderPen ?? { style: 'dashed' } }),
     frozenRows: rows.frozen, frozenColumns: columns.frozen, frozenHeight: rows.frozenSize, frozenWidth: columns.frozenSize,
     resizePreview, rowHeaderWidth: rowHeader, themeVersion: palette,
-  }), [sheet, rows, columns, selection, areas, scale, headings, gridlines, showFormulas, staleCells, calculatingCells,
+  }), [sheet, rows, columns, scale, headings, gridlines, showFormulas, staleCells, calculatingCells,
     separator, props.referenceArea, props.formulaHighlights, props.tables, conditionalFormats, sparklines, invalidValidationCells,
     props.borderTool, props.borderPen, borderPreview, resizePreview, rowHeader, palette]);
-  drawContextRef.current = baseDrawArgs;
+  paintSceneRef.current = paintSceneArgs;
+  latestSelectionRef.current = { selection, areas };
 
   useLayoutEffect(() => {
     const last = lastPaintedRef.current;
-    if (last && last.base === baseDrawArgs && last.view.x === view.x && last.view.y === view.y &&
+    const sameSel = !!last && (last.selection === selection || (
+      last.selection.kind === selection.kind &&
+      last.selection.anchor.row === selection.anchor.row && last.selection.anchor.column === selection.anchor.column &&
+      last.selection.end.row === selection.end.row && last.selection.end.column === selection.end.column &&
+      last.selection.additional.length === 0 && selection.additional.length === 0
+    ));
+    if (last && last.scene === paintSceneArgs && sameSel && last.view.x === view.x && last.view.y === view.y &&
         last.view.width === view.width && last.view.height === view.height) {
       return;
     }
     lastPaintedRef.current = null;
-    drawWorksheet(canvas.current!, { ...baseDrawArgs, view, rows: rowTracks, columns: columnTracks });
-  }, [baseDrawArgs, view, rowTracks, columnTracks]);
+    drawWorksheet(canvas.current!, { ...paintSceneArgs, selection, areas, view, rows: rowTracks, columns: columnTracks });
+  }, [paintSceneArgs, selection, areas, view, rowTracks, columnTracks]);
 
   function alignTo(point: Coordinate) {
     const node = scroll.current!;
@@ -1256,7 +1268,24 @@ export function Worksheet(props: WorksheetProps) {
       return;
     }
     event.preventDefault();
-    if (onSelection(select(selection, point, extend ? selection.kind : 'cells', extend))) reveal(point);
+    const candidateSelection = select(selection, point, extend ? selection.kind : 'cells', extend);
+    if (onSelection(candidateSelection)) {
+      const revealedView = reveal(point) ?? view;
+      const nextSelection = mergeSelection(sheet, candidateSelection);
+      const targetCanvas = canvas.current;
+      const scene = paintSceneRef.current;
+      if (targetCanvas && scene) {
+        drawWorksheet(targetCanvas, {
+          ...scene,
+          selection: nextSelection,
+          areas: selectionAreas(nextSelection),
+          view: revealedView,
+          rows: rows.projected(revealedView.y, revealedView.height - top),
+          columns: columns.projected(revealedView.x, revealedView.width - left),
+        });
+        lastPaintedRef.current = { scene, selection: nextSelection, view: revealedView };
+      }
+    }
   }
 
   // Keep the active descendant mounted even when native scrolling moves it outside the viewport.
