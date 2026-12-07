@@ -1,5 +1,6 @@
-import type { AxisDimension, Coordinate } from '../core/workbook';
+import type { AxisDimension, Coordinate, SheetDocument, WorkbookName } from '../core/workbook';
 import { columnLetters } from '../core/formula-references';
+import { lastColumn, lastRow } from '../core/workbook-names';
 
 export const gridMetrics = Object.freeze({ row: 26, column: 96, rowHeader: 44, columnHeader: 26 });
 /**
@@ -357,6 +358,113 @@ export class GridAxis {
     }
     return seen ? finish - origin : 0;
   }
+
+  /** Bottom/right pixel coordinate of `index`, or at least `minVisibleCount` visible tracks from the start. */
+  endOf(index: number, minVisibleCount = 0): number {
+    if (this.#visible === 0) return 0;
+    const lastVisibleIndex = this.last?.index ?? 0;
+    if (index >= lastVisibleIndex) return this.total;
+    const targetTrack = this.track(index) ?? this.trackAtOrAfter(index);
+    const targetEnd = targetTrack ? targetTrack.start + targetTrack.size : this.total;
+    if (minVisibleCount <= 0) return targetEnd;
+    const minOrdinal = Math.min(this.#visible - 1, Math.max(0, Math.ceil(minVisibleCount) - 1));
+    const minTrack = this.#trackFromOrdinal(minOrdinal);
+    const minEnd = minTrack ? minTrack.start + minTrack.size : this.total;
+    return Math.max(targetEnd, minEnd);
+  }
+}
+
+export interface UsedBox {
+  readonly rightPx: number;
+  readonly bottomPx: number;
+}
+
+export interface UsedBounds {
+  readonly maxRow: number;
+  readonly maxColumn: number;
+  readonly extraWidthPx: number;
+  readonly extraHeightPx: number;
+}
+
+export const smartScrollDefaults = Object.freeze({
+  minRows: 60,
+  bufferRows: 20,
+  minColumns: 26,
+  bufferColumns: 8,
+});
+
+/** Computes the furthest populated/styled cell, merge, sparkline, table, and graphic extent of a sheet. */
+export function sheetUsedBounds(
+  sheet: SheetDocument,
+  tables?: readonly WorkbookName[],
+  extraBoxes?: readonly UsedBox[],
+): UsedBounds {
+  let maxRow = 1;
+  let maxColumn = 1;
+  for (const cell of sheet.cells) {
+    if (cell.content.kind === 'blank' && !cell.style && !cell.cache && !cell.spillOwner) continue;
+    if (cell.row > maxRow) maxRow = cell.row;
+    if (cell.column > maxColumn) maxColumn = cell.column;
+    if (cell.spillExtent) {
+      const spillEndRow = cell.row + cell.spillExtent.rows - 1;
+      const spillEndCol = cell.column + cell.spillExtent.columns - 1;
+      if (spillEndRow > maxRow) maxRow = spillEndRow;
+      if (spillEndCol > maxColumn) maxColumn = spillEndCol;
+    }
+  }
+  for (const merge of sheet.merges) {
+    const endRow = merge.row + merge.rows - 1;
+    const endCol = merge.column + merge.columns - 1;
+    if (endRow > maxRow) maxRow = endRow;
+    if (endCol > maxColumn) maxColumn = endCol;
+  }
+  for (const group of sheet.sparklineGroups ?? []) {
+    for (const item of group.sparklines) {
+      if (item.location.row > maxRow) maxRow = item.location.row;
+      if (item.location.column > maxColumn) maxColumn = item.location.column;
+    }
+  }
+  if (tables) {
+    for (const table of tables) {
+      if (table.area.invalid || table.area.sheetId !== sheet.id) continue;
+      const endRow = lastRow(table.area);
+      const endCol = lastColumn(table.area);
+      if (endRow > maxRow) maxRow = endRow;
+      if (endCol > maxColumn) maxColumn = endCol;
+    }
+  }
+  let extraWidthPx = 0;
+  let extraHeightPx = 0;
+  if (extraBoxes) {
+    for (const box of extraBoxes) {
+      if (box.rightPx > extraWidthPx) extraWidthPx = box.rightPx;
+      if (box.bottomPx > extraHeightPx) extraHeightPx = box.bottomPx;
+    }
+  }
+  return { maxRow, maxColumn, extraWidthPx, extraHeightPx };
+}
+
+/** Dynamic content pixel extent matching Excel's used-range scrollbar sizing plus navigation/wheel expansion. */
+export function smartAxisExtent(
+  axis: GridAxis,
+  usedMaxIndex: number,
+  exploredMaxIndex: number,
+  selectionMaxIndex: number,
+  viewportPx: number,
+  defaultTrackPx: number,
+  minTracks: number,
+  bufferTracks: number,
+  extraPx = 0,
+): number {
+  const lastIndex = axis.last?.index ?? 1;
+  const targetIndex = Math.max(1, usedMaxIndex, exploredMaxIndex, selectionMaxIndex);
+  if (targetIndex >= lastIndex) return axis.total;
+  const viewportTracks = defaultTrackPx > 0 ? Math.ceil(viewportPx / defaultTrackPx) : 0;
+  const minVisible = Math.max(minTracks, viewportTracks + bufferTracks);
+  const bufferedIndex = Math.min(lastIndex, targetIndex + bufferTracks);
+  let px = axis.endOf(bufferedIndex, minVisible);
+  if (extraPx > 0) px = Math.max(px, extraPx + bufferTracks * defaultTrackPx);
+  return Math.min(axis.total, Math.max(px, Math.min(axis.total, viewportPx)));
 }
 
 export function columnName(column: number): string {

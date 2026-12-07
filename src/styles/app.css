@@ -139,13 +139,10 @@ button:disabled { cursor: default; opacity: .5; }
 .worksheet { position: relative; flex: 1; min-height: 0; background: var(--sheet); }
 .worksheet-scroll {
   position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain;
-  scrollbar-width: thin; scrollbar-color: #737373 var(--panel);
+  scrollbar-width: auto; scrollbar-color: #737373 var(--panel);
   user-select: none;
 }
 .worksheet-scroll:focus-visible { outline: none; }
-.worksheet:has(.worksheet-scroll:focus-visible)::after {
-  content: ''; position: absolute; inset: 0; box-shadow: inset 0 0 0 2px var(--accent); pointer-events: none;
-}
 .worksheet-canvas { position: absolute; top: 0; left: 0; display: block; pointer-events: none; }
 .worksheet-figure-layer { position: absolute; inset: 0; z-index: 2; overflow: hidden; pointer-events: none; }
 .figure-placement, .figure-placement-preview {
@@ -372,7 +369,9 @@ button:disabled { cursor: default; opacity: .5; }
   .sheet-tabs button[data-drop-before='true']::before,
   .sheet-tabs button[data-drop-after='true']::after { background: Highlight; }
   .worksheet-scroll { scrollbar-color: auto; }
-  .worksheet:has(.worksheet-scroll:focus-visible)::after { box-shadow: none; border: 2px solid Highlight; }
+  .worksheet:has(.worksheet-scroll:focus-visible)::after {
+    content: ''; position: absolute; inset: 0; border: 2px solid Highlight; pointer-events: none;
+  }
 }
 
 .paste-dialog {

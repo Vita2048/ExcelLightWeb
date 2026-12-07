@@ -350,15 +350,23 @@ export function SelectDataDialog({
   const [catRefDraft, setCatRefDraft] = useState(chart.series[0]?.categoriesRef ?? '');
   const [hiddenCellsOpen, setHiddenCellsOpen] = useState(false);
 
+  const hiddenCellsBtnRef = useRef<HTMLButtonElement>(null);
+  const wasHiddenCellsOpen = useRef(false);
+
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
-    if (suspended) {
+    if (suspended || hiddenCellsOpen) {
+      if (hiddenCellsOpen) wasHiddenCellsOpen.current = true;
       if (dialog.open) dialog.close();
       return;
     }
     if (!dialog.open) dialog.showModal();
-  }, [suspended]);
+    if (wasHiddenCellsOpen.current) {
+      wasHiddenCellsOpen.current = false;
+      hiddenCellsBtnRef.current?.focus();
+    }
+  }, [suspended, hiddenCellsOpen]);
 
   useEffect(() => {
     if (!pickedRange) return;
@@ -690,42 +698,27 @@ export function SelectDataDialog({
           </div>
         </div>
 
-          {hiddenCellsOpen && (
-            <div className="select-data-subpanel" role="group" aria-label="Hidden and Empty Cell Settings">
-              <div className="select-data-subpanel-title">Hidden and Empty Cell Settings</div>
-              <div className="select-data-radio-col">
-                <span>Show empty cells as:</span>
-                <label>
-                  <input type="radio" name="hiddenEmpty" checked={hiddenEmptyMode === 'gaps'} onChange={() => setHiddenEmptyMode('gaps')} />
-                  Gaps
-                </label>
-                <label>
-                  <input type="radio" name="hiddenEmpty" checked={hiddenEmptyMode === 'zero'} onChange={() => setHiddenEmptyMode('zero')} />
-                  Zero
-                </label>
-                <label>
-                  <input type="radio" name="hiddenEmpty" checked={hiddenEmptyMode === 'connect'} onChange={() => setHiddenEmptyMode('connect')} />
-                  Connect data points with line
-                </label>
-              </div>
-              <label className="pivot-options-check">
-                <input type="checkbox" checked={showHiddenCells} onChange={e => setShowHiddenCells(e.currentTarget.checked)} />
-                Show data in hidden rows and columns
-              </label>
-              <div className="select-data-inline-btns">
-                <button type="button" onClick={() => setHiddenCellsOpen(false)}>Done</button>
-              </div>
-            </div>
-          )}
-
           <div className="select-data-bottom">
-            <button type="button" onClick={() => setHiddenCellsOpen(open => !open)}>
+            <button ref={hiddenCellsBtnRef} type="button" onClick={() => setHiddenCellsOpen(true)}>
               Hidden and Empty Cells
             </button>
             <DialogActions onCancel={onCancel} />
           </div>
         </form>
       </dialog>
+
+      {hiddenCellsOpen && (
+        <ChartHiddenEmptyCellsDialog
+          mode={hiddenEmptyMode}
+          showHidden={showHiddenCells}
+          onSubmit={(nextMode, nextShowHidden) => {
+            setHiddenEmptyMode(nextMode);
+            setShowHiddenCells(nextShowHidden);
+            setHiddenCellsOpen(false);
+          }}
+          onCancel={() => setHiddenCellsOpen(false)}
+        />
+      )}
 
       {editSeriesIdx !== undefined && (
         <EditSeriesDialog
@@ -748,6 +741,112 @@ export function SelectDataDialog({
         />
       )}
     </>
+  );
+}
+
+function ChartHiddenEmptyCellsDialog({
+  mode,
+  showHidden,
+  onSubmit,
+  onCancel,
+}: {
+  readonly mode: ChartHiddenEmptyMode;
+  readonly showHidden: boolean;
+  readonly onSubmit: (mode: ChartHiddenEmptyMode, showHidden: boolean) => void;
+  readonly onCancel: () => void;
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const gapRef = useRef<HTMLInputElement>(null);
+  const gapId = useId();
+  const zeroId = useId();
+  const connectId = useId();
+  const hiddenId = useId();
+  const [draftMode, setDraftMode] = useState<ChartHiddenEmptyMode>(mode);
+  const [draftShowHidden, setDraftShowHidden] = useState(showHidden);
+
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (!dialog.open) dialog.showModal();
+    gapRef.current?.focus();
+  }, []);
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="paste-dialog create-sparklines-dialog"
+      aria-label="Hidden and Empty Cell Settings"
+      onCancel={event => {
+        event.preventDefault();
+        onCancel();
+      }}
+    >
+      <form
+        onSubmit={event => {
+          event.preventDefault();
+          onSubmit(draftMode, draftShowHidden);
+        }}
+      >
+        <DialogTitleBar>
+          <h2>Hidden and Empty Cell Settings</h2>
+          <button
+            type="button"
+            className="format-dialog-close"
+            aria-label="Close Hidden and Empty Cell Settings"
+            onClick={onCancel}
+          >
+            ×
+          </button>
+        </DialogTitleBar>
+
+        <fieldset className="pivot-dialog-group">
+          <legend>Show empty cells as:</legend>
+          <div className="pivot-dialog-radio">
+            <input
+              id={gapId}
+              ref={gapRef}
+              type="radio"
+              name="chart-hidden-empty"
+              checked={draftMode === 'gaps'}
+              onChange={() => setDraftMode('gaps')}
+            />
+            <label htmlFor={gapId}>Gaps</label>
+          </div>
+          <div className="pivot-dialog-radio">
+            <input
+              id={zeroId}
+              type="radio"
+              name="chart-hidden-empty"
+              checked={draftMode === 'zero'}
+              onChange={() => setDraftMode('zero')}
+            />
+            <label htmlFor={zeroId}>Zero</label>
+          </div>
+          <div className="pivot-dialog-radio">
+            <input
+              id={connectId}
+              type="radio"
+              name="chart-hidden-empty"
+              checked={draftMode === 'connect'}
+              onChange={() => setDraftMode('connect')}
+            />
+            <label htmlFor={connectId}>Connect data points with line</label>
+          </div>
+        </fieldset>
+
+        <div className="pivot-dialog-radio sparkline-hidden-option">
+          <input
+            id={hiddenId}
+            type="checkbox"
+            checked={draftShowHidden}
+            onChange={event => setDraftShowHidden(event.currentTarget.checked)}
+          />
+          <label htmlFor={hiddenId}>Show data in hidden rows and columns</label>
+        </div>
+
+        <DialogActions confirmLabel="OK" onCancel={onCancel} />
+      </form>
+    </dialog>
   );
 }
 

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { RowMask } from '../../src/core/row-mask';
-import type { AxisDimension } from '../../src/core/workbook';
+import type { AxisDimension, SheetDocument, WorkbookName } from '../../src/core/workbook';
 import {
-  capFromScrollport, contentOffset, GridAxis, placeScroll, rowHeaderWidth, scrollCap, scrollSpacer, scrollTopFor, type Track,
+  capFromScrollport, contentOffset, GridAxis, placeScroll, rowHeaderWidth, scrollCap, scrollSpacer, scrollTopFor, sheetUsedBounds, smartAxisExtent, smartScrollDefaults, type Track,
 } from '../../src/grid/grid-geometry';
 
 /** The previous per-track axis, kept as an oracle for small sheets. */
@@ -244,5 +244,78 @@ describe('scroll mapping', () => {
     expect(a.equals(c)).toBe(false);
     expect(a.equals(d)).toBe(false);
     expect(a.equals(RowMask.none())).toBe(false);
+  });
+
+  it('computes used bounds and Excel-style dynamic smart scrollbar extents', () => {
+    const sheet: SheetDocument = {
+      id: 's1',
+      name: 'Sheet1',
+      cells: [
+        { id: 'c1', row: 2, column: 2, content: { kind: 'number', value: 10 } },
+        { id: 'c2', row: 80, column: 12, content: { kind: 'text', value: 'Tail' } },
+        { id: 'c3', row: 500, column: 50, content: { kind: 'blank' } },
+      ],
+      rows: [],
+      columns: [],
+      merges: [{ row: 85, column: 14, rows: 3, columns: 2 }],
+      frozenPanes: { rows: 0, columns: 0 },
+      sparklineGroups: [{
+        id: 'sg1',
+        type: 'line',
+        sparklines: [{ location: { row: 90, column: 18 }, formula: 'B2:C2' }],
+      }],
+    };
+    const tables: WorkbookName[] = [{
+      id: 't1',
+      name: 'Table1',
+      area: { sheetId: 's1', row: 10, column: 5, rows: 100, columns: 20, invalid: false },
+    }];
+
+    const bounds = sheetUsedBounds(sheet, tables, [{ rightPx: 400, bottomPx: 600 }]);
+    // Table spans rows 10..109 and cols 5..24, beating merges (87,15), sparklines (90,18), and blank cells (ignored)
+    expect(bounds).toEqual({ maxRow: 109, maxColumn: 24, extraWidthPx: 400, extraHeightPx: 600 });
+
+    const rowAxis = new GridAxis(1_048_576, 26, []);
+    const baseExtent = smartAxisExtent(
+      rowAxis,
+      bounds.maxRow,
+      1,
+      1,
+      500,
+      26,
+      smartScrollDefaults.minRows,
+      smartScrollDefaults.bufferRows,
+      bounds.extraHeightPx,
+    );
+    expect(baseExtent).toBe((bounds.maxRow + smartScrollDefaults.bufferRows) * 26);
+    expect(baseExtent).toBeLessThan(rowAxis.total / 100);
+
+    // Filtered sheets with many leading hidden rows still keep at least minVisible tracks
+    const filteredAxis = new GridAxis(1_048_576, 26, [], 1, 0, [{ start: 2, end: 200 }]);
+    const filteredExtent = smartAxisExtent(
+      filteredAxis,
+      10,
+      1,
+      1,
+      500,
+      26,
+      smartScrollDefaults.minRows,
+      smartScrollDefaults.bufferRows,
+    );
+    expect(filteredExtent).toBe(smartScrollDefaults.minRows * 26);
+
+    // Navigating or exploring past used bounds expands the extent, and hitting lastIndex returns axis.total
+    const expanded = smartAxisExtent(
+      rowAxis,
+      bounds.maxRow,
+      500,
+      1,
+      500,
+      26,
+      smartScrollDefaults.minRows,
+      smartScrollDefaults.bufferRows,
+    );
+    expect(expanded).toBe((500 + smartScrollDefaults.bufferRows) * 26);
+    expect(smartAxisExtent(rowAxis, bounds.maxRow, 1, 1_048_576, 500, 26, 60, 20)).toBe(rowAxis.total);
   });
 });

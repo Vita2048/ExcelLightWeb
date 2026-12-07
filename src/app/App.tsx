@@ -533,6 +533,11 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     if (pythonTarget) setPythonOpen(true);
   }, [pythonTarget, pythonTargetKey, pythonHiddenFor, python.sync, python.context, python.wantsReference]);
   const focusGrid = () => worksheet.current?.focus();
+  useEffect(() => {
+    if (!backstageOpen && (document.activeElement === document.body || document.activeElement === document.documentElement)) {
+      worksheet.current?.focus();
+    }
+  }, []);
   const scheduleFocusGrid = () => {
     const origin = document.activeElement;
     requestAnimationFrame(() => {
@@ -4376,6 +4381,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onReapplyFilter: reapplyFilter,
     onFlashFill: () => runFlashFill(),
     onRemoveDuplicates: () => requestRemoveDuplicates(),
+    onFocusGrid: () => {},
   });
   ribbonLatest.current = {
     onFileBackstage: () => setBackstageOpen(true),
@@ -4446,6 +4452,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onReapplyFilter: reapplyFilter,
     onFlashFill: () => runFlashFill(),
     onRemoveDuplicates: () => requestRemoveDuplicates(),
+    onFocusGrid: focusGrid,
   };
   const ribbonHandlers = useMemo(() => ({
     onFileBackstage: () => ribbonLatest.current.onFileBackstage(),
@@ -4491,6 +4498,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onReapplyFilter: () => ribbonLatest.current.onReapplyFilter(),
     onFlashFill: () => ribbonLatest.current.onFlashFill(),
     onRemoveDuplicates: () => ribbonLatest.current.onRemoveDuplicates(),
+    onFocusGrid: () => ribbonLatest.current.onFocusGrid(),
   }), []);
   const ribbonBorders = useMemo(() => ({
     action: borderAction, style: lineStyle, color: lineColor, mode: borderTool?.mode,
@@ -4754,7 +4762,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         <span className="product-title">ExcelLight Web</span>
       </header>
 
-      <Ribbon inert={backstageOpen || !!workspaceConflict} fileBackstageOpen={backstageOpen} onFileBackstage={ribbonHandlers.onFileBackstage}
+      <Ribbon inert={backstageOpen || !!workspaceConflict} fileBackstageOpen={backstageOpen} onFileBackstage={ribbonHandlers.onFileBackstage} onFocusGrid={ribbonHandlers.onFocusGrid}
         onAlign={ribbonHandlers.onAlign} onMerge={ribbonHandlers.onMerge} merged={activeMerged} borders={ribbonBorders}
         cell={activeCell} style={activeStyle} onNumberFormat={ribbonHandlers.onNumberFormat} onAppearance={ribbonHandlers.onAppearance}
         onAppearanceError={ribbonHandlers.onAppearanceError} onFormatDialog={ribbonHandlers.onFormatDialog}

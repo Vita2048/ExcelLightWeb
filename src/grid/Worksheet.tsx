@@ -32,14 +32,14 @@ import {
   type ChartRangeHandleConfig,
   type WorksheetChartItem,
 } from '../features/charts/ChartOverlay';
-import { figureLogicalRect, figurePlacementFromRect, figureScreenRect, logicalPoint,
+import { chartLogicalRect, figureLogicalRect, figurePlacementFromRect, figureScreenRect, logicalPoint,
   type FigureRect } from './figure-geometry';
 import drawBorderCursor from './cursors/draw-border.svg';
 import eraseBorderCursor from './cursors/erase-border.svg';
 import formatPainterCursor from './cursors/format-painter.svg';
 import selectColumnCursor from './cursors/select-column.svg';
 import selectRowCursor from './cursors/select-row.svg';
-import { address, capFromScrollport, clamp, contentOffset, GridAxis, gridMetrics, placeScroll, rowHeaderWidth, scrollSpacer } from './grid-geometry';
+import { address, capFromScrollport, clamp, contentOffset, GridAxis, gridMetrics, placeScroll, rowHeaderWidth, scrollCap, scrollSpacer, scrollTopFor, sheetUsedBounds, smartAxisExtent, smartScrollDefaults, type UsedBox } from './grid-geometry';
 import {
   cellDisplay, formulaSpillArea, includes, mergeSelection, navigate, primaryArea, select, selectionAreas, singleSelection,
   type Area, type AreaKind, type GridSelection,
@@ -241,6 +241,7 @@ export function Worksheet(props: WorksheetProps) {
   const { sheet, selection, onSelection, onAdjacentSheet, zoom, headings, gridlines, showFormulas,
     staleCells, calculatingCells, separator } = props;
   const scroll = useRef<HTMLDivElement>(null);
+  const spacerRef = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const drag = useRef<Drag | null>(null);
   const borderDrag = useRef<BorderDrag | null>(null);
@@ -252,9 +253,21 @@ export function Worksheet(props: WorksheetProps) {
   const exitOnTab = useRef(false);
   const fitStart = useRef<Coordinate | null>(null);
   const frame = useRef(0);
+  const scrollRaf = useRef(0);
+  const shrinkTimer = useRef(0);
+  const pointerHeld = useRef(false);
+  const arrowHoldRef = useRef<'down' | 'right' | null>(null);
+  type DrawArgs = Parameters<typeof drawWorksheet>[1];
+  type BaseDrawArgs = Omit<DrawArgs, 'view' | 'rows' | 'columns'>;
+  const drawContextRef = useRef<BaseDrawArgs | null>(null);
+  const lastPaintedRef = useRef<{ readonly base: BaseDrawArgs; readonly view: GridViewport } | null>(null);
+  const wheelHandlerRef = useRef<(event: globalThis.WheelEvent) => void>(() => {});
   const id = useId();
   const [view, setView] = useState(initialViewport);
   const [projectionView, setProjectionView] = useState(initialViewport);
+  const [explored, setExplored] = useState<{ readonly row: number; readonly column: number }>({ row: 1, column: 1 });
+  const exploredRef = useRef(explored);
+  exploredRef.current = explored;
   const lastScroll = useRef({ left: 0, top: 0 });
   const [palette, setPalette] = useState(0);
   const [selectedFigureId, setSelectedFigureId] = useState<string>();
@@ -296,23 +309,169 @@ export function Worksheet(props: WorksheetProps) {
   const rows = useMemo(() => new GridAxis(worksheetViewport.rows, gridMetrics.row, sheet.rows, scale,
     sheet.frozenPanes.rows, filtered.spans()), [sheet.rows, scale, sheet.frozenPanes.rows, filtered]);
   const columns = useMemo(() => new GridAxis(worksheetViewport.columns, gridMetrics.column, sheet.columns, scale, sheet.frozenPanes.columns), [sheet.columns, scale, sheet.frozenPanes.columns]);
+  useEffect(() => {
+    window.clearTimeout(shrinkTimer.current);
+    const reset = { row: 1, column: 1 };
+    exploredRef.current = reset;
+    setExplored(reset);
+  }, [sheet.id]);
+  const usedBounds = useMemo(() => {
+    const boxes: UsedBox[] = [];
+    for (const fig of props.figures ?? []) {
+      if (fig.placement.sheetId !== sheet.id) continue;
+      const rect = figureLogicalRect(fig.placement, rows, columns, scale);
+      if (rect) boxes.push({ rightPx: (rect.x + rect.width) * scale, bottomPx: (rect.y + rect.height) * scale });
+    }
+    for (const item of props.charts ?? []) {
+      const rect = chartLogicalRect(item.chart.placement, rows, columns, scale);
+      if (rect) boxes.push({ rightPx: (rect.x + rect.width) * scale, bottomPx: (rect.y + rect.height) * scale });
+    }
+    return sheetUsedBounds(sheet, props.tables, boxes);
+  }, [sheet, props.tables, props.figures, props.charts, rows, columns, scale]);
+  const selectionMaxRow = Math.max(
+    selection.anchor.row,
+    selection.kind === 'cells' || selection.kind === 'rows' ? selection.end.row : selection.anchor.row,
+  );
+  const selectionMaxCol = Math.max(
+    selection.anchor.column,
+    selection.kind === 'cells' || selection.kind === 'columns' ? selection.end.column : selection.anchor.column,
+  );
+  const portWidth = Math.max(0, view.width - left);
+  const portHeight = Math.max(0, view.height - top);
+  const scrollContentWidth = useMemo(() => smartAxisExtent(
+    columns, usedBounds.maxColumn, explored.column, selectionMaxCol,
+    portWidth, gridMetrics.column * scale, smartScrollDefaults.minColumns, smartScrollDefaults.bufferColumns, usedBounds.extraWidthPx,
+  ), [columns, usedBounds.maxColumn, usedBounds.extraWidthPx, explored.column, selectionMaxCol, portWidth, scale]);
+  const scrollContentHeight = useMemo(() => smartAxisExtent(
+    rows, usedBounds.maxRow, explored.row, selectionMaxRow,
+    portHeight, gridMetrics.row * scale, smartScrollDefaults.minRows, smartScrollDefaults.bufferRows, usedBounds.extraHeightPx,
+  ), [rows, usedBounds.maxRow, usedBounds.extraHeightPx, explored.row, selectionMaxRow, portHeight, scale]);
+  const baseExtentWidth = useMemo(() => smartAxisExtent(
+    columns, usedBounds.maxColumn, 1, selectionMaxCol,
+    portWidth, gridMetrics.column * scale, smartScrollDefaults.minColumns, smartScrollDefaults.bufferColumns, usedBounds.extraWidthPx,
+  ), [columns, usedBounds.maxColumn, usedBounds.extraWidthPx, selectionMaxCol, portWidth, scale]);
+  const baseExtentHeight = useMemo(() => smartAxisExtent(
+    rows, usedBounds.maxRow, 1, selectionMaxRow,
+    portHeight, gridMetrics.row * scale, smartScrollDefaults.minRows, smartScrollDefaults.bufferRows, usedBounds.extraHeightPx,
+  ), [rows, usedBounds.maxRow, usedBounds.extraHeightPx, selectionMaxRow, portHeight, scale]);
+  const extentRef = useRef({ width: scrollContentWidth, height: scrollContentHeight });
+  extentRef.current = { width: scrollContentWidth, height: scrollContentHeight };
+  const shrinkStateRef = useRef({ baseW: baseExtentWidth, baseH: baseExtentHeight, left, top });
+  shrinkStateRef.current = { baseW: baseExtentWidth, baseH: baseExtentHeight, left, top };
+
+  function ensureContentExtent(node: HTMLElement, neededX: number, neededY: number) {
+    const prevW = extentRef.current.width;
+    const prevH = extentRef.current.height;
+    if (neededX <= prevW && neededY <= prevH) return;
+    const portX = Math.max(0, node.clientWidth - left);
+    const portY = Math.max(0, node.clientHeight - top);
+    const originX = neededX > prevW ? contentOffset(node.scrollLeft, prevW, capFromScrollport(node.scrollWidth, left, prevW), portX) : 0;
+    const originY = neededY > prevH ? contentOffset(node.scrollTop, prevH, capFromScrollport(node.scrollHeight, top, prevH), portY) : 0;
+    const nextCol = neededX > prevW
+      ? (neededX >= columns.total ? worksheetViewport.columns : (columns.at(Math.max(0, neededX - 1))?.index ?? worksheetViewport.columns))
+      : exploredRef.current.column;
+    const nextRow = neededY > prevH
+      ? (neededY >= rows.total ? worksheetViewport.rows : (rows.at(Math.max(0, neededY - 1))?.index ?? worksheetViewport.rows))
+      : exploredRef.current.row;
+    const mergedExplored = {
+      row: Math.max(exploredRef.current.row, nextRow),
+      column: Math.max(exploredRef.current.column, nextCol),
+    };
+    const nextW = neededX > prevW
+      ? smartAxisExtent(columns, usedBounds.maxColumn, mergedExplored.column, selectionMaxCol, portX, gridMetrics.column * scale, smartScrollDefaults.minColumns, smartScrollDefaults.bufferColumns, usedBounds.extraWidthPx)
+      : prevW;
+    const nextH = neededY > prevH
+      ? smartAxisExtent(rows, usedBounds.maxRow, mergedExplored.row, selectionMaxRow, portY, gridMetrics.row * scale, smartScrollDefaults.minRows, smartScrollDefaults.bufferRows, usedBounds.extraHeightPx)
+      : prevH;
+    extentRef.current = { width: nextW, height: nextH };
+    if (spacerRef.current) {
+      if (nextW !== prevW) spacerRef.current.style.width = scrollSpacer(nextW, left) + 'px';
+      if (nextH !== prevH) spacerRef.current.style.height = scrollSpacer(nextH, top) + 'px';
+    }
+    if (prevW > scrollCap && nextW > prevW) {
+      const nextCapX = capFromScrollport(node.scrollWidth, left, nextW);
+      const nextLeft = scrollTopFor(originX, nextW, nextCapX, portX);
+      if (nextLeft !== node.scrollLeft) node.scrollLeft = nextLeft;
+    }
+    if (prevH > scrollCap && nextH > prevH) {
+      const nextCapY = capFromScrollport(node.scrollHeight, top, nextH);
+      const nextTop = scrollTopFor(originY, nextH, nextCapY, portY);
+      if (nextTop !== node.scrollTop) node.scrollTop = nextTop;
+    }
+    if (mergedExplored.row !== exploredRef.current.row || mergedExplored.column !== exploredRef.current.column) {
+      exploredRef.current = mergedExplored;
+      setExplored(mergedExplored);
+    }
+  }
+
+  function performShrink() {
+    shrinkTimer.current = 0;
+    const node = scroll.current;
+    if (!node || pointerHeld.current || drag.current) return;
+    if (exploredRef.current.row <= 1 && exploredRef.current.column <= 1) return;
+    const { baseW, baseH, left: l, top: t } = shrinkStateRef.current;
+    const curW = extentRef.current.width;
+    const curH = extentRef.current.height;
+    const portX = Math.max(0, node.clientWidth - l);
+    const portY = Math.max(0, node.clientHeight - t);
+    const ox = contentOffset(node.scrollLeft, curW, capFromScrollport(node.scrollWidth, l, curW), portX);
+    const oy = contentOffset(node.scrollTop, curH, capFromScrollport(node.scrollHeight, t, curH), portY);
+    const canShrinkX = exploredRef.current.column > 1 && ox + portX <= baseW;
+    const canShrinkY = exploredRef.current.row > 1 && oy + portY <= baseH;
+    if (!canShrinkX && !canShrinkY) return;
+    const nextExplored = {
+      row: canShrinkY ? 1 : exploredRef.current.row,
+      column: canShrinkX ? 1 : exploredRef.current.column,
+    };
+    const nextW = canShrinkX ? baseW : curW;
+    const nextH = canShrinkY ? baseH : curH;
+    extentRef.current = { width: nextW, height: nextH };
+    if (spacerRef.current) {
+      if (canShrinkX) spacerRef.current.style.width = scrollSpacer(nextW, l) + 'px';
+      if (canShrinkY) spacerRef.current.style.height = scrollSpacer(nextH, t) + 'px';
+    }
+    if (canShrinkX) {
+      const nextLeft = scrollTopFor(ox, nextW, capFromScrollport(node.scrollWidth, l, nextW), portX);
+      if (nextLeft !== node.scrollLeft) node.scrollLeft = nextLeft;
+    }
+    if (canShrinkY) {
+      const nextTop = scrollTopFor(oy, nextH, capFromScrollport(node.scrollHeight, t, nextH), portY);
+      if (nextTop !== node.scrollTop) node.scrollTop = nextTop;
+    }
+    lastScroll.current = { left: node.scrollLeft, top: node.scrollTop };
+    exploredRef.current = nextExplored;
+    setExplored(nextExplored);
+  }
+
+  function scheduleShrink() {
+    window.clearTimeout(shrinkTimer.current);
+    if (exploredRef.current.row <= 1 && exploredRef.current.column <= 1) return;
+    shrinkTimer.current = window.setTimeout(performShrink, 250);
+  }
+
   function scrollOrigin(node: HTMLElement) {
     const portX = Math.max(0, node.clientWidth - left);
     const portY = Math.max(0, node.clientHeight - top);
+    const extW = extentRef.current.width;
+    const extH = extentRef.current.height;
     return {
-      x: contentOffset(node.scrollLeft, columns.total, capFromScrollport(node.scrollWidth, left, columns.total), portX),
-      y: contentOffset(node.scrollTop, rows.total, capFromScrollport(node.scrollHeight, top, rows.total), portY),
+      x: contentOffset(node.scrollLeft, extW, capFromScrollport(node.scrollWidth, left, extW), portX),
+      y: contentOffset(node.scrollTop, extH, capFromScrollport(node.scrollHeight, top, extH), portY),
       portX, portY,
     };
   }
   function placeHorizontal(node: HTMLElement, offset: number) {
     const port = Math.max(0, node.clientWidth - left);
-    const next = placeScroll(offset, columns.total, node.scrollLeft, capFromScrollport(node.scrollWidth, left, columns.total), port);
+    ensureContentExtent(node, offset + port, extentRef.current.height);
+    const extW = extentRef.current.width;
+    const next = placeScroll(offset, extW, node.scrollLeft, capFromScrollport(node.scrollWidth, left, extW), port);
     if (next !== node.scrollLeft) node.scrollLeft = next;
   }
   function placeVertical(node: HTMLElement, offset: number) {
     const port = Math.max(0, node.clientHeight - top);
-    const next = placeScroll(offset, rows.total, node.scrollTop, capFromScrollport(node.scrollHeight, top, rows.total), port);
+    ensureContentExtent(node, extentRef.current.width, offset + port);
+    const extH = extentRef.current.height;
+    const next = placeScroll(offset, extH, node.scrollTop, capFromScrollport(node.scrollHeight, top, extH), port);
     if (next !== node.scrollTop) node.scrollTop = next;
   }
   useEffect(() => {
@@ -336,6 +495,10 @@ export function Worksheet(props: WorksheetProps) {
   function measure() {
     const node = scroll.current;
     if (!node) return;
+    if (scrollRaf.current) {
+      cancelAnimationFrame(scrollRaf.current);
+      scrollRaf.current = 0;
+    }
     lastScroll.current = { left: node.scrollLeft, top: node.scrollTop };
     const origin = scrollOrigin(node);
     const next = { x: origin.x, y: origin.y, width: node.clientWidth, height: node.clientHeight };
@@ -343,12 +506,98 @@ export function Worksheet(props: WorksheetProps) {
       current.width === next.width && current.height === next.height ? current : next);
   }
 
+  function expandForScrollbarArrow(node: HTMLElement, direction: 'down' | 'right') {
+    const origin = scrollOrigin(node);
+    if (direction === 'down') {
+      if (extentRef.current.height < rows.total && origin.y + origin.portY >= extentRef.current.height - 3 * gridMetrics.row * scale) {
+        ensureContentExtent(node, extentRef.current.width, origin.y + origin.portY + 15 * gridMetrics.row * scale);
+      }
+      return;
+    }
+    if (extentRef.current.width < columns.total && origin.x + origin.portX >= extentRef.current.width - 2 * gridMetrics.column * scale) {
+      ensureContentExtent(node, origin.x + origin.portX + 8 * gridMetrics.column * scale, extentRef.current.height);
+    }
+  }
+
+  function handleScrollbarArrowDown(event: {
+    readonly button: number;
+    readonly clientX: number;
+    readonly clientY: number;
+    readonly currentTarget: HTMLDivElement;
+  }) {
+    if (event.button !== 0) return;
+    const node = event.currentTarget;
+    const bounds = node.getBoundingClientRect();
+    const x = event.clientX - bounds.left;
+    const y = event.clientY - bounds.top;
+    const vBar = node.offsetWidth - node.clientWidth;
+    const hBar = node.offsetHeight - node.clientHeight;
+    if (vBar > 0 && x >= node.clientWidth && x < node.offsetWidth && y >= node.clientHeight - vBar && y < node.clientHeight) {
+      arrowHoldRef.current = 'down';
+      expandForScrollbarArrow(node, 'down');
+    } else if (hBar > 0 && y >= node.clientHeight && y < node.offsetHeight && x >= node.clientWidth - hBar && x < node.clientWidth) {
+      arrowHoldRef.current = 'right';
+      expandForScrollbarArrow(node, 'right');
+    }
+  }
+
   function handleScroll() {
     const node = scroll.current;
     if (!node) return;
+    if (arrowHoldRef.current) expandForScrollbarArrow(node, arrowHoldRef.current);
     if (node.scrollLeft === lastScroll.current.left && node.scrollTop === lastScroll.current.top) return;
-    measure();
+    lastScroll.current = { left: node.scrollLeft, top: node.scrollTop };
+    const origin = scrollOrigin(node);
+    const next = { x: origin.x, y: origin.y, width: node.clientWidth, height: node.clientHeight };
+    const base = drawContextRef.current;
+    const targetCanvas = canvas.current;
+    if (base && targetCanvas) {
+      drawWorksheet(targetCanvas, {
+        ...base,
+        view: next,
+        rows: rows.projected(next.y, next.height - top),
+        columns: columns.projected(next.x, next.width - left),
+      });
+      lastPaintedRef.current = { base, view: next };
+    }
+    if (!scrollRaf.current) {
+      scrollRaf.current = requestAnimationFrame(() => {
+        scrollRaf.current = 0;
+        const cur = scroll.current;
+        if (!cur) return;
+        const curOrigin = scrollOrigin(cur);
+        const curView = { x: curOrigin.x, y: curOrigin.y, width: cur.clientWidth, height: cur.clientHeight };
+        setView(current => current.x === curView.x && current.y === curView.y &&
+          current.width === curView.width && current.height === curView.height ? current : curView);
+      });
+    }
+    scheduleShrink();
   }
+
+  function handleWheel(event: globalThis.WheelEvent) {
+    const node = scroll.current;
+    if (!node) return;
+    const dy = event.deltaMode === 1
+      ? event.deltaY * gridMetrics.row * scale
+      : event.deltaMode === 2
+        ? event.deltaY * node.clientHeight
+        : event.deltaY;
+    const dx = event.deltaMode === 1
+      ? event.deltaX * gridMetrics.column * scale
+      : event.deltaMode === 2
+        ? event.deltaX * node.clientWidth
+        : event.deltaX;
+    const origin = scrollOrigin(node);
+    const expandY = dy > 0 && extentRef.current.height < rows.total &&
+      origin.y + origin.portY + dy >= extentRef.current.height - 2;
+    const expandX = dx > 0 && extentRef.current.width < columns.total &&
+      origin.x + origin.portX + dx >= extentRef.current.width - 2;
+    if (!expandX && !expandY) return;
+    const neededX = expandX ? origin.x + origin.portX + Math.max(dx * 2, 8 * gridMetrics.column * scale) : extentRef.current.width;
+    const neededY = expandY ? origin.y + origin.portY + Math.max(dy * 2, 15 * gridMetrics.row * scale) : extentRef.current.height;
+    ensureContentExtent(node, neededX, neededY);
+  }
+  wheelHandlerRef.current = handleWheel;
 
   useEffect(() => {
     if (pendingFigureSelection.current && props.figures?.some(item => item.placement.id === pendingFigureSelection.current)) {
@@ -472,41 +721,58 @@ export function Worksheet(props: WorksheetProps) {
     const height = node.clientHeight;
     const portX = Math.max(0, width - left);
     const portY = Math.max(0, height - top);
-    const capX = capFromScrollport(node.scrollWidth, left, columns.total);
-    const capY = capFromScrollport(node.scrollHeight, top, rows.total);
+    const prevW = extentRef.current.width;
+    const prevH = extentRef.current.height;
+    const prevCapX = capFromScrollport(node.scrollWidth, left, prevW);
+    const prevCapY = capFromScrollport(node.scrollHeight, top, prevH);
+    const prevOriginX = contentOffset(node.scrollLeft, prevW, prevCapX, portX);
+    const prevOriginY = contentOffset(node.scrollTop, prevH, prevCapY, portY);
+    const targetX = columns.reveal(point.column, prevOriginX, portX);
+    const targetY = rows.reveal(point.row, prevOriginY, portY);
+    ensureContentExtent(node, targetX + portX, targetY + portY);
+    const extW = extentRef.current.width;
+    const extH = extentRef.current.height;
+    const capX = capFromScrollport(node.scrollWidth, left, extW);
+    const capY = capFromScrollport(node.scrollHeight, top, extH);
     const currentLeft = node.scrollLeft;
     const currentTop = node.scrollTop;
-    const originX = contentOffset(currentLeft, columns.total, capX, portX);
-    const originY = contentOffset(currentTop, rows.total, capY, portY);
-    const targetX = columns.reveal(point.column, originX, portX);
-    const targetY = rows.reveal(point.row, originY, portY);
+    const originX = contentOffset(currentLeft, extW, capX, portX);
+    const originY = contentOffset(currentTop, extH, capY, portY);
     let moved = false;
     if (targetX !== originX) {
-      const nextLeft = placeScroll(targetX, columns.total, currentLeft, capX, portX);
+      const nextLeft = placeScroll(targetX, extW, currentLeft, capX, portX);
       if (nextLeft !== currentLeft) {
         node.scrollLeft = nextLeft;
         moved = true;
       }
     }
     if (targetY !== originY) {
-      const nextTop = placeScroll(targetY, rows.total, currentTop, capY, portY);
+      const nextTop = placeScroll(targetY, extH, currentTop, capY, portY);
       if (nextTop !== currentTop) {
         node.scrollTop = nextTop;
         moved = true;
       }
     }
-    if (!moved && view.x === originX && view.y === originY && view.width === width && view.height === height) return;
+    if (!moved && view.x === originX && view.y === originY && view.width === width && view.height === height) {
+      scheduleShrink();
+      return;
+    }
     const finalLeft = moved ? node.scrollLeft : currentLeft;
     const finalTop = moved ? node.scrollTop : currentTop;
+    if (scrollRaf.current) {
+      cancelAnimationFrame(scrollRaf.current);
+      scrollRaf.current = 0;
+    }
     lastScroll.current = { left: finalLeft, top: finalTop };
     const next = {
-      x: finalLeft === currentLeft ? originX : contentOffset(finalLeft, columns.total, capX, portX),
-      y: finalTop === currentTop ? originY : contentOffset(finalTop, rows.total, capY, portY),
+      x: finalLeft === currentLeft ? originX : contentOffset(finalLeft, extW, capX, portX),
+      y: finalTop === currentTop ? originY : contentOffset(finalTop, extH, capY, portY),
       width,
       height,
     };
     setView(current => current.x === next.x && current.y === next.y &&
       current.width === next.width && current.height === next.height ? current : next);
+    scheduleShrink();
   }
 
   function focus() {
@@ -551,14 +817,33 @@ export function Worksheet(props: WorksheetProps) {
     const media = matchMedia('(forced-colors: active)');
     const invalidateColors = () => setPalette(version => version + 1);
     const resized = () => { measure(); invalidateColors(); };
+    const releasePointer = () => {
+      arrowHoldRef.current = null;
+      if (!pointerHeld.current) return;
+      pointerHeld.current = false;
+      scheduleShrink();
+    };
+    const onWheel = (event: globalThis.WheelEvent) => wheelHandlerRef.current(event);
+    node.addEventListener('wheel', onWheel, { passive: true });
     window.addEventListener('resize', resized);
+    window.addEventListener('pointerup', releasePointer);
+    window.addEventListener('pointercancel', releasePointer);
+    window.addEventListener('mouseup', releasePointer);
+    window.addEventListener('blur', releasePointer);
     media.addEventListener('change', invalidateColors);
     measure();
     return () => {
       observer.disconnect();
+      node.removeEventListener('wheel', onWheel);
       window.removeEventListener('resize', resized);
+      window.removeEventListener('pointerup', releasePointer);
+      window.removeEventListener('pointercancel', releasePointer);
+      window.removeEventListener('mouseup', releasePointer);
+      window.removeEventListener('blur', releasePointer);
       media.removeEventListener('change', invalidateColors);
       cancelAnimationFrame(frame.current);
+      cancelAnimationFrame(scrollRaf.current);
+      window.clearTimeout(shrinkTimer.current);
     };
   }, []);
 
@@ -620,20 +905,30 @@ export function Worksheet(props: WorksheetProps) {
     return evaluateSheetInvalidValidationCells(baseDoc, sheet.id);
   }, [props.showValidationCircles, props.document, sheet]);
 
+  const baseDrawArgs = useMemo<BaseDrawArgs>(() => ({
+    sheet, rowAxis: rows, columnAxis: columns, selection, areas, scale, headings, gridlines,
+    showFormulas, staleCells, calculatingCells, separator, referenceArea: props.referenceArea,
+    formulaHighlights: props.formulaHighlights, tables: props.tables, conditionalFormats, sparklines, invalidValidationCells,
+    borderPreview: props.borderTool && borderPreview && ('area' in borderPreview ? {
+      area: { top: borderPreview.area.row, left: borderPreview.area.column,
+        bottom: borderPreview.area.row + borderPreview.area.rows - 1, right: borderPreview.area.column + borderPreview.area.columns - 1 },
+    } : { segments: borderPreview.segments, pen: props.borderPen ?? { style: 'dashed' } }),
+    frozenRows: rows.frozen, frozenColumns: columns.frozen, frozenHeight: rows.frozenSize, frozenWidth: columns.frozenSize,
+    resizePreview, rowHeaderWidth: rowHeader, themeVersion: palette,
+  }), [sheet, rows, columns, selection, areas, scale, headings, gridlines, showFormulas, staleCells, calculatingCells,
+    separator, props.referenceArea, props.formulaHighlights, props.tables, conditionalFormats, sparklines, invalidValidationCells,
+    props.borderTool, props.borderPen, borderPreview, resizePreview, rowHeader, palette]);
+  drawContextRef.current = baseDrawArgs;
+
   useLayoutEffect(() => {
-    drawWorksheet(canvas.current!, {
-      sheet, view, rows: rowTracks, columns: columnTracks, rowAxis: rows, columnAxis: columns, selection, areas, scale, headings, gridlines,
-      showFormulas, staleCells, calculatingCells, separator, referenceArea: props.referenceArea,
-      formulaHighlights: props.formulaHighlights, tables: props.tables, conditionalFormats, sparklines, invalidValidationCells,
-      borderPreview: props.borderTool && borderPreview && ('area' in borderPreview ? {
-        area: { top: borderPreview.area.row, left: borderPreview.area.column,
-          bottom: borderPreview.area.row + borderPreview.area.rows - 1, right: borderPreview.area.column + borderPreview.area.columns - 1 },
-      } : { segments: borderPreview.segments, pen: props.borderPen ?? { style: 'dashed' } }),
-      frozenRows: rows.frozen, frozenColumns: columns.frozen, frozenHeight: rows.frozenSize, frozenWidth: columns.frozenSize,
-      resizePreview, rowHeaderWidth: rowHeader, themeVersion: palette,
-    });
-  }, [sheet, view, rowTracks, columnTracks, selection, areas, scale, headings, gridlines, showFormulas, staleCells, calculatingCells,
-    separator, props.referenceArea, props.formulaHighlights, props.tables, conditionalFormats, sparklines, invalidValidationCells, props.borderTool, props.borderPen, borderPreview, resizePreview, rows, columns, palette, rowHeader]);
+    const last = lastPaintedRef.current;
+    if (last && last.base === baseDrawArgs && last.view.x === view.x && last.view.y === view.y &&
+        last.view.width === view.width && last.view.height === view.height) {
+      return;
+    }
+    lastPaintedRef.current = null;
+    drawWorksheet(canvas.current!, { ...baseDrawArgs, view, rows: rowTracks, columns: columnTracks });
+  }, [baseDrawArgs, view, rowTracks, columnTracks]);
 
   function alignTo(point: Coordinate) {
     const node = scroll.current!;
@@ -1138,7 +1433,9 @@ export function Worksheet(props: WorksheetProps) {
         aria-rowcount={worksheetViewport.rows} aria-colcount={worksheetViewport.columns}
         aria-multiselectable="true" aria-activedescendant={cellId(selection.anchor)} tabIndex={0}
         aria-describedby={id + '-help'} onBlur={() => { exitOnTab.current = false; }}
-        onScroll={handleScroll} onKeyDown={keyDown} onPointerDown={pointerDown} onPointerMove={pointerMove}
+        onScroll={handleScroll} onKeyDown={keyDown}
+        onMouseDown={event => { handleScrollbarArrowDown(event); }}
+        onPointerDown={event => { if (event.button === 0) pointerHeld.current = true; handleScrollbarArrowDown(event); pointerDown(event); }} onPointerMove={pointerMove}
         onPointerLeave={event => { if (!resize.current) event.currentTarget.style.cursor = ''; }}
         onCopy={event => props.onClipboard(event, 'copy')} onCut={event => props.onClipboard(event, 'cut')}
         onPaste={event => props.onClipboard(event, 'paste')}
@@ -1169,8 +1466,10 @@ export function Worksheet(props: WorksheetProps) {
             }
           }
         }}
-        onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={endDrag}>
-        <div aria-hidden="true" className="worksheet-spacer" style={{ width: scrollSpacer(columns.total, left), height: scrollSpacer(rows.total, top) }} />
+        onPointerUp={event => { pointerHeld.current = false; endDrag(event); scheduleShrink(); }}
+        onPointerCancel={event => { pointerHeld.current = false; endDrag(event); scheduleShrink(); }}
+        onLostPointerCapture={event => { pointerHeld.current = false; endDrag(event); scheduleShrink(); }}>
+        <div ref={spacerRef} aria-hidden="true" className="worksheet-spacer" style={{ width: scrollSpacer(scrollContentWidth, left), height: scrollSpacer(scrollContentHeight, top) }} />
         <div className="worksheet-projection">
           {(sortProjectedRows ? [...projected].sort(([a], [b]) => a - b) : [...projected]).filter(([, indexes]) => indexes.length > 0).map(([row, indexes]) => {
             let selectedColumn = -1;

@@ -359,3 +359,77 @@ test('repeated arrow navigation scrolls smoothly without vertical drift on horiz
   expect(sample.verticalAfterHorizontal.every(top => top === sample.verticalBeforeHorizontal)).toBe(true);
   expect(sample.active).toMatch(/-K36$/u);
 });
+
+test('smart scrollbars size to populated used range, expand on navigation/wheel, shrink back, and ignore whole-sheet/column selection', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 540 });
+  await page.goto(path);
+  const grid = page.getByRole('grid');
+  const editor = page.getByRole('textbox', { name: 'Formula bar' });
+
+  await gotoCell(page, 'E30');
+  await editor.fill('Tail');
+  await editor.press('Enter');
+
+  // Compact used-range scrollbars: far smaller than 1,048,576 rows / 16,384 columns
+  const initialDims = await grid.evaluate(node => ({ width: node.scrollWidth, height: node.scrollHeight }));
+  expect(initialDims.height).toBeLessThan(3_000);
+  expect(initialDims.width).toBeLessThan(4_000);
+
+  // Selecting entire sheet (Ctrl+A) or entire column (Ctrl+Space) does NOT expand scrollbar to 1M rows
+  await gotoCell(page, 'B2');
+  await grid.press('Control+a');
+  const afterSelectAll = await grid.evaluate(node => ({ width: node.scrollWidth, height: node.scrollHeight }));
+  expect(afterSelectAll).toEqual(initialDims);
+
+  // Wheeling past the bottom dynamically expands scrollHeight
+  await gotoCell(page, 'A1');
+  await grid.evaluate(node => { node.scrollTop = node.scrollHeight - node.clientHeight; });
+  const box = (await grid.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, 600);
+  await expect.poll(() => grid.evaluate(node => node.scrollHeight)).toBeGreaterThan(initialDims.height);
+
+  // Clicking the native vertical bottom scrollbar arrow when at the bottom expands past the populated extent
+  const metrics = await grid.evaluate((node: HTMLElement) => {
+    node.scrollTop = node.scrollHeight - node.clientHeight;
+    return {
+      vBar: node.offsetWidth - node.clientWidth,
+      clientWidth: node.clientWidth,
+      clientHeight: node.clientHeight,
+      scrollHeight: node.scrollHeight,
+      scrollTop: node.scrollTop,
+    };
+  });
+  if (metrics.vBar > 0) {
+    await page.mouse.click(box.x + metrics.clientWidth + metrics.vBar / 2, box.y + metrics.clientHeight - metrics.vBar / 2);
+    await expect.poll(() => grid.evaluate(node => node.scrollHeight)).toBeGreaterThan(metrics.scrollHeight);
+    await expect.poll(() => grid.evaluate(node => node.scrollTop)).toBeGreaterThan(metrics.scrollTop);
+  }
+
+  // Navigating far away expands further, and returning to A1 shrinks back to the used-range height
+  await gotoCell(page, 'A10000');
+  await expect.poll(() => grid.evaluate(node => node.scrollHeight)).toBeGreaterThan(200_000);
+  await gotoCell(page, 'A1');
+  await expect.poll(() => grid.evaluate(node => node.scrollHeight)).toBeLessThan(3_000);
+});
+
+test('switching ribbon tabs by mouse keeps worksheet grid focus and arrow navigation without drawing a dark-mode blue outline', async ({ page }) => {
+  await page.goto(path);
+  const grid = page.getByRole('grid');
+  await expect(grid).toBeFocused();
+
+  for (const tabName of ['Insert', 'Formulas', 'Data', 'View', 'Home']) {
+    await page.getByRole('tab', { name: tabName, exact: true }).click();
+    await expect(page.getByRole('tab', { name: tabName, exact: true })).toHaveAttribute('aria-selected', 'true');
+    await expect(grid).toBeFocused();
+  }
+
+  await page.keyboard.press('ArrowRight');
+  await expectActive(page, 'B1');
+  await page.keyboard.press('ArrowDown');
+  await expectActive(page, 'B2');
+
+  // No blue focus-visible ring drawn around .worksheet in normal dark mode
+  const afterContent = await page.locator('.worksheet').evaluate(node => getComputedStyle(node, '::after').content);
+  expect(afterContent).toBe('none');
+});

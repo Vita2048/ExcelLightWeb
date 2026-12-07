@@ -479,8 +479,21 @@ test('supports Excel Chart Chrome: Insert launcher parity, contextual Chart Desi
   expect(Math.abs(checkboxBox.y - rowBox.y)).toBeLessThan(12);
   await eastCheckbox.uncheck();
   await selectDialog.getByRole('button', { name: 'Hidden and Empty Cells', exact: true }).click();
-  await selectDialog.getByRole('radio', { name: 'Zero', exact: true }).check();
-  await selectDialog.getByRole('button', { name: 'Done', exact: true }).click();
+  await expect(selectDialog).not.toBeVisible();
+  const hiddenDialog = page.getByRole('dialog', { name: 'Hidden and Empty Cell Settings', exact: true });
+  await expect(hiddenDialog).toBeVisible();
+  await hiddenDialog.getByRole('radio', { name: 'Connect data points with line', exact: true }).check();
+  await hiddenDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(hiddenDialog).toHaveCount(0);
+  await expect(selectDialog).toBeVisible();
+  await selectDialog.getByRole('button', { name: 'Hidden and Empty Cells', exact: true }).click();
+  await expect(selectDialog).not.toBeVisible();
+  await expect(hiddenDialog).toBeVisible();
+  await expect(hiddenDialog.getByRole('radio', { name: 'Gaps', exact: true })).toBeChecked();
+  await hiddenDialog.getByRole('radio', { name: 'Zero', exact: true }).check();
+  await hiddenDialog.getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(hiddenDialog).toHaveCount(0);
+  await expect(selectDialog).toBeVisible();
   await selectDialog.getByRole('button', { name: 'OK', exact: true }).click();
   await expect(chart.getByText('East')).toHaveCount(0);
 

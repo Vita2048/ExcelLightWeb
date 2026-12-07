@@ -50,6 +50,7 @@ interface RibbonProps {
   readonly inert?: boolean;
   readonly fileBackstageOpen: boolean;
   readonly onFileBackstage: () => void;
+  readonly onFocusGrid?: () => void;
   readonly onAlign: (action: AlignmentAction) => void;
   readonly onMerge: (mode: MergeMode) => void;
   readonly merged: boolean;
@@ -137,7 +138,7 @@ function AutoSum({ onEdit }: { onEdit: RibbonProps['onEdit'] }) {
   </div>;
 }
 
-export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBackstage, onAlign, onMerge, merged, view, onView, onZoomToSelection, onZoomDialog, frozen, onFreeze, onEdit, onStructure, calculationMode,
+export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBackstage, onFocusGrid, onAlign, onMerge, merged, view, onView, onZoomToSelection, onZoomDialog, frozen, onFreeze, onEdit, onStructure, calculationMode,
   onCalculationMode, onCalculate, pythonOpen, onPython, recentFunctions, onInsertFunction, onOpenInsertFunctionDialog, cell, style = cell?.style, onNumberFormat, onAppearance, onAppearanceError, onFormatDialog, painter, onPainter, borders, conditionalFormatting,
   activeTable, onTableRename, onTableResize, onTableChangeDesign, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onRecommendedCharts, onAllCharts, onInsertSparkline, sparklineRibbon, chartRibbon, pivotRibbon, onNameManagerClick, onDefineNameClick,
   filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter, onFlashFill, onRemoveDuplicates, onFind, onReplace, dataValidation }: RibbonProps) {
@@ -330,7 +331,17 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
               }
               aria-selected={active === name} aria-controls={id + '-panel-' + slug} tabIndex={active === name ? 0 : -1}
               ref={node => { if (node) tabs.current.set(name, node); else tabs.current.delete(name); }}
-              onClick={() => selectTab(name)} onKeyDown={event => keyDown(event, index)}>{name}</button>
+              onMouseDown={event => { if (name !== 'File') event.preventDefault(); }}
+              onClick={event => {
+                selectTab(name);
+                if (name !== 'File' && event.detail > 0) {
+                  const activeEl = document.activeElement;
+                  if (!(activeEl instanceof HTMLElement && activeEl.matches('input, textarea, select, [contenteditable]'))) {
+                    onFocusGrid?.();
+                  }
+                }
+              }}
+              onKeyDown={event => keyDown(event, index)}>{name}</button>
           );
         })}
       </div>
