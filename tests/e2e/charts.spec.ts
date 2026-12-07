@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import axe from 'axe-core';
 
@@ -571,4 +572,107 @@ test('creates PivotChart with interactive Field Buttons, syncs filters bidirecti
     runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] },
   })).violations.map(({ id, nodes }) => ({ id, targets: nodes.map(node => node.target) })));
   expect(violations).toEqual([]);
+});
+
+test('exports standalone chart SVG and PNG with resolved dark-mode styles, typography, and non-transparent hit rects', async ({ page }) => {
+  await page.goto(path);
+  await seedChartData(page);
+  await go(page, 'A1');
+  await page.getByRole('tab', { name: 'Insert', exact: true }).click();
+  await page.getByRole('button', { name: 'Insert Column or Bar Chart', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Clustered Column', exact: true }).click();
+
+  const chart = page.locator('.chart-frame[aria-label="Chart 1"]');
+  await expect(chart).toBeVisible();
+
+  await chart.click({ button: 'right' });
+  const [svgDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('menuitem', { name: 'Save as Picture (SVG)...' }).click(),
+  ]);
+  const svgText = readFileSync((await svgDownload.path())!, 'utf8');
+  expect(svgText).not.toContain('fill="transparent"');
+  expect(svgText).not.toContain('stroke="transparent"');
+  expect(svgText).not.toContain('chart-el-selected');
+
+  const parsedSvg = await page.evaluate(xml => {
+    const doc = new DOMParser().parseFromString(xml, 'image/svg+xml');
+    const root = doc.documentElement;
+    const title = doc.querySelector('.chart-title-text');
+    const axisLabel = doc.querySelector('.chart-axis-label');
+    const gridline = doc.querySelector('.chart-gridline');
+    const axisLine = doc.querySelector('.chart-axis-line');
+    return {
+      width: root.getAttribute('width'),
+      height: root.getAttribute('height'),
+      rootFont: root.getAttribute('font-family'),
+      titleFill: title?.getAttribute('fill'),
+      titleFont: title?.getAttribute('font-family'),
+      labelFill: axisLabel?.getAttribute('fill'),
+      gridStroke: gridline?.getAttribute('stroke'),
+      axisStroke: axisLine?.getAttribute('stroke'),
+    };
+  }, svgText);
+  expect(Number(parsedSvg.width)).toBeGreaterThan(200);
+  expect(Number(parsedSvg.height)).toBeGreaterThan(150);
+  expect(parsedSvg.rootFont).toBeTruthy();
+  expect(parsedSvg.titleFill).toBe('rgb(230, 235, 242)');
+  expect(parsedSvg.titleFont).toBeTruthy();
+  expect(parsedSvg.labelFill).toBe('rgb(167, 176, 190)');
+  expect(parsedSvg.gridStroke).toBe('rgb(43, 49, 59)');
+  expect(parsedSvg.axisStroke).toBe('rgb(85, 94, 109)');
+
+  await chart.click({ button: 'right' });
+  const [pngDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('menuitem', { name: 'Save as Picture (PNG)...' }).click(),
+  ]);
+  const pngBytes = readFileSync((await pngDownload.path())!);
+  expect(Array.from(pngBytes.subarray(0, 4))).toEqual([0x89, 0x50, 0x4e, 0x47]);
+  expect(pngBytes.length).toBeGreaterThan(2_000);
+});
+
+test('Change Chart Type (Combo) preserves series added via Select Data Source', async ({ page }) => {
+  await page.goto(path);
+  const cells: readonly (readonly [string, string])[] = [
+    ['A1', 'Quarter'], ['B1', 'East'], ['D1', 'West'],
+    ['A2', 'Q1'], ['B2', '100'], ['D2', '120'],
+    ['A3', 'Q2'], ['B3', '150'], ['D3', '180'],
+    ['A4', 'Q3'], ['B4', '200'], ['D4', '160'],
+  ];
+  for (const [cell, val] of cells) await go(page, cell, val);
+
+  await go(page, 'A1');
+  await page.getByRole('tab', { name: 'Insert', exact: true }).click();
+  await page.getByRole('button', { name: 'Insert Column or Bar Chart', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Clustered Column', exact: true }).click();
+
+  const chart = page.locator('.chart-frame[aria-label="Chart 1"]');
+  await expect(chart).toBeVisible();
+  await expect(chart.locator('.chart-series-bar')).toHaveCount(3);
+
+  await page.getByRole('button', { name: 'Select Data', exact: true }).click();
+  const selectDialog = page.getByRole('dialog', { name: 'Select Data Source' });
+  await selectDialog.getByRole('button', { name: '+ Add', exact: true }).click();
+  const editSeriesDialog = page.getByRole('dialog', { name: 'Edit Series' });
+  await editSeriesDialog.getByLabel('Series name:').fill("='Sheet1'!$D$1");
+  await editSeriesDialog.getByLabel('Series values:').fill("='Sheet1'!$D$2:$D$4");
+  await editSeriesDialog.getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(selectDialog.getByRole('option', { name: 'West' })).toBeVisible();
+  await selectDialog.getByRole('button', { name: 'OK', exact: true }).click();
+
+  await page.getByRole('button', { name: 'Change Chart Type', exact: true }).click();
+  const changeDialog = page.getByRole('dialog', { name: 'Change Chart Type' });
+  await expect(changeDialog).toBeVisible();
+  await changeDialog.getByRole('option', { name: 'Combo', exact: true }).click();
+
+  const comboTable = changeDialog.getByRole('table', { name: 'Combo series configuration' });
+  await expect(comboTable.getByRole('cell', { name: 'East', exact: true })).toBeVisible();
+  await expect(comboTable.getByRole('cell', { name: 'West', exact: true })).toBeVisible();
+  await comboTable.getByRole('checkbox', { name: 'Secondary Axis for West' }).check();
+  await changeDialog.getByRole('button', { name: 'OK', exact: true }).click();
+
+  await expect(chart.locator('.chart-series-bar')).toHaveCount(3);
+  await expect(chart.locator('g.chart-axis')).toHaveCount(3);
+  await expect(chart.locator('.chart-legend-item')).toHaveCount(2);
 });

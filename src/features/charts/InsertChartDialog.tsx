@@ -151,17 +151,18 @@ export function InsertChartDialog({
   );
 
   const inferredBase = useMemo(
-    () => inferChartSeriesFromSource(document, { kind: 'range', formula: sourceFormula }, sheetId, selectedType),
-    [document, sheetId, sourceFormula, selectedType],
+    () => (isChangeMode ? undefined : inferChartSeriesFromSource(document, { kind: 'range', formula: sourceFormula }, sheetId, selectedType)),
+    [isChangeMode, document, sheetId, sourceFormula, selectedType],
   );
   const [seriesByOverride, setSeriesByOverride] = useState<'columns' | 'rows' | undefined>(
     initialChart?.seriesBy,
   );
-  const activeSeriesBy = seriesByOverride ?? inferredBase.seriesBy;
+  const activeSeriesBy = seriesByOverride ?? inferredBase?.seriesBy ?? 'columns';
+  const seriesCount = isChangeMode ? initialChart.series.length : (inferredBase?.series.length ?? 0);
 
   const activeComboOverrides = useMemo(
-    () => comboOverrides ?? buildComboPresetOverrides(inferredBase.series.length, comboPreset),
-    [comboOverrides, inferredBase.series.length, comboPreset],
+    () => comboOverrides ?? buildComboPresetOverrides(seriesCount, comboPreset),
+    [comboOverrides, seriesCount, comboPreset],
   );
 
   useLayoutEffect(() => {
@@ -172,6 +173,22 @@ export function InsertChartDialog({
   }, []);
 
   function buildPreview(orientation: 'columns' | 'rows') {
+    if (isChangeMode && initialChart) {
+      const series: ChartSeries[] = initialChart.series.map((s, idx) => {
+        if (selectedType === 'combo') {
+          const ov = activeComboOverrides[idx];
+          return ov ? { ...s, chartType: ov.chartType, secondaryAxis: ov.secondaryAxis } : s;
+        }
+        const { chartType: _ct, secondaryAxis: _sa, ...rest } = s;
+        return rest;
+      });
+      const chart: ChartDocument = {
+        ...initialChart,
+        chartType: selectedType,
+        series,
+      };
+      return { chart, data: resolveChartData(document, chart) };
+    }
     const source = { kind: 'range' as const, formula: sourceFormula };
     const inferred = inferChartSeriesFromSource(document, source, sheetId, selectedType, orientation);
     const series: ChartSeries[] = inferred.series.map((s, idx) => {

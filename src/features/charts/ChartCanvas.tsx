@@ -923,19 +923,85 @@ function triggerDownload(blob: Blob, filename: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function downloadChartSvg(svg: SVGSVGElement, name: string): void {
+export function serializeChartSvg(svg: SVGSVGElement, width?: number, height?: number): string {
   const clone = svg.cloneNode(true) as SVGSVGElement;
   clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-  const serialized = new XMLSerializer().serializeToString(clone);
+  const vb = svg.viewBox?.baseVal;
+  const rect = svg.getBoundingClientRect();
+  const exportW = Math.round(width ?? (vb && vb.width > 0 ? vb.width : rect.width) ?? 480);
+  const exportH = Math.round(height ?? (vb && vb.height > 0 ? vb.height : rect.height) ?? 300);
+  if (exportW > 0) clone.setAttribute('width', String(exportW));
+  if (exportH > 0) clone.setAttribute('height', String(exportH));
+
+  const rootCs = getComputedStyle(svg);
+  const rootFont = rootCs.fontFamily || "'Segoe UI', system-ui, sans-serif";
+  clone.setAttribute('font-family', rootFont);
+  clone.style.fontFamily = rootFont;
+
+  const origNodes = svg.querySelectorAll('*');
+  const cloneNodes = clone.querySelectorAll('*');
+  for (let i = 0; i < origNodes.length && i < cloneNodes.length; i++) {
+    const origEl = origNodes[i]!;
+    const cloneEl = cloneNodes[i]!;
+    if (cloneEl.classList.contains('chart-el-selected')) {
+      cloneEl.classList.remove('chart-el-selected');
+      if (cloneEl instanceof SVGElement && cloneEl.style.filter) cloneEl.style.filter = '';
+    }
+    const tag = origEl.tagName.toLowerCase();
+    const isGraphic = tag === 'path' || tag === 'rect' || tag === 'circle' || tag === 'ellipse' ||
+      tag === 'line' || tag === 'polyline' || tag === 'polygon';
+    const isText = tag === 'text' || tag === 'tspan';
+    if (!isGraphic && !isText) continue;
+
+    const cs = getComputedStyle(origEl);
+    if (tag !== 'line') {
+      const rawFill = cloneEl.getAttribute('fill');
+      if (rawFill === 'transparent' || cs.fill === 'transparent' || cs.fill === 'rgba(0, 0, 0, 0)' || cs.fill === 'none') {
+        cloneEl.setAttribute('fill', 'none');
+      } else if (cs.fill) {
+        cloneEl.setAttribute('fill', cs.fill);
+      }
+      if (cs.fillOpacity && cs.fillOpacity !== '1') {
+        cloneEl.setAttribute('fill-opacity', cs.fillOpacity);
+      }
+    }
+
+    const rawStroke = cloneEl.getAttribute('stroke');
+    if (rawStroke === 'transparent' || cs.stroke === 'transparent' || cs.stroke === 'rgba(0, 0, 0, 0)' || cs.stroke === 'none') {
+      if (cloneEl.hasAttribute('stroke')) cloneEl.setAttribute('stroke', 'none');
+    } else if (cs.stroke) {
+      cloneEl.setAttribute('stroke', cs.stroke);
+      if (cs.strokeWidth) cloneEl.setAttribute('stroke-width', cs.strokeWidth);
+      if (cs.strokeDasharray && cs.strokeDasharray !== 'none') {
+        cloneEl.setAttribute('stroke-dasharray', cs.strokeDasharray);
+      }
+      if (cs.strokeOpacity && cs.strokeOpacity !== '1') {
+        cloneEl.setAttribute('stroke-opacity', cs.strokeOpacity);
+      }
+    }
+
+    if (cs.opacity && cs.opacity !== '1') {
+      cloneEl.setAttribute('opacity', cs.opacity);
+    }
+
+    if (isText) {
+      if (cs.fontFamily) cloneEl.setAttribute('font-family', cs.fontFamily);
+      if (cs.fontSize) cloneEl.setAttribute('font-size', cs.fontSize);
+      if (cs.fontWeight) cloneEl.setAttribute('font-weight', cs.fontWeight);
+      if (cs.fontStyle && cs.fontStyle !== 'normal') cloneEl.setAttribute('font-style', cs.fontStyle);
+      if (cs.textAnchor && !cloneEl.hasAttribute('text-anchor')) cloneEl.setAttribute('text-anchor', cs.textAnchor);
+    }
+  }
+  return new XMLSerializer().serializeToString(clone);
+}
+
+export function downloadChartSvg(svg: SVGSVGElement, name: string): void {
+  const serialized = serializeChartSvg(svg);
   triggerDownload(new Blob([serialized], { type: 'image/svg+xml;charset=utf-8' }), `${name}.svg`);
 }
 
 export function downloadChartPng(svg: SVGSVGElement, width: number, height: number, name: string): void {
-  const clone = svg.cloneNode(true) as SVGSVGElement;
-  clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-  clone.setAttribute('width', String(width));
-  clone.setAttribute('height', String(height));
-  const serialized = new XMLSerializer().serializeToString(clone);
+  const serialized = serializeChartSvg(svg, width, height);
   const svgBlob = new Blob([serialized], { type: 'image/svg+xml;charset=utf-8' });
   const url = URL.createObjectURL(svgBlob);
   const image = new Image();
