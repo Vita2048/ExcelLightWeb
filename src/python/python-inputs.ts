@@ -32,7 +32,10 @@ interface ResolvedRange {
 
 function resolveRange(document: WorkbookDocument, localSheetId: string, reference: string): ResolvedRange {
   const namedKey = pythonNameKey(reference);
-  const named = document.names.find(name => name.name.toLocaleLowerCase('en-US') === namedKey.toLocaleLowerCase('en-US'));
+  const targetKey = namedKey.toLocaleLowerCase('en-US');
+  const named =
+    document.names.find(name => name.scopeSheetId === localSheetId && name.name.toLocaleLowerCase('en-US') === targetKey) ??
+    document.names.find(name => name.scopeSheetId === undefined && name.name.toLocaleLowerCase('en-US') === targetKey);
   if (named) {
     requireDocument(!named.area.invalid && (!reference.includes('[') || named.isTable),
       named.area.invalid ? `Workbook name '${named.name}' has a deleted or split extent; repair it first.` : 'Structured selectors require a table name.');

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { inferChartSeriesFromSource, resolveChartData, resolveFormulaExtent } from '../../src/charts/chart-data';
+import { inferChartSeriesFromSource, resolveChartData, resolveFormulaExtent, transposeChartSeries } from '../../src/charts/chart-data';
 import { defaultChartElements, nextChartName, type ChartDocument } from '../../src/core/chart';
 import { DocumentError, newWorkbook, type CellDocument, type WorkbookDocument } from '../../src/core/workbook';
 import { validateWorkbook } from '../../src/core/workbook-validation';
@@ -440,5 +440,53 @@ describe('chart model and data resolution', () => {
     });
     const inlineResolved = resolveChartData(dashboard.doc, inlineChart);
     expect(inlineResolved.series[0]!.points.map(p => p.value)).toEqual([1, 2, 3]);
+  });
+
+  it('transposes manually added non-contiguous series across Switch Row/Column without losing series', () => {
+    const { doc, makeId, sheetId } = buildMatrixWorkbook([
+      ['Region', 'Revenue', 'Margin', 'Units'],
+      ['Germany', 1000, 0.2, 50],
+      ['France', 800, 0.25, 40],
+      ['Spain', 600, 0.3, 30],
+    ]);
+    const source = { kind: 'range' as const, formula: '=Sheet1!$A$1:$B$4' };
+    const initialSeries = [
+      {
+        id: makeId(),
+        nameRef: '=Sheet1!$B$1',
+        categoriesRef: '=Sheet1!$A$2:$A$4',
+        valuesRef: '=Sheet1!$B$2:$B$4',
+      },
+      {
+        id: makeId(),
+        nameRef: '=Sheet1!$D$1',
+        categoriesRef: '=Sheet1!$A$2:$A$4',
+        valuesRef: '=Sheet1!$D$2:$D$4',
+      },
+    ];
+
+    const toRows = transposeChartSeries(doc, sheetId, initialSeries, 'rows', 'clusteredColumn', source);
+    expect(toRows.seriesBy).toBe('rows');
+    expect(toRows.series.map(s => s.name)).toEqual(['Germany', 'France', 'Spain']);
+    expect(toRows.series[0]!.categoriesRef).toBe("='Sheet1'!$B$1,'Sheet1'!$D$1");
+    expect(toRows.series[0]!.valuesRef).toBe("='Sheet1'!$B$2,'Sheet1'!$D$2");
+    expect(toRows.series[2]!.valuesRef).toBe("='Sheet1'!$B$4,'Sheet1'!$D$4");
+
+    const rowSeries = toRows.series.map(s => ({ id: makeId(), ...s }));
+    const resolvedRows = resolveChartData(doc, baseChart(makeId, sheetId, {
+      source,
+      seriesBy: 'rows',
+      series: rowSeries,
+    }));
+    expect(resolvedRows.categories).toEqual(['Revenue', 'Units']);
+    expect(resolvedRows.series.map(s => s.name)).toEqual(['Germany', 'France', 'Spain']);
+    expect(resolvedRows.series[0]!.points.map(p => p.value)).toEqual([1000, 50]);
+
+    const backToCols = transposeChartSeries(doc, sheetId, rowSeries, 'columns', 'clusteredColumn', source);
+    expect(backToCols.seriesBy).toBe('columns');
+    expect(backToCols.series.map(s => s.name)).toEqual(['Revenue', 'Units']);
+    expect(backToCols.series[0]!.categoriesRef).toBe("='Sheet1'!$A$2:$A$4");
+    expect(backToCols.series[0]!.valuesRef).toBe("='Sheet1'!$B$2:$B$4");
+    expect(backToCols.series[1]!.valuesRef).toBe("='Sheet1'!$D$2:$D$4");
   });
 });

@@ -64,8 +64,9 @@ import { FileBackstage, type FileAction } from '../features/files/FileBackstage'
 import { FileMessageDialog, OptionsDialog, RecoveryDialog, RemoveWorkspaceDialog, SaveAsDialog, UnsavedChangesDialog,
   XlsxReportDialog, type ReplacementChoice, type ReportChoice } from '../features/files/FileDialogs';
 import {
-  changeTableDesign, createTable, defineName, deleteName, deleteTableSelection, nextTableName, parseNameExtent,
-  refersTo, renameTable, resizeTable, selectionHasHeaders, setTotalFunction,
+  applyNames, changeTableDesign, createNamesFromSelection, createTable, defineName, deleteNames, deleteTableSelection,
+  nextTableName, parseNameExtent, pasteNameList, refersTo, renameTable, resizeTable, selectionHasHeaders,
+  setTotalFunction, type ApplyNamesOptions,
 } from '../application/table-commands';
 import {
   changePivotSource, clearPivotTable, createPivotTableWithSheet, deletePivotSelection, drillDownPivotCell,
@@ -129,15 +130,20 @@ import {
   type ChartReorderAction,
   type ChartUpdatePatch,
 } from '../application/chart-commands';
-import { formatAbsoluteAreaRef, inferChartSeriesFromSource, resolveChartData, resolveFormulaExtent } from '../charts/chart-data';
+import { formatAbsoluteAreaRef, inferChartSeriesFromSource, resolveChartData, resolveFormulaExtent, transposeChartSeries } from '../charts/chart-data';
 import { chartRangeHighlights } from '../charts/chart-highlights';
 import { buildComboPresetOverrides, InsertChartDialog, type ComboSeriesOverride } from '../features/charts/InsertChartDialog';
 import { MoveChartDialog, SelectDataDialog, type SelectDataPickTarget } from '../features/charts/ChartDialogs';
 import { FormatChartPane } from '../features/charts/FormatChartPane';
 import { resetChartToStyle, type ChartSelectedElement } from '../features/charts/chart-chrome';
 import type { ComboPresetId, CoreChartCategoryTab } from '../features/charts/chart-catalog';
-import { extentContains, lastColumn, lastRow, ownsTableFilter, tableDesign, tableInputExtent, tablesOnSheet } from '../core/workbook-names';
+import {
+  extentContains, inferCreateFromSelectionDefaults, lastColumn, lastRow, ownsTableFilter, planCreateNamesFromSelection,
+  tableDesign, tableInputExtent, tablesOnSheet, visibleDefinedNames, type CreateFromSelectionOptions,
+  type CreateNameCandidate,
+} from '../core/workbook-names';
 import { type DefinitionDraft, NameDefinitionDialog, NameManagerDialog, RangePickerWidget } from '../features/tables/TableDialogs';
+import { ApplyNamesDialog, CreateFromSelectionDialog, PasteNameDialog } from '../features/tables/DefinedNameDialogs';
 import type { FigurePlacement, PythonFigure, TableDesign, WorkbookName } from '../core/workbook';
 import { putFigurePlacement, removeFigurePlacement } from '../application/figure-commands';
 import { OfflineStatus } from '../offline/OfflineStatus';
@@ -560,6 +566,12 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const [definitionDraft, setDefinitionDraft] = useState<DefinitionDraft | undefined>();
   const [nameManagerOpen, setNameManagerOpen] = useState(false);
   const [pickedManagerExtent, setPickedManagerExtent] = useState<string | undefined>();
+  const [applyNamesOpen, setApplyNamesOpen] = useState(false);
+  const [createFromSelectionOpen, setCreateFromSelectionOpen] = useState<CreateFromSelectionOptions | undefined>();
+  const [pasteNameState, setPasteNameState] = useState<{
+    readonly editingFormula: boolean;
+    readonly selection?: { readonly start: number; readonly end: number };
+  } | undefined>();
   const [quickCfDraft, setQuickCfDraft] = useState<QuickConditionalFormatDraft | undefined>();
   const [cfCustomFormatState, setCfCustomFormatState] = useState<{
     readonly style: CellStyle | undefined;
@@ -1494,13 +1506,20 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       name: entry.name,
       comment: entry.comment ?? '',
       extentText: refersTo(basis.document, entry.area),
+      ...(entry.scopeSheetId !== undefined ? { scopeSheetId: entry.scopeSheetId } : {}),
       isTable: !!entry.isTable,
       isEdit: true,
       lockExtent: lockExtent && !!entry.isTable,
     });
   }
 
-  function handleDefinitionSubmit(name: string, comment: string, extentText: string, headers: boolean): string | undefined {
+  function handleDefinitionSubmit(
+    name: string,
+    comment: string,
+    extentText: string,
+    headers: boolean,
+    scopeSheetId?: string,
+  ): string | undefined {
     try {
       const basis = session.capture();
       const isTable = definitionDraft?.isTable ?? false;
@@ -1510,12 +1529,14 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       const keepInvalid = isEdit && prior?.area.invalid && extentText.trim().replace(/^=/u, '') === '#REF!';
       const area = definitionDraft?.lockExtent && prior ? prior.area :
         keepInvalid ? prior.area : parseNameExtent(basis.document, sheet.id, extentText);
+      const resolvedScope = !isTable ? (isEdit ? prior?.scopeSheetId : scopeSheetId) : undefined;
       const entry: WorkbookName = {
         id,
         name,
         comment,
         area,
         isTable,
+        ...(resolvedScope !== undefined ? { scopeSheetId: resolvedScope } : {}),
         ...(prior?.design && { design: prior.design }),
         ...(prior?.headerLabels && { headerLabels: prior.headerLabels }),
       };
@@ -1553,13 +1574,114 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     }
   }
 
-  function handleDeleteName(id: string) {
+  function handleDeleteNames(ids: readonly string[]) {
     try {
       const basis = session.capture();
-      applyStructure(basis, deleteName(basis, id));
+      applyStructure(basis, deleteNames(basis, ids));
     } catch (err: unknown) {
       editing.reject(err instanceof Error ? err : new Error(String(err)));
     }
+  }
+
+  function openApplyNames() {
+    if (!editing.commit()) return;
+    const basis = session.capture();
+    if (!visibleDefinedNames(basis.document, sheet.id).some(n => !n.area.invalid)) {
+      editing.reject(new Error('There are no defined names to apply.'));
+      return;
+    }
+    setApplyNamesOpen(true);
+  }
+
+  function handleApplyNamesSubmit(options: ApplyNamesOptions): string | undefined {
+    try {
+      const basis = session.capture();
+      const command = applyNames(basis, sheet.id, ranges(), options);
+      applyStructure(basis, command);
+      setApplyNamesOpen(false);
+      return undefined;
+    } catch (err: unknown) {
+      return err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  function openCreateFromSelection() {
+    if (!editing.commit()) return;
+    const areas = selectionAreas(selection);
+    if (areas.length !== 1) {
+      editing.reject(new Error('Select one contiguous range of at least two cells.'));
+      return;
+    }
+    const sel = areas[0]!;
+    const extent: CellExtent = {
+      row: sel.top,
+      column: sel.left,
+      rows: sel.bottom - sel.top + 1,
+      columns: sel.right - sel.left + 1,
+    };
+    if (extent.rows < 2 && extent.columns < 2) {
+      editing.reject(new Error('Select a range of at least two cells to create names from selection.'));
+      return;
+    }
+    const basis = session.capture();
+    setCreateFromSelectionOpen(inferCreateFromSelectionDefaults(basis.document, sheet.id, extent));
+  }
+
+  function handlePlanCreateFromSelection(
+    options: CreateFromSelectionOptions,
+  ): { readonly ok: true; readonly candidates: readonly CreateNameCandidate[] } | { readonly ok: false; readonly error: string } {
+    try {
+      const areas = selectionAreas(selection);
+      requireDocument(areas.length === 1, 'Select one contiguous range of at least two cells.');
+      const sel = areas[0]!;
+      const extent: CellExtent = {
+        row: sel.top,
+        column: sel.left,
+        rows: sel.bottom - sel.top + 1,
+        columns: sel.right - sel.left + 1,
+      };
+      const basis = session.capture();
+      return { ok: true, candidates: planCreateNamesFromSelection(basis.document, sheet.id, extent, options) };
+    } catch (err: unknown) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  function handleCommitCreateFromSelection(candidates: readonly CreateNameCandidate[]): string | undefined {
+    try {
+      const basis = session.capture();
+      const command = createNamesFromSelection(basis, candidates, makeId);
+      applyStructure(basis, command);
+      setCreateFromSelectionOpen(undefined);
+      return undefined;
+    } catch (err: unknown) {
+      return err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  function handleUseInFormula(name: string) {
+    if (editing.draft) {
+      const caret = editorSelection() ?? { start: editing.draft.text.length, end: editing.draft.text.length };
+      editing.insertText(name, caret);
+      return;
+    }
+    const initial = '=' + name;
+    editing.begin(activeTarget, 'inline', initial, false, { start: initial.length, end: initial.length });
+  }
+
+  function openPasteNameDialog() {
+    const basis = session.capture();
+    if (visibleDefinedNames(basis.document, sheet.id).length === 0) {
+      editing.reject(new Error('There are no defined names to paste.'));
+      return;
+    }
+    if (editing.draft) {
+      const caret = editorSelection() ?? { start: editing.draft.text.length, end: editing.draft.text.length };
+      editing.suspendBlur(true);
+      setPasteNameState({ editingFormula: true, selection: caret });
+      return;
+    }
+    setPasteNameState({ editingFormula: false });
   }
 
   function showNamedExtent(extentText: string) {
@@ -1587,8 +1709,12 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     });
   }
 
-  function handlePickRangeFromDefinition(name: string, comment: string, extentText: string) {
-    setDefinitionDraft(current => current && { ...current, name, comment, extentText });
+  function handlePickRangeFromDefinition(name: string, comment: string, extentText: string, scopeSheetId?: string) {
+    setDefinitionDraft(current => {
+      if (!current) return current;
+      const { scopeSheetId: _prevScope, ...rest } = current;
+      return { ...rest, name, comment, extentText, ...(scopeSheetId !== undefined ? { scopeSheetId } : {}) };
+    });
     showNamedExtent(extentText);
     setRangePicker({
       initial: extentText,
@@ -1766,19 +1892,20 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     const target = basis.document.charts?.find(c => c.id === chartId);
     if (!target || target.source.kind !== 'range') return;
     const nextOrientation = target.seriesBy === 'columns' ? 'rows' : 'columns';
-    const inferred = inferChartSeriesFromSource(
+    const transposed = transposeChartSeries(
       basis.document,
-      target.source,
       target.placement.sheetId,
-      target.chartType,
+      target.series,
       nextOrientation,
+      target.chartType,
+      target.source,
     );
-    const nextSeries = inferred.series.map((s, idx) => ({
+    const nextSeries = transposed.series.map((s, idx) => ({
       id: target.series[idx]?.id ?? makeId(),
       ...s,
     }));
     applyStructure(basis, updateChart(basis, chartId, {
-      seriesBy: inferred.seriesBy,
+      seriesBy: transposed.seriesBy,
       series: nextSeries,
       hiddenCategories: undefined,
     }));
@@ -4181,6 +4308,12 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       handle = () => run({ kind: 'clear', mode: 'contents' });
     } else if (!control && key === 'f2') {
       handle = () => beginInline();
+    } else if (control && event.shiftKey && key === 'f3') {
+      handle = openCreateFromSelection;
+    } else if (control && !event.shiftKey && key === 'f3') {
+      handle = () => { if (editing.commit()) setNameManagerOpen(true); };
+    } else if (!control && !event.shiftKey && key === 'f3' && visibleDefinedNames(snapshot.document, sheet.id).length > 0) {
+      handle = openPasteNameDialog;
     } else if ((!control || event.getModifierState('AltGraph')) && [...event.key].length === 1 &&
         !(event.shiftKey && key === ' ')) {
       handle = () => beginInline(event.key);
@@ -4328,6 +4461,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       document: snapshot.document,
       targetLocation: editing.draft?.target ?? activeTarget,
       onKeepCaret: editing.keepCaret,
+      onPasteName: () => { if (visibleDefinedNames(snapshot.document, sheet.id).length > 0) openPasteNameDialog(); },
     };
   }
 
@@ -4394,6 +4528,10 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onReplace: () => {},
     onNameManagerClick: () => {},
     onDefineNameClick: () => {},
+    onApplyNamesClick: () => {},
+    onUseInFormula: (_name: string) => {},
+    onPasteNamesClick: () => {},
+    onCreateFromSelectionClick: () => {},
     onSort: requestSort,
     onToggleFilter: toggleFilter,
     onClearFilter: clearFilter,
@@ -4465,6 +4603,10 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onReplace: () => openSearch(true),
     onNameManagerClick: () => { if (editing.commit()) setNameManagerOpen(true); },
     onDefineNameClick: () => openCreateDialog(false),
+    onApplyNamesClick: openApplyNames,
+    onUseInFormula: handleUseInFormula,
+    onPasteNamesClick: openPasteNameDialog,
+    onCreateFromSelectionClick: openCreateFromSelection,
     onSort: requestSort,
     onToggleFilter: toggleFilter,
     onClearFilter: clearFilter,
@@ -4511,6 +4653,10 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onReplace: () => ribbonLatest.current.onReplace(),
     onNameManagerClick: () => ribbonLatest.current.onNameManagerClick(),
     onDefineNameClick: () => ribbonLatest.current.onDefineNameClick(),
+    onApplyNamesClick: () => ribbonLatest.current.onApplyNamesClick(),
+    onUseInFormula: (name: string) => ribbonLatest.current.onUseInFormula(name),
+    onPasteNamesClick: () => ribbonLatest.current.onPasteNamesClick(),
+    onCreateFromSelectionClick: () => ribbonLatest.current.onCreateFromSelectionClick(),
     onSort: (ascending: boolean, dialog: boolean) => ribbonLatest.current.onSort(ascending, dialog),
     onToggleFilter: () => ribbonLatest.current.onToggleFilter(),
     onClearFilter: () => ribbonLatest.current.onClearFilter(),
@@ -4805,7 +4951,14 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         {...(chartRibbonProps && { chartRibbon: chartRibbonProps })}
         {...(pivotRibbonProps && { pivotRibbon: pivotRibbonProps })}
         onFind={ribbonHandlers.onFind} onReplace={ribbonHandlers.onReplace}
-        onNameManagerClick={ribbonHandlers.onNameManagerClick} onDefineNameClick={ribbonHandlers.onDefineNameClick}
+        definedNames={snapshot.document.names}
+        activeSheetId={sheet.id}
+        onNameManagerClick={ribbonHandlers.onNameManagerClick}
+        onDefineNameClick={ribbonHandlers.onDefineNameClick}
+        onApplyNamesClick={ribbonHandlers.onApplyNamesClick}
+        onUseInFormula={ribbonHandlers.onUseInFormula}
+        onPasteNamesClick={ribbonHandlers.onPasteNamesClick}
+        onCreateFromSelectionClick={ribbonHandlers.onCreateFromSelectionClick}
         filter={filterCommands} onSort={ribbonHandlers.onSort} onToggleFilter={ribbonHandlers.onToggleFilter}
         onClearFilter={ribbonHandlers.onClearFilter} onReapplyFilter={ribbonHandlers.onReapplyFilter}
         onFlashFill={ribbonHandlers.onFlashFill}
@@ -4840,7 +4993,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
               editing.draft?.pick?.sheetId === sheet.id ? editing.draft.pick.area : undefined}
             formulaHighlights={sheetFormulaHighlights}
             previewConditionalFormatRule={previewCfRule}
-            onReferencePick={() => {
+            onReferencePick={modifiers => {
               if (python.wantsReference()) {
                 let area: Area | undefined;
                 return {
@@ -4860,7 +5013,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
                 };
               }
               const caret = editorSelection();
-              return caret && editing.beginReferencePick(caret, sheet);
+              return caret && editing.beginReferencePick(caret, sheet, modifiers);
             }}
             onEdit={beginInline} onShortcut={shortcut} onClipboard={clipboardEvent}
             onStructureMenu={openGridMenu}
@@ -5251,6 +5404,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           catch (error) { return error instanceof Error ? error.message : 'The structural edit failed.'; }
         }} />}
       {definitionDraft && <NameDefinitionDialog definition={definitionDraft}
+        sheets={snapshot.document.sheets}
         suspended={rangePicker !== undefined}
         onPickRange={handlePickRangeFromDefinition}
         onSubmit={handleDefinitionSubmit}
@@ -5261,10 +5415,63 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         onConsumePick={() => setPickedManagerExtent(undefined)}
         onNew={() => openCreateDialog(false)}
         onEdit={entry => openEditDialog(entry, true)}
-        onDelete={handleDeleteName}
+        onDelete={handleDeleteNames}
         onPickRange={handlePickRangeFromManager}
         onApplyExtent={handleApplyManagerExtent}
         onClose={() => { setNameManagerOpen(false); setPickedManagerExtent(undefined); scheduleFocusGrid(); }} />}
+      {applyNamesOpen && <ApplyNamesDialog
+        names={visibleDefinedNames(snapshot.document, sheet.id)}
+        onSubmit={handleApplyNamesSubmit}
+        onCancel={() => { setApplyNamesOpen(false); scheduleFocusGrid(); }} />}
+      {createFromSelectionOpen && <CreateFromSelectionDialog
+        defaults={createFromSelectionOpen}
+        onPlan={handlePlanCreateFromSelection}
+        onCommit={handleCommitCreateFromSelection}
+        onCancel={() => { setCreateFromSelectionOpen(undefined); scheduleFocusGrid(); }} />}
+      {pasteNameState && <PasteNameDialog
+        names={visibleDefinedNames(snapshot.document, sheet.id)}
+        isEditingFormula={pasteNameState.editingFormula}
+        onPasteName={name => {
+          const targetSelection = pasteNameState.selection;
+          const wasEditing = pasteNameState.editingFormula;
+          editing.suspendBlur(false);
+          setPasteNameState(undefined);
+          if (wasEditing && editing.draft) {
+            editing.insertText(name, targetSelection);
+          } else {
+            const initial = '=' + name;
+            editing.begin(activeTarget, 'inline', initial, false, { start: initial.length, end: initial.length });
+          }
+        }}
+        onPasteList={() => {
+          try {
+            const basis = session.capture();
+            const command = pasteNameList(basis, sheet.id, selection.anchor, makeId);
+            applyStructure(basis, command);
+            setPasteNameState(undefined);
+            return undefined;
+          } catch (err: unknown) {
+            return err instanceof Error ? err.message : String(err);
+          }
+        }}
+        onCancel={() => {
+          const wasEditing = pasteNameState.editingFormula;
+          const surface = editing.draft?.surface;
+          const sel = pasteNameState.selection;
+          editing.suspendBlur(false);
+          setPasteNameState(undefined);
+          if (wasEditing && surface) {
+            requestAnimationFrame(() => {
+              const el = root.current?.querySelector<HTMLTextAreaElement>(`[data-cell-editor="${surface}"]`);
+              if (el) {
+                el.focus({ preventScroll: true });
+                if (sel) el.setSelectionRange(sel.start, sel.end);
+              }
+            });
+          } else {
+            scheduleFocusGrid();
+          }
+        }} />}
       {insertChartDraft && <InsertChartDialog
         document={snapshot.document}
         sheetId={sheet.id}

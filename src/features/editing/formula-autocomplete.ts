@@ -163,9 +163,17 @@ export function formulaAutoComplete(
       });
     }
   }
-  for (const entry of document.names) {
+  const seenNames = new Set<string>();
+  const scopedFirst = [
+    ...document.names.filter(e => e.scopeSheetId !== undefined && e.scopeSheetId === targetLocation?.sheetId),
+    ...document.names.filter(e => e.scopeSheetId === undefined),
+  ];
+  for (const entry of scopedFirst) {
     if (entry.area.invalid) continue;
-    if (entry.name.toUpperCase().startsWith(prefixUpper)) {
+    const upper = entry.name.toUpperCase();
+    if (seenNames.has(upper)) continue;
+    if (upper.startsWith(prefixUpper)) {
+      seenNames.add(upper);
       const rangeText = formatNameRange(document, entry);
       items.push({
         kind: entry.isTable ? 'table' : 'name',

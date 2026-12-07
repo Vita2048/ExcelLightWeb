@@ -63,7 +63,7 @@ interface WorksheetProps {
   readonly onExitBorder: () => void;
   readonly paintActive: boolean;
   readonly onPaint: (area: Area) => void;
-  readonly onReferencePick: () => ReferenceDrag | undefined;
+  readonly onReferencePick: (modifiers: { readonly shift: boolean; readonly ctrl: boolean }) => ReferenceDrag | undefined;
   readonly referenceArea?: Area | undefined;
   readonly formulaHighlights?: readonly { readonly area: Area; readonly color: string }[] | undefined;
   readonly previewConditionalFormatRule?: ConditionalFormatRule | undefined;
@@ -171,7 +171,8 @@ interface BorderDrag {
 }
 
 interface ReferenceDrag {
-  readonly update: (area: Area) => void;
+  readonly anchor?: Coordinate;
+  readonly update: (area: Area, anchor?: Coordinate) => void;
   readonly finish?: () => void;
   readonly cancel: () => void;
 }
@@ -993,7 +994,7 @@ export function Worksheet(props: WorksheetProps) {
     const point = pointAt(x, y, active.kind, true);
     if (point && (point.row !== active.selection.end.row || point.column !== active.selection.end.column)) {
       active.selection = select(active.selection, point, active.kind, true);
-      if (active.reference) active.reference.update(primaryArea(mergeSelection(sheet, active.selection)));
+      if (active.reference) active.reference.update(primaryArea(mergeSelection(sheet, active.selection)), active.selection.anchor);
       else onSelection(active.selection);
     }
     if ((xOverflow !== 0 || yOverflow !== 0) && drag.current) frame.current = requestAnimationFrame(moveDrag);
@@ -1095,13 +1096,16 @@ export function Worksheet(props: WorksheetProps) {
     const kind: AreaKind = y < top ? x < left ? 'sheet' : 'columns' : x < left ? 'rows' : 'cells';
     const point = pointAt(x, y, kind);
     if (!point) return;
-    const reference = kind === 'cells' && event.pointerType !== 'touch' ? props.onReferencePick() : undefined;
+    const reference = kind === 'cells' && event.pointerType !== 'touch'
+      ? props.onReferencePick({ shift: event.shiftKey, ctrl: event.ctrlKey || event.metaKey })
+      : undefined;
     if (reference) {
-      const selection = singleSelection(point);
+      const anchor = reference.anchor ?? point;
+      const selection: GridSelection = { anchor, end: point, kind: 'cells', additional: [] };
       event.preventDefault();
       node.setPointerCapture(event.pointerId);
       drag.current = { id: event.pointerId, kind, selection, x: event.clientX, y: event.clientY, reference };
-      reference.update(primaryArea(mergeSelection(sheet, selection)));
+      reference.update(primaryArea(mergeSelection(sheet, selection)), anchor);
       return;
     }
     const additive = event.ctrlKey || event.metaKey;

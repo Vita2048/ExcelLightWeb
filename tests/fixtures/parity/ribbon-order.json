@@ -692,8 +692,12 @@
     {
       "tab": "Formulas",
       "trigger": "Define Name",
+      "iconlessItems": [
+        "Apply Names..."
+      ],
       "items": [
-        "Define Name..."
+        "Define Name...",
+        "Apply Names..."
       ]
     },
     {

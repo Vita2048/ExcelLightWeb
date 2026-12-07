@@ -612,14 +612,29 @@ function validateNames(document: WorkbookDocument, addId: (id: DocumentId) => vo
   requireDocument(Array.isArray(document.names) && document.names.length <= limits.names,
     'A workbook may contain at most 1,000 names and tables.');
   const names = new Set<string>();
+  const tableNames = new Set<string>();
+  const nonTableUpperNames = new Set<string>();
   const tables: WorkbookDocument['names'][number][] = [];
   for (const entry of document.names) {
     requireDocument(entry && typeof entry.name === 'string' && /^[A-Za-z_][A-Za-z_0-9]{0,254}$/u.test(entry.name) &&
       !/^(?:[a-z]+[0-9]+|r[0-9]*c[0-9]*|r|c)$/iu.test(entry.name), 'Invalid workbook name.');
     addId(entry.id);
-    const key = entry.name.toUpperCase();
-    requireDocument(!names.has(key), 'Duplicate workbook name.');
-    names.add(key);
+    if (entry.scopeSheetId !== undefined) {
+      requireDocument(!entry.isTable, 'Tables must have workbook scope.');
+      validateId(entry.scopeSheetId);
+      requireDocument(document.sheets.some(s => s.id === entry.scopeSheetId), 'Name scope refers to a missing sheet.');
+    }
+    const upper = entry.name.toUpperCase();
+    const scopedKey = `${entry.scopeSheetId ?? ''}\0${upper}`;
+    requireDocument(!names.has(scopedKey), 'Duplicate workbook name.');
+    names.add(scopedKey);
+    if (entry.isTable) {
+      requireDocument(!nonTableUpperNames.has(upper), 'Duplicate workbook name.');
+      tableNames.add(upper);
+    } else {
+      requireDocument(!tableNames.has(upper), 'Duplicate workbook name.');
+      nonTableUpperNames.add(upper);
+    }
     requireDocument(entry.comment === undefined || validText(entry.comment), 'Invalid name comment.');
     validateExtent(entry.area);
     validateId(entry.area.sheetId);

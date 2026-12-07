@@ -28,8 +28,15 @@ export function referenceSlot(source: string, { start, end }: TextSelection): Te
     return !next || /^[),;+*/^&=<>%\-]/u.test(next) ? { start, end } : undefined;
   }
   try {
-    const selected = parseFormula('=' + source.slice(start, end)).expression;
+    const slice = source.slice(start, end);
+    const selected = parseFormula('=' + slice).expression;
     if (selected.kind === 'reference' && selected.reference.start === 1 && selected.reference.end === end - start + 1) {
+      return { start, end };
+    }
+    if (selected.kind === 'name' && /^[A-Za-z_][A-Za-z_0-9]{0,254}$/u.test(slice)) {
+      return { start, end };
+    }
+    if (selected.kind === 'structured' && selected.reference.start === 1 && selected.reference.end === end - start + 1) {
       return { start, end };
     }
   } catch {

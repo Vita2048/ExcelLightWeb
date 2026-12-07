@@ -10,7 +10,8 @@ import { autoSum, captureClipboard, clear, clipboardText, editorEntryText, expan
 import type { WorkbookSession } from '../../application/workbook-session';
 import type { WorkbookSnapshot } from '../../application/workbook-protocol';
 import { equalDto } from '../../core/workbook-delta';
-import { documentLimits, findReferencedCell, resolvedCellStyle, type CellDocument, type CellReference, type CellStyle, type SheetDocument } from '../../core/workbook';
+import { documentLimits, findReferencedCell, resolvedCellStyle, type CellDocument, type CellExtent, type CellReference, type CellStyle, type Coordinate, type SheetDocument, type WorkbookDocument } from '../../core/workbook';
+import { matchingTableStructuredReference, visibleDefinedNames } from '../../core/workbook-names';
 import { formulaAddress, quoteSheet, type ReferenceBox } from '../../core/formula-references';
 import { requireDocument } from '../../core/workbook-validation';
 import { presentFormula } from '../formulas/formula-presentation';
@@ -34,7 +35,7 @@ interface Draft {
   readonly text: string;
   readonly direct: boolean;
   readonly functionDraft: boolean;
-  readonly pick?: TextSelection & { readonly sheetId: string; readonly area: ReferenceBox };
+  readonly pick?: TextSelection & { readonly sheetId: string; readonly area: ReferenceBox; readonly anchor: Coordinate };
   readonly selectText?: TextSelection;
 }
 
@@ -66,6 +67,7 @@ export function useWorksheetEditing(
   const liveDraft = useRef<Draft | null>(null);
   const composing = useRef(false);
   const validationAlertOpen = useRef(false);
+  const blurSuspended = useRef(false);
   const [draft, renderDraft] = useState<Draft | null>(null);
   const [status, setStatus] = useState('');
   const localClipboard = useRef<LocalClipboard | null>(null);
@@ -87,7 +89,7 @@ export function useWorksheetEditing(
     return cell?.content.kind === 'formula' ? presentFormula(source, ',', separator) : source;
   }
 
-  function begin(target: CellReference, surface: EditSurface, replacement?: string, functionDraft = false) {
+  function begin(target: CellReference, surface: EditSurface, replacement?: string, functionDraft = false, initialSelectText?: TextSelection) {
     const existing = liveDraft.current;
     if (existing) {
       if (surface !== existing.surface) {
@@ -102,10 +104,26 @@ export function useWorksheetEditing(
     const originalStyle = resolvedStyleAt(session.active, target, original);
     const text = replacement ?? editorText(original, originalStyle);
     // F2 and double-click open the existing content selected, matching the desktop grid editor.
-    const selectText = surface === 'inline' && replacement === undefined && text.length > 0
-      ? { start: 0, end: text.length } : undefined;
+    const selectText = initialSelectText ?? (surface === 'inline' && replacement === undefined && text.length > 0
+      ? { start: 0, end: text.length } : undefined);
     showDraft({ surface, sessionId: session.sessionId, target, original, originalStyle, text,
-      direct: surface === 'inline' && replacement !== undefined && !functionDraft, functionDraft, ...(selectText && { selectText }) });
+      direct: surface === 'inline' && replacement !== undefined && !functionDraft && !initialSelectText, functionDraft, ...(selectText && { selectText }) });
+  }
+
+  function insertText(text: string, selection?: TextSelection) {
+    const current = liveDraft.current;
+    if (!current) return;
+    const start = Math.max(0, Math.min(selection?.start ?? current.text.length, current.text.length));
+    const end = Math.max(start, Math.min(selection?.end ?? start, current.text.length));
+    const nextText = current.text.slice(0, start) + text + current.text.slice(end);
+    const nextPos = start + text.length;
+    const { pick: _pick, ...rest } = current;
+    showDraft({
+      ...rest,
+      text: nextText,
+      direct: false,
+      selectText: { start: nextPos, end: nextPos },
+    });
   }
 
   function update(text: string) {
@@ -123,25 +141,70 @@ export function useWorksheetEditing(
     return referenceSlot(current.text, last && selection.start === last.end && selection.end === last.end ? last : selection);
   }
 
-  function beginReferencePick(selection: TextSelection, sheet: SheetDocument) {
-    const slot = pickSlot(selection);
+  function matchingDefinedName(
+    document: WorkbookDocument,
+    sheetId: string,
+    range: CellExtent,
+    formulaSheetId: string,
+  ): string | undefined {
+    const visible = visibleDefinedNames(document, formulaSheetId);
+    const match =
+      visible.find(entry =>
+        entry.scopeSheetId !== undefined &&
+        !entry.area.invalid &&
+        entry.area.sheetId === sheetId &&
+        entry.area.row === range.row &&
+        entry.area.column === range.column &&
+        entry.area.rows === range.rows &&
+        entry.area.columns === range.columns,
+      ) ??
+      visible.find(entry =>
+        !entry.area.invalid &&
+        entry.area.sheetId === sheetId &&
+        entry.area.row === range.row &&
+        entry.area.column === range.column &&
+        entry.area.rows === range.rows &&
+        entry.area.columns === range.columns,
+      );
+    return match?.name;
+  }
+
+  function beginReferencePick(
+    selection: TextSelection,
+    sheet: SheetDocument,
+    modifiers?: { readonly shift?: boolean; readonly ctrl?: boolean },
+  ) {
     const original = liveDraft.current;
-    if (!slot || !original) return;
+    if (!original || composing.current || original.originalStyle?.numberFormat === '@') return;
+    const last = original.pick;
+    const atLastEnd = !!last && selection.start === last.end && selection.end === last.end;
+    const isCtrlAppend = !!modifiers?.ctrl && atLastEnd;
+    const isShiftExtend = !!modifiers?.shift && atLastEnd && last.sheetId === sheet.id;
+    const slot = isCtrlAppend ? { start: last.end, end: last.end } : pickSlot(selection);
+    if (!slot) return;
+    const prefix = isCtrlAppend ? separator : '';
+    const inheritedAnchor = isShiftExtend ? last.anchor : undefined;
     let latest = original;
     return {
-      update(area: ReferenceBox) {
+      ...(inheritedAnchor && { anchor: inheritedAnchor }),
+      update(area: ReferenceBox, pickAnchor?: Coordinate) {
         if (liveDraft.current !== latest) return;
         const range = expandMerges({ sheetId: sheet.id, row: area.top, column: area.left,
           rows: area.bottom - area.top + 1, columns: area.right - area.left + 1 }, sheet);
         const bottom = range.row + range.rows - 1, right = range.column + range.columns - 1;
         const first = formulaAddress(range);
-        const last = range.rows === 1 && range.columns === 1 ? '' : ':' + formulaAddress({ row: bottom, column: right });
-        const reference = (sheet.id === original.target.sheetId ? '' : quoteSheet(sheet.name)) + first + last;
-        const text = original.text.slice(0, slot.start) + reference + original.text.slice(slot.end);
+        const lastAddr = range.rows === 1 && range.columns === 1 ? '' : ':' + formulaAddress({ row: bottom, column: right });
+        const matchedName = matchingDefinedName(session.active, sheet.id, range, original.target.sheetId)
+          ?? matchingTableStructuredReference(session.active, sheet.id, range);
+        const reference = matchedName ?? ((sheet.id === original.target.sheetId ? '' : quoteSheet(sheet.name)) + first + lastAddr);
+        const inserted = prefix + reference;
+        const text = original.text.slice(0, slot.start) + inserted + original.text.slice(slot.end);
         if (text.length > documentLimits.formulaLength || latest.text === text && latest !== original) return;
-        const end = slot.start + reference.length;
-        latest = { ...original, text, pick: { start: slot.start, end, sheetId: sheet.id,
-          area: { top: range.row, left: range.column, bottom, right } }, selectText: { start: end, end } };
+        const refStart = slot.start + prefix.length;
+        const end = slot.start + inserted.length;
+        const anchor = pickAnchor ?? inheritedAnchor ?? { row: area.top, column: area.left };
+        latest = { ...original, text, pick: { start: refStart, end, sheetId: sheet.id,
+          area: { top: range.row, left: range.column, bottom, right }, anchor }, selectText: { start: end, end } };
         showDraft(latest);
       },
       cancel() {
@@ -252,6 +315,7 @@ export function useWorksheetEditing(
         }
       }
       showDraft(null);
+      blurSuspended.current = false;
       setStatus('');
       return true;
     } catch (error) {
@@ -314,6 +378,7 @@ export function useWorksheetEditing(
 
   function cancel() {
     validationAlertOpen.current = false;
+    blurSuspended.current = false;
     composing.current = false;
     showDraft(null);
     setStatus('');
@@ -430,10 +495,11 @@ export function useWorksheetEditing(
   }
 
   return {
-    draft, status, begin, update, commit, commitFormula, cancel, moveHistory, run, manualPaste, closeManualPaste, submitManualPaste,
+    draft, status, begin, update, insertText, commit, commitFormula, cancel, moveHistory, run, manualPaste, closeManualPaste, submitManualPaste,
     pickSlot, beginReferencePick, showCrossSheetDraft,
+    suspendBlur: (suspended: boolean) => { blurSuspended.current = suspended; },
     blur: (surface: EditSurface) => {
-      if (!validationAlertOpen.current && liveDraft.current?.surface === surface) commit();
+      if (!validationAlertOpen.current && !blurSuspended.current && liveDraft.current?.surface === surface) commit();
     },
     editorText, reject, report: (message: string) => setStatus(message), clearStatus: () => setStatus(''),
     composing: () => composing.current,

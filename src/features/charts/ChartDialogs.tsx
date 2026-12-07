@@ -13,6 +13,7 @@ import {
   parseInlineNumericArray,
   resolveChartData,
   resolveFormulaAreas,
+  transposeChartSeries,
 } from '../../charts/chart-data';
 import { DialogActions } from '../dialogs/DialogActions';
 import { DialogTitleBar } from '../dialogs/DialogTitleBar';
@@ -352,6 +353,7 @@ export function SelectDataDialog({
 
   const hiddenCellsBtnRef = useRef<HTMLButtonElement>(null);
   const wasHiddenCellsOpen = useRef(false);
+  const lastInferredRangeRef = useRef(initialRange.trim());
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
@@ -418,6 +420,7 @@ export function SelectDataDialog({
   function reinferFromRange(formula: string, nextOrientation: 'columns' | 'rows') {
     const clean = formula.trim();
     if (!clean) return;
+    lastInferredRangeRef.current = clean;
     const normalized = clean.startsWith('=') ? clean : `=${clean}`;
     const inferred = inferChartSeriesFromSource(
       document,
@@ -539,7 +542,11 @@ export function SelectDataDialog({
               type="text"
               value={rangeText}
               onChange={event => setRangeText(event.currentTarget.value)}
-              onBlur={() => reinferFromRange(rangeText, seriesBy)}
+              onBlur={() => {
+                if (rangeText.trim() !== lastInferredRangeRef.current) {
+                  reinferFromRange(rangeText, seriesBy);
+                }
+              }}
             />
             <button
               type="button"
@@ -561,8 +568,25 @@ export function SelectDataDialog({
             disabled={chart.source.kind !== 'range'}
             onClick={() => {
               const nextOrientation = seriesBy === 'columns' ? 'rows' : 'columns';
-              setSeriesBy(nextOrientation);
-              reinferFromRange(rangeText, nextOrientation);
+              const cleanRange = rangeText.trim();
+              const fallbackSource = chart.source.kind === 'range' && cleanRange
+                ? { kind: 'range' as const, formula: cleanRange.startsWith('=') ? cleanRange : `=${cleanRange}` }
+                : chart.source;
+              const transposed = transposeChartSeries(
+                document,
+                chart.placement.sheetId,
+                series,
+                nextOrientation,
+                chart.chartType,
+                fallbackSource,
+              );
+              setSeriesBy(transposed.seriesBy);
+              if (transposed.series.length > 0) {
+                setSeries(transposed.series.map((s, idx) => ({ id: series[idx]?.id ?? makeId(), ...s })));
+                setCatRefDraft(transposed.series[0]?.categoriesRef ?? '');
+                setHiddenCats(new Set());
+                setSelectedIdx(0);
+              }
             }}
           >
             Switch Row/Column

@@ -7,6 +7,7 @@ import {
   type FunctionLibraryCategory, type InsertFunctionFilter,
 } from '../formulas/function-library';
 import type { CellDocument, CellStyle, TableDesign, WorkbookName } from '../../core/workbook';
+import { ordinalNameKey } from '../../core/workbook-validation';
 import type { NumberFormatChange } from '../../application/number-format-command';
 import { RibbonFlyout, RibbonGlyph } from './RibbonFlyout';
 import { AlignmentRibbon } from '../formatting/AlignmentRibbon';
@@ -95,8 +96,14 @@ interface RibbonProps {
   readonly pivotRibbon?: PivotAnalyzeRibbonProps & {
     readonly onUpdateLayout: (patch: Partial<Omit<PivotTableDocument, 'id' | 'extent'>>) => void;
   };
+  readonly definedNames?: readonly WorkbookName[];
+  readonly activeSheetId?: string;
   readonly onNameManagerClick?: () => void;
   readonly onDefineNameClick?: () => void;
+  readonly onApplyNamesClick?: () => void;
+  readonly onUseInFormula?: (name: string) => void;
+  readonly onPasteNamesClick?: () => void;
+  readonly onCreateFromSelectionClick?: () => void;
   readonly filter: FilterCommands;
   readonly onSort: (ascending: boolean, dialog: boolean) => void;
   readonly onToggleFilter: () => void;
@@ -140,7 +147,8 @@ function AutoSum({ onEdit }: { onEdit: RibbonProps['onEdit'] }) {
 
 export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBackstage, onFocusGrid, onAlign, onMerge, merged, view, onView, onZoomToSelection, onZoomDialog, frozen, onFreeze, onEdit, onStructure, calculationMode,
   onCalculationMode, onCalculate, pythonOpen, onPython, recentFunctions, onInsertFunction, onOpenInsertFunctionDialog, cell, style = cell?.style, onNumberFormat, onAppearance, onAppearanceError, onFormatDialog, painter, onPainter, borders, conditionalFormatting,
-  activeTable, onTableRename, onTableResize, onTableChangeDesign, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onRecommendedCharts, onAllCharts, onInsertSparkline, sparklineRibbon, chartRibbon, pivotRibbon, onNameManagerClick, onDefineNameClick,
+  activeTable, onTableRename, onTableResize, onTableChangeDesign, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onRecommendedCharts, onAllCharts, onInsertSparkline, sparklineRibbon, chartRibbon, pivotRibbon,
+  definedNames, activeSheetId, onNameManagerClick, onDefineNameClick, onApplyNamesClick, onUseInFormula, onPasteNamesClick, onCreateFromSelectionClick,
   filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter, onFlashFill, onRemoveDuplicates, onFind, onReplace, dataValidation }: RibbonProps) {
   const [active, setActive] = useState<string>('Home');
   const [trackedTableId, setTrackedTableId] = useState<string | undefined>(undefined);
@@ -161,6 +169,17 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
   const onFontDialog = useCallback(() => onFormatDialog('Font'), [onFormatDialog]);
   const onAlignmentDialog = useCallback(() => onFormatDialog('Alignment'), [onFormatDialog]);
   const borderRibbonNode = useMemo(() => <BorderRibbon {...borders} />, [borders]);
+  const sortedDefinedNames = useMemo(() => {
+    const byKey = new Map<string, WorkbookName>();
+    for (const entry of definedNames ?? []) {
+      if (entry.isTable) continue;
+      if (entry.scopeSheetId !== undefined && entry.scopeSheetId !== activeSheetId) continue;
+      const key = ordinalNameKey(entry.name);
+      const existing = byKey.get(key);
+      if (!existing || entry.scopeSheetId !== undefined) byKey.set(key, entry);
+    }
+    return [...byKey.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  }, [definedNames, activeSheetId]);
   const currentId = activeTable?.id;
   const currentPivotId = pivotRibbon?.pivot.id;
   const currentChartId = chartRibbon?.chart.id;
@@ -564,13 +583,39 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
             <fieldset>
               <legend>Defined Names</legend>
               <button type="button" className="ribbon-command ribbon-large" onClick={onNameManagerClick}>
-                <RibbonGlyph name="Name Manager" size={32} />Name Manager
+                <RibbonGlyph name="Name Manager" size={32} />Name<br />Manager
               </button>
-              <RibbonFlyout
-                label="Define Name"
-                icon="Define Name"
-                items={[{ label: 'Define Name...', icon: 'Define Name', select: onDefineNameClick ?? (() => {}) }]}
-              />
+              <div className="ribbon-stack">
+                <RibbonFlyout
+                  label="Define Name"
+                  icon="Define Name"
+                  items={[
+                    { label: 'Define Name...', icon: 'Define Name', select: onDefineNameClick ?? (() => {}) },
+                    { label: 'Apply Names...', disabled: sortedDefinedNames.length === 0, select: onApplyNamesClick ?? (() => {}) },
+                  ]}
+                />
+                <RibbonFlyout
+                  label="Use in Formula"
+                  icon="Use in Formula"
+                  disabled={sortedDefinedNames.length === 0}
+                  preserveFocus
+                  items={[
+                    ...sortedDefinedNames.map(entry => ({
+                      label: entry.name,
+                      select: () => onUseInFormula?.(entry.name),
+                    })),
+                    { label: 'Paste Names...', divider: true, select: onPasteNamesClick ?? (() => {}) },
+                  ]}
+                />
+                <button
+                  type="button"
+                  className="ribbon-command"
+                  title="Create from Selection (Ctrl+Shift+F3)"
+                  onClick={onCreateFromSelectionClick}
+                >
+                  <RibbonGlyph name="Create from Selection" />Create from Selection
+                </button>
+              </div>
             </fieldset>
             <fieldset>
               <legend>Calculation</legend>

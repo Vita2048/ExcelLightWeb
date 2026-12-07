@@ -4,9 +4,9 @@ import { rewriteDataValidationRuleFormulas, withDataValidations } from '../core/
 import { rewriteSparklineGroupFormulas, withSparklineGroups } from '../core/sparkline';
 import { columnLetters, parseFormula, quoteSheet, referenceBox, renameTableReferences, shiftEnclosedRows } from '../core/formula-references';
 import { formatCellValue } from '../core/formats/cell-format';
-import { cellKey, findCell, type CellContent, type CellDocument, type CellExtent, type IdFactory, type SheetDocument,
+import { cellKey, documentLimits, findCell, type CellContent, type CellDocument, type CellExtent, type Coordinate, type IdFactory, type SheetDocument,
   type TableDesign, type WorkbookDocument, type WorkbookName } from '../core/workbook';
-import { lastColumn, lastRow, ownsTableFilter, tableDesign, tableInputExtent } from '../core/workbook-names';
+import { lastColumn, lastRow, ownsTableFilter, tableDesign, tableInputExtent, visibleDefinedNames } from '../core/workbook-names';
 import { ordinalNameKey, overlaps, requireDocument, validateExtent } from '../core/workbook-validation';
 import { editAxis } from './structure-commands';
 import { renamePythonContent } from '../python/references';
@@ -203,12 +203,31 @@ export function defineName(basis: WorkbookSnapshot, entry: WorkbookName): Struct
   return { kind: 'structure', label: 'Define workbook name', document: put(basis.document, entry) };
 }
 
+export function deleteNames(basis: WorkbookSnapshot, ids: readonly string[]): StructureCommand {
+  const uniqueIds = [...new Set(ids)];
+  requireDocument(uniqueIds.length > 0, 'Select at least one workbook name to delete.');
+  const entries = uniqueIds.map(id => {
+    const entry = basis.document.names.find(name => name.id === id);
+    requireDocument(entry && !entry.isTable, 'Select the entire table on the worksheet and press Delete to remove it.');
+    return entry;
+  });
+  const deletedSet = new Set(entries);
+  let document: WorkbookDocument = {
+    ...basis.document,
+    names: basis.document.names.filter(name => !deletedSet.has(name)),
+  };
+  for (const entry of entries) {
+    document = renamePython(document, entry.name, '#REF!');
+  }
+  return {
+    kind: 'structure',
+    label: entries.length === 1 ? 'Delete workbook name' : 'Delete workbook names',
+    document,
+  };
+}
+
 export function deleteName(basis: WorkbookSnapshot, id: string): StructureCommand {
-  const entry = basis.document.names.find(name => name.id === id);
-  requireDocument(entry && !entry.isTable, 'Select the entire table on the worksheet and press Delete to remove it.');
-  return { kind: 'structure', label: 'Delete workbook name',
-    document: renamePython({ ...basis.document, names: basis.document.names.filter(name => name !== entry) },
-      entry.name, '#REF!') };
+  return deleteNames(basis, [id]);
 }
 
 export function createTable(basis: WorkbookSnapshot, entry: WorkbookName, hasHeaders: boolean, makeId: IdFactory): StructureCommand {
@@ -516,5 +535,189 @@ export function deleteTableSelection(basis: WorkbookSnapshot, selections: readon
     kind: 'structure',
     label: 'Delete selection',
     document: { ...document, sheets, names },
+  };
+}
+
+export function createNamesFromSelection(
+  basis: WorkbookSnapshot,
+  candidates: readonly { readonly name: string; readonly area: WorkbookName['area'] }[],
+  makeId: IdFactory,
+): StructureCommand {
+  requireDocument(candidates.length > 0, 'No valid names could be created from the selected cells.');
+  const nextNames = [...basis.document.names];
+  for (const candidate of candidates) {
+    const key = ordinalNameKey(candidate.name);
+    const tableCollision = nextNames.find(entry => entry.isTable && ordinalNameKey(entry.name) === key);
+    requireDocument(!tableCollision, `Cannot replace table "${tableCollision?.name}" with a defined name.`);
+    const existingIdx = nextNames.findIndex(entry => entry.scopeSheetId === undefined && ordinalNameKey(entry.name) === key);
+    if (existingIdx >= 0) {
+      const existing = nextNames[existingIdx]!;
+      nextNames[existingIdx] = { ...existing, name: candidate.name, area: candidate.area, isTable: false };
+    } else {
+      nextNames.push({ id: makeId(), name: candidate.name, area: candidate.area, isTable: false });
+    }
+  }
+  requireDocument(nextNames.length <= documentLimits.names, 'A workbook may contain at most 1,000 names and tables.');
+  return { kind: 'structure', label: 'Create names from selection', document: { ...basis.document, names: nextNames } };
+}
+
+export interface ApplyNamesOptions {
+  readonly nameIds: readonly string[];
+  readonly ignoreRelativeAbsolute: boolean;
+  readonly useRowAndColumnNames: boolean;
+  readonly omitColumnNameIfSameColumn: boolean;
+  readonly omitRowNameIfSameRow: boolean;
+  readonly nameOrder: 'rowColumn' | 'columnRow';
+}
+
+export function applyNames(
+  basis: WorkbookSnapshot,
+  sheetId: string,
+  selection: readonly CellExtent[],
+  options: ApplyNamesOptions,
+): StructureCommand {
+  const currentSheet = basis.document.sheets.find(s => s.id === sheetId);
+  requireDocument(currentSheet, 'The worksheet no longer exists.');
+  const selectedIdSet = new Set(options.nameIds);
+  const selectedNames = basis.document.names
+    .filter(n => !n.isTable && !n.area.invalid && (n.scopeSheetId === undefined || n.scopeSheetId === sheetId) && selectedIdSet.has(n.id))
+    .sort((a, b) => Number(b.scopeSheetId !== undefined) - Number(a.scopeSheetId !== undefined));
+  requireDocument(selectedNames.length > 0, 'Select at least one defined name to apply.');
+
+  const wholeSheet = selection.length === 1 && selection[0]!.rows === 1 && selection[0]!.columns === 1;
+  const inScope = (row: number, column: number) =>
+    wholeSheet || selection.some(sel => row >= sel.row && row <= lastRow(sel) && column >= sel.column && column <= lastColumn(sel));
+
+  const sheetsByName = new Map(basis.document.sheets.map(s => [ordinalNameKey(s.name), s]));
+  let changedCount = 0;
+
+  const cells = currentSheet.cells.map(cell => {
+    if (cell.content.kind !== 'formula' || !inScope(cell.row, cell.column)) return cell;
+    let parsed: ReturnType<typeof parseFormula>;
+    try {
+      parsed = parseFormula(cell.content.source);
+    } catch {
+      return cell;
+    }
+    if (parsed.references.length === 0) return cell;
+
+    const pieces: string[] = [];
+    let end = 0;
+    for (const ref of parsed.references) {
+      const raw = cell.content.source.slice(ref.start, ref.end);
+      let replacement = raw;
+
+      if (ref.endSheet === undefined) {
+        const refSheet = ref.sheet === undefined ? currentSheet : sheetsByName.get(ordinalNameKey(ref.sheet));
+        if (refSheet) {
+          const box = referenceBox(ref);
+          const isAbsolute = ref.first.lockRow && ref.first.lockColumn &&
+            (!ref.range || (ref.last.lockRow && ref.last.lockColumn));
+          if (options.ignoreRelativeAbsolute || isAbsolute) {
+            const directMatch = selectedNames.find(name =>
+              name.area.sheetId === refSheet.id &&
+              name.area.row === box.top &&
+              name.area.column === box.left &&
+              lastRow(name.area) === box.bottom &&
+              lastColumn(name.area) === box.right,
+            );
+            if (directMatch) {
+              replacement = directMatch.name;
+            } else if (options.useRowAndColumnNames && box.top === box.bottom && box.left === box.right) {
+              const rowName = selectedNames.find(name =>
+                name.area.sheetId === refSheet.id &&
+                name.area.rows === 1 &&
+                name.area.columns > 1 &&
+                name.area.row === box.top &&
+                box.left >= name.area.column &&
+                box.left <= lastColumn(name.area),
+              );
+              const colName = selectedNames.find(name =>
+                name.area.sheetId === refSheet.id &&
+                name.area.columns === 1 &&
+                name.area.rows > 1 &&
+                name.area.column === box.left &&
+                box.top >= name.area.row &&
+                box.top <= lastRow(name.area),
+              );
+              const sameCol = refSheet.id === sheetId && box.left === cell.column;
+              const sameRow = refSheet.id === sheetId && box.top === cell.row;
+              if (rowName && colName) {
+                if (sameCol && options.omitColumnNameIfSameColumn) replacement = rowName.name;
+                else if (sameRow && options.omitRowNameIfSameRow) replacement = colName.name;
+                else replacement = options.nameOrder === 'rowColumn'
+                  ? `${rowName.name} ${colName.name}`
+                  : `${colName.name} ${rowName.name}`;
+              } else if (rowName && sameCol && options.omitColumnNameIfSameColumn) {
+                replacement = rowName.name;
+              } else if (colName && sameRow && options.omitRowNameIfSameRow) {
+                replacement = colName.name;
+              }
+            }
+          }
+        }
+      }
+
+      pieces.push(cell.content.source.slice(end, ref.start), replacement);
+      end = ref.end;
+    }
+    pieces.push(cell.content.source.slice(end));
+    const nextSource = pieces.join('');
+    if (nextSource === cell.content.source) return cell;
+
+    changedCount++;
+    const { cache: _cache, ...rest } = cell;
+    return { ...rest, content: { kind: 'formula' as const, source: nextSource } };
+  });
+
+  requireDocument(changedCount > 0, 'Cannot find any references to replace.');
+  return { kind: 'structure', label: 'Apply names', document: replaceSheet(basis.document, { ...currentSheet, cells }) };
+}
+
+export function pasteNameList(
+  basis: WorkbookSnapshot,
+  sheetId: string,
+  origin: Coordinate,
+  makeId: IdFactory,
+): StructureCommand {
+  const sheet = basis.document.sheets.find(s => s.id === sheetId);
+  requireDocument(sheet, 'The worksheet no longer exists.');
+  const names = visibleDefinedNames(basis.document, sheetId)
+    .slice()
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  requireDocument(names.length > 0, 'There are no defined names to paste.');
+  requireDocument(
+    origin.row >= 1 && origin.row + names.length - 1 <= documentLimits.rows &&
+    origin.column >= 1 && origin.column + 1 <= documentLimits.columns,
+    'Cannot paste list of names past the worksheet boundary.',
+  );
+
+  const cells = new Map(sheet.cells.map(cell => [cellKey(cell), cell]));
+  const writeTextCell = (point: Coordinate, value: string) => {
+    const key = cellKey(point);
+    const old = cells.get(key);
+    requireDocument(
+      old?.content.kind !== 'python' && old?.spillOwner === undefined && old?.spillKind === undefined,
+      'Cannot paste list of names over a Python cell or spilled range.',
+    );
+    const { cache: _cache, requiresExternalCalculation: _external, ...rest } = old ?? {};
+    cells.set(key, {
+      ...rest,
+      ...point,
+      id: old?.id ?? makeId(),
+      content: { kind: 'text', value },
+    });
+  };
+
+  names.forEach((entry, index) => {
+    const row = origin.row + index;
+    writeTextCell({ row, column: origin.column }, entry.name);
+    writeTextCell({ row, column: origin.column + 1 }, refersTo(basis.document, entry.area));
+  });
+
+  return {
+    kind: 'structure',
+    label: 'Paste list of names',
+    document: replaceSheet(basis.document, { ...sheet, cells: [...cells.values()] }),
   };
 }

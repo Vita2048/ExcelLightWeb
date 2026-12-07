@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent } from 'react';
 import { resolvedCellStyle, type CellDocument, type WorkbookDocument, type WorkbookName } from '../../core/workbook';
 import { refersTo } from '../../application/table-commands';
 import { DialogActions } from '../dialogs/DialogActions';
@@ -10,6 +10,7 @@ export interface DefinitionDraft {
   readonly name: string;
   readonly comment: string;
   readonly extentText: string;
+  readonly scopeSheetId?: string;
   readonly isTable: boolean;
   readonly isEdit: boolean;
   readonly hasHeaders?: boolean;
@@ -18,15 +19,17 @@ export interface DefinitionDraft {
 
 export function NameDefinitionDialog({
   definition,
+  sheets = [],
   suspended = false,
   onPickRange,
   onSubmit,
   onCancel,
 }: {
   readonly definition: DefinitionDraft;
+  readonly sheets?: readonly { readonly id: string; readonly name: string }[];
   readonly suspended?: boolean;
-  readonly onPickRange: (name: string, comment: string, extentText: string) => void;
-  readonly onSubmit: (name: string, comment: string, extentText: string, headers: boolean) => string | undefined;
+  readonly onPickRange: (name: string, comment: string, extentText: string, scopeSheetId?: string) => void;
+  readonly onSubmit: (name: string, comment: string, extentText: string, headers: boolean, scopeSheetId?: string) => string | undefined;
   readonly onCancel: () => void;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -62,7 +65,9 @@ export function NameDefinitionDialog({
     const name = String(data.get('name') ?? '').trim();
     const comment = String(data.get('comment') ?? '');
     const currentExtent = String(data.get('extent') ?? extent).trim();
-    const err = onSubmit(name, comment, currentExtent, headers);
+    const rawScope = String(data.get('scope') ?? '');
+    const scopeSheetId = !isTable && !isEdit ? (rawScope || undefined) : definition.scopeSheetId;
+    const err = onSubmit(name, comment, currentExtent, headers, scopeSheetId);
     if (err) setError(err);
   }
 
@@ -92,10 +97,26 @@ export function NameDefinitionDialog({
             />
           </label>
 
-          <div className="name-dialog-row">
-            <span className="name-dialog-label">Scope:</span>
-            <span className="name-dialog-scope">Workbook</span>
-          </div>
+          {!isTable && !isEdit ? (
+            <label className="name-dialog-row">
+              <span className="name-dialog-label">Scope:</span>
+              <select name="scope" aria-label="Scope" defaultValue={definition.scopeSheetId ?? ''}>
+                <option value="">Workbook</option>
+                {sheets.map(s => (
+                  <option key={s.id} value={s.id}>{s.name}</option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <div className="name-dialog-row">
+              <span className="name-dialog-label">Scope:</span>
+              <span className="name-dialog-scope">
+                {definition.scopeSheetId
+                  ? (sheets.find(s => s.id === definition.scopeSheetId)?.name ?? 'Workbook')
+                  : 'Workbook'}
+              </span>
+            </div>
+          )}
 
           <label className="name-dialog-row">
             <span className="name-dialog-label">Comment:</span>
@@ -128,7 +149,9 @@ export function NameDefinitionDialog({
                 disabled={lockExtent}
                 onClick={event => {
                   const data = new FormData(event.currentTarget.form!);
-                  onPickRange(String(data.get('name') ?? ''), String(data.get('comment') ?? ''), extent);
+                  const rawScope = String(data.get('scope') ?? '');
+                  const scopeSheetId = !isTable && !isEdit ? (rawScope || undefined) : definition.scopeSheetId;
+                  onPickRange(String(data.get('name') ?? ''), String(data.get('comment') ?? ''), extent, scopeSheetId);
                 }}
               >
                 ...
@@ -174,7 +197,7 @@ export function NameManagerDialog({
   readonly suspended?: boolean;
   readonly onNew: () => void;
   readonly onEdit: (name: WorkbookName) => void;
-  readonly onDelete: (id: string) => void;
+  readonly onDelete: (ids: readonly string[]) => void;
   readonly onApplyExtent: (id: string, extentText: string) => string | undefined;
   readonly onPickRange: (extentText: string) => void;
   readonly pickedExtent?: string | undefined;
@@ -182,13 +205,67 @@ export function NameManagerDialog({
   readonly onClose: () => void;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const [selectedId, setSelectedId] = useState<string | undefined>(() => document.names[0]?.id);
-  const [filterIndex, setFilterIndex] = useState(0); // 0: All names, 1: Named ranges, 2: Tables
+  const filterWrapRef = useRef<HTMLDivElement>(null);
+  const filterBtnRef = useRef<HTMLButtonElement>(null);
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() =>
+    new Set(document.names[0] ? [document.names[0].id] : []),
+  );
+  const [anchorId, setAnchorId] = useState<string | undefined>(() => document.names[0]?.id);
+  const [focusId, setFocusId] = useState<string | undefined>(() => document.names[0]?.id);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [scopeFilter, setScopeFilter] = useState<'worksheet' | 'workbook' | null>(null);
+  const [errorFilter, setErrorFilter] = useState<'errors' | 'noErrors' | null>(null);
+  const [kindFilter, setKindFilter] = useState<'defined' | 'table' | null>(null);
   const [refersDraft, setRefersDraft] = useState('');
   const [error, setError] = useState('');
 
-  const selectedName = document.names.find(n => n.id === selectedId);
+  function nameHasError(name: WorkbookName): boolean {
+    if (name.area.invalid) return true;
+    const sheet = document.sheets.find(s => s.id === name.area.sheetId);
+    if (!sheet) return true;
+    if (!name.isTable && name.area.rows === 1 && name.area.columns === 1) {
+      const cell = sheet.cells.find(c => c.row === name.area.row && c.column === name.area.column);
+      if (cell?.cache?.kind === 'error') return true;
+    }
+    return false;
+  }
+
+  const filteredNames = document.names.filter(n => {
+    if (scopeFilter === 'worksheet' && !n.scopeSheetId) return false;
+    if (scopeFilter === 'workbook' && n.scopeSheetId !== undefined) return false;
+    if (errorFilter === 'errors' && !nameHasError(n)) return false;
+    if (errorFilter === 'noErrors' && nameHasError(n)) return false;
+    if (kindFilter === 'defined' && n.isTable) return false;
+    if (kindFilter === 'table' && !n.isTable) return false;
+    return true;
+  }).sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+
+  const visibleSelected = filteredNames.filter(n => selectedIds.has(n.id));
+  const selectedName = visibleSelected.length === 1 ? visibleSelected[0] : undefined;
+  const canDeleteSelected = visibleSelected.length > 0 && visibleSelected.every(n => !n.isTable);
+  const hasActiveFilter = scopeFilter !== null || errorFilter !== null || kindFilter !== null;
   const skipReset = useRef(false);
+
+  useEffect(() => {
+    if (!filterOpen) return;
+    function onPointerDown(event: globalThis.PointerEvent) {
+      if (!filterWrapRef.current?.contains(event.target as Node)) setFilterOpen(false);
+    }
+    function onKeyDown(event: globalThis.KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        setFilterOpen(false);
+        filterBtnRef.current?.focus();
+      }
+    }
+    window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [filterOpen]);
 
   useEffect(() => {
     if (!pickedExtent || !selectedName) return;
@@ -205,7 +282,7 @@ export function NameManagerDialog({
     }
     setRefersDraft(selectedName ? refersTo(document, selectedName.area) : '');
     setError('');
-  }, [selectedId, document, selectedName]);
+  }, [document, selectedName]);
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current!;
@@ -217,11 +294,6 @@ export function NameManagerDialog({
   }, [suspended]);
 
   const extentLocked = !selectedName || selectedName.isTable === true;
-  const filteredNames = document.names.filter(n => {
-    if (filterIndex === 1) return !n.isTable;
-    if (filterIndex === 2) return n.isTable;
-    return true;
-  }).sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
 
   function cellDisplayValue(name: WorkbookName): string {
     if (name.area.invalid) return '#REF!';
@@ -250,12 +322,87 @@ export function NameManagerDialog({
     }
   }
 
+  function handleRowClick(event: MouseEvent<HTMLTableRowElement>, item: WorkbookName) {
+    const ctrl = event.ctrlKey || event.metaKey;
+    const shift = event.shiftKey;
+    if (shift && anchorId) {
+      const anchorIdx = filteredNames.findIndex(n => n.id === anchorId);
+      const clickedIdx = filteredNames.findIndex(n => n.id === item.id);
+      if (anchorIdx >= 0 && clickedIdx >= 0) {
+        const lo = Math.min(anchorIdx, clickedIdx);
+        const hi = Math.max(anchorIdx, clickedIdx);
+        const next = new Set(ctrl ? selectedIds : []);
+        for (let i = lo; i <= hi; i++) next.add(filteredNames[i]!.id);
+        setSelectedIds(next);
+        setFocusId(item.id);
+        return;
+      }
+    }
+    if (ctrl) {
+      setSelectedIds(current => {
+        const next = new Set(current);
+        if (next.has(item.id)) next.delete(item.id);
+        else next.add(item.id);
+        return next;
+      });
+      setAnchorId(item.id);
+      setFocusId(item.id);
+      return;
+    }
+    setSelectedIds(new Set([item.id]));
+    setAnchorId(item.id);
+    setFocusId(item.id);
+  }
+
+  function handleTableKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
+      event.preventDefault();
+      setSelectedIds(new Set(filteredNames.map(n => n.id)));
+      return;
+    }
+    if (event.key === 'Delete' && canDeleteSelected) {
+      event.preventDefault();
+      onDelete(visibleSelected.map(n => n.id));
+      return;
+    }
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    event.preventDefault();
+    if (filteredNames.length === 0) return;
+    const currentId = focusId ?? visibleSelected[0]?.id;
+    const index = currentId ? filteredNames.findIndex(item => item.id === currentId) : -1;
+    const targetIdx = index < 0 ? 0 : Math.max(0, Math.min(filteredNames.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)));
+    const next = filteredNames[targetIdx]!;
+    if (event.shiftKey && anchorId) {
+      const anchorIdx = filteredNames.findIndex(n => n.id === anchorId);
+      if (anchorIdx >= 0) {
+        const lo = Math.min(anchorIdx, targetIdx);
+        const hi = Math.max(anchorIdx, targetIdx);
+        const range = new Set<string>();
+        for (let i = lo; i <= hi; i++) range.add(filteredNames[i]!.id);
+        setSelectedIds(range);
+        setFocusId(next.id);
+        return;
+      }
+    }
+    setSelectedIds(new Set([next.id]));
+    setAnchorId(next.id);
+    setFocusId(next.id);
+  }
+
   return (
     <dialog
       ref={dialogRef}
       className="paste-dialog name-manager-dialog"
       aria-label="Name Manager"
-      onCancel={event => { event.preventDefault(); if (!suspended) onClose(); }}
+      onCancel={event => {
+        event.preventDefault();
+        if (filterOpen) {
+          setFilterOpen(false);
+          filterBtnRef.current?.focus();
+          return;
+        }
+        if (!suspended) onClose();
+      }}
     >
       <DialogTitleBar>
         <h2>Name Manager</h2>
@@ -277,34 +424,130 @@ export function NameManagerDialog({
             <button
               type="button"
               className="name-manager-btn"
-              disabled={!selectedName || selectedName.isTable}
-              onClick={() => { if (selectedName && !selectedName.isTable) onDelete(selectedName.id); }}
+              disabled={!canDeleteSelected}
+              onClick={() => { if (canDeleteSelected) onDelete(visibleSelected.map(n => n.id)); }}
             >
               Delete
             </button>
           </div>
-          <div className="name-manager-filter">
-            <select
-              aria-label="Filter names"
-              value={filterIndex}
-              onChange={e => setFilterIndex(Number(e.target.value))}
+          <div className="name-manager-filter" ref={filterWrapRef}>
+            <button
+              ref={filterBtnRef}
+              type="button"
+              className="name-manager-filter-btn"
+              aria-haspopup="menu"
+              aria-expanded={filterOpen}
+              data-active={hasActiveFilter ? 'true' : undefined}
+              onClick={() => setFilterOpen(open => !open)}
             >
-              <option value={0}>All names</option>
-              <option value={1}>Named ranges</option>
-              <option value={2}>Tables</option>
-            </select>
+              Filter <span className="ribbon-chevron" aria-hidden="true" />
+            </button>
+            {filterOpen && (
+              <div className="name-manager-filter-menu" role="menu" aria-label="Filter names">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="name-manager-filter-item"
+                  disabled={!hasActiveFilter}
+                  onClick={() => {
+                    setScopeFilter(null);
+                    setErrorFilter(null);
+                    setKindFilter(null);
+                    setFilterOpen(false);
+                  }}
+                >
+                  <span className="name-manager-filter-check" aria-hidden="true" />
+                  Clear Filter
+                </button>
+                <hr className="name-manager-filter-divider" />
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={scopeFilter === 'worksheet'}
+                  className="name-manager-filter-item"
+                  onClick={() => {
+                    setScopeFilter(c => (c === 'worksheet' ? null : 'worksheet'));
+                    setFilterOpen(false);
+                  }}
+                >
+                  <span className="name-manager-filter-check" aria-hidden="true">{scopeFilter === 'worksheet' ? '✓' : ''}</span>
+                  Names Scoped to Worksheet
+                </button>
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={scopeFilter === 'workbook'}
+                  className="name-manager-filter-item"
+                  onClick={() => {
+                    setScopeFilter(c => (c === 'workbook' ? null : 'workbook'));
+                    setFilterOpen(false);
+                  }}
+                >
+                  <span className="name-manager-filter-check" aria-hidden="true">{scopeFilter === 'workbook' ? '✓' : ''}</span>
+                  Names Scoped to Workbook
+                </button>
+                <hr className="name-manager-filter-divider" />
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={errorFilter === 'errors'}
+                  className="name-manager-filter-item"
+                  onClick={() => {
+                    setErrorFilter(c => (c === 'errors' ? null : 'errors'));
+                    setFilterOpen(false);
+                  }}
+                >
+                  <span className="name-manager-filter-check" aria-hidden="true">{errorFilter === 'errors' ? '✓' : ''}</span>
+                  Names with Errors
+                </button>
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={errorFilter === 'noErrors'}
+                  className="name-manager-filter-item"
+                  onClick={() => {
+                    setErrorFilter(c => (c === 'noErrors' ? null : 'noErrors'));
+                    setFilterOpen(false);
+                  }}
+                >
+                  <span className="name-manager-filter-check" aria-hidden="true">{errorFilter === 'noErrors' ? '✓' : ''}</span>
+                  Names without Errors
+                </button>
+                <hr className="name-manager-filter-divider" />
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={kindFilter === 'defined'}
+                  className="name-manager-filter-item"
+                  onClick={() => {
+                    setKindFilter(c => (c === 'defined' ? null : 'defined'));
+                    setFilterOpen(false);
+                  }}
+                >
+                  <span className="name-manager-filter-check" aria-hidden="true">{kindFilter === 'defined' ? '✓' : ''}</span>
+                  Defined Names
+                </button>
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={kindFilter === 'table'}
+                  className="name-manager-filter-item"
+                  onClick={() => {
+                    setKindFilter(c => (c === 'table' ? null : 'table'));
+                    setFilterOpen(false);
+                  }}
+                >
+                  <span className="name-manager-filter-check" aria-hidden="true">{kindFilter === 'table' ? '✓' : ''}</span>
+                  Table Names
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
         <div className="name-manager-table-wrapper" tabIndex={0} aria-label="Workbook names and tables"
-          onKeyDown={event => {
-            if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-            event.preventDefault();
-            const index = filteredNames.findIndex(item => item.id === selectedId);
-            const next = filteredNames[index + (event.key === 'ArrowDown' ? 1 : -1)];
-            if (next) setSelectedId(next.id);
-          }}>
-          <table className="name-manager-grid">
+          onKeyDown={handleTableKeyDown}>
+          <table className="name-manager-grid" aria-multiselectable="true">
             <thead>
               <tr>
                 <th style={{ width: '22%' }}>Name</th>
@@ -316,7 +559,7 @@ export function NameManagerDialog({
             </thead>
             <tbody>
               {filteredNames.map(item => {
-                const isSelected = item.id === selectedId;
+                const isSelected = selectedIds.has(item.id);
                 const refText = refersTo(document, item.area);
                 return (
                   <tr
@@ -324,13 +567,13 @@ export function NameManagerDialog({
                     className={isSelected ? 'selected' : ''}
                     aria-selected={isSelected}
                     aria-label={`${item.name}, ${item.isTable ? 'table' : 'named range'}, ${refText}`}
-                    onClick={() => setSelectedId(item.id)}
+                    onClick={e => handleRowClick(e, item)}
                     onDoubleClick={() => onEdit(item)}
                   >
                     <td>{(item.isTable ? '▦ ' : '') + item.name}</td>
                     <td>{cellDisplayValue(item)}</td>
                     <td title={refText}>{refText}</td>
-                    <td>Workbook</td>
+                    <td>{item.scopeSheetId ? (document.sheets.find(s => s.id === item.scopeSheetId)?.name ?? 'Workbook') : 'Workbook'}</td>
                     <td>{item.comment ?? ''}</td>
                   </tr>
                 );

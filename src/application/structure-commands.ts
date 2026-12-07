@@ -61,7 +61,9 @@ export function changeSheet(basis: WorkbookSnapshot, id: string, change: SheetCh
         rewriteDataValidationsForSheetChange(updatedSparklines.dataValidations, target.name, undefined, originalOrder),
       );
     });
-    names = names.map(name => name.area.sheetId === id ? { ...name, area: { ...name.area, invalid: true } } : name);
+    names = names
+      .filter(name => name.scopeSheetId !== id)
+      .map(name => name.area.sheetId === id ? { ...name, area: { ...name.area, invalid: true } } : name);
     if (pivots) {
       const kept = pivots
         .filter(pivot => pivot.target.sheetId !== id)
@@ -158,13 +160,24 @@ export function changeSheet(basis: WorkbookSnapshot, id: string, change: SheetCh
         }) }, copiedCf),
         copiedSparklines,
       ), copiedValidations);
-      const used = new Set(names.map(entry => ordinalNameKey(entry.name)));
-      const copies = names.filter(entry => entry.area.sheetId === id).map(entry => {
+      const usedWorkbook = new Set(names.filter(e => e.scopeSheetId === undefined).map(entry => ordinalNameKey(entry.name)));
+      const usedSheetLocal = new Set<string>();
+      const copies = names.filter(entry => entry.scopeSheetId === id || (entry.scopeSheetId === undefined && entry.area.sheetId === id)).map(entry => {
+        if (entry.scopeSheetId === id) {
+          let candidate = entry.name;
+          if (usedSheetLocal.has(ordinalNameKey(candidate))) {
+            let suffix = 2;
+            do { candidate = entry.name.slice(0, 254 - String(suffix).length) + '_' + suffix++; }
+            while (usedSheetLocal.has(ordinalNameKey(candidate)));
+          }
+          usedSheetLocal.add(ordinalNameKey(candidate));
+          return { ...entry, id: makeId(), name: candidate, scopeSheetId: active, area: { ...entry.area, sheetId: active } };
+        }
         let suffix = 2;
         let candidate: string;
         do { candidate = entry.name.slice(0, 254 - String(suffix).length) + '_' + suffix++; }
-        while (used.has(ordinalNameKey(candidate)));
-        used.add(ordinalNameKey(candidate));
+        while (usedWorkbook.has(ordinalNameKey(candidate)));
+        usedWorkbook.add(ordinalNameKey(candidate));
         return { ...entry, id: makeId(), name: candidate, area: { ...entry.area, sheetId: active } };
       });
       names = [...names, ...copies];

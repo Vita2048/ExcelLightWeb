@@ -123,7 +123,8 @@ test('uses the desktop New Name and Name Manager dialogs', async ({ page }) => {
   await define.click();
   await page.getByRole('menuitem', { name: 'Define Name...' }).click();
   const named = page.getByRole('dialog', { name: 'New Name' });
-  await expect(named.getByText('Workbook', { exact: true })).toBeVisible();
+  await expect(named.getByRole('combobox', { name: 'Scope' })).toHaveValue('');
+  await expect(named.getByRole('combobox', { name: 'Scope' }).locator('option')).toHaveText(['Workbook', 'Sheet1']);
   await expect(named.locator('.dialog-actions button')).toHaveText(['OK', 'Cancel']);
   await named.getByRole('textbox', { name: 'Name', exact: true }).fill('A1');
   await named.getByRole('button', { name: 'OK', exact: true }).click();
@@ -136,7 +137,25 @@ test('uses the desktop New Name and Name Manager dialogs', async ({ page }) => {
   await go(page, 'C3');
   await page.getByRole('button', { name: 'Name Manager', exact: true }).click();
   const manager = page.getByRole('dialog', { name: 'Name Manager' });
-  await expect(manager.getByRole('combobox', { name: 'Filter names' })).toHaveValue('0');
+  const filterBtn = manager.getByRole('button', { name: /^Filter/ });
+  await expect(filterBtn).toBeVisible();
+  await filterBtn.click();
+  const filterMenu = manager.getByRole('menu', { name: 'Filter names' });
+  await expect(filterMenu.locator('[role="menuitem"], [role="menuitemcheckbox"]')).toHaveText([
+    'Clear Filter',
+    'Names Scoped to Worksheet',
+    'Names Scoped to Workbook',
+    'Names with Errors',
+    'Names without Errors',
+    'Defined Names',
+    'Table Names',
+  ]);
+  await expect(filterMenu.getByRole('menuitem', { name: 'Clear Filter' })).toBeDisabled();
+  await filterMenu.getByRole('menuitemcheckbox', { name: 'Table Names' }).click();
+  await expect(manager.getByRole('row', { name: /TaxRate/ })).toHaveCount(0);
+  await filterBtn.click();
+  await filterMenu.getByRole('menuitem', { name: 'Clear Filter' }).click();
+  await expect(manager.getByRole('row', { name: /TaxRate/ })).toHaveCount(1);
   await expect(manager.locator('.dialog-actions button')).toHaveText(['Close']);
   await expect(manager.getByRole('button', { name: 'Select range from worksheet' })).toHaveText('...');
   await manager.getByRole('button', { name: 'Select range from worksheet' }).click();
@@ -343,4 +362,218 @@ test('keeps table filter buttons clear of both frozen dividers', async ({ page }
   expect(teamBox.x + teamBox.width).toBeLessThanOrEqual(gridBox.x + header + 96 - 1.5);
   expect(teamBox.y + teamBox.height).toBeLessThanOrEqual(gridBox.y + 50.5);
   expect(priorityBox.y + priorityBox.height).toBeLessThanOrEqual(gridBox.y + 50.5);
+});
+
+test('supports Create from Selection, Apply Names, Use in Formula, and Paste Name/List', async ({ page }) => {
+  await page.goto(path);
+  await go(page, 'A1', 'Region');
+  await go(page, 'B1', 'I');
+  await go(page, 'C1', 'II');
+  await go(page, 'A2', 'North');
+  await go(page, 'B2', '10');
+  await go(page, 'C2', '20');
+  await go(page, 'A3', 'South');
+  await go(page, 'B3', '30');
+  await go(page, 'C3', '40');
+
+  await page.getByRole('tab', { name: 'Formulas', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Use in Formula', exact: true })).toBeDisabled();
+
+  // Select A1:C3 and run Create from Selection
+  await go(page, 'A1');
+  const grid = page.getByRole('grid');
+  await grid.press('Shift+ArrowRight');
+  await grid.press('Shift+ArrowRight');
+  await grid.press('Shift+ArrowDown');
+  await grid.press('Shift+ArrowDown');
+  await page.getByRole('button', { name: 'Create from Selection', exact: true }).click();
+
+  const createDlg = page.getByRole('dialog', { name: 'Create Names from Selection' });
+  await expect(createDlg.getByRole('checkbox', { name: 'Top row' })).toBeChecked();
+  await expect(createDlg.getByRole('checkbox', { name: 'Left column' })).toBeChecked();
+  await expect(createDlg.getByRole('checkbox', { name: 'Bottom row' })).not.toBeChecked();
+  await expect(createDlg.getByRole('checkbox', { name: 'Right column' })).not.toBeChecked();
+  const topBox = await createDlg.getByRole('checkbox', { name: 'Top row' }).boundingBox();
+  const topLabelBox = await createDlg.locator('label.defined-name-check', { hasText: 'Top row' }).locator('span').boundingBox();
+  if (!topBox || !topLabelBox) throw new Error('Create from Selection checkbox layout is not visible.');
+  expect(Math.abs((topBox.y + topBox.height / 2) - (topLabelBox.y + topLabelBox.height / 2))).toBeLessThan(4);
+  expect(topLabelBox.x).toBeGreaterThan(topBox.x + topBox.width);
+  await createDlg.getByRole('button', { name: 'OK', exact: true }).click();
+
+  await expect(page.getByRole('button', { name: 'Use in Formula', exact: true })).toBeEnabled();
+
+  // Write formulas and apply names
+  await go(page, 'D2', '=SUM(B2:C2)');
+  await go(page, 'E4', '=B2+C3');
+  await expect(page.getByRole('gridcell', { name: 'D2, 30' })).toBeAttached();
+  await expect(page.getByRole('gridcell', { name: 'E4, 50' })).toBeAttached();
+
+  await go(page, 'D2');
+  await page.getByRole('button', { name: 'Define Name', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Apply Names...' }).click();
+  const applyDlg = page.getByRole('dialog', { name: 'Apply Names' });
+  const ignoreBox = await applyDlg.getByRole('checkbox', { name: 'Ignore Relative/Absolute' }).boundingBox();
+  const ignoreLabelBox = await applyDlg.locator('label.defined-name-check', { hasText: 'Ignore Relative/Absolute' }).locator('span').boundingBox();
+  if (!ignoreBox || !ignoreLabelBox) throw new Error('Apply Names checkbox layout is not visible.');
+  expect(Math.abs((ignoreBox.y + ignoreBox.height / 2) - (ignoreLabelBox.y + ignoreLabelBox.height / 2))).toBeLessThan(4);
+  expect(ignoreLabelBox.x).toBeGreaterThan(ignoreBox.x + ignoreBox.width);
+  await applyDlg.getByRole('button', { name: 'Options >>' }).click();
+  await expect(applyDlg.getByRole('radio', { name: 'Row column' })).toBeChecked();
+  await applyDlg.getByRole('button', { name: 'OK', exact: true }).click();
+
+  await go(page, 'D2');
+  await expect(page.getByRole('textbox', { name: 'Formula bar' })).toHaveValue('=SUM(North)');
+  await expect(page.getByRole('gridcell', { name: 'D2, 30' })).toBeAttached();
+  await go(page, 'E4');
+  await expect(page.getByRole('textbox', { name: 'Formula bar' })).toHaveValue('=North I+South II');
+  await expect(page.getByRole('gridcell', { name: 'E4, 50' })).toBeAttached();
+
+  // Use in Formula from idle cell edits inside the cell (inline editor)
+  await go(page, 'F2');
+  await page.getByRole('button', { name: 'Use in Formula', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'I', exact: true }).click();
+  const inlineEditor = page.locator('.inline-cell-input');
+  await expect(inlineEditor).toBeVisible();
+  await expect(inlineEditor).toBeFocused();
+  await expect(inlineEditor).toHaveValue('=I');
+  await inlineEditor.press('Enter');
+  await expect(page.getByRole('gridcell', { name: 'F2, 10' })).toBeAttached();
+
+  // Typing =SUM( in cell, clicking B2, Shift+Click C2 -> North, Ctrl+Click B3 + Shift+Click C3 -> ,South
+  await go(page, 'E5');
+  await grid.press('F2');
+  await page.locator('.inline-cell-input').fill('=SUM(');
+  const gridBox = (await grid.boundingBox())!;
+  const rowHeader = Number(await grid.getAttribute('data-row-header'));
+  const cellCenter = (row: number, col: number) => ({
+    x: gridBox.x + rowHeader + (col - 0.5) * 96,
+    y: gridBox.y + 24 + (row - 0.5) * 26,
+  });
+  const b2 = cellCenter(2, 2);
+  const c2 = cellCenter(2, 3);
+  const b3 = cellCenter(3, 2);
+  const c3 = cellCenter(3, 3);
+  await page.mouse.click(b2.x, b2.y);
+  await expect(page.locator('.inline-cell-input')).toHaveValue('=SUM(B2');
+  await page.keyboard.down('Shift');
+  await page.mouse.click(c2.x, c2.y);
+  await page.keyboard.up('Shift');
+  await expect(page.locator('.inline-cell-input')).toHaveValue('=SUM(North');
+  await page.keyboard.down('Control');
+  await page.mouse.click(b3.x, b3.y);
+  await page.keyboard.up('Control');
+  await expect(page.locator('.inline-cell-input')).toHaveValue('=SUM(North,B3');
+  await page.keyboard.down('Shift');
+  await page.mouse.click(c3.x, c3.y);
+  await page.keyboard.up('Shift');
+  await expect(page.locator('.inline-cell-input')).toHaveValue('=SUM(North,South');
+  await page.locator('.inline-cell-input').press(')');
+  await page.locator('.inline-cell-input').press('Enter');
+  await expect(page.getByRole('gridcell', { name: 'E5, 100' })).toBeAttached();
+
+  // Use in Formula mid-formula without prematurely committing
+  await go(page, 'D3');
+  const formulaBar = page.getByRole('textbox', { name: 'Formula bar' });
+  await formulaBar.click();
+  await formulaBar.fill('=SUM(');
+  await page.getByRole('button', { name: 'Use in Formula', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'South', exact: true }).click();
+  await expect(formulaBar).toHaveValue('=SUM(South');
+  await formulaBar.press(')');
+  await formulaBar.press('Enter');
+  await expect(page.getByRole('gridcell', { name: 'D3, 70' })).toBeAttached();
+
+  // Paste Name -> Paste List and Undo atomically
+  await go(page, 'A6');
+  await page.getByRole('button', { name: 'Use in Formula', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Paste Names...' }).click();
+  const pasteDlg = page.getByRole('dialog', { name: 'Paste Name' });
+  await pasteDlg.getByRole('button', { name: 'Paste List', exact: true }).click();
+  await expect(page.getByRole('gridcell', { name: 'A6, I' })).toBeAttached();
+  await expect(page.getByRole('gridcell', { name: "B6, ='Sheet1'!$B$2:$B$3" })).toBeAttached();
+  await expect(page.getByRole('gridcell', { name: 'A10, South' })).toBeAttached();
+
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(page.getByRole('gridcell', { name: 'A6, blank' })).toBeAttached();
+
+  // Name Manager multi-select with Shift and Ctrl + bulk delete + Undo
+  await page.getByRole('button', { name: 'Name Manager', exact: true }).click();
+  const manager = page.getByRole('dialog', { name: 'Name Manager' });
+  await manager.getByRole('row', { name: /^I, named range/ }).click();
+  await manager.getByRole('row', { name: /^North, named range/ }).click({ modifiers: ['Shift'] });
+  await expect(manager.getByRole('button', { name: 'Edit...' })).toBeDisabled();
+  await expect(manager.getByRole('button', { name: 'Delete', exact: true })).toBeEnabled();
+  await manager.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(manager.getByRole('row', { name: /^I, named range/ })).toHaveCount(0);
+  await expect(manager.getByRole('row', { name: /^II, named range/ })).toHaveCount(0);
+  await expect(manager.getByRole('row', { name: /^North, named range/ })).toHaveCount(0);
+  await expect(manager.getByRole('row', { name: /^South, named range/ })).toHaveCount(1);
+  await manager.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await page.getByRole('button', { name: 'Name Manager', exact: true }).click();
+  await expect(manager.getByRole('row', { name: /^North, named range/ })).toHaveCount(1);
+  await manager.getByRole('button', { name: 'Close', exact: true }).click();
+
+  // Create a worksheet-scoped defined name and verify Name Manager Scope column and Filter
+  await go(page, 'B2');
+  await page.getByRole('button', { name: 'Define Name', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Define Name...' }).click();
+  const newName = page.getByRole('dialog', { name: 'New Name' });
+  await newName.getByRole('textbox', { name: 'Name', exact: true }).fill('LocalCell');
+  await newName.getByRole('combobox', { name: 'Scope' }).selectOption({ label: 'Sheet1' });
+  await newName.getByRole('button', { name: 'OK', exact: true }).click();
+
+  await page.getByRole('button', { name: 'Name Manager', exact: true }).click();
+  const localRow = manager.getByRole('row', { name: /LocalCell, named range/ });
+  await expect(localRow).toContainText('Sheet1');
+  await manager.getByRole('button', { name: /^Filter/ }).click();
+  await manager.getByRole('menuitemcheckbox', { name: 'Names Scoped to Worksheet' }).click();
+  await expect(localRow).toHaveCount(1);
+  await expect(manager.getByRole('row', { name: /^North, named range/ })).toHaveCount(0);
+  await manager.getByRole('button', { name: /^Filter/ }).click();
+  await manager.getByRole('menuitem', { name: 'Clear Filter' }).click();
+  await manager.getByRole('button', { name: 'Close', exact: true }).click();
+
+  // Conflict dialog buttons in Create Names from Selection fit without clipping
+  await go(page, 'A1');
+  await grid.press('Shift+ArrowRight');
+  await grid.press('Shift+ArrowRight');
+  await grid.press('Shift+ArrowDown');
+  await grid.press('Shift+ArrowDown');
+  await page.getByRole('button', { name: 'Create from Selection', exact: true }).click();
+  await createDlg.getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(createDlg.getByText(/Replace existing definition/)).toBeVisible();
+  const dlgBox = await createDlg.boundingBox();
+  const cancelBtnBox = await createDlg.getByRole('button', { name: 'Cancel', exact: true }).boundingBox();
+  if (!dlgBox || !cancelBtnBox) throw new Error('Conflict dialog bounding box missing.');
+  expect(cancelBtnBox.x + cancelBtnBox.width).toBeLessThanOrEqual(dlgBox.x + dlgBox.width);
+  await createDlg.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+  // Selecting a complete table column in =SUM( auto-uses Table[Column]
+  await go(page, 'H1', 'Item');
+  await go(page, 'I1', 'Qty');
+  await go(page, 'H2', 'Pen');
+  await go(page, 'I2', '4');
+  await go(page, 'H3', 'Book');
+  await go(page, 'I3', '6');
+  await page.getByRole('tab', { name: 'Insert', exact: true }).click();
+  await page.getByRole('button', { name: 'Table', exact: true }).click();
+  const tblDlg = page.getByRole('dialog', { name: 'Create Table' });
+  await tblDlg.getByRole('textbox', { name: 'Range', exact: true }).fill("='Sheet1'!$H$1:$I$3");
+  await tblDlg.getByRole('checkbox', { name: 'My table has headers' }).check();
+  await tblDlg.getByRole('button', { name: 'OK', exact: true }).click();
+
+  await go(page, 'I5');
+  await grid.press('F2');
+  await page.locator('.inline-cell-input').fill('=SUM(');
+  const i2 = cellCenter(2, 9);
+  const i3 = cellCenter(3, 9);
+  await page.mouse.click(i2.x, i2.y);
+  await page.keyboard.down('Shift');
+  await page.mouse.click(i3.x, i3.y);
+  await page.keyboard.up('Shift');
+  await expect(page.locator('.inline-cell-input')).toHaveValue('=SUM(Table_1[Qty]');
+  await page.locator('.inline-cell-input').press(')');
+  await page.locator('.inline-cell-input').press('Enter');
+  await expect(page.getByRole('gridcell', { name: 'I5, 10' })).toBeAttached();
 });

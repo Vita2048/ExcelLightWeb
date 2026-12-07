@@ -33,6 +33,7 @@ export interface CellEditorProps {
   readonly document?: WorkbookDocument;
   readonly targetLocation?: { readonly sheetId: string; readonly row: number; readonly column: number };
   readonly onKeepCaret: () => void;
+  readonly onPasteName?: () => void;
 }
 
 function AutoCompleteGlyph({ kind }: { readonly kind: AutoCompleteKind }) {
@@ -232,6 +233,9 @@ export function CellEditor(props: CellEditorProps) {
         (key === 'ArrowUp' || key === 'ArrowDown' || key === 'ArrowLeft' || key === 'ArrowRight')) {
       event.preventDefault();
       props.onCommit(key);
+    } else if (key === 'F3' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && props.onPasteName) {
+      event.preventDefault();
+      props.onPasteName();
     }
   }
 

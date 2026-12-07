@@ -367,7 +367,7 @@ function readDocument(manifestBytes: Uint8Array, workbookBytes: Uint8Array, shee
 
 function readWorkbookName(raw: unknown): WorkbookName {
   const obj = requireObject(raw, 'name');
-  rejectUnknown(obj, 'Id', 'Name', 'Area', 'Comment', 'IsTable', 'Design', 'HeaderLabels');
+  rejectUnknown(obj, 'Id', 'Name', 'Area', 'Comment', 'IsTable', 'Design', 'HeaderLabels', 'ScopeSheetId');
 
   const id = requireGuid(requireProperty(obj, 'Id'), 'Id');
   const name = requireString(requireProperty(obj, 'Name'), 'Name');
@@ -410,11 +410,15 @@ function readWorkbookName(raw: unknown): WorkbookName {
   }
 
   const comment = Object.hasOwn(obj, 'Comment') && obj.Comment !== null ? requireString(obj.Comment, 'Comment') : undefined;
+  const scopeSheetId = Object.hasOwn(obj, 'ScopeSheetId') && obj.ScopeSheetId !== null
+    ? requireGuid(obj.ScopeSheetId, 'ScopeSheetId')
+    : undefined;
 
   return {
     id,
     name,
     area: { sheetId, row, column, rows, columns, ...(isInvalid ? { invalid: true } : {}) },
+    ...(scopeSheetId !== undefined ? { scopeSheetId } : {}),
     ...(comment !== undefined ? { comment } : {}),
     isTable: Object.hasOwn(obj, 'IsTable') ? requireBool(obj.IsTable, 'IsTable') : false,
     ...(design ? { design } : {}),
@@ -1474,6 +1478,7 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
           Columns: name.area.columns,
           ...(name.area.invalid ? { IsInvalid: true } : {}),
         },
+        ...(name.scopeSheetId !== undefined ? { ScopeSheetId: name.scopeSheetId } : {}),
         ...(name.comment !== undefined ? { Comment: name.comment } : {}),
         ...(name.isTable ? { IsTable: true } : {}),
         ...(name.design ? {

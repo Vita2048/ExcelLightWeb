@@ -61,7 +61,7 @@ export function formulaReferenceHighlights(
   }
 
   for (const nameSpan of names) {
-    const resolved = resolveWorkbookName(document, nameSpan.name);
+    const resolved = resolveWorkbookName(document, nameSpan.name, formulaLocation?.sheetId);
     if (!resolved || resolved.invalid) continue;
     raw.push({
       start: nameSpan.start,

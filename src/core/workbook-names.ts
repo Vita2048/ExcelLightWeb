@@ -1,5 +1,6 @@
-import type { StructuredReference } from './formula-references';
-import { findCell, type CellExtent, type Coordinate, type TableDesign, type WorkbookDocument, type WorkbookName } from './workbook';
+import { escapeStructuredColumn, type StructuredReference } from './formula-references';
+import { formatCellValue } from './formats/cell-format';
+import { DocumentError, findCell, resolvedCellStyle, type CellExtent, type Coordinate, type SheetDocument, type TableDesign, type WorkbookDocument, type WorkbookName } from './workbook';
 import { ordinalNameKey } from './workbook-validation';
 
 export const tableStyles = ['Blue', 'Green', 'Orange', 'Purple'] as const;
@@ -43,15 +44,81 @@ export function ownsTableFilter(filter: CellExtent | undefined, table: WorkbookN
     filter.rows === input.rows && filter.columns === input.columns;
 }
 
-export function resolveWorkbookName(document: WorkbookDocument, reference: string): WorkbookName['area'] | undefined {
+export function visibleDefinedNames(document: WorkbookDocument, sheetId?: string): readonly WorkbookName[] {
+  const byKey = new Map<string, WorkbookName>();
+  for (const entry of document.names) {
+    if (entry.isTable) continue;
+    if (entry.scopeSheetId !== undefined && entry.scopeSheetId !== sheetId) continue;
+    const key = ordinalNameKey(entry.name);
+    const existing = byKey.get(key);
+    if (!existing || entry.scopeSheetId !== undefined) {
+      byKey.set(key, entry);
+    }
+  }
+  return [...byKey.values()];
+}
+
+export function resolveWorkbookName(
+  document: WorkbookDocument,
+  reference: string,
+  contextSheetId?: string,
+): WorkbookName['area'] | undefined {
   const match = /^([a-z_][a-z_0-9]*)(\[#(?:all|data)\])?$/iu.exec(reference.trim());
   if (!match) return;
   const selector = match[2]?.toUpperCase();
-  const entry = document.names.find(name => name.name.toUpperCase() === match[1]!.toUpperCase());
+  const targetUpper = match[1]!.toUpperCase();
+  const entry =
+    (contextSheetId !== undefined
+      ? document.names.find(n => n.scopeSheetId === contextSheetId && n.name.toUpperCase() === targetUpper)
+      : undefined) ??
+    document.names.find(n => n.scopeSheetId === undefined && n.name.toUpperCase() === targetUpper) ??
+    (contextSheetId === undefined
+      ? document.names.find(n => n.name.toUpperCase() === targetUpper)
+      : undefined);
   if (!entry || selector && !entry.isTable) return;
   if (entry.area.invalid || selector !== '[#DATA]') return entry.area;
   const input = tableInputExtent(entry);
   return { ...entry.area, row: input.row + Number(input.headerRow), rows: input.rows - Number(input.headerRow) };
+}
+
+export function matchingTableStructuredReference(
+  document: WorkbookDocument,
+  sheetId: string,
+  range: CellExtent,
+): string | undefined {
+  for (const table of tablesOnSheet(document, sheetId)) {
+    const design = tableDesign(table);
+    const top = table.area.row;
+    const bottom = lastRow(table.area);
+    const dataTop = top + Number(design.headerRow);
+    const dataBottom = bottom - Number(design.totalRow);
+    const left = table.area.column;
+    const right = lastColumn(table.area);
+    if (range.column < left || lastColumn(range) > right) continue;
+    const labels = tableColumnLabels(document, table);
+
+    if (dataTop <= dataBottom && range.row === dataTop && lastRow(range) === dataBottom) {
+      if (range.columns === 1) {
+        const label = labels[range.column - left];
+        if (label) return `${table.name}[${escapeStructuredColumn(label)}]`;
+      } else if (range.column === left && range.columns === table.area.columns) {
+        return `${table.name}[#Data]`;
+      } else {
+        const startLabel = labels[range.column - left];
+        const endLabel = labels[lastColumn(range) - left];
+        if (startLabel && endLabel) {
+          return `${table.name}[[${escapeStructuredColumn(startLabel)}]:[${escapeStructuredColumn(endLabel)}]]`;
+        }
+      }
+    }
+
+    if (range.column === left && range.columns === table.area.columns) {
+      if (range.row === top && lastRow(range) === bottom) return `${table.name}[#All]`;
+      if (design.headerRow && range.row === top && range.rows === 1) return `${table.name}[#Headers]`;
+      if (design.totalRow && range.row === bottom && range.rows === 1) return `${table.name}[#Totals]`;
+    }
+  }
+  return undefined;
 }
 
 export function tableColumnLabels(document: WorkbookDocument, table: WorkbookName): readonly string[] {
@@ -184,4 +251,239 @@ export function migrateDetachedHeaders(document: WorkbookDocument): WorkbookDocu
     }
   });
   return { ...document, names: migrated };
+}
+
+export interface CreateFromSelectionOptions {
+  readonly topRow: boolean;
+  readonly leftColumn: boolean;
+  readonly bottomRow: boolean;
+  readonly rightColumn: boolean;
+}
+
+export interface CreateNameCandidate {
+  readonly name: string;
+  readonly area: WorkbookName['area'];
+  readonly existing?: WorkbookName;
+}
+
+const reservedDefinedNamePattern = /^(?:[a-z]+[0-9]+|r[0-9]*c[0-9]*|r|c)$/iu;
+const validDefinedNamePattern = /^[A-Za-z_][A-Za-z_0-9]{0,254}$/u;
+
+export function sanitizeDefinedName(raw: string): string | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  let name = trimmed.replace(/[^A-Za-z0-9_]/gu, '_');
+  if (/^[0-9]/u.test(name)) name = '_' + name;
+  if (reservedDefinedNamePattern.test(name)) name += '_';
+  if (name.length > 255) {
+    name = name.slice(0, 255);
+    if (reservedDefinedNamePattern.test(name)) name = name.slice(0, 254) + '_';
+  }
+  if (!validDefinedNamePattern.test(name) || reservedDefinedNamePattern.test(name)) return undefined;
+  return name;
+}
+
+function isTextLabel(sheet: SheetDocument, point: Coordinate): boolean {
+  const cell = findCell(sheet, point);
+  if (!cell) return false;
+  if (cell.content.kind === 'text') return cell.content.value.trim().length > 0;
+  if (cell.content.kind === 'formula' && cell.cache?.kind === 'text') return cell.cache.value.trim().length > 0;
+  if (cell.content.kind === 'number' || (cell.content.kind === 'formula' && cell.cache?.kind === 'number')) {
+    const fmt = resolvedCellStyle(sheet, point, cell)?.numberFormat;
+    if (fmt && fmt !== 'General') {
+      const formatted = formatCellValue(cell, fmt).text.trim();
+      if (/\p{L}/u.test(formatted) && !/^[+-]?\d+(?:[.,]\d+)?e[+-]?\d+$/iu.test(formatted)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function isNonTextCell(sheet: SheetDocument, point: Coordinate): boolean {
+  const cell = findCell(sheet, point);
+  if (!cell) return false;
+  if (isTextLabel(sheet, point)) return false;
+  if (cell.content.kind === 'number' || cell.content.kind === 'boolean') return true;
+  if (cell.content.kind === 'formula' && cell.cache && cell.cache.kind !== 'text') return true;
+  if (cell.content.kind === 'formula' && !cell.cache) return true;
+  return false;
+}
+
+export function inferCreateFromSelectionDefaults(
+  document: WorkbookDocument,
+  sheetId: string,
+  extent: CellExtent,
+): CreateFromSelectionOptions {
+  const sheet = document.sheets.find(s => s.id === sheetId);
+  if (!sheet) return { topRow: false, leftColumn: false, bottomRow: false, rightColumn: false };
+
+  const top = extent.row;
+  const bottom = lastRow(extent);
+  const left = extent.column;
+  const right = lastColumn(extent);
+
+  const rowCheckStart = extent.columns > 1 ? left + 1 : left;
+  const rowCheckEnd = extent.columns > 2 ? right - 1 : right;
+  const hasRowHeader = (headerRow: number, adjacentRow: number): boolean => {
+    let textCount = 0;
+    let adjNonTextOrBlank = false;
+    let adjAllText = true;
+    for (let col = rowCheckStart; col <= rowCheckEnd; col++) {
+      if (isTextLabel(sheet, { row: headerRow, column: col })) textCount++;
+      const adjText = isTextLabel(sheet, { row: adjacentRow, column: col });
+      if (!adjText) adjAllText = false;
+      if (isNonTextCell(sheet, { row: adjacentRow, column: col }) || !findCell(sheet, { row: adjacentRow, column: col })) {
+        adjNonTextOrBlank = true;
+      }
+    }
+    return textCount > 0 && (!adjAllText || adjNonTextOrBlank && extent.rows === 2);
+  };
+
+  let topRow = false;
+  let bottomRow = false;
+  if (extent.rows > 1) {
+    topRow = hasRowHeader(top, top + 1);
+    if (!topRow) bottomRow = hasRowHeader(bottom, bottom - 1);
+  }
+
+  const colStart = topRow ? top + 1 : top;
+  const colEnd = bottomRow ? bottom - 1 : bottom;
+  const hasColHeader = (headerCol: number, adjacentCol: number): boolean => {
+    if (colStart > colEnd) return false;
+    let textCount = 0;
+    let adjNonTextOrBlank = false;
+    let adjAllText = true;
+    for (let row = colStart; row <= colEnd; row++) {
+      if (isTextLabel(sheet, { row, column: headerCol })) textCount++;
+      const adjText = isTextLabel(sheet, { row, column: adjacentCol });
+      if (!adjText) adjAllText = false;
+      if (isNonTextCell(sheet, { row, column: adjacentCol }) || !findCell(sheet, { row, column: adjacentCol })) {
+        adjNonTextOrBlank = true;
+      }
+    }
+    return textCount > 0 && (!adjAllText || adjNonTextOrBlank && extent.columns === 2);
+  };
+
+  let leftColumn = false;
+  let rightColumn = false;
+  if (extent.columns > 1) {
+    leftColumn = hasColHeader(left, left + 1);
+    if (!leftColumn) rightColumn = hasColHeader(right, right - 1);
+  }
+
+  return { topRow, leftColumn, bottomRow, rightColumn };
+}
+
+function readHeaderLabel(sheet: SheetDocument, point: Coordinate): string {
+  const cell = findCell(sheet, point);
+  if (!cell || cell.content.kind === 'blank') return '';
+  return formatCellValue(cell, resolvedCellStyle(sheet, point, cell)?.numberFormat).text;
+}
+
+export function planCreateNamesFromSelection(
+  document: WorkbookDocument,
+  sheetId: string,
+  extent: CellExtent,
+  options: CreateFromSelectionOptions,
+): readonly CreateNameCandidate[] {
+  if (extent.rows < 2 && extent.columns < 2) {
+    throw new DocumentError('Select a range of at least two cells to create names from selection.');
+  }
+  if (!options.topRow && !options.leftColumn && !options.bottomRow && !options.rightColumn) {
+    throw new DocumentError('Select at least one header location.');
+  }
+  const sheet = document.sheets.find(s => s.id === sheetId);
+  if (!sheet) throw new DocumentError('The worksheet no longer exists.');
+
+  const dataTop = extent.row + (options.topRow ? 1 : 0);
+  const dataBottom = lastRow(extent) - (options.bottomRow ? 1 : 0);
+  const dataLeft = extent.column + (options.leftColumn ? 1 : 0);
+  const dataRight = lastColumn(extent) - (options.rightColumn ? 1 : 0);
+
+  if (dataTop > dataBottom || dataLeft > dataRight) {
+    throw new DocumentError('The selected range is too small for the chosen options.');
+  }
+
+  const rawEntries: { readonly labelPoint: Coordinate; readonly area: WorkbookName['area'] }[] = [];
+  const dataBodyArea: WorkbookName['area'] = {
+    sheetId,
+    row: dataTop,
+    column: dataLeft,
+    rows: dataBottom - dataTop + 1,
+    columns: dataRight - dataLeft + 1,
+  };
+
+  if (options.topRow && options.leftColumn) {
+    rawEntries.push({ labelPoint: { row: extent.row, column: extent.column }, area: dataBodyArea });
+  }
+  if (options.topRow && options.rightColumn) {
+    rawEntries.push({ labelPoint: { row: extent.row, column: lastColumn(extent) }, area: dataBodyArea });
+  }
+  if (options.bottomRow && options.leftColumn) {
+    rawEntries.push({ labelPoint: { row: lastRow(extent), column: extent.column }, area: dataBodyArea });
+  }
+  if (options.bottomRow && options.rightColumn) {
+    rawEntries.push({ labelPoint: { row: lastRow(extent), column: lastColumn(extent) }, area: dataBodyArea });
+  }
+
+  if (options.topRow) {
+    for (let col = dataLeft; col <= dataRight; col++) {
+      rawEntries.push({
+        labelPoint: { row: extent.row, column: col },
+        area: { sheetId, row: dataTop, column: col, rows: dataBottom - dataTop + 1, columns: 1 },
+      });
+    }
+  }
+  if (options.bottomRow) {
+    for (let col = dataLeft; col <= dataRight; col++) {
+      rawEntries.push({
+        labelPoint: { row: lastRow(extent), column: col },
+        area: { sheetId, row: dataTop, column: col, rows: dataBottom - dataTop + 1, columns: 1 },
+      });
+    }
+  }
+  if (options.leftColumn) {
+    for (let row = dataTop; row <= dataBottom; row++) {
+      rawEntries.push({
+        labelPoint: { row, column: extent.column },
+        area: { sheetId, row, column: dataLeft, rows: 1, columns: dataRight - dataLeft + 1 },
+      });
+    }
+  }
+  if (options.rightColumn) {
+    for (let row = dataTop; row <= dataBottom; row++) {
+      rawEntries.push({
+        labelPoint: { row, column: lastColumn(extent) },
+        area: { sheetId, row, column: dataLeft, rows: 1, columns: dataRight - dataLeft + 1 },
+      });
+    }
+  }
+
+  const existingByKey = new Map(
+    document.names
+      .filter(entry => entry.isTable || entry.scopeSheetId === undefined)
+      .map(entry => [ordinalNameKey(entry.name), entry]),
+  );
+  const candidates: CreateNameCandidate[] = [];
+  for (const item of rawEntries) {
+    const rawLabel = readHeaderLabel(sheet, item.labelPoint);
+    const name = sanitizeDefinedName(rawLabel);
+    if (!name) continue;
+    const key = ordinalNameKey(name);
+    const existing = existingByKey.get(key);
+    if (existing?.isTable) {
+      throw new DocumentError(`Cannot replace table "${existing.name}" with a defined name.`);
+    }
+    candidates.push({
+      name,
+      area: item.area,
+      ...(existing ? { existing } : {}),
+    });
+  }
+
+  if (candidates.length === 0) {
+    throw new DocumentError('No valid names could be created from the selected cells.');
+  }
+  return candidates;
 }

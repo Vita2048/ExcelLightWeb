@@ -439,6 +439,7 @@ button:disabled { cursor: default; opacity: .5; }
   background: var(--dialog-footer-bg); border-top: 1px solid var(--dialog-divider);
 }
 :is(.el-dialog, .number-dialog, .options-dialog, .name-definition-dialog, .name-manager-dialog,
+  .apply-names-dialog, .create-from-selection-dialog, .paste-name-dialog,
   .cf-quick-dialog, .cf-manage-dialog, .cf-edit-rule-dialog, .shift-dialog, .merge-confirmation) .dialog-actions {
   margin: 0;
 }
@@ -835,7 +836,7 @@ button:disabled { cursor: default; opacity: .5; }
 .name-definition-dialog .name-dialog-fields { padding: 8px 16px 14px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
 .name-dialog-row { display: grid; grid-template-columns: 80px minmax(0, 1fr); column-gap: 12px; align-items: center; }
 .name-dialog-row textarea { width: 100%; height: 82px; resize: none; background: var(--top-field); border: 1px solid var(--border); color: var(--text); border-radius: 3px; padding: 4px 6px; }
-.name-dialog-row input[type="text"] { width: 100%; height: 28px; background: var(--top-field); border: 1px solid var(--border); color: var(--text); border-radius: 3px; padding: 2px 6px; }
+.name-dialog-row input[type="text"], .name-dialog-row select { width: 100%; height: 28px; background: var(--top-field); border: 1px solid var(--border); color: var(--text); border-radius: 3px; padding: 2px 6px; }
 .name-dialog-scope { font-size: 13px; color: var(--text); }
 .range-input-row { display: grid; grid-template-columns: 1fr auto; column-gap: 6px; align-items: center; }
 .range-pick-btn { min-width: 32px; height: 28px; padding: 0 6px; background: var(--top-field); border: 1px solid var(--border); color: var(--text); border-radius: 3px; cursor: pointer; }
@@ -853,9 +854,25 @@ button:disabled { cursor: default; opacity: .5; }
 .name-manager-actions { display: flex; gap: 8px; }
 .name-manager-btn { padding: 5px 14px; background: var(--top-field); border: 1px solid var(--border); color: var(--text); border-radius: 3px; cursor: pointer; }
 .name-manager-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-.name-manager-filter select { padding: 4px 8px; background: var(--top-field); border: 1px solid var(--border); color: var(--text); border-radius: 3px; }
+.name-manager-filter { position: relative; }
+.name-manager-filter-btn { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; background: var(--top-field); border: 1px solid var(--border); color: var(--text); border-radius: 3px; cursor: pointer; }
+.name-manager-filter-btn[data-active='true'] { border-color: var(--accent); }
+.name-manager-filter-menu {
+  position: absolute; top: calc(100% + 2px); right: 0; z-index: 40; min-width: 224px;
+  padding: 4px; background: var(--panel); border: 1px solid var(--border); border-radius: 6px;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 45%); display: flex; flex-direction: column;
+}
+.paste-dialog .name-manager-filter-item {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 10px;
+  border: 0; border-radius: 3px; background: transparent; color: var(--text);
+  font-size: 13px; text-align: left; cursor: pointer;
+}
+.paste-dialog .name-manager-filter-item:hover:not(:disabled) { background: var(--raised); }
+.paste-dialog .name-manager-filter-item:disabled { opacity: 0.45; cursor: not-allowed; }
+.name-manager-filter-check { width: 14px; flex: none; text-align: center; }
+.name-manager-filter-divider { border: 0; height: 1px; margin: 4px 6px; background: var(--dialog-divider); }
 .name-manager-table-wrapper { width: 100%; height: 200px; overflow: auto; border: 1px solid var(--border); background: var(--sheet); }
-.name-manager-grid { width: 100%; border-collapse: collapse; font-size: 12px; min-width: 580px; }
+.name-manager-grid { width: 100%; border-collapse: collapse; font-size: 12px; min-width: 580px; user-select: none; }
 .name-manager-grid th { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--panel); color: var(--text); }
 .name-manager-grid td { padding: 5px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; text-overflow: ellipsis; overflow: hidden; max-width: 160px; }
 .name-manager-grid tr:hover { background: var(--raised); cursor: pointer; }
@@ -865,6 +882,62 @@ button:disabled { cursor: default; opacity: .5; }
 .refers-control-btn { min-width: 28px; height: 28px; padding: 0 6px; background: var(--top-field); border: 1px solid var(--border); color: var(--text); border-radius: 3px; cursor: pointer; }
 .refers-control-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .name-manager-refers-input { width: 100%; height: 28px; background: var(--top-field); border: 1px solid var(--border); color: var(--text); border-radius: 3px; padding: 2px 6px; }
+
+/* Apply Names, Create from Selection & Paste Name Dialogs */
+.apply-names-dialog { width: min(390px, calc(100vw - 24px)); padding: 0; border-radius: 8px; }
+.create-from-selection-dialog { width: min(340px, calc(100vw - 24px)); padding: 0; border-radius: 8px; }
+.create-from-selection-dialog.has-conflict { width: min(440px, calc(100vw - 24px)); }
+.create-from-selection-dialog.has-conflict .dialog-actions button { min-width: 72px; white-space: nowrap; }
+.paste-name-dialog { width: min(360px, calc(100vw - 24px)); padding: 0; border-radius: 8px; }
+:is(.apply-names-dialog, .create-from-selection-dialog, .paste-name-dialog) .format-dialog-heading { padding: 12px 16px 4px; }
+:is(.apply-names-dialog, .create-from-selection-dialog, .paste-name-dialog) .format-dialog-heading h2 { margin: 0; font-size: 16px; }
+.defined-name-dialog-body { padding: 8px 16px 14px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+.defined-name-field { display: flex; flex-direction: column; gap: 4px; }
+.defined-name-label, .defined-name-section-heading { margin: 0; font-size: 13px; color: var(--text); }
+.defined-name-confirm-text { margin: 4px 0; font-size: 13px; color: var(--text); line-height: 1.4; }
+.defined-name-listbox {
+  height: 184px; overflow-y: auto; padding: 2px;
+  background: var(--sheet); border: 1px solid var(--border); border-radius: 4px;
+}
+.defined-name-listbox:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.defined-name-option {
+  padding: 4px 8px; border-radius: 2px; font-size: 13px; color: var(--text); cursor: pointer; user-select: none;
+}
+.defined-name-option:hover { background: var(--raised); }
+.defined-name-option[aria-selected='true'] { background: var(--accent); color: var(--top-bar); }
+.defined-name-option.active { outline: 1px dotted var(--text); outline-offset: -2px; }
+.paste-dialog label.defined-name-check,
+.paste-dialog label.defined-name-radio {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  cursor: pointer;
+  font-size: 13px;
+}
+.paste-dialog label.defined-name-check input[type='checkbox'],
+.paste-dialog label.defined-name-radio input[type='radio'] {
+  width: auto;
+  height: auto;
+  margin: 0;
+  flex: none;
+  accent-color: var(--accent);
+}
+.paste-dialog label.defined-name-check:has(input:disabled),
+.paste-dialog label.defined-name-radio:has(input:disabled) {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.apply-names-row-col-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.apply-names-options { display: flex; flex-direction: column; gap: 8px; padding-left: 16px; }
+.apply-names-order {
+  display: flex; gap: 16px; margin: 2px 0 0; padding: 6px 10px 8px;
+  border: 1px solid var(--dialog-divider); border-radius: 4px;
+}
+.apply-names-order legend { padding: 0 4px; font-size: 12px; color: var(--muted); }
+.apply-names-order:disabled { opacity: 0.5; }
+.create-selection-checks { display: flex; flex-direction: column; gap: 8px; padding-left: 6px; }
 
 /* Floating Range Picker */
 .range-picker-floating-panel { position: fixed; top: 166px; right: 12px; z-index: 100; background: var(--panel); border: 1px solid #60CDFF; border-radius: 8px; padding: 12px; }
@@ -896,6 +969,9 @@ button:disabled { cursor: default; opacity: .5; }
   .ribbon-tabs button.ribbon-tab-contextual[aria-selected='true'] { border-bottom-color: Highlight; }
   .pivot-ribbon-toggle[aria-pressed='true'] { border-color: Highlight; background: Highlight; color: HighlightText; }
   .name-manager-grid tr.selected { background: Highlight; color: HighlightText; }
+  .defined-name-option[aria-selected='true'] { background: Highlight; color: HighlightText; }
+  .name-manager-filter-menu { border-color: CanvasText; background: Canvas; }
+  .paste-dialog .name-manager-filter-item:hover:not(:disabled) { background: Highlight; color: HighlightText; }
 }
 
 /* S15 sort, filter and worksheet funnels. */

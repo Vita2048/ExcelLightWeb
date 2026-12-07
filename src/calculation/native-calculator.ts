@@ -201,7 +201,7 @@ export function prepareNativeGraph(document: WorkbookDocument) {
       switch (expression.kind) {
         case 'name': {
           if (!scope.has(expression.name.toUpperCase())) {
-            const area = resolveWorkbookName(document, expression.name);
+            const area = resolveWorkbookName(document, expression.name, target.sheetId);
             if (!area) {
               if (!supportedFunctions.has(expression.name.toUpperCase())) unsupported = true;
             } else if (!area.invalid) {
@@ -298,7 +298,7 @@ export function prepareNativeGraph(document: WorkbookDocument) {
         return range ? [range] : [];
       }
       if (expression?.kind === 'name') {
-        const area = resolveWorkbookName(document, expression.name);
+        const area = resolveWorkbookName(document, expression.name, target.sheetId);
         return area && !area.invalid ? [{ sheetId: area.sheetId, top: area.row, left: area.column, bottom: lastRow(area), right: lastColumn(area) }] : [];
       }
       if (expression?.kind === 'structured') {
@@ -755,7 +755,7 @@ export function evaluateNative(inputs: ReturnType<typeof indexNativeInputs>, gra
           return [{ sheetId: targetSheet.id, ...bounds }];
         }
         if (expr.kind === 'name') {
-          const area = resolveWorkbookName(docView, expr.name);
+          const area = resolveWorkbookName(docView, expr.name, target.sheetId);
           if (!area || area.invalid) return undefined;
           return [{ sheetId: area.sheetId, top: area.row, left: area.column, bottom: lastRow(area), right: lastColumn(area) }];
         }
@@ -831,6 +831,32 @@ export function evaluateNative(inputs: ReturnType<typeof indexNativeInputs>, gra
             }];
             continue;
           }
+          if (opExpr.kind === 'binary' && opExpr.operator === ' ') {
+            const right = evaluateInEnv(opExpr.right, env, true, depth);
+            if (!isRange(value)) {
+              value = isError(value) ? value : error('#VALUE!');
+              continue;
+            }
+            if (!isRange(right)) {
+              value = isError(right) ? right : error('#VALUE!');
+              continue;
+            }
+            const intersections: Range[] = [];
+            for (const a of value) {
+              for (const b of right) {
+                if (a.sheetId !== b.sheetId) continue;
+                const top = Math.max(a.top, b.top);
+                const bottom = Math.min(a.bottom, b.bottom);
+                const left = Math.max(a.left, b.left);
+                const rightCol = Math.min(a.right, b.right);
+                if (top <= bottom && left <= rightCol) {
+                  intersections.push({ sheetId: a.sheetId, top, left, bottom, right: rightCol });
+                }
+              }
+            }
+            value = intersections.length > 0 ? intersections : error('#NULL!');
+            continue;
+          }
           const leftArray = asArray(value, includeRanges);
           const left = leftArray ? null : scalar(value);
           if (isError(left)) return left;
@@ -881,7 +907,7 @@ export function evaluateNative(inputs: ReturnType<typeof indexNativeInputs>, gra
             const key = expression.name.toUpperCase();
             if (env.has(key)) return env.get(key)!;
             const nameDoc = { names } as WorkbookDocument;
-            const area = resolveWorkbookName(nameDoc, expression.name);
+            const area = resolveWorkbookName(nameDoc, expression.name, target.sheetId);
             if (!area) return error('#NAME?');
             if (area.invalid) return error('#REF!');
             return [{ sheetId: area.sheetId, top: area.row, left: area.column, bottom: lastRow(area), right: lastColumn(area) }];

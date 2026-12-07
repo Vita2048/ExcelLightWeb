@@ -72,8 +72,9 @@ export interface RibbonItem {
   readonly children?: readonly RibbonItem[];
 }
 
-export function RibbonFlyout({ label, caption, icon, iconNode, items, large = false }: {
+export function RibbonFlyout({ label, caption, icon, iconNode, items, large = false, disabled = false, preserveFocus = false }: {
   label: string; caption?: ReactNode; icon?: string; iconNode?: ReactNode; items: readonly RibbonItem[]; large?: boolean;
+  disabled?: boolean; preserveFocus?: boolean;
 }) {
   const id = useId();
   const [open, setOpen] = useState(false);
@@ -98,7 +99,9 @@ export function RibbonFlyout({ label, caption, icon, iconNode, items, large = fa
       position();
     }
     position();
-    panel.querySelector('button')?.focus({ preventScroll: true });
+    if (!preserveFocus || document.activeElement === trigger.current) {
+      panel.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true });
+    }
     window.addEventListener('resize', position);
     document.addEventListener('scroll', onScroll, true);
     document.addEventListener('pointerdown', dismiss);
@@ -109,7 +112,7 @@ export function RibbonFlyout({ label, caption, icon, iconNode, items, large = fa
       document.removeEventListener('pointerdown', dismiss);
       document.removeEventListener('focusin', dismiss);
     };
-  }, [open]);
+  }, [open, preserveFocus]);
 
   useLayoutEffect(() => {
     if (!submenu) return;
@@ -130,9 +133,12 @@ export function RibbonFlyout({ label, caption, icon, iconNode, items, large = fa
   }, [submenu]);
 
   function close() {
+    const shouldRestore = !preserveFocus ||
+      menu.current?.contains(document.activeElement) ||
+      childMenu.current?.contains(document.activeElement);
     setOpen(false);
     setSubmenu(undefined);
-    trigger.current?.focus();
+    if (shouldRestore) trigger.current?.focus();
   }
 
   function enter(item: RibbonItem, anchor: HTMLButtonElement) {
@@ -173,6 +179,7 @@ export function RibbonFlyout({ label, caption, icon, iconNode, items, large = fa
         <button type="button" className={detail !== undefined ? 'ribbon-flyout-sample' : undefined}
           role={checked === undefined ? 'menuitem' : 'menuitemcheckbox'} aria-checked={checked} disabled={item.disabled}
           aria-haspopup={item.children ? 'menu' : undefined} aria-expanded={item.children ? submenu?.item === item : undefined}
+          {...(preserveFocus && { onMouseDown: e => e.preventDefault() })}
           onClick={event => enter(item, event.currentTarget)}>
           <span className="ribbon-flyout-glyph" aria-hidden="true">{item.iconNode ? item.iconNode : glyph ? <RibbonGlyph name={glyph} size={detail !== undefined ? 32 : 22} /> :
             checked && <span className="ribbon-flyout-check">✓</span>}</span>
@@ -188,8 +195,11 @@ export function RibbonFlyout({ label, caption, icon, iconNode, items, large = fa
   const accessibleName = typeof caption === 'string' && caption !== '' && caption !== label ? label + ' ' + caption : label;
   return <>
     <button type="button" ref={trigger} className={'ribbon-command' + (large ? ' ribbon-large' : '')} aria-label={accessibleName}
+      disabled={disabled}
       aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined} title={label}
-      onClick={() => { if (open) close(); else setOpen(true); }} onKeyDown={event => {
+      {...(preserveFocus && { onMouseDown: e => e.preventDefault() })}
+      onClick={() => { if (disabled) return; if (open) close(); else setOpen(true); }} onKeyDown={event => {
+        if (disabled) return;
         if (event.key === 'ArrowDown') { event.preventDefault(); setOpen(true); }
         if (event.key === 'Escape' && open) { event.preventDefault(); close(); }
       }}>

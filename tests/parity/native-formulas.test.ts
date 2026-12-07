@@ -50,18 +50,28 @@ function workbook(main: readonly CellDocument[], other: readonly CellDocument[] 
   });
 }
 
+// ClosedXML 0.105.0 lacked the Excel space intersection operator and returned #VALUE! for these two expressions.
+// ExcelLightWeb implements Excel's space intersection operator (used by Apply Names row/column intersections).
+const excelSpaceIntersectionOverrides: Readonly<Record<string, { readonly kind: string; readonly value: string }>> = {
+  '=SUM(A1:A4 A2:A3)': { kind: 'number', value: '10' },
+  '=SUM(A1:A2 B1:B2)': { kind: 'error', value: '#NULL!' },
+};
+
 for (const input of fixture) {
   describe(input.id, () => {
     const main = cells('main', input.cells);
     const other = cells('other', input.other);
     it.each(input.cases)('$expression matches the desktop calculator', ({ expression, kind, value }) => {
+      const override = input.id === 'desktop-s12' ? excelSpaceIntersectionOverrides[expression] : undefined;
+      const expectedKind = override?.kind ?? kind;
+      const expectedValue = override?.value ?? value;
       const document = workbook([...main, formula('test', 1, 20, expression)], other, input.id === 'subtotal-hidden');
       const result = calculateNative(document, { locale: 'cs-CZ' });
       const cache = result.updates.find(update => update.target.column === 20)?.cache;
-      expect(cache?.kind).toBe(kind);
-      if (kind === 'number') expect(cache?.value).toBeCloseTo(Number(value), 11);
-      else if (kind === 'boolean') expect(cache?.value).toBe(value === 'true');
-      else expect(cache?.value).toBe(value);
+      expect(cache?.kind).toBe(expectedKind);
+      if (expectedKind === 'number') expect(cache?.value).toBeCloseTo(Number(expectedValue), 11);
+      else if (expectedKind === 'boolean') expect(cache?.value).toBe(expectedValue === 'true');
+      else expect(cache?.value).toBe(expectedValue);
     });
   });
 }

@@ -619,6 +619,152 @@ function inferChartSeriesFromGrid(
   return { seriesBy, series, ...(area && { area }) };
 }
 
+function resolveFormulaCells(
+  document: WorkbookDocument,
+  fallbackSheetId: DocumentId,
+  formula: string,
+): { readonly sheetId: DocumentId; readonly sheetName: string; readonly cells: readonly Coordinate[] } | undefined {
+  const areas = resolveFormulaAreas(document, fallbackSheetId, formula);
+  if (areas.length === 0) return undefined;
+  const sheet = sheetById(document, areas[0]!.sheetId);
+  if (!sheet) return undefined;
+  const cells: Coordinate[] = [];
+  for (const area of areas) {
+    if (area.sheetId !== sheet.id) return undefined;
+    for (let r = area.row; r < area.row + area.rows; r++) {
+      for (let c = area.column; c < area.column + area.columns; c++) {
+        cells.push({ row: r, column: c });
+      }
+    }
+  }
+  return { sheetId: sheet.id, sheetName: sheet.name, cells };
+}
+
+function formatCellsUnionRef(sheetName: string, cells: readonly Coordinate[]): string {
+  if (cells.length === 0) return '';
+  const runs: { row: number; column: number; rows: number; columns: number; dir?: 'row' | 'col' }[] = [];
+  for (const cell of cells) {
+    const prev = runs.at(-1);
+    if (prev) {
+      if (prev.dir !== 'col' && cell.row === prev.row && cell.column === prev.column + prev.columns) {
+        prev.columns++;
+        prev.dir = 'row';
+        continue;
+      }
+      if (prev.dir !== 'row' && cell.column === prev.column && cell.row === prev.row + prev.rows) {
+        prev.rows++;
+        prev.dir = 'col';
+        continue;
+      }
+    }
+    runs.push({ row: cell.row, column: cell.column, rows: 1, columns: 1 });
+  }
+  if (runs.length === 1) {
+    const r = runs[0]!;
+    return formatAbsoluteAreaRef(sheetName, r.row, r.column, r.rows, r.columns);
+  }
+  return '=' + runs
+    .map(r => formatAbsoluteAreaRef(sheetName, r.row, r.column, r.rows, r.columns).slice(1))
+    .join(',');
+}
+
+export function transposeChartSeries(
+  document: WorkbookDocument,
+  fallbackSheetId: DocumentId,
+  series: readonly ChartSeries[],
+  nextSeriesBy: 'columns' | 'rows',
+  chartType: ChartType = 'clusteredColumn',
+  source?: ChartSource,
+): InferredChartData {
+  if (series.length === 0 || chartCategoryOf(chartType) === 'scatter') {
+    return source
+      ? inferChartSeriesFromSource(document, source, fallbackSheetId, chartType, nextSeriesBy)
+      : { seriesBy: nextSeriesBy, series: [] };
+  }
+
+  const firstCatRef = series.find(s => s.categoriesRef)?.categoriesRef;
+  const catResolved = firstCatRef ? resolveFormulaCells(document, fallbackSheetId, firstCatRef) : undefined;
+  const catSheet = catResolved ? sheetById(document, catResolved.sheetId) : undefined;
+
+  const resolvedValues = series.map(s => resolveFormulaCells(document, fallbackSheetId, s.valuesRef));
+  if (
+    resolvedValues.every((r): r is NonNullable<typeof r> => r !== undefined && r.cells.length > 0) &&
+    resolvedValues.every(r => r.sheetId === resolvedValues[0]!.sheetId)
+  ) {
+    const sheetId = resolvedValues[0]!.sheetId;
+    const sheetName = resolvedValues[0]!.sheetName;
+    const maxLen = resolvedValues.reduce((max, r) => Math.max(max, r.cells.length), 0);
+
+    const nameCells: Coordinate[] = [];
+    for (const s of series) {
+      if (!s.nameRef) {
+        nameCells.length = 0;
+        break;
+      }
+      const nameResolved = resolveFormulaCells(document, fallbackSheetId, s.nameRef);
+      if (!nameResolved || nameResolved.sheetId !== sheetId || nameResolved.cells.length === 0) {
+        nameCells.length = 0;
+        break;
+      }
+      nameCells.push(nameResolved.cells[0]!);
+    }
+    const newCategoriesRef = nameCells.length === series.length
+      ? formatCellsUnionRef(sheetName, nameCells)
+      : undefined;
+
+    const transposed: InferredChartSeries[] = [];
+    for (let j = 0; j < maxLen; j++) {
+      const pointCells = resolvedValues
+        .map(r => r.cells[j])
+        .filter((c): c is Coordinate => c !== undefined);
+      if (pointCells.length === 0) continue;
+      const valuesRef = formatCellsUnionRef(sheetName, pointCells);
+      const catCell = catResolved?.cells[j];
+      const nameRef = catResolved && catCell
+        ? formatAbsoluteAreaRef(catResolved.sheetName, catCell.row, catCell.column, 1, 1)
+        : undefined;
+      const catText = catSheet && catCell ? readCellFormattedText(catSheet, catCell) : '';
+      const name = catText || `Series ${j + 1}`;
+      transposed.push({
+        name,
+        ...(nameRef && { nameRef }),
+        ...(newCategoriesRef && { categoriesRef: newCategoriesRef }),
+        valuesRef,
+      });
+    }
+    if (transposed.length > 0) {
+      return { seriesBy: nextSeriesBy, series: transposed };
+    }
+  }
+
+  const inlineSeries = series.map(s => parseInlineNumericArray(s.valuesRef));
+  if (inlineSeries.every((arr): arr is readonly (number | null)[] => arr !== undefined && arr.length > 0)) {
+    const maxLen = inlineSeries.reduce((max, arr) => Math.max(max, arr.length), 0);
+    const transposed: InferredChartSeries[] = [];
+    for (let j = 0; j < maxLen; j++) {
+      const vals = inlineSeries.map(arr => arr[j] ?? null).map(v => (v === null ? '""' : String(v)));
+      const catCell = catResolved?.cells[j];
+      const nameRef = catResolved && catCell
+        ? formatAbsoluteAreaRef(catResolved.sheetName, catCell.row, catCell.column, 1, 1)
+        : undefined;
+      const catText = catSheet && catCell ? readCellFormattedText(catSheet, catCell) : '';
+      const name = catText || `Series ${j + 1}`;
+      transposed.push({
+        name,
+        ...(nameRef && { nameRef }),
+        valuesRef: `={${vals.join(',')}}`,
+      });
+    }
+    if (transposed.length > 0) {
+      return { seriesBy: nextSeriesBy, series: transposed };
+    }
+  }
+
+  return source
+    ? inferChartSeriesFromSource(document, source, fallbackSheetId, chartType, nextSeriesBy)
+    : { seriesBy: nextSeriesBy, series: [] };
+}
+
 export function inferChartSeriesFromSource(
   document: WorkbookDocument,
   source: ChartSource,

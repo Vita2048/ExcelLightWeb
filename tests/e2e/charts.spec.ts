@@ -676,3 +676,50 @@ test('Change Chart Type (Combo) preserves series added via Select Data Source', 
   await expect(chart.locator('g.chart-axis')).toHaveCount(3);
   await expect(chart.locator('.chart-legend-item')).toHaveCount(2);
 });
+
+test('Switch Row/Column preserves manually added series in Select Data Source and ribbon', async ({ page }) => {
+  await page.goto(path);
+  const cells: readonly (readonly [string, string])[] = [
+    ['A1', 'Quarter'], ['B1', 'East'], ['D1', 'West'],
+    ['A2', 'Q1'], ['B2', '100'], ['D2', '120'],
+    ['A3', 'Q2'], ['B3', '150'], ['D3', '180'],
+    ['A4', 'Q3'], ['B4', '200'], ['D4', '160'],
+  ];
+  for (const [cell, val] of cells) await go(page, cell, val);
+
+  await go(page, 'A1');
+  await page.getByRole('tab', { name: 'Insert', exact: true }).click();
+  await page.getByRole('button', { name: 'Insert Column or Bar Chart', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Clustered Column', exact: true }).click();
+
+  const chart = page.locator('.chart-frame[aria-label="Chart 1"]');
+  await expect(chart).toBeVisible();
+
+  await page.getByRole('button', { name: 'Select Data', exact: true }).click();
+  const selectDialog = page.getByRole('dialog', { name: 'Select Data Source' });
+  await selectDialog.getByRole('button', { name: '+ Add', exact: true }).click();
+  const editSeriesDialog = page.getByRole('dialog', { name: 'Edit Series' });
+  await editSeriesDialog.getByLabel('Series name:').fill("='Sheet1'!$D$1");
+  await editSeriesDialog.getByLabel('Series values:').fill("='Sheet1'!$D$2:$D$4");
+  await editSeriesDialog.getByRole('button', { name: 'OK', exact: true }).click();
+
+  const seriesList = selectDialog.getByRole('listbox', { name: 'Legend Entries (Series)' });
+  const catList = selectDialog.getByRole('list', { name: 'Horizontal Axis Labels' });
+  await expect(seriesList.getByRole('option')).toHaveText(['East', 'West']);
+
+  await selectDialog.getByRole('button', { name: 'Switch Row/Column', exact: true }).click();
+  await expect(seriesList.getByRole('option')).toHaveText(['Q1', 'Q2', 'Q3']);
+  await expect(catList.getByRole('listitem')).toHaveText(['East', 'West']);
+
+  await selectDialog.getByRole('button', { name: 'Switch Row/Column', exact: true }).click();
+  await expect(seriesList.getByRole('option')).toHaveText(['East', 'West']);
+  await expect(catList.getByRole('listitem')).toHaveText(['Q1', 'Q2', 'Q3']);
+
+  await selectDialog.getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(chart.locator('.chart-legend-item')).toHaveCount(2);
+  await expect(chart.locator('.chart-series-bar')).toHaveCount(6);
+
+  await page.getByRole('button', { name: 'Switch Row/Column', exact: true }).click();
+  await expect(chart.locator('.chart-legend-item')).toHaveCount(3);
+  await expect(chart.locator('.chart-series-bar')).toHaveCount(6);
+});
