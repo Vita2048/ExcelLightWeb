@@ -1,5 +1,10 @@
 import { isValidChartType, type ChartSeries } from './chart';
 import {
+  commentLimits,
+  isValidCommentGeometry,
+  type CellComment,
+} from './comment';
+import {
   cellIsOperators, cfvoTypes, conditionalFormatLimits, dataBarAxisPositions, dataBarDirections, dataBarFillTypes,
   dateTimePeriods, iconSetCount, iconSetNames, textRuleOperators,
   type CfvoThreshold, type ConditionalFormatRule,
@@ -475,6 +480,23 @@ function validateSparklineGroups(
   }
 }
 
+function validateComments(comments: readonly CellComment[] | undefined): void {
+  if (comments === undefined) return;
+  requireDocument(Array.isArray(comments) && comments.length <= commentLimits.commentsPerSheet,
+    `A worksheet may contain at most ${commentLimits.commentsPerSheet} comments.`);
+  const seen = new Set<number>();
+  for (const comment of comments) {
+    requireDocument(comment && typeof comment === 'object', 'Invalid cell comment.');
+    requireDocument(isCoordinate(comment), 'Comment coordinate is outside workbook limits.');
+    const key = cellKey(comment);
+    requireDocument(!seen.has(key), 'Duplicate comment coordinate.');
+    seen.add(key);
+    requireDocument(validText(comment.author, commentLimits.authorLength), 'Comment author is invalid.');
+    requireDocument(validText(comment.text, commentLimits.textLength), 'Comment text is invalid.');
+    requireDocument(isValidCommentGeometry(comment), 'Comment geometry is invalid.');
+  }
+}
+
 function validateDataValidations(
   rules: readonly DataValidationRule[] | undefined,
   addId: (id: DocumentId) => void,
@@ -551,6 +573,15 @@ function validateSheets(document: WorkbookDocument, addId: (id: DocumentId) => v
     validateConditionalFormats(sheet.conditionalFormats, addId);
     validateSparklineGroups(sheet.sparklineGroups, addId);
     validateDataValidations(sheet.dataValidations, addId);
+    validateComments(sheet.comments);
+    if (sheet.defaultRowHeight !== undefined) {
+      requireDocument(Number.isFinite(sheet.defaultRowHeight) && inRange(sheet.defaultRowHeight, 4, 4096),
+        'Default row height must be between 4 and 4096.');
+    }
+    if (sheet.defaultColumnWidth !== undefined) {
+      requireDocument(Number.isFinite(sheet.defaultColumnWidth) && inRange(sheet.defaultColumnWidth, 4, 4096),
+        'Default column width must be between 4 and 4096.');
+    }
     requireDocument(sheet.frozenPanes && inRange(sheet.frozenPanes.rows, 0, limits.rows - 1) &&
       inRange(sheet.frozenPanes.columns, 0, limits.columns - 1), 'Invalid frozen panes.');
     requireDocument(Array.isArray(sheet.cells) && Array.isArray(sheet.merges), 'Sheet cells or merges are missing.');

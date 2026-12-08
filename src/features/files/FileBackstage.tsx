@@ -1,19 +1,27 @@
+import { useEffect, useId, useState } from 'react';
 import type { LocalWorkspaceRecord } from '../../persistence/local';
 
 export type FileAction = 'new' | 'example' | 'exampleSales' | 'open' | 'save' | 'saveAs' | 'export' | 'close' | 'options';
 
 export function FileBackstage({ open, busy, recent, activeWorkspaceId, storageError,
-  onAction, onBack, onRecent, onRemoveRecent }: {
+  userName, onUserNameChange, onAction, onBack, onRecent, onRemoveRecent }: {
   readonly open: boolean;
   readonly busy: boolean;
   readonly recent: readonly LocalWorkspaceRecord[];
   readonly activeWorkspaceId: string;
   readonly storageError?: string;
+  readonly userName: string;
+  readonly onUserNameChange: (name: string) => void;
   readonly onAction: (action: FileAction) => void;
   readonly onBack: () => void;
   readonly onRecent: (record: LocalWorkspaceRecord) => void;
   readonly onRemoveRecent: (record: LocalWorkspaceRecord) => void;
 }) {
+  const [page, setPage] = useState<'home' | 'account'>('home');
+  const userNameId = useId();
+  useEffect(() => {
+    if (open) setPage('home');
+  }, [open]);
   if (!open) return null;
   const commands: readonly [FileAction, string][] = [
     ['new', 'New'], ['open', 'Open'], ['save', 'Save'], ['saveAs', 'Save As'],
@@ -22,14 +30,40 @@ export function FileBackstage({ open, busy, recent, activeWorkspaceId, storageEr
   return <div className="file-backstage" role="dialog" aria-modal="true" aria-label="File Home">
     <nav className="file-backstage-nav" aria-label="File commands">
       <button type="button" className="file-back" autoFocus onClick={onBack}>‹ <span>Back</span></button>
-      <button type="button" className="file-home-nav" aria-current="page">Home</button>
+      <button type="button" className={page === 'home' ? 'file-home-nav' : undefined}
+        {...(page === 'home' && { 'aria-current': 'page' as const })}
+        onClick={() => setPage('home')}>Home</button>
       <div className="file-command-list">
         {commands.map(([action, label]) => <button key={action} type="button" disabled={busy}
           onClick={() => onAction(action)}>{label}</button>)}
       </div>
+      <button type="button" className={'file-account-nav' + (page === 'account' ? ' file-home-nav' : '')}
+        {...(page === 'account' && { 'aria-current': 'page' as const })}
+        disabled={busy} onClick={() => setPage('account')}>Account</button>
       <button type="button" className="file-options" disabled={busy} onClick={() => onAction('options')}>Options</button>
     </nav>
-    <section className="file-home-page" aria-label="Home">
+    {page === 'account' ? (
+      <section className="file-home-page file-account-page" aria-label="Account">
+        <h1>Account</h1>
+        <div className="file-account-section">
+          <h2>User Information</h2>
+          <label className="file-account-label" htmlFor={userNameId}>User name</label>
+          <input
+            id={userNameId}
+            className="file-account-input"
+            type="text"
+            placeholder="Your name"
+            maxLength={200}
+            value={userName}
+            onChange={event => onUserNameChange(event.target.value)}
+          />
+          <p className="file-account-hint">
+            Used for comments, notes and the author of new workbooks. Stored in this browser only.
+          </p>
+        </div>
+      </section>
+    ) : (
+      <section className="file-home-page" aria-label="Home">
       <h1>Home</h1>
       <h2>New</h2>
       <div className="file-new-gallery">
@@ -72,7 +106,8 @@ export function FileBackstage({ open, busy, recent, activeWorkspaceId, storageEr
             </div>
           </li>)}
         </ul>}
-    </section>
+      </section>
+    )}
   </div>;
 }
 

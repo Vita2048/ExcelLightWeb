@@ -58,7 +58,7 @@ test('Manual preserves caches and exposes stale cells, Calculate Sheet and Now h
   await mode.click();
   await choice('Automatic').click();
   await expect(cell(page, 'B1', '15')).toHaveAccessibleDescription('');
-  await page.getByRole('tab', { name: 'View' }).click();
+  await page.getByRole('tab', { name: 'View', exact: true }).click();
   await page.getByRole('tab', { name: 'Formulas' }).click();
   await mode.click();
   await expect(choice('Automatic')).toBeChecked();
@@ -159,7 +159,7 @@ test.describe('localized formula commands', () => {
     await audit.click();
     await expect(audit).toHaveAttribute('aria-pressed', 'true');
     await expect(cell(page, 'A1', '=IF(TRUE;"x,y;z";"other")')).toBeAttached();
-    await page.getByRole('tab', { name: 'View' }).click();
+    await page.getByRole('tab', { name: 'View', exact: true }).click();
     const view = page.getByRole('checkbox', { name: 'Show Formulas' });
     await expect(view).toBeChecked();
     await view.uncheck();

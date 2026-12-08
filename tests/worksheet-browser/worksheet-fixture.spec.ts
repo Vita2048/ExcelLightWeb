@@ -45,7 +45,7 @@ test('fixed worksheet geometry aligns headers and cells before and after fractio
   expect(edge.y).toBeLessThan(141);
   expect(edge.header[0]).toBeGreaterThan(45);
   expect(edge.header[0]).toBeLessThan(70);
-  await page.getByRole('tab', { name: 'View' }).click();
+  await page.getByRole('tab', { name: 'View', exact: true }).click();
   await page.getByRole('checkbox', { name: 'Gridlines' }).uncheck();
   await expect.poll(() => pixels(page, [[columnCLine - 37, 4], [columnCLine - 37, 96]]))
     .toEqual([line, [32, 32, 32, 255]]);

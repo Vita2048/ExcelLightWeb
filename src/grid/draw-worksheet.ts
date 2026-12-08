@@ -158,6 +158,9 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
     : [];
   const rowBlockersMap = getSheetRowBlockers(frame.sheet);
   const rowMergesMap = getSheetRowMerges(frame.sheet);
+  const commentKeys = frame.sheet.comments?.length
+    ? new Set(frame.sheet.comments.map(comment => cellKey(comment)))
+    : undefined;
 
   function clip(target: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
     target.save();
@@ -210,6 +213,7 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
     const bordered: { style: CellStyle; merge: CellExtent | undefined; row: Track; column: Track; rect: { x: number; y: number; width: number; height: number } }[] = [];
     const sparklineEntries: { sparkline: EvaluatedSparkline; rect: { x: number; y: number; width: number; height: number } }[] = [];
     const invalidValidationRects: { x: number; y: number; width: number; height: number }[] = [];
+    const commentIndicatorRects: { x: number; y: number; width: number; height: number }[] = [];
     const singleArea = areas.length === 1 ? areas[0] : undefined;
     for (const row of rows) {
       const rowStyle = findRowStyle(frame.sheet, row.index);
@@ -245,6 +249,9 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
         if (sparkline) sparklineEntries.push({ sparkline, rect });
         if (frame.invalidValidationCells?.has(cellKey(cellPoint))) {
           invalidValidationRects.push(rect);
+        }
+        if (commentKeys?.has(cellKey(cellPoint))) {
+          commentIndicatorRects.push(rect);
         }
         if (!cell) continue;
         if (!merge && cellStyle?.alignment === 'centerContinuous') {
@@ -463,6 +470,25 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
         add(borders.diagonalDown, a, b, c, d);
       }
       for (const segment of painted.values()) drawBorder(target, segment.pen, segment.x, segment.y, segment.x2, segment.y2, scale, textColor, forced);
+    }
+
+    if (commentIndicatorRects.length) {
+      const leg = Math.max(5, Math.round(6 * scale));
+      target.save();
+      target.fillStyle = forced ? 'Highlight' : '#ff0000';
+      for (const rect of commentIndicatorRects) {
+        if (rect.width < 4 || rect.height < 4) continue;
+        const size = Math.min(leg, rect.width, rect.height);
+        const rx = rect.x + rect.width;
+        const ry = rect.y;
+        target.beginPath();
+        target.moveTo(rx - size, ry);
+        target.lineTo(rx, ry);
+        target.lineTo(rx, ry + size);
+        target.closePath();
+        target.fill();
+      }
+      target.restore();
     }
 
     if (invalidValidationRects.length) {

@@ -1,4 +1,5 @@
 import { axisLimit, shiftBox, shiftIndex, validateAxisEdit, type Axis, type AxisEdit } from '../core/axis-edit';
+import { rewriteCommentsForAxisEdit } from '../core/comment';
 import { nextChartName, rewriteChartFormulaRefs } from '../core/chart';
 import {
   cloneConditionalFormatsForSheetCopy, rewriteConditionalFormatsForSheetChange,
@@ -329,8 +330,13 @@ export function editAxis(basis: WorkbookSnapshot, id: string, edit: AxisEdit): S
       sheet.name,
       sheetOrder,
     );
-    const withOverlays = (s: SheetDocument) =>
-      withDataValidations(withSparklineGroups(withConditionalFormats(s, nextCf), nextSparklines), nextValidations);
+    const withOverlays = (s: SheetDocument) => {
+      const base = withDataValidations(withSparklineGroups(withConditionalFormats(s, nextCf), nextSparklines), nextValidations);
+      if (s.id !== id) return base;
+      const nextComments = rewriteCommentsForAxisEdit(s.comments, edit);
+      const { comments: _prevComments, ...restSheet } = base;
+      return nextComments?.length ? { ...restSheet, comments: nextComments } : restSheet;
+    };
     if (sheet.id !== id) {
       return withOverlays(
         rewriteCells(sheet, source => shiftReferences(source, sheet.name, target.name, edit, sheetOrder)),

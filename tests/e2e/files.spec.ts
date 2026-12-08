@@ -204,7 +204,7 @@ test('uses the desktop File backstage and persists the Formulas calculation choi
   await expect(backstage.locator('.file-template-preview')).toHaveCount(3);
   await expect(page.getByText('No recent workbooks')).toBeVisible();
   await expect(backstage.locator('.file-backstage-nav button')).toHaveText([
-    '‹ Back', 'Home', 'New', 'Open', 'Save', 'Save As', 'Export', 'Close', 'Options',
+    '‹ Back', 'Home', 'New', 'Open', 'Save', 'Save As', 'Export', 'Close', 'Account', 'Options',
   ]);
 
   await page.getByRole('button', { name: 'Options', exact: true }).click();

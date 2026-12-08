@@ -60,7 +60,7 @@ test('inline picking can add a cross-sheet reference with the formula bar hidden
   await enter(page, 'A1', '7');
   await sourceSheet.click();
   await go(page, 'C3');
-  await page.getByRole('tab', { name: 'View' }).click();
+  await page.getByRole('tab', { name: 'View', exact: true }).click();
   await page.getByRole('checkbox', { name: 'Formula Bar' }).uncheck();
   const grid = page.getByRole('grid');
   await grid.press('F2');

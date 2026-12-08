@@ -1,4 +1,9 @@
 import {
+  extentContainsCoord,
+  sortComments,
+  type CellComment,
+} from '../core/comment';
+import {
   boxToExtent, conditionalFormatLimits, intersectExtent, normalizeRulePriorities,
   rewriteConditionalFormatFormulas, subtractExtent, subtractExtents, type ConditionalFormatRule,
 } from '../core/conditional-format';
@@ -26,7 +31,7 @@ import type { WorkbookSnapshot } from './workbook-protocol';
 import type { CellEdit, SetCellsCommand, WorkbookCommand } from './workbook-session';
 
 export type PasteMode = 'all' | 'values' | 'formulas';
-export type ClearMode = 'all' | 'contents' | 'formats';
+export type ClearMode = 'all' | 'contents' | 'formats' | 'comments';
 export type FillDirection = 'down' | 'right' | 'up' | 'left';
 export type Aggregate = 'SUM' | 'AVERAGE' | 'COUNT' | 'MAX' | 'MIN';
 export interface EditRange extends CellExtent { readonly sheetId: string }
@@ -36,6 +41,7 @@ export interface ClipboardBlock {
   readonly range: EditRange;
   readonly cells: readonly (CellDocument | null)[];
   readonly merges: readonly CellExtent[];
+  readonly comments?: readonly CellComment[];
   readonly cut: boolean;
 }
 export const clipboardTextLimit = 4 * 1024 * 1024;
@@ -146,8 +152,11 @@ export function captureClipboard(basis: WorkbookSnapshot, selection: EditRange, 
       cells.push(cell ?? null);
     }
   }
+  const comments = sheet.comments?.filter(comment => extentContainsCoord(range, comment)) ?? [];
   return ownDto({ sessionId: basis.sessionId, authoredRevision: basis.authoredRevision, range, cells, cut,
-    merges: sheet.merges.filter(merge => intersection(box(merge), box(range))) });
+    merges: sheet.merges.filter(merge => intersection(box(merge), box(range))),
+    ...(comments.length > 0 && { comments }),
+  });
 }
 
 export function clipboardText(block: ClipboardBlock): string {
@@ -387,12 +396,16 @@ export function pasteBlock(basis: WorkbookSnapshot, target: EditRange, block: Cl
   const dataValidations = mode === 'all'
     ? updateDataValidationsForPaste(basis.document.sheets, sourceSheet, sheet, boxToExtent(from), boxToExtent(into), dr, dc, block.cut, move, makeId, tileOffsets)
     : undefined;
+  const commentUpdates = mode === 'all' && !scalarInMerge
+    ? updateCommentsForPaste(sourceSheet, sheet, boxToExtent(from), boxToExtent(into), block.comments ?? [], block.cut, tileOffsets)
+    : undefined;
   return { ...command(block.cut ? 'Move cells' : 'Paste cells', [...edits.values()]),
     ...(names && { names }),
     ...(merges.size > 0 && { merges: [...merges].map(([sheetId, ranges]) => ({ sheetId, ranges })) }),
     ...(conditionalFormats && conditionalFormats.length > 0 && { conditionalFormats }),
     ...(sparklineGroups && sparklineGroups.length > 0 && { sparklineGroups }),
     ...(dataValidations && dataValidations.length > 0 && { dataValidations }),
+    ...(commentUpdates && commentUpdates.length > 0 && { comments: commentUpdates }),
   };
 }
 
@@ -461,22 +474,43 @@ function reconcileClearedStyle(style: CellStyle | undefined, inherited: CellStyl
 }
 
 export function clear(basis: WorkbookSnapshot, selections: readonly EditRange[], mode: ClearMode): WorkbookCommand {
-  const label = mode === 'all' ? 'Clear All' : mode === 'contents' ? 'Clear Contents' : 'Clear Formats';
+  const label = mode === 'all'
+    ? 'Clear All'
+    : mode === 'contents'
+      ? 'Clear Contents'
+      : mode === 'formats'
+        ? 'Clear Formats'
+        : 'Clear Comments';
   const bySheet = new Map<SheetDocument, EditRange[]>();
   let hasAxisSpan = false;
   for (const selection of selections) {
     const sheet = checkedSheet(basis, selection);
     const area = expandMerges(selection, sheet);
-    if (mode !== 'contents' && rangeSpanKind(area) !== 'cells') hasAxisSpan = true;
+    if (mode !== 'contents' && mode !== 'comments' && rangeSpanKind(area) !== 'cells') hasAxisSpan = true;
     const areas = bySheet.get(sheet) ?? [];
     areas.push(area);
     bySheet.set(sheet, areas);
+  }
+  if (mode === 'comments') {
+    const commentUpdates: { readonly sheetId: string; readonly comments: readonly CellComment[] }[] = [];
+    for (const [sheet, sheetAreas] of bySheet) {
+      if (!sheet.comments?.length) continue;
+      const remaining = sheet.comments.filter(comment => !sheetAreas.some(area => extentContainsCoord(area, comment)));
+      if (remaining.length !== sheet.comments.length) {
+        commentUpdates.push({ sheetId: sheet.id, comments: remaining });
+      }
+    }
+    return {
+      ...command(label, []),
+      ...(commentUpdates.length > 0 && { comments: commentUpdates }),
+    };
   }
   if (!hasAxisSpan) {
     const edits: CellEdit[] = [];
     const cfUpdates: { readonly sheetId: string; readonly rules: readonly ConditionalFormatRule[] }[] = [];
     const sparklineUpdates: { readonly sheetId: string; readonly groups: readonly SparklineGroup[] }[] = [];
     const dvUpdates: { readonly sheetId: string; readonly rules: readonly DataValidationRule[] }[] = [];
+    const commentUpdates: { readonly sheetId: string; readonly comments: readonly CellComment[] }[] = [];
     for (const [sheet, sheetAreas] of bySheet) {
       if (mode !== 'contents' && sheet.conditionalFormats?.length) {
         const nextRules = clearRulesInExtents(sheet.conditionalFormats, sheetAreas);
@@ -494,6 +528,12 @@ export function clear(basis: WorkbookSnapshot, selections: readonly EditRange[],
         const nextValidations = clearDataValidationsInExtents(sheet.dataValidations, sheetAreas);
         if (nextValidations !== sheet.dataValidations) {
           dvUpdates.push({ sheetId: sheet.id, rules: nextValidations });
+        }
+      }
+      if (mode === 'all' && sheet.comments?.length) {
+        const remaining = sheet.comments.filter(comment => !sheetAreas.some(area => extentContainsCoord(area, comment)));
+        if (remaining.length !== sheet.comments.length) {
+          commentUpdates.push({ sheetId: sheet.id, comments: remaining });
         }
       }
       const areas = sheetAreas.map(box);
@@ -579,6 +619,7 @@ export function clear(basis: WorkbookSnapshot, selections: readonly EditRange[],
       ...(cfUpdates.length > 0 && { conditionalFormats: cfUpdates }),
       ...(sparklineUpdates.length > 0 && { sparklineGroups: sparklineUpdates }),
       ...(dvUpdates.length > 0 && { dataValidations: dvUpdates }),
+      ...(commentUpdates.length > 0 && { comments: commentUpdates }),
     };
   }
 
@@ -738,7 +779,10 @@ export function clear(basis: WorkbookSnapshot, selections: readonly EditRange[],
     const nextValidations = mode === 'all' && sheet.dataValidations?.length
       ? clearDataValidationsInExtents(sheet.dataValidations, sheetAreas)
       : sheet.dataValidations;
-    const { conditionalFormats: _prevCf, sparklineGroups: _prevSp, dataValidations: _prevDv, ...sheetWithoutOverlays } = sheet;
+    const nextComments = mode === 'all' && sheet.comments?.length
+      ? sheet.comments.filter(comment => !sheetAreas.some(area => extentContainsCoord(area, comment)))
+      : sheet.comments;
+    const { conditionalFormats: _prevCf, sparklineGroups: _prevSp, dataValidations: _prevDv, comments: _prevComments, ...sheetWithoutOverlays } = sheet;
     nextSheets.set(sheet.id, {
       ...sheetWithoutOverlays,
       rows: [...rowDims.values()].sort((a, b) => a.index - b.index),
@@ -746,6 +790,7 @@ export function clear(basis: WorkbookSnapshot, selections: readonly EditRange[],
       ...(nextCf && nextCf.length > 0 ? { conditionalFormats: nextCf } : {}),
       ...(nextSparklines && nextSparklines.length > 0 ? { sparklineGroups: nextSparklines } : {}),
       ...(nextValidations && nextValidations.length > 0 ? { dataValidations: nextValidations } : {}),
+      ...(nextComments && nextComments.length > 0 ? { comments: nextComments } : {}),
     });
   }
   return {
@@ -1188,6 +1233,51 @@ function updateSparklineGroupsForPaste(
     const prev = s.sparklineGroups ?? [];
     if (!equalDto(prev, next)) {
       updates.push({ sheetId: s.id, groups: next });
+    }
+  }
+  return updates;
+}
+
+function updateCommentsForPaste(
+  sourceSheet: SheetDocument,
+  destSheet: SheetDocument,
+  from: CellExtent,
+  into: CellExtent,
+  copiedComments: readonly CellComment[],
+  cut: boolean,
+  tileOffsets: readonly { readonly dr: number; readonly dc: number }[],
+): readonly { readonly sheetId: string; readonly comments: readonly CellComment[] }[] {
+  const bySheet = new Map<string, readonly CellComment[]>();
+  const srcPrev = sourceSheet.comments ?? [];
+  const destPrev = destSheet.comments ?? [];
+
+  if (cut) {
+    const srcRemaining = srcPrev.filter(c => !extentContainsCoord(from, c));
+    bySheet.set(sourceSheet.id, srcRemaining);
+  }
+  const baseDest = sourceSheet.id === destSheet.id && cut
+    ? bySheet.get(sourceSheet.id) ?? []
+    : destPrev;
+  const destMap = new Map<number, CellComment>();
+  for (const c of baseDest) {
+    if (cut && extentContainsCoord(into, c)) continue;
+    destMap.set(cellKey(c), c);
+  }
+  for (const { dr: tileDr, dc: tileDc } of tileOffsets) {
+    for (const c of copiedComments) {
+      const moved: CellComment = { ...c, row: c.row + tileDr, column: c.column + tileDc };
+      destMap.set(cellKey(moved), moved);
+    }
+  }
+  bySheet.set(destSheet.id, sortComments([...destMap.values()]));
+
+  const updates: { readonly sheetId: string; readonly comments: readonly CellComment[] }[] = [];
+  for (const sheet of sourceSheet.id === destSheet.id ? [destSheet] : [sourceSheet, destSheet]) {
+    const next = bySheet.get(sheet.id);
+    if (!next) continue;
+    const prev = sheet.comments ?? [];
+    if (!equalDto(prev, next)) {
+      updates.push({ sheetId: sheet.id, comments: next });
     }
   }
   return updates;

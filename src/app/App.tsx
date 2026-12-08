@@ -102,6 +102,22 @@ import {
   type DataValidationRuleInput,
 } from '../application/data-validation-commands';
 import {
+  findCommentAt,
+  hasCommentInExtents,
+  nextCommentInSheet,
+} from '../core/comment';
+import {
+  deleteComments,
+  moveResizeComment,
+  resolveCommentAnchor,
+  setAllCommentsVisibility,
+  setCellComment,
+  setCommentVisibility,
+  type CommentGeometry,
+} from '../application/comment-commands';
+import type { EditingCommentState } from '../features/comments/CommentOverlay';
+import type { ReviewCommentsRibbonProps } from '../features/comments/ReviewCommentsRibbon';
+import {
   dataValidationSettingsEqual,
   findDataValidationAt,
   operatorRequiresSecondFormula,
@@ -603,6 +619,9 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     readonly locationText: string;
   }>();
   const [validationCircleSheets, setValidationCircleSheets] = useState<ReadonlySet<string>>(() => new Set());
+  const [editingComment, setEditingComment] = useState<EditingCommentState | undefined>(undefined);
+  const [previewedComment, setPreviewedComment] = useState<{ readonly sheetId: DocumentId; readonly row: number; readonly column: number } | undefined>(undefined);
+  const [showAllComments, setShowAllComments] = useState(false);
   const [validationDialogDraft, setValidationDialogDraft] = useState<{
     readonly sheetId: DocumentId;
     readonly areas: readonly CellExtent[];
@@ -1369,6 +1388,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     }
     if (!editing.commit()) return false;
     editing.selectionChanged();
+    setPreviewedComment(undefined);
     setSelections(current => new Map(current).set(sheet.id, next));
     return true;
   }
@@ -2249,6 +2269,138 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     } catch (err: unknown) {
       editing.reject(err);
     }
+  }
+
+  function handleInsertOrEditComment(coord?: Coordinate) {
+    if (!python.barrier() || !editing.commit()) return;
+    setPreviewedComment(undefined);
+    const raw = coord ?? selection.anchor;
+    const anchor = resolveCommentAnchor(sheet, raw);
+    if (anchor.row !== selection.anchor.row || anchor.column !== selection.anchor.column) {
+      setSelection(singleSelection(anchor));
+    }
+    const existing = findCommentAt(sheet, anchor);
+    setEditingComment({
+      sheetId: sheet.id,
+      row: anchor.row,
+      column: anchor.column,
+      isNew: !existing,
+    });
+  }
+
+  function handleCommitComment(coord: Coordinate, text: string, geometry?: Partial<CommentGeometry>) {
+    setEditingComment(undefined);
+    try {
+      const basis = session.capture();
+      const activeSheet = basis.document.sheets.find(s => s.id === sheet.id);
+      const existing = activeSheet ? findCommentAt(activeSheet, coord) : undefined;
+      const author = existing ? existing.author : (preferences.userName ?? '').trim();
+      if (existing && existing.text === text &&
+        (geometry?.offsetX === undefined || geometry.offsetX === (existing.offsetX ?? 14)) &&
+        (geometry?.offsetY === undefined || geometry.offsetY === (existing.offsetY ?? -10)) &&
+        (geometry?.width === undefined || geometry.width === (existing.width ?? 180)) &&
+        (geometry?.height === undefined || geometry.height === (existing.height ?? 96))) {
+        return;
+      }
+      const cmd = setCellComment(basis, sheet.id, coord, {
+        author,
+        text,
+        ...geometry,
+      });
+      applyStructure(basis, cmd);
+    } catch (err: unknown) {
+      editing.reject(err);
+    } finally {
+      scheduleFocusGrid();
+    }
+  }
+
+  function handleCancelNewComment() {
+    setEditingComment(undefined);
+    scheduleFocusGrid();
+  }
+
+  function handleMoveResizeComment(coord: Coordinate, geometry: Partial<CommentGeometry>) {
+    try {
+      const basis = session.capture();
+      const cmd = moveResizeComment(basis, sheet.id, coord, geometry);
+      if (cmd) applyStructure(basis, cmd);
+    } catch (err: unknown) {
+      editing.reject(err);
+    }
+  }
+
+  function handleDeleteComments(extents: readonly CellExtent[] = selectedCellExtents()) {
+    if (!python.barrier() || !editing.commit()) return;
+    setEditingComment(undefined);
+    setPreviewedComment(undefined);
+    try {
+      const basis = session.capture();
+      const cmd = deleteComments(basis, sheet.id, extents);
+      if (cmd) applyStructure(basis, cmd);
+    } catch (err: unknown) {
+      editing.reject(err);
+    }
+  }
+
+  function handleToggleCommentVisible(coord?: Coordinate) {
+    if (!python.barrier() || !editing.commit()) return;
+    setEditingComment(undefined);
+    setPreviewedComment(undefined);
+    try {
+      const basis = session.capture();
+      const anchor = resolveCommentAnchor(sheet, coord ?? selection.anchor);
+      const existing = findCommentAt(sheet, anchor);
+      if (!existing) return;
+      if (showAllComments) {
+        setShowAllComments(false);
+        const cmd = setAllCommentsVisibility(basis, sheet.id, true, anchor);
+        if (cmd) applyStructure(basis, cmd);
+      } else {
+        const cmd = setCommentVisibility(basis, sheet.id, anchor, !existing.visible);
+        if (cmd) applyStructure(basis, cmd);
+      }
+    } catch (err: unknown) {
+      editing.reject(err);
+    }
+  }
+
+  function handleToggleShowAllComments() {
+    if (!python.barrier() || !editing.commit()) return;
+    setEditingComment(undefined);
+    setPreviewedComment(undefined);
+    if (showAllComments) {
+      setShowAllComments(false);
+      try {
+        const basis = session.capture();
+        const cmd = setAllCommentsVisibility(basis, sheet.id, false);
+        if (cmd) applyStructure(basis, cmd);
+      } catch (err: unknown) {
+        editing.reject(err);
+      }
+    } else {
+      setShowAllComments(true);
+    }
+  }
+
+  function handleNavigateComment(direction: 'next' | 'previous') {
+    if (!python.barrier() || !editing.commit()) return;
+    setEditingComment(undefined);
+    const target = nextCommentInSheet(sheet, selection.anchor, direction);
+    if (!target) return;
+    const coord = { row: target.row, column: target.column };
+    setSelection(singleSelection(coord));
+    worksheet.current?.goTo(coord);
+    setPreviewedComment({
+      sheetId: sheet.id,
+      row: target.row,
+      column: target.column,
+    });
+  }
+
+  function handleUserNameChange(userName: string) {
+    const trimmed = userName.slice(0, 200);
+    setPreferences(current => (current.userName === trimmed ? current : { ...current, userName: trimmed }));
   }
 
   function handleUpdatePivotLayout(
@@ -4306,7 +4458,9 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       };
     } else if (!control && key === 'backspace') {
       handle = () => run({ kind: 'clear', mode: 'contents' });
-    } else if (!control && key === 'f2') {
+    } else if (!control && event.shiftKey && key === 'f2') {
+      handle = () => handleInsertOrEditComment();
+    } else if (!control && !event.shiftKey && key === 'f2') {
       handle = () => beginInline();
     } else if (control && event.shiftKey && key === 'f3') {
       handle = openCreateFromSelection;
@@ -4756,6 +4910,39 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onClearRules: scope => cfCallbacksRef.current.onClearRules(scope),
   }), [cfSelectionExtents, activeTable, activePivot?.extent]);
 
+  const commentCallbacksRef = useRef({
+    onNewOrEditComment: () => handleInsertOrEditComment(),
+    onDeleteComment: () => handleDeleteComments(),
+    onPreviousComment: () => handleNavigateComment('previous'),
+    onNextComment: () => handleNavigateComment('next'),
+    onToggleCommentVisible: () => handleToggleCommentVisible(),
+    onToggleShowAllComments: () => handleToggleShowAllComments(),
+  });
+  commentCallbacksRef.current = {
+    onNewOrEditComment: () => handleInsertOrEditComment(),
+    onDeleteComment: () => handleDeleteComments(),
+    onPreviousComment: () => handleNavigateComment('previous'),
+    onNextComment: () => handleNavigateComment('next'),
+    onToggleCommentVisible: () => handleToggleCommentVisible(),
+    onToggleShowAllComments: () => handleToggleShowAllComments(),
+  };
+  const commentsRibbonProps = useMemo<ReviewCommentsRibbonProps>(() => {
+    const anchor = resolveCommentAnchor(sheet, selection.anchor);
+    const activeComment = findCommentAt(sheet, anchor);
+    return {
+      activeHasComment: Boolean(activeComment),
+      selectionHasComment: hasCommentInExtents(sheet, selectedCellExtents()),
+      sheetHasComments: Boolean(sheet.comments?.length),
+      showAllComments,
+      onNewOrEditComment: () => commentCallbacksRef.current.onNewOrEditComment(),
+      onDeleteComment: () => commentCallbacksRef.current.onDeleteComment(),
+      onPreviousComment: () => commentCallbacksRef.current.onPreviousComment(),
+      onNextComment: () => commentCallbacksRef.current.onNextComment(),
+      onToggleCommentVisible: () => commentCallbacksRef.current.onToggleCommentVisible(),
+      onToggleShowAllComments: () => commentCallbacksRef.current.onToggleShowAllComments(),
+    };
+  }, [sheet, selection, showAllComments]);
+
   const pivotRibbonProps = useMemo(() => (
     activePivot
       ? {
@@ -4970,6 +5157,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           onCircleInvalid: handleCircleInvalidData,
           onClearCircles: handleClearValidationCircles,
         }}
+        comments={commentsRibbonProps}
       />
 
       <main className="workbook" aria-label="Workbook" inert={backstageOpen || !!workspaceConflict}>
@@ -5075,6 +5263,14 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             onPivotDrillDown={handlePivotDrillDown}
             showValidationCircles={validationCircleSheets.has(sheet.id)}
             onCommitValidationValue={handleCommitValidationValue}
+            showAllComments={showAllComments}
+            previewedComment={previewedComment?.sheetId === sheet.id ? { row: previewedComment.row, column: previewedComment.column } : undefined}
+            editingComment={editingComment}
+            commentAuthor={(preferences.userName ?? '').trim()}
+            onInsertOrEditComment={handleInsertOrEditComment}
+            onCommitComment={handleCommitComment}
+            onCancelNewComment={handleCancelNewComment}
+            onMoveResizeComment={handleMoveResizeComment}
           />
           {pythonOpen && <>
             <div className="python-divider" role="separator" aria-label="Resize Python workspace"
@@ -5274,7 +5470,15 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         </div>
       </footer>
       <FileBackstage open={backstageOpen} busy={fileBusy || !preferencesReady || !!workspaceConflict}
-        recent={recentWorkbooks} activeWorkspaceId={session.active.id} onBack={() => setBackstageOpen(false)}
+        recent={recentWorkbooks} activeWorkspaceId={session.active.id}
+        userName={preferences.userName ?? ''}
+        onUserNameChange={handleUserNameChange}
+        onBack={() => {
+          if (preferencesReady) {
+            void localStore.savePreferences(preferences).catch(() => {});
+          }
+          setBackstageOpen(false);
+        }}
         onAction={action => { void runFileAction(action); }}
         onRecent={record => { void runFileOperation('Open', () => openRecentWorkbook(record)); }}
         onRemoveRecent={record => setWorkspaceToRemove(record)}
@@ -5359,6 +5563,36 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             },
           ];
           return actions;
+        })()}
+        commentActions={(() => {
+          if (menu.target.id !== sheet.id || !menu.target.ranges.length) return undefined;
+          if (menu.actions.some(a => a.endsWith('-row') || a.endsWith('-column') || a.endsWith('-sheet'))) return undefined;
+          const anchor = resolveCommentAnchor(sheet, { row: menu.target.ranges[0]!.row, column: menu.target.ranges[0]!.column });
+          const existing = findCommentAt(sheet, anchor);
+          if (!existing) {
+            return [{
+              label: 'Insert Comment',
+              icon: 'New Comment',
+              onSelect: () => handleInsertOrEditComment(anchor),
+            }];
+          }
+          return [
+            {
+              label: 'Edit Comment',
+              icon: 'Edit Comment',
+              onSelect: () => handleInsertOrEditComment(anchor),
+            },
+            {
+              label: 'Delete Comment',
+              icon: 'Delete Comment',
+              onSelect: () => handleDeleteComments([{ row: anchor.row, column: anchor.column, rows: 1, columns: 1 }]),
+            },
+            {
+              label: 'Show/Hide Comment',
+              icon: 'Show/Hide Comment',
+              onSelect: () => handleToggleCommentVisible(anchor),
+            },
+          ];
         })()}
         onAction={action => openStructure(action, menu.target)}
         onClose={() => { setMenu(undefined); scheduleFocusGrid(); }} />}

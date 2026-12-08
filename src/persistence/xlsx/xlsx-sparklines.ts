@@ -16,6 +16,7 @@ import {
 } from '../../core/sparkline';
 import { cellKey, documentLimits, isCoordinate, type Coordinate, type IdFactory, type SheetDocument } from '../../core/workbook';
 import { x14Namespace, xmNamespace } from './xlsx-conditional-formats';
+import { applyOoxmlTint, defaultOfficeThemeColors } from './xlsx-colors';
 import { addXlfnPrefixes, stripXlfnPrefixes } from './xlsx-formulas';
 import { exchangeCodes, XlsxReport } from './xlsx-report';
 import { attr, childElements, escapeAttribute, escapeText, firstChild, isTruthyAttribute, textOf } from './xlsx-xml';
@@ -25,22 +26,6 @@ export const sparklineX14ExtensionUri = '{05C60535-1F16-4fd2-B633-F4F36F0B64E0}'
 const sparklineTypeSet = new Set<string>(sparklineTypes);
 const emptyCellModeSet = new Set<string>(sparklineEmptyCellModes);
 const axisScaleTypeSet = new Set<string>(sparklineAxisScaleTypes);
-
-/** Standard Office theme colors (lt1, dk1, lt2, dk2, accent1..6, hlink, folHlink). */
-const officeThemePalette: readonly string[] = Object.freeze([
-  'FFFFFF',
-  '000000',
-  'E7E6E6',
-  '44546A',
-  '4472C4',
-  'ED7D31',
-  'A5A5A5',
-  'FFC000',
-  '5B9BD5',
-  '70AD47',
-  '0563C1',
-  '954F72',
-]);
 
 const colorElementMap: readonly (readonly [elementName: string, key: SparklineColorKey])[] = [
   ['colorSeries', 'series'],
@@ -53,62 +38,11 @@ const colorElementMap: readonly (readonly [elementName: string, key: SparklineCo
   ['colorLow', 'low'],
 ];
 
-function hueToRgb(p: number, q: number, tInput: number): number {
-  let t = tInput;
-  if (t < 0) t += 1;
-  if (t > 1) t -= 1;
-  if (t < 1 / 6) return p + (q - p) * 6 * t;
-  if (t < 1 / 2) return q;
-  if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
-  return p;
-}
-
-/** Applies an OOXML HLS luminance tint (-1..1) to a 6-digit RGB hex string. */
-function applyOoxmlTint(hex: string, tint: number): string {
-  if (!Number.isFinite(tint) || tint === 0) return hex;
-  const r = Number.parseInt(hex.slice(0, 2), 16) / 255;
-  const g = Number.parseInt(hex.slice(2, 4), 16) / 255;
-  const b = Number.parseInt(hex.slice(4, 6), 16) / 255;
-
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  let h = 0;
-  let s = 0;
-  let l = (max + min) / 2;
-
-  if (max !== min) {
-    const d = max - min;
-    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-    if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
-    else if (max === g) h = (b - r) / d + 2;
-    else h = (r - g) / d + 4;
-    h /= 6;
-  }
-
-  const clampedTint = Math.max(-1, Math.min(1, tint));
-  l = clampedTint < 0 ? l * (1 + clampedTint) : l * (1 - clampedTint) + clampedTint;
-  l = Math.max(0, Math.min(1, l));
-
-  let nr: number;
-  let ng: number;
-  let nb: number;
-  if (s === 0) {
-    nr = l;
-    ng = l;
-    nb = l;
-  } else {
-    const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
-    const p = 2 * l - q;
-    nr = hueToRgb(p, q, h + 1 / 3);
-    ng = hueToRgb(p, q, h);
-    nb = hueToRgb(p, q, h - 1 / 3);
-  }
-
-  const toHex = (value: number) => Math.round(value * 255).toString(16).toUpperCase().padStart(2, '0');
-  return `${toHex(nr)}${toHex(ng)}${toHex(nb)}`;
-}
-
-function readSparklineColor(element: Element | undefined, report: XlsxReport): string | undefined {
+function readSparklineColor(
+  element: Element | undefined,
+  report: XlsxReport,
+  themeColors: readonly string[] = defaultOfficeThemeColors,
+): string | undefined {
   if (!element) return undefined;
   const rgb = attr(element, 'rgb');
   if (rgb) {
@@ -120,8 +54,8 @@ function readSparklineColor(element: Element | undefined, report: XlsxReport): s
   const themeAttr = attr(element, 'theme');
   if (themeAttr !== undefined) {
     const idx = Number(themeAttr);
-    const base = Number.isInteger(idx) && idx >= 0 && idx < officeThemePalette.length
-      ? officeThemePalette[idx]
+    const base = Number.isInteger(idx) && idx >= 0 && idx < themeColors.length
+      ? themeColors[idx]
       : undefined;
     if (!base) {
       report.add(exchangeCodes.sparklines, 'Unsupported sparkline theme color index was omitted.');
@@ -178,6 +112,7 @@ export function readSheetSparklines(
   sheetRoot: Element,
   makeId: IdFactory,
   report: XlsxReport,
+  themeColors: readonly string[] = defaultOfficeThemeColors,
 ): readonly SparklineGroup[] {
   const extLst = firstChild(sheetRoot, 'extLst');
   if (!extLst) return [];
@@ -274,7 +209,7 @@ export function readSheetSparklines(
       const parsedColors: Partial<Record<SparklineColorKey, string>> = {};
       let hasColor = false;
       for (const [elName, key] of colorElementMap) {
-        const hex = readSparklineColor(firstChild(groupEl, elName), report);
+        const hex = readSparklineColor(firstChild(groupEl, elName), report, themeColors);
         if (hex) {
           parsedColors[key] = hex;
           hasColor = true;

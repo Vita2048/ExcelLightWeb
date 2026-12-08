@@ -8,6 +8,7 @@
     "Insert",
     "Formulas",
     "Data",
+    "Review",
     "View"
   ],
   "panels": {
@@ -35,6 +36,9 @@
     "Data": [
       "Sort & Filter",
       "Data Tools"
+    ],
+    "Review": [
+      "Comments"
     ],
     "View": [
       "Show",
@@ -200,7 +204,8 @@
       "items": [
         "Clear All",
         "Clear Formats",
-        "Clear Contents"
+        "Clear Contents",
+        "Clear Comments"
       ]
     },
     {

@@ -3,6 +3,13 @@ import type { CellCache, CellDocument, CellStyle, SheetDocument, WorkbookDocumen
 import { columnLetters } from '../../core/formula-references';
 import { validateWorkbook } from '../../core/workbook-validation';
 import { PackageException } from '../native';
+import {
+  buildCommentsVmlXml,
+  buildCommentsXml,
+  commentsContentType,
+  commentsRelType,
+  vmlDrawingRelType,
+} from './xlsx-comments';
 import { writeSheetConditionalFormats } from './xlsx-conditional-formats';
 import { writeSheetDataValidations } from './xlsx-data-validations';
 import { writeSheetSparklines } from './xlsx-sparklines';
@@ -44,9 +51,9 @@ export function inspectXlsxExport(document: WorkbookDocument): XlsxReport {
   report.add(exchangeCodes.unevaluatedFormulas,
     'Formula text and stored caches are written. Formulas are not evaluated. Unsupported formula text is not replaced with zero.');
   report.add(exchangeCodes.omittedObjects,
-    'Charts, pivots, comments, tables, defined names, drawings and macros are not exported.');
+    'Charts, pivots, tables, defined names, drawings and macros are not exported.');
   if (document.names.some(name => !name.isTable)) {
-    report.add(exchangeCodes.definedNames, 'Workbook named ranges and comments are omitted from XLSX. Native .exlt retains them.');
+    report.add(exchangeCodes.definedNames, 'Workbook named ranges are omitted from XLSX. Native .exlt retains them.');
   }
   if (document.names.some(name => name.isTable)) {
     report.add(exchangeCodes.tables,
@@ -70,12 +77,15 @@ export function inspectXlsxExport(document: WorkbookDocument): XlsxReport {
   }
   report.add(exchangeCodes.pythonSnapshots,
     'Only materialized scalar/table snapshot cells are exported. Python source, bindings, trust and figures are native-only. Export never executes Python.');
-  if (document.sheets.some(sheet => sheet.rows.some(row => (row.size ?? 0) > maxRowPoints / .75) ||
+  if (document.sheets.some(sheet =>
+    (sheet.defaultRowHeight ?? 0) > maxRowPoints / .75 ||
+    (sheet.defaultColumnWidth ?? 0) > maxColumnWidth * 7 + 5 ||
+    sheet.rows.some(row => (row.size ?? 0) > maxRowPoints / .75) ||
     sheet.columns.some(column => (column.size ?? 0) > maxColumnWidth * 7 + 5))) {
     report.add(exchangeCodes.dimensionLimits,
       'Row heights above 409 points and column widths above 255 characters are clamped for Excel. Native .exlt retains the original dimensions.');
   }
-  if (document.sheets.some(sheet => sheet.columns.some(column => column.size !== undefined))) {
+  if (document.sheets.some(sheet => sheet.defaultColumnWidth !== undefined || sheet.columns.some(column => column.size !== undefined))) {
     report.add(exchangeCodes.columnWidth,
       'Column widths use a Calibri 11 / 96-DPI approximation; Excel widths depend on the normal font.');
   }
@@ -270,31 +280,51 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
   const combinedExt = cfExtXml + sparklineExtXml + dvExtXml;
   const extLstXml = combinedExt ? `<extLst>${combinedExt}</extLst>` : '';
 
+  const hasComments = (sheet.comments?.length ?? 0) > 0;
+  const legacyDrawingXml = hasComments ? '<legacyDrawing r:id="rId1"/>' : '';
+
+  const defaultRowPoints = sheet.defaultRowHeight === undefined ? 15 : Math.min(maxRowPoints, sheet.defaultRowHeight * .75);
+  const defaultColChars = sheet.defaultColumnWidth === undefined ? undefined :
+    Math.min(maxColumnWidth, sheet.defaultColumnWidth < 12 ? sheet.defaultColumnWidth / 12 : (sheet.defaultColumnWidth - 5) / 7);
+  const sheetFormatPrXml = `<sheetFormatPr defaultRowHeight="${defaultRowPoints}"` +
+    (sheet.defaultRowHeight !== undefined ? ' customHeight="1"' : '') +
+    (defaultColChars !== undefined ? ` defaultColWidth="${defaultColChars}"` : '') + '/>';
   return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     `<worksheet xmlns="${spreadsheetNamespace}" xmlns:r="${relationshipNamespace}">` +
     `<dimension ref="A1:${address(maxRow, maxColumn)}"/>` +
     `<sheetViews>${paneXml(sheet)}</sheetViews>` +
-    '<sheetFormatPr defaultRowHeight="15"/>' +
+    sheetFormatPrXml +
     (columnsXml ? `<cols>${columnsXml}</cols>` : '') +
     `<sheetData>${rowsXml}</sheetData>` +
     (merges ? `<mergeCells count="${sheet.merges.length}">${merges}</mergeCells>` : '') +
     standardXml +
     dvStandardXml +
+    legacyDrawingXml +
     extLstXml +
     '</worksheet>';
 }
 
-function contentTypesXml(sheetCount: number, hasSharedStrings: boolean, hasDynamicArrays: boolean): string {
+function contentTypesXml(
+  sheetCount: number,
+  hasSharedStrings: boolean,
+  hasDynamicArrays: boolean,
+  commentSheetIndexes: readonly number[],
+): string {
   return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
     '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
     '<Default Extension="xml" ContentType="application/xml"/>' +
+    (commentSheetIndexes.length > 0
+      ? '<Default Extension="vml" ContentType="application/vnd.openxmlformats-officedocument.vmlDrawing"/>'
+      : '') +
     `<Override PartName="/xl/workbook.xml" ContentType="${workbookContentType}"/>` +
     `<Override PartName="/xl/styles.xml" ContentType="${stylesContentType}"/>` +
     (hasSharedStrings ? `<Override PartName="/xl/sharedStrings.xml" ContentType="${sharedStringsContentType}"/>` : '') +
     (hasDynamicArrays ? `<Override PartName="/xl/metadata.xml" ContentType="${sheetMetadataContentType}"/>` : '') +
     Array.from({ length: sheetCount }, (_, index) =>
       `<Override PartName="/xl/worksheets/sheet${index + 1}.xml" ContentType="${worksheetContentType}"/>`).join('') +
+    commentSheetIndexes.map(sheetNum =>
+      `<Override PartName="/xl/comments${sheetNum}.xml" ContentType="${commentsContentType}"/>`).join('') +
     '</Types>';
 }
 
@@ -336,11 +366,14 @@ export async function writeXlsx(document: WorkbookDocument): Promise<XlsxExport>
   const sheets = document.sheets.map(sheet =>
     worksheetXml(sheet, style => styles.indexOf(style), dxf => styles.dxfIndexOf(dxf), strings, report, exportState));
   const hasSharedStrings = strings.items.length > 0;
+  const commentSheetIndexes = document.sheets
+    .map((sheet, index) => (sheet.comments?.length ? index + 1 : 0))
+    .filter(n => n > 0);
 
   const writer = new ZipWriter(new BlobWriter(exportMimeType), { useWebWorkers: false, zip64: false });
   try {
     await writer.add('[Content_Types].xml', new TextReader(
-      contentTypesXml(document.sheets.length, hasSharedStrings, exportState.hasDynamicArrays)));
+      contentTypesXml(document.sheets.length, hasSharedStrings, exportState.hasDynamicArrays, commentSheetIndexes)));
     await writer.add('_rels/.rels', new TextReader('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
       `<Relationships xmlns="${packageRelationshipNamespace}">` +
       `<Relationship Id="rId1" Type="${relationshipNamespace}/officeDocument" Target="xl/workbook.xml"/>` +
@@ -352,7 +385,23 @@ export async function writeXlsx(document: WorkbookDocument): Promise<XlsxExport>
     if (hasSharedStrings) await writer.add('xl/sharedStrings.xml', new TextReader(strings.xml));
     if (exportState.hasDynamicArrays) await writer.add('xl/metadata.xml', new TextReader(writeDynamicArrayMetadataXml()));
     for (const [index, xml] of sheets.entries()) {
-      await writer.add(`xl/worksheets/sheet${index + 1}.xml`, new TextReader(xml));
+      const sheetNum = index + 1;
+      await writer.add(`xl/worksheets/sheet${sheetNum}.xml`, new TextReader(xml));
+      const sheetComments = document.sheets[index]!.comments;
+      if (sheetComments?.length) {
+        await writer.add(`xl/comments${sheetNum}.xml`, new TextReader(buildCommentsXml(sheetComments)));
+        await writer.add(`xl/drawings/vmlDrawing${sheetNum}.vml`, new TextReader(buildCommentsVmlXml(sheetComments)));
+        await writer.add(
+          `xl/worksheets/_rels/sheet${sheetNum}.xml.rels`,
+          new TextReader(
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+            `<Relationships xmlns="${packageRelationshipNamespace}">` +
+            `<Relationship Id="rId1" Type="${vmlDrawingRelType}" Target="../drawings/vmlDrawing${sheetNum}.vml"/>` +
+            `<Relationship Id="rId2" Type="${commentsRelType}" Target="../comments${sheetNum}.xml"/>` +
+            '</Relationships>',
+          ),
+        );
+      }
     }
   } catch (error) {
     await writer.close().catch(() => {});

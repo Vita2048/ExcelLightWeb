@@ -12,6 +12,7 @@ import type {
   ChartPointOverride, ChartQuartileMethod, ChartSeries, ChartShapeStyle, ChartSource,
   ChartTickMark, ChartTitleConfig, ChartTrendline, ChartType,
 } from '../../core/chart';
+import type { CellComment } from '../../core/comment';
 import type {
   CellIsOperator, CfvoThreshold, CfvoType, ColorScaleStop, ConditionalFormatRule,
   DataBarAxisPosition, DataBarDirection, DataBarFillType, DateTimePeriod,
@@ -887,7 +888,7 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
   rejectUnknown(
     rootObj,
     'sheetId', 'name', 'cells', 'rows', 'columns', 'filter', 'freeze', 'merges',
-    'conditionalFormats', 'sparklineGroups', 'dataValidations', 'hidden',
+    'conditionalFormats', 'sparklineGroups', 'dataValidations', 'comments', 'defaultRowHeight', 'defaultColumnWidth', 'hidden',
   );
 
   const id = requireGuid(requireProperty(rootObj, 'sheetId'), 'sheetId');
@@ -915,6 +916,9 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
   const conditionalFormats = readConditionalFormats(rootObj);
   const sparklineGroups = readSparklineGroups(rootObj);
   const dataValidations = readDataValidations(rootObj);
+  const comments = readComments(rootObj);
+  const defaultRowHeight = Object.hasOwn(rootObj, 'defaultRowHeight') ? requireFinite(rootObj.defaultRowHeight, 'defaultRowHeight') : undefined;
+  const defaultColumnWidth = Object.hasOwn(rootObj, 'defaultColumnWidth') ? requireFinite(rootObj.defaultColumnWidth, 'defaultColumnWidth') : undefined;
   const hidden = Object.hasOwn(rootObj, 'hidden') ? requireBool(rootObj.hidden, 'hidden') : false;
 
   return {
@@ -926,10 +930,13 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
     merges,
     frozenPanes,
     ...(hidden ? { hidden: true } : {}),
+    ...(defaultRowHeight !== undefined ? { defaultRowHeight } : {}),
+    ...(defaultColumnWidth !== undefined ? { defaultColumnWidth } : {}),
     ...(filter !== undefined ? { filter } : {}),
     ...(conditionalFormats !== undefined && conditionalFormats.length > 0 ? { conditionalFormats } : {}),
     ...(sparklineGroups !== undefined && sparklineGroups.length > 0 ? { sparklineGroups } : {}),
     ...(dataValidations !== undefined && dataValidations.length > 0 ? { dataValidations } : {}),
+    ...(comments !== undefined && comments.length > 0 ? { comments } : {}),
   };
 }
 
@@ -1586,6 +1593,17 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
         sheetObj.dataValidations = sheet.dataValidations.map(serializeDataValidationRule);
       }
 
+      if (sheet.comments && sheet.comments.length > 0) {
+        sheetObj.comments = sheet.comments.map(serializeComment);
+      }
+
+      if (sheet.defaultRowHeight !== undefined) {
+        sheetObj.defaultRowHeight = sheet.defaultRowHeight;
+      }
+      if (sheet.defaultColumnWidth !== undefined) {
+        sheetObj.defaultColumnWidth = sheet.defaultColumnWidth;
+      }
+
       await writer.add(`sheets/${sheet.id}.json`, new TextReader(JSON.stringify(sheetObj, null, 2)));
     }
   } catch (err) {
@@ -2210,5 +2228,48 @@ function serializeDataValidationRule(rule: DataValidationRule): Record<string, u
     ...(rule.errorTitle !== undefined ? { errorTitle: rule.errorTitle } : {}),
     ...(rule.errorMessage !== undefined ? { errorMessage: rule.errorMessage } : {}),
     ...(rule.imeMode !== undefined ? { imeMode: rule.imeMode } : {}),
+  };
+}
+
+function readComments(root: Record<string, unknown>): readonly CellComment[] | undefined {
+  if (!Object.hasOwn(root, 'comments')) return undefined;
+  const val = root.comments;
+  if (!Array.isArray(val)) {
+    throw new PackageException('comments must be an array.');
+  }
+  return val.map(readComment);
+}
+
+function readComment(raw: unknown): CellComment {
+  const obj = requireObject(raw, 'comment');
+  rejectUnknown(obj, 'row', 'column', 'author', 'text', 'visible', 'offsetX', 'offsetY', 'width', 'height');
+  const row = requireInt(requireProperty(obj, 'row'), 'comment.row');
+  const column = requireInt(requireProperty(obj, 'column'), 'comment.column');
+  const author = requireString(requireProperty(obj, 'author'), 'comment.author');
+  const text = requireString(requireProperty(obj, 'text'), 'comment.text');
+  return {
+    row,
+    column,
+    author,
+    text,
+    ...(Object.hasOwn(obj, 'visible') ? { visible: requireBool(obj.visible, 'comment.visible') } : {}),
+    ...(Object.hasOwn(obj, 'offsetX') ? { offsetX: requireFinite(obj.offsetX, 'comment.offsetX') } : {}),
+    ...(Object.hasOwn(obj, 'offsetY') ? { offsetY: requireFinite(obj.offsetY, 'comment.offsetY') } : {}),
+    ...(Object.hasOwn(obj, 'width') ? { width: requireFinite(obj.width, 'comment.width') } : {}),
+    ...(Object.hasOwn(obj, 'height') ? { height: requireFinite(obj.height, 'comment.height') } : {}),
+  };
+}
+
+function serializeComment(comment: CellComment): Record<string, unknown> {
+  return {
+    row: comment.row,
+    column: comment.column,
+    author: comment.author,
+    text: comment.text,
+    ...(comment.visible !== undefined ? { visible: comment.visible } : {}),
+    ...(comment.offsetX !== undefined ? { offsetX: comment.offsetX } : {}),
+    ...(comment.offsetY !== undefined ? { offsetY: comment.offsetY } : {}),
+    ...(comment.width !== undefined ? { width: comment.width } : {}),
+    ...(comment.height !== undefined ? { height: comment.height } : {}),
   };
 }

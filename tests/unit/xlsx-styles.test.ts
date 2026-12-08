@@ -4,6 +4,10 @@ import { borderStyles } from '../../src/core/formats/borders';
 import type { CellDocument, CellStyle, SheetDocument, WorkbookDocument } from '../../src/core/workbook';
 import { importXlsx, writeXlsx } from '../../src/persistence/xlsx';
 
+import { readStyles } from '../../src/persistence/xlsx/xlsx-styles';
+import { applyOoxmlTint, defaultOfficeThemeColors, ooxmlIndexedColors, readThemeColors } from '../../src/persistence/xlsx/xlsx-colors';
+import { XlsxReport } from '../../src/persistence/xlsx/xlsx-report';
+
 let sequence = 0;
 const makeId = () => 'style-id-' + (++sequence);
 
@@ -125,4 +129,84 @@ it('preserves merges, explicit dimensions and both freeze axes', async () => {
   expect(sheet.frozenPanes).toEqual({ rows: 1, columns: 2 });
   expect(sheet.rows).toEqual([{ index: 2, size: 40, hidden: false }, { index: 3, size: 26, hidden: true }]);
   expect(sheet.columns).toEqual([{ index: 1, size: 124, hidden: false }, { index: 3, size: 61, hidden: true }]);
+});
+
+it('resolves xl/theme/theme1.xml clrScheme slots with OOXML tint and custom/standard indexed colors', () => {
+  const themeXml = '<?xml version="1.0" encoding="UTF-8"?>' +
+    '<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="CustomTheme">' +
+    '<a:themeElements><a:clrScheme name="Custom">' +
+    '<a:dk1><a:sysClr val="windowText" lastClr="111111"/></a:dk1>' +
+    '<a:lt1><a:sysClr val="window" lastClr="FAFAFA"/></a:lt1>' +
+    '<a:dk2><a:srgbClr val="223344"/></a:dk2>' +
+    '<a:lt2><a:srgbClr val="EAEAEA"/></a:lt2>' +
+    '<a:accent1><a:srgbClr val="1188CC"/></a:accent1>' +
+    '<a:accent2><a:srgbClr val="EE5522"/></a:accent2>' +
+    '<a:accent3><a:srgbClr val="77AA33"/></a:accent3>' +
+    '<a:accent4><a:srgbClr val="AA44BB"/></a:accent4>' +
+    '<a:accent5><a:srgbClr val="339988"/></a:accent5>' +
+    '<a:accent6><a:srgbClr val="DD8811"/></a:accent6>' +
+    '<a:hlink><a:srgbClr val="0055CC"/></a:hlink>' +
+    '<a:folHlink><a:srgbClr val="663399"/></a:folHlink>' +
+    '</a:clrScheme></a:themeElements></a:theme>';
+  const palette = readThemeColors(new TextEncoder().encode(themeXml));
+  // lt1 is slot 0 and dk1 is slot 1 even when <a:dk1> precedes <a:lt1> in theme1.xml.
+  expect(palette[0]).toBe('FAFAFA');
+  expect(palette[1]).toBe('111111');
+  expect(palette[4]).toBe('1188CC');
+
+  const stylesXml = '<?xml version="1.0" encoding="UTF-8"?>' +
+    '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    '<fonts count="5">' +
+    '<font><color theme="1"/></font>' +
+    '<font><color indexed="81"/></font>' +
+    '<font><color theme="4" tint="0.4"/></font>' +
+    '<font><color indexed="2"/></font>' +
+    '<font><color indexed="10"/></font>' +
+    '</fonts>' +
+    '<fills count="4">' +
+    '<fill><patternFill patternType="none"/></fill>' +
+    '<fill><patternFill patternType="gray125"/></fill>' +
+    '<fill><patternFill patternType="solid"><fgColor theme="1"/></patternFill></fill>' +
+    '<fill><patternFill patternType="solid"><fgColor theme="5" tint="-0.25"/></patternFill></fill>' +
+    '</fills>' +
+    '<borders count="2">' +
+    '<border/>' +
+    '<border><left style="thin"><color indexed="12"/></left></border>' +
+    '</borders>' +
+    '<cellXfs count="5">' +
+    '<xf fontId="0" fillId="0" borderId="0"/>' +
+    '<xf fontId="1" fillId="0" borderId="0"/>' +
+    '<xf fontId="2" fillId="2" borderId="1"/>' +
+    '<xf fontId="3" fillId="3" borderId="0"/>' +
+    '<xf fontId="4" fillId="0" borderId="0"/>' +
+    '</cellXfs>' +
+    '<dxfs count="1"><dxf><font><color theme="4"/></font><fill><patternFill patternType="solid"><bgColor indexed="64"/></patternFill></fill></dxf></dxfs>' +
+    '<colors><indexedColors>' +
+    Array.from({ length: 11 }, (_, idx) => `<rgbColor rgb="${idx === 10 ? 'FF12AB34' : ooxmlIndexedColors[idx]}"/>`).join('') +
+    '</indexedColors></colors>' +
+    '</styleSheet>';
+
+  const report = new XlsxReport();
+  const styles = readStyles(new TextEncoder().encode(stylesXml), report, palette);
+  expect(report.has('theme-font')).toBe(false);
+  expect(report.has('theme-fill')).toBe(false);
+  expect(report.has('theme-border')).toBe(false);
+  expect(report.has('theme-dxf')).toBe(false);
+
+  // Untinted theme="1" (dk1) and indexed="81" remain dark-mode defaults.
+  expect(styles.cellStyle(0)?.textRgb).toBeUndefined();
+  expect(styles.cellStyle(1)?.textRgb).toBeUndefined();
+
+  // Tinted theme="4" accent1, untinted dk1 fill (explicit dark fill), custom/standard indexed colors.
+  expect(styles.cellStyle(2)?.textRgb).toBe(applyOoxmlTint('1188CC', 0.4));
+  expect(styles.cellStyle(2)?.fillRgb).toBe('111111');
+  expect(styles.cellStyle(2)?.borderDetails?.left).toEqual({ style: 'thin', rgb: '0000FF' });
+  expect(styles.cellStyle(3)?.textRgb).toBe('FF0000');
+  expect(styles.cellStyle(3)?.fillRgb).toBe(applyOoxmlTint('EE5522', -0.25));
+  expect(styles.cellStyle(4)?.textRgb).toBe('12AB34');
+
+  const dxf0 = styles.dxfStyle(0);
+  expect(dxf0?.textRgb).toBe('1188CC');
+  expect(dxf0?.fillRgb).toBeUndefined();
+  expect(defaultOfficeThemeColors).toHaveLength(12);
 });

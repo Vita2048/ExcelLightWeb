@@ -424,6 +424,10 @@ export function sheetUsedBounds(
       if (item.location.column > maxColumn) maxColumn = item.location.column;
     }
   }
+  for (const comment of sheet.comments ?? []) {
+    if (comment.row > maxRow) maxRow = comment.row;
+    if (comment.column > maxColumn) maxColumn = comment.column;
+  }
   if (tables) {
     for (const table of tables) {
       if (table.area.invalid || table.area.sheetId !== sheet.id) continue;

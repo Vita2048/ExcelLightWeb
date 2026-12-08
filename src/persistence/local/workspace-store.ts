@@ -28,6 +28,7 @@ export interface LocalWorkspacePreferences {
   readonly searchHistory: { readonly find: readonly string[]; readonly replace: readonly string[] };
   readonly searchLook: SearchLook;
   readonly recentFunctions?: readonly string[];
+  readonly userName?: string;
 }
 
 export interface WorkspaceFileHandle {
@@ -111,6 +112,10 @@ function validRecentFunctions(value: unknown): boolean {
     value.every(item => typeof item === 'string' && /^[A-Z0-9.]+$/u.test(item)) && new Set(value).size === value.length);
 }
 
+function validUserName(value: unknown): boolean {
+  return value === undefined || (typeof value === 'string' && value.length <= 200 && !value.includes('\0'));
+}
+
 export function migrateLegacyPreferences(value: unknown): LocalWorkspacePreferences {
   if (value === undefined) return defaultWorkspacePreferences;
   if (!isRecord(value)) throw new LocalWorkspaceError('Local settings are malformed; existing workspace data was kept.');
@@ -149,6 +154,7 @@ export function migrateLegacyPreferences(value: unknown): LocalWorkspacePreferen
     searchHistory: { find, replace },
     searchLook: value.searchLook ?? defaultWorkspacePreferences.searchLook,
     ...(value.recentFunctions !== undefined && { recentFunctions: value.recentFunctions }),
+    ...(value.userName !== undefined && { userName: value.userName }),
   });
 }
 
@@ -161,7 +167,7 @@ function validatePreferences(value: unknown): LocalWorkspacePreferences {
       typeof value.view.headings !== 'boolean' || typeof value.view.gridlines !== 'boolean' ||
       typeof value.view.formulaBar !== 'boolean' || typeof value.view.showFormulas !== 'boolean' ||
       !isRecord(value.searchHistory) || !validHistory(value.searchHistory.find) || !validHistory(value.searchHistory.replace) ||
-      !validRecentFunctions(value.recentFunctions)) {
+      !validRecentFunctions(value.recentFunctions) || !validUserName(value.userName)) {
     throw new LocalWorkspaceError('Local settings are invalid; existing workspace data was kept.');
   }
   return value as unknown as LocalWorkspacePreferences;

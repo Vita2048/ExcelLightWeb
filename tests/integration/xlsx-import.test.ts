@@ -4,7 +4,7 @@ import { runNativeGeneration } from '../../src/calculation/native-generation';
 import { findCell, type SheetDocument } from '../../src/core/workbook';
 import { loadNativePackage, saveNativePackage } from '../../src/persistence/native';
 import { writeProbeParts } from '../../src/persistence/bounded-zip';
-import { importXlsx } from '../../src/persistence/xlsx';
+import { importXlsx, writeXlsx } from '../../src/persistence/xlsx';
 
 async function fixture(path: string): Promise<Blob> {
   return new Blob([await readFile(new URL(path, import.meta.url))]);
@@ -211,7 +211,7 @@ it('reports every omitted workbook object family it can detect', async () => {
     'xl/worksheets/sheet2.xml': worksheetXml('<row r="1"><c r="A1"><v>5</v></c></row>'),
     'xl/tables/table1.xml': '<table/>',
     'xl/charts/chart1.xml': '<chartSpace/>',
-    'xl/comments1.xml': '<comments/>',
+    'xl/threadedComments/threadedComment1.xml': '<ThreadedComments/>',
     'xl/drawings/drawing1.xml': '<wsDr/>',
     'xl/pivotTables/pivotTable1.xml': '<pivotTableDefinition/>',
     'xl/externalLinks/externalLink1.xml': '<externalLink/>',
@@ -574,4 +574,106 @@ it('keeps unsupported dynamic arrays external and still flags legacy CSE array f
   expect(cseRes.report.has('array-formula')).toBe(true);
   expect(cseRes.report.has('unsupported-formulas')).toBe(true);
   expect(cell(cseRes.document.sheets[0]!, 1, 1)?.requiresExternalCalculation).toBe(true);
+});
+
+it('imports workbook theme/indexed colors and Excel 14.5pt defaultRowHeight without theme-font or default-dimensions warnings', async () => {
+  const pkg = await packageOf({
+    '[Content_Types].xml': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+      '<Default Extension="xml" ContentType="application/xml"/>' +
+      '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+      '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
+      '<Override PartName="/xl/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>' +
+      '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+      '</Types>',
+    'xl/_rels/workbook.xml.rels': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+      '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+      '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/>' +
+      '</Relationships>',
+    'xl/workbook.xml': workbookXml('<sheet name="Sheet1" sheetId="1" r:id="rId1"/>'),
+    'xl/theme/theme1.xml': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Brand">' +
+      '<a:themeElements><a:clrScheme name="Brand">' +
+      '<a:dk1><a:srgbClr val="000000"/></a:dk1>' +
+      '<a:lt1><a:srgbClr val="FFFFFF"/></a:lt1>' +
+      '<a:dk2><a:srgbClr val="1F2937"/></a:dk2>' +
+      '<a:lt2><a:srgbClr val="F3F4F6"/></a:lt2>' +
+      '<a:accent1><a:srgbClr val="2563EB"/></a:accent1>' +
+      '<a:accent2><a:srgbClr val="EA580C"/></a:accent2>' +
+      '<a:accent3><a:srgbClr val="64748B"/></a:accent3>' +
+      '<a:accent4><a:srgbClr val="EAB308"/></a:accent4>' +
+      '<a:accent5><a:srgbClr val="06B6D4"/></a:accent5>' +
+      '<a:accent6><a:srgbClr val="16A34A"/></a:accent6>' +
+      '<a:hlink><a:srgbClr val="1D4ED8"/></a:hlink>' +
+      '<a:folHlink><a:srgbClr val="7E22CE"/></a:folHlink>' +
+      '</a:clrScheme></a:themeElements></a:theme>',
+    'xl/styles.xml': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      '<fonts count="3">' +
+      '<font><color theme="1"/></font>' +
+      '<font><color indexed="81"/></font>' +
+      '<font><color theme="4" tint="0.25"/></font>' +
+      '</fonts>' +
+      '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>' +
+      '<borders count="1"><border/></borders>' +
+      '<cellXfs count="3">' +
+      '<xf fontId="0" fillId="0" borderId="0"/>' +
+      '<xf fontId="1" fillId="0" borderId="0"/>' +
+      '<xf fontId="2" fillId="0" borderId="0"/>' +
+      '</cellXfs>' +
+      '</styleSheet>',
+    'xl/worksheets/sheet1.xml': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      '<sheetFormatPr defaultRowHeight="14.5"/>' +
+      '<sheetData><row r="1">' +
+      '<c r="A1" s="0"><v>1</v></c>' +
+      '<c r="B1" s="1"><v>2</v></c>' +
+      '<c r="C1" s="2"><v>3</v></c>' +
+      '</row></sheetData></worksheet>',
+  });
+
+  const { document, report } = await importXlsx(pkg);
+  expect(report.has('theme-font')).toBe(false);
+  expect(report.has('default-dimensions')).toBe(false);
+  expect(report.issues).toEqual([]);
+
+  const sheet = document.sheets[0]!;
+  expect(sheet.defaultRowHeight).toBeUndefined();
+  expect(sheet.defaultColumnWidth).toBeUndefined();
+  expect(cell(sheet, 1, 1)?.style?.textRgb).toBeUndefined();
+  expect(cell(sheet, 1, 2)?.style?.textRgb).toBeUndefined();
+  expect(cell(sheet, 1, 3)?.style?.textRgb).toBe('5C8AF0');
+});
+
+it('retains custom sheet defaultRowHeight and defaultColWidth across .xlsx and .exlt v1 round-trips', async () => {
+  const pkg = await simplePackage(
+    '<?xml version="1.0" encoding="UTF-8"?>' +
+    '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    '<sheetFormatPr defaultRowHeight="30" customHeight="1" defaultColWidth="18"/>' +
+    '<sheetData>' +
+    '<row r="1"><c r="A1"><v>10</v></c></row>' +
+    '<row r="2" ht="15" customHeight="1"><c r="A2"><v>20</v></c></row>' +
+    '</sheetData></worksheet>',
+  );
+
+  const imported = await importXlsx(pkg);
+  expect(imported.report.has('default-dimensions')).toBe(false);
+  const sheet = imported.document.sheets[0]!;
+  expect(sheet.defaultRowHeight).toBe(40);
+  expect(sheet.defaultColumnWidth).toBe(131);
+  // Row 2 explicitly overrides the sheet's 30pt default height back to 15pt (20px).
+  expect(sheet.rows).toEqual([{ index: 2, size: 20, hidden: false }]);
+
+  const nativeSaved = await saveNativePackage(imported.document);
+  expect(await loadNativePackage(nativeSaved)).toEqual(imported.document);
+
+  const exported = await writeXlsx(imported.document);
+  const reimported = await importXlsx(exported.blob);
+  expect(reimported.report.has('default-dimensions')).toBe(false);
+  expect(reimported.document.sheets[0]!.defaultRowHeight).toBe(40);
+  expect(reimported.document.sheets[0]!.defaultColumnWidth).toBe(131);
+  expect(reimported.document.sheets[0]!.rows).toEqual([{ index: 2, size: 20, hidden: false }]);
 });

@@ -2,7 +2,7 @@
 
 The port is complete; `main` is a working product, not a sprint queue. Read Architecture, Features, Development, Deployment and Known Issues before changing behavior, and preserve unrelated work. Do not stage, commit, push, or manage branches/worktrees; the user manages Git.
 
-The required product is all implemented ExcelLight features, dark-only, browser-local, and deployable as static files on GitHub Pages. No backend, telemetry, cloud workbook storage, light/system theme selector or silent feature removal. Keep accessibility forced-colors support. Browser adaptations in Architecture are explicit constraints, not proof of parity.
+The required product is all implemented ExcelLight features, dark-only, browser-local, and deployable as static files on GitHub Pages. No backend, telemetry, cloud workbook storage, light/system theme selector or silent feature removal. Keep accessibility forced-colors support. Browser adaptations in Architecture are explicit constraints, not proof of parity. Clicking ribbon tabs or non-dialog/non-input ribbon buttons must keep focus on the worksheet grid so arrow keys always move the active cell caret (while preserving keyboard navigation into the ribbon and focus inside dialogs/editors).
 
 Only session commands mutate authored workbook state. Keep model/calculation/persistence independent of React. Never use eval for formulas. Never run workbook Python on file import merely because the file requests it. Preserve the explicit local Automatic preference consent contract.
 

@@ -38,12 +38,20 @@ describe('local workspace preference migration', () => {
     expect(() => migrateLegacyPreferences(value)).toThrow(LocalWorkspaceError);
   });
 
-  it('preserves valid recentFunctions on preference migration', () => {
+  it('preserves valid recentFunctions and userName on preference migration', () => {
     const migrated = migrateLegacyPreferences({
       ...defaultWorkspacePreferences,
       recentFunctions: ['XLOOKUP', 'SUM', 'IF'],
+      userName: 'Vítězslav Vacek',
     });
     expect(migrated.recentFunctions).toEqual(['XLOOKUP', 'SUM', 'IF']);
+    expect(migrated.userName).toBe('Vítězslav Vacek');
+  });
+
+  it('rejects invalid userName values', () => {
+    expect(() => migrateLegacyPreferences({ ...defaultWorkspacePreferences, userName: 42 })).toThrow(LocalWorkspaceError);
+    expect(() => migrateLegacyPreferences({ ...defaultWorkspacePreferences, userName: 'bad\0name' })).toThrow(LocalWorkspaceError);
+    expect(() => migrateLegacyPreferences({ ...defaultWorkspacePreferences, userName: 'x'.repeat(201) })).toThrow(LocalWorkspaceError);
   });
 });
 

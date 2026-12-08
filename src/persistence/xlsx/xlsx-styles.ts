@@ -4,6 +4,12 @@ import type { CellBorder, CellFill, CellStyle } from '../../core/workbook';
 import { borderStyles } from '../../core/formats/borders';
 import { fillPatterns, type FillShading } from '../../core/formats/appearance';
 import { attr, childElements, escapeAttribute, firstChild, parseInvariantNumber, parseXmlPart } from './xlsx-xml';
+import {
+  defaultOfficeThemeColors,
+  readCustomIndexedColors,
+  resolveOoxmlColor,
+  type OoxmlColorResult,
+} from './xlsx-colors';
 import { exchangeCodes, XlsxReport } from './xlsx-report';
 
 /** ECMA/ISO built-in number formats. Localized IDs without an explicit code are reported on import. */
@@ -18,27 +24,31 @@ const builtInFormats: Readonly<Record<number, string>> = Object.freeze({
 const builtInByCode = new Map(Object.entries(builtInFormats).map(([id, code]) => [code, Number(id)]));
 const ooxmlBorderStyles = new Set(Object.keys(borderStyles).filter(name => name !== 'none'));
 
-type ColorRead = { readonly rgb: string } | 'default' | 'loss';
+type ColorRead = OoxmlColorResult;
 
-function readColor(element: Element | undefined, report: XlsxReport, code: string, detail: string,
-  defaultTheme: boolean): ColorRead {
-  if (!element) return 'default';
-  const rgb = attr(element, 'rgb');
-  if (rgb) {
-    const match = /^(?:[0-9a-fA-F]{2})?([0-9a-fA-F]{6})$/u.exec(rgb);
-    if (match?.[1]) return { rgb: match[1].toUpperCase() };
+interface ColorContext {
+  readonly themeColors: readonly string[];
+  readonly indexedPalette?: readonly string[] | undefined;
+}
+
+const defaultColorContext: ColorContext = { themeColors: defaultOfficeThemeColors };
+
+function readColor(
+  element: Element | undefined,
+  report: XlsxReport,
+  code: string,
+  detail: string,
+  defaultTheme: boolean,
+  colors: ColorContext = defaultColorContext,
+): ColorRead {
+  const result = resolveOoxmlColor(element, colors.themeColors, {
+    defaultTheme,
+    ...(colors.indexedPalette ? { indexedPalette: colors.indexedPalette } : {}),
+  });
+  if (result === 'loss') {
     report.add(code, detail);
-    return 'loss';
   }
-  if (attr(element, 'auto')) return 'default';
-  const theme = attr(element, 'theme');
-  const indexed = attr(element, 'indexed');
-  if ((theme === '1' && defaultTheme) || indexed === '64') return 'default';
-  if (theme !== undefined || indexed !== undefined) {
-    report.add(code, detail);
-    return 'loss';
-  }
-  return 'default';
+  return result;
 }
 
 function flag(element: Element | undefined): boolean {
@@ -61,7 +71,7 @@ interface FontRecord {
   readonly shadow: boolean;
 }
 
-function readFont(element: Element, report: XlsxReport): FontRecord {
+function readFont(element: Element, report: XlsxReport, colors: ColorContext = defaultColorContext): FontRecord {
   const underlineText = attr(firstChild(element, 'u'), 'val') ?? (firstChild(element, 'u') ? 'single' : 'none');
   const underline: UnderlineStyle = ['single', 'double', 'singleAccounting', 'doubleAccounting'].includes(underlineText)
     ? underlineText as UnderlineStyle : underlineText === 'none' ? 'none' : 'single';
@@ -81,7 +91,7 @@ function readFont(element: Element, report: XlsxReport): FontRecord {
     }
   }
   const color = readColor(firstChild(element, 'color'), report, exchangeCodes.themeFont,
-    'Non-default theme/indexed font colors are omitted; explicit RGB colors are preserved.', true);
+    'Non-default theme/indexed font colors are omitted; explicit RGB colors are preserved.', true, colors);
   return {
     bold: flag(firstChild(element, 'b')),
     italic: flag(firstChild(element, 'i')),
@@ -101,30 +111,31 @@ interface FillRecord {
   readonly gradient?: { readonly fillRgb: string; readonly fillDetails: CellFill };
 }
 
-function stopRgb(stop: Element): string | undefined {
-  const value = attr(firstChild(stop, 'color'), 'rgb');
-  if (!value) return undefined;
-  const match = /^(?:[0-9a-fA-F]{2})?([0-9a-fA-F]{6})$/u.exec(value);
-  return match?.[1]?.toUpperCase();
+function stopRgb(stop: Element, colors: ColorContext = defaultColorContext): string | undefined {
+  const result = resolveOoxmlColor(firstChild(stop, 'color'), colors.themeColors, {
+    defaultTheme: false,
+    ...(colors.indexedPalette ? { indexedPalette: colors.indexedPalette } : {}),
+  });
+  return result !== 'default' && result !== 'loss' ? result.rgb : undefined;
 }
 
 /** Desktop XlsxGradients.ReadGradientCells: only the canonical 2/3-stop shapes are preserved. */
-function readGradient(element: Element, report: XlsxReport): { fillRgb: string; fillDetails: CellFill } | undefined {
+function readGradient(element: Element, report: XlsxReport, colors: ColorContext = defaultColorContext): { fillRgb: string; fillDetails: CellFill } | undefined {
   const stops = childElements(element, 'stop');
-  const colors = stops.map(stopRgb);
+  const colorsList = stops.map(stop => stopRgb(stop, colors));
   const positions = stops.map(stop => {
     const value = attr(stop, 'position');
     if (value === undefined) return 0;
     try { return parseInvariantNumber(value, 'Gradient stop position is invalid.'); } catch { return NaN; }
   });
-  if ((stops.length !== 2 && stops.length !== 3) || colors.some(color => !color) ||
+  if ((stops.length !== 2 && stops.length !== 3) || colorsList.some(color => !color) ||
     positions[0] !== 0 || positions.at(-1) !== 1 ||
-    (stops.length === 3 && (positions[1] !== .5 || colors[2] !== colors[0]))) {
+    (stops.length === 3 && (positions[1] !== .5 || colorsList[2] !== colorsList[0]))) {
     report.add(exchangeCodes.gradientFill, 'Unsupported gradient stops/colors were omitted.');
     return undefined;
   }
-  const color = colors[0]!;
-  const second = colors[1]!;
+  const color = colorsList[0]!;
+  const second = colorsList[1]!;
   let shading: FillShading;
   let variant: number;
   if (attr(element, 'type') === 'path') {
@@ -151,10 +162,10 @@ function numericAttribute(element: Element, name: string, fallback: number): num
   try { return parseInvariantNumber(value, 'XLSX style attribute is invalid.'); } catch { return fallback; }
 }
 
-function readFill(element: Element, report: XlsxReport): FillRecord {
+function readFill(element: Element, report: XlsxReport, colors: ColorContext = defaultColorContext): FillRecord {
   const gradient = firstChild(element, 'gradientFill');
   if (gradient) {
-    const parsed = readGradient(gradient, report);
+    const parsed = readGradient(gradient, report, colors);
     return parsed ? { fillRgb: parsed.fillRgb, fillDetails: parsed.fillDetails, gradient: parsed } : {};
   }
   const pattern = firstChild(element, 'patternFill');
@@ -162,9 +173,9 @@ function readFill(element: Element, report: XlsxReport): FillRecord {
   const patternType = attr(pattern, 'patternType');
   if (!patternType || patternType === 'none') return {};
   const foreground = readColor(firstChild(pattern, 'fgColor'), report, exchangeCodes.themeFill,
-    'A non-RGB fill was omitted.', false);
+    'A non-RGB fill was omitted.', false, colors);
   const background = readColor(firstChild(pattern, 'bgColor'), report, exchangeCodes.themeFill,
-    'A non-RGB fill was omitted.', false);
+    'A non-RGB fill was omitted.', false, colors);
   if (patternType === 'solid') {
     const solid = foreground !== 'default' && foreground !== 'loss' ? foreground.rgb :
       background !== 'default' && background !== 'loss' ? background.rgb : undefined;
@@ -190,15 +201,15 @@ interface BorderRecord {
   readonly diagonalDown: boolean;
 }
 
-function readBorder(element: Element, report: XlsxReport): BorderRecord {
+function readBorder(element: Element, report: XlsxReport, colors: ColorContext = defaultColorContext): BorderRecord {
   const edges: Partial<Record<'top' | 'right' | 'bottom' | 'left', CellBorder>> = {};
   for (const side of ['top', 'right', 'bottom', 'left'] as const) {
     const record = firstChild(element, side);
-    const pen = record ? readPen(record, report) : undefined;
+    const pen = record ? readPen(record, report, colors) : undefined;
     if (pen) edges[side] = pen;
   }
   const diagonalRecord = firstChild(element, 'diagonal');
-  const diagonal = diagonalRecord ? readPen(diagonalRecord, report) : undefined;
+  const diagonal = diagonalRecord ? readPen(diagonalRecord, report, colors) : undefined;
   return {
     edges,
     ...(diagonal ? { diagonal } : {}),
@@ -207,7 +218,7 @@ function readBorder(element: Element, report: XlsxReport): BorderRecord {
   };
 }
 
-function readPen(element: Element, report: XlsxReport): CellBorder | undefined {
+function readPen(element: Element, report: XlsxReport, colors: ColorContext = defaultColorContext): CellBorder | undefined {
   const style = attr(element, 'style');
   if (style === undefined || style === 'none') return undefined;
   if (!ooxmlBorderStyles.has(style)) {
@@ -215,7 +226,7 @@ function readPen(element: Element, report: XlsxReport): CellBorder | undefined {
     return undefined;
   }
   const color = readColor(firstChild(element, 'color'), report, exchangeCodes.borderColors,
-    'Theme/indexed border colors are replaced by Automatic; explicit RGB colors are retained.', true);
+    'Theme/indexed border colors are replaced by Automatic; explicit RGB colors are retained.', true, colors);
   return { style, ...(color !== 'default' && color !== 'loss' ? { rgb: color.rgb } : {}) };
 }
 
@@ -228,9 +239,10 @@ interface XfRecord {
 }
 
 export function readDxfElement(element: Element, report: XlsxReport,
-  numberFormatForId: (id: number | undefined) => string | undefined = () => undefined): CellStyle | undefined {
+  numberFormatForId: (id: number | undefined) => string | undefined = () => undefined,
+  colors: ColorContext = defaultColorContext): CellStyle | undefined {
   const fontEl = firstChild(element, 'font');
-  const font = fontEl ? readFont(fontEl, report) : undefined;
+  const font = fontEl ? readFont(fontEl, report, colors) : undefined;
   if (font?.shadow) report.add(exchangeCodes.fontEffects, 'Unsupported font effects are omitted.');
   const fillEl = firstChild(element, 'fill');
   let fill: FillRecord | undefined;
@@ -238,12 +250,12 @@ export function readDxfElement(element: Element, report: XlsxReport,
     const gradient = firstChild(fillEl, 'gradientFill');
     const pattern = firstChild(fillEl, 'patternFill');
     if (gradient || (pattern && attr(pattern, 'patternType') && attr(pattern, 'patternType') !== 'solid')) {
-      fill = readFill(fillEl, report);
+      fill = readFill(fillEl, report, colors);
     } else if (pattern) {
       const patternType = attr(pattern, 'patternType');
       if (patternType !== 'none') {
-        const bg = readColor(firstChild(pattern, 'bgColor'), report, exchangeCodes.themeFill, 'A non-RGB fill was omitted.', false);
-        const fg = readColor(firstChild(pattern, 'fgColor'), report, exchangeCodes.themeFill, 'A non-RGB fill was omitted.', false);
+        const bg = readColor(firstChild(pattern, 'bgColor'), report, exchangeCodes.themeFill, 'A non-RGB fill was omitted.', false, colors);
+        const fg = readColor(firstChild(pattern, 'fgColor'), report, exchangeCodes.themeFill, 'A non-RGB fill was omitted.', false, colors);
         const solid = bg !== 'default' && bg !== 'loss' ? bg.rgb :
           fg !== 'default' && fg !== 'loss' ? fg.rgb : undefined;
         if (solid) fill = { fillRgb: solid };
@@ -251,7 +263,7 @@ export function readDxfElement(element: Element, report: XlsxReport,
     }
   }
   const borderEl = firstChild(element, 'border');
-  const border = borderEl ? readBorder(borderEl, report) : undefined;
+  const border = borderEl ? readBorder(borderEl, report, colors) : undefined;
   const legacyBorders = border ? legacyBorderText(border, font?.color) : undefined;
   const numFmtEl = firstChild(element, 'numFmt');
   const rawFormatCode = attr(numFmtEl, 'formatCode');
@@ -299,18 +311,26 @@ const emptyStyles: ReadStyles = Object.freeze({
   numberFormatForId: () => undefined,
 });
 
-export function readStyles(bytes: Uint8Array | undefined, report: XlsxReport): ReadStyles {
+export function readStyles(
+  bytes: Uint8Array | undefined,
+  report: XlsxReport,
+  themeColors: readonly string[] = defaultOfficeThemeColors,
+): ReadStyles {
   if (!bytes) return emptyStyles;
   const { root } = parseXmlPart(bytes, 'The XLSX styles part');
+  const colorContext: ColorContext = {
+    themeColors,
+    indexedPalette: readCustomIndexedColors(root),
+  };
   const numFmts = new Map<number, string>();
   for (const record of childElements(firstChild(root, 'numFmts'), 'numFmt')) {
     const id = Number(attr(record, 'numFmtId'));
     const code = attr(record, 'formatCode');
     if (Number.isInteger(id) && code !== undefined) numFmts.set(id, code);
   }
-  const fonts = childElements(firstChild(root, 'fonts'), 'font').map(font => readFont(font, report));
-  const fills = childElements(firstChild(root, 'fills'), 'fill').map(fill => readFill(fill, report));
-  const borders = childElements(firstChild(root, 'borders'), 'border').map(border => readBorder(border, report));
+  const fonts = childElements(firstChild(root, 'fonts'), 'font').map(font => readFont(font, report, colorContext));
+  const fills = childElements(firstChild(root, 'fills'), 'fill').map(fill => readFill(fill, report, colorContext));
+  const borders = childElements(firstChild(root, 'borders'), 'border').map(border => readBorder(border, report, colorContext));
   const xfs: XfRecord[] = childElements(firstChild(root, 'cellXfs'), 'xf').map(xf => ({
     fontId: numericAttribute(xf, 'fontId', 0),
     fillId: numericAttribute(xf, 'fillId', 0),
@@ -405,7 +425,7 @@ export function readStyles(bytes: Uint8Array | undefined, report: XlsxReport): R
   function dxfStyle(index: number | undefined): CellStyle | undefined {
     if (index === undefined || index < 0 || index >= dxfRecords.length) return undefined;
     if (dxfCached.has(index)) return dxfCached.get(index);
-    const parsed = readDxfElement(dxfRecords[index]!, report, id => numberFormatForId(id, false));
+    const parsed = readDxfElement(dxfRecords[index]!, report, id => numberFormatForId(id, false), colorContext);
     dxfCached.set(index, parsed);
     return parsed;
   }

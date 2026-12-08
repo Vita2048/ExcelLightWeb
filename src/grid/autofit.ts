@@ -11,6 +11,8 @@ export function fitDimensions(sheet: SheetDocument, axis: Axis, indexes: readonl
   const sizes = new Map(indexes.map(index => [index, 0]));
   const columns = new Map(sheet.columns.map(column => [column.index, column]));
   const rows = new Map(sheet.rows.map(row => [row.index, row]));
+  const defaultColSize = sheet.defaultColumnWidth ?? gridMetrics.column;
+  const defaultRowSize = sheet.defaultRowHeight ?? gridMetrics.row;
   for (const cell of sheet.cells) {
     const index = cell[axis];
     const previous = sizes.get(index);
@@ -32,7 +34,7 @@ export function fitDimensions(sheet: SheetDocument, axis: Axis, indexes: readonl
       let width = 0;
       for (let column = cell.column; column < cell.column + (merge?.columns ?? 1); column++) {
         const track = columns.get(column);
-        if (!track?.hidden) width += track?.size ?? gridMetrics.column;
+        if (!track?.hidden) width += track?.size ?? defaultColSize;
       }
       let lineCount = 0;
       for (const line of lines) {
@@ -41,10 +43,11 @@ export function fitDimensions(sheet: SheetDocument, axis: Axis, indexes: readonl
       needed = size * 1.25 * lineCount + 6;
       for (let row = cell.row + 1; row < cell.row + (merge?.rows ?? 1); row++) {
         const track = rows.get(row);
-        if (!track?.hidden) needed -= track?.size ?? gridMetrics.row;
+        if (!track?.hidden) needed -= track?.size ?? defaultRowSize;
       }
     }
     sizes.set(index, Math.max(previous, needed));
   }
-  return [...sizes].map(([index, size]) => ({ index, size: clamp(Math.ceil(size || gridMetrics[axis]), axis === 'row' ? 16 : 12, 4096) }));
+  const fallbackSize = axis === 'row' ? defaultRowSize : defaultColSize;
+  return [...sizes].map(([index, size]) => ({ index, size: clamp(Math.ceil(size || fallbackSize), axis === 'row' ? 16 : 12, 4096) }));
 }

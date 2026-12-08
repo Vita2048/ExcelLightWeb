@@ -26,11 +26,13 @@ import { materializePivotDocument } from '../../application/pivot-commands';
 import { supportedFunctions } from '../../calculation/formula-functions';
 import { desktopZipBudget } from '../bounded-zip';
 import { PackageException } from '../native';
+import { commentsRelType, readSheetComments, vmlDrawingRelType } from './xlsx-comments';
 import { readSheetConditionalFormats } from './xlsx-conditional-formats';
 import { readSheetDataValidations } from './xlsx-data-validations';
 import { readDynamicArrayMetadata, sheetMetadataRelType } from './xlsx-metadata';
 import { readSheetSparklines } from './xlsx-sparklines';
 import { readStyles } from './xlsx-styles';
+import { readThemeColors } from './xlsx-colors';
 import {
   attr, childElements, firstChild, isTruthyAttribute, parseInvariantNumber, parseXmlPart,
   relationshipNamespace, textOf,
@@ -46,9 +48,13 @@ const pivotTablePart = /^xl\/pivottables\/[^/]+\.xml$/iu;
 const pivotRelsPart = /^xl\/pivottables\/_rels\/[^/]+\.rels$/iu;
 const pivotCacheDefPart = /^xl\/pivotcache\/pivotcachedefinition[^/]*\.xml$/iu;
 const drawingPart = /^xl\/drawings\/[^/]+\.xml$/iu;
+const vmlDrawingPart = /^xl\/drawings\/[^/]+\.vml$/iu;
+const commentsPart = /^xl\/comments[^/]*\.xml$/iu;
 const drawingRelsPart = /^xl\/drawings\/_rels\/[^/]+\.rels$/iu;
 const chartPart = /^xl\/charts\/chart[^/]*\.xml$/iu;
 const metadataPart = /^xl\/metadata[^/]*\.xml$/iu;
+const themePart = /^xl\/theme\/[^/]+\.xml$/iu;
+const themeRelType = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme';
 const maxReportedNames = 12;
 
 export interface XlsxImport {
@@ -65,9 +71,9 @@ function isWantedPart(name: string): boolean {
   const lower = name.toLowerCase();
   return lower === '[content_types].xml' || lower === 'xl/workbook.xml' ||
     lower === 'xl/_rels/workbook.xml.rels' || lower === 'xl/sharedstrings.xml' ||
-    lower === 'xl/styles.xml' || metadataPart.test(name) || worksheetPart.test(name) ||
+    lower === 'xl/styles.xml' || themePart.test(name) || metadataPart.test(name) || worksheetPart.test(name) ||
     tablePart.test(name) || pivotTablePart.test(name) || pivotRelsPart.test(name) || pivotCacheDefPart.test(name) ||
-    drawingPart.test(name) || drawingRelsPart.test(name) || chartPart.test(name) ||
+    drawingPart.test(name) || vmlDrawingPart.test(name) || commentsPart.test(name) || drawingRelsPart.test(name) || chartPart.test(name) ||
     lower.endsWith('.rels') && lower.startsWith('xl/worksheets/_rels/');
 }
 
@@ -144,8 +150,8 @@ function scanEntries(entries: readonly string[], report: XlsxReport): void {
     }
     if (lower.startsWith('xl/chartsheets/')) {
       report.add(exchangeCodes.charts, 'Charts were not imported.');
-    } else if (lower.startsWith('xl/comments') || lower.startsWith('xl/threadedcomments')) {
-      report.add(exchangeCodes.comments, 'Comments were not imported.');
+    } else if (lower.startsWith('xl/threadedcomments')) {
+      report.add(exchangeCodes.comments, 'Threaded comments were not imported.');
     } else if (lower.startsWith('xl/externallinks/')) {
       report.add(exchangeCodes.externalLinks, 'External links were not imported.');
     } else if (lower.startsWith('xl/media/')) {
@@ -411,6 +417,7 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
   tables: readonly WorkbookName[], sheetFilter: SheetFilter | undefined,
   dynamicArrayCm: ReadonlySet<number>,
   shared: readonly string[], styles: ReturnType<typeof readStyles>,
+  themeColors: readonly string[],
   use1904: boolean, report: XlsxReport, makeId: IdFactory, counters: { cells: number; formulas: number }): SheetDocument {
   const sheetData = firstChild(raw, 'sheetData');
   const rows = sheetData ? childElements(sheetData, 'row') : [];
@@ -659,7 +666,7 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
   if (firstChild(raw, 'sheetProtection')) report.add(exchangeCodes.protection, 'Worksheet protection is not retained.');
   const dataValidations = readSheetDataValidations(raw, makeId, report);
   const conditionalFormats = readSheetConditionalFormats(raw, styles, makeId, report);
-  const sparklineGroups = readSheetSparklines(raw, makeId, report);
+  const sparklineGroups = readSheetSparklines(raw, makeId, report, themeColors);
   if (firstChild(raw, 'hyperlinks')) report.add(exchangeCodes.hyperlinks, 'Hyperlinks are imported as cell text only; link targets are omitted.');
 
   return {
@@ -668,6 +675,8 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
     cells: kept,
     rows: dimensions.rows,
     columns: dimensions.columns,
+    ...(dimensions.defaultRowHeight !== undefined ? { defaultRowHeight: dimensions.defaultRowHeight } : {}),
+    ...(dimensions.defaultColumnWidth !== undefined ? { defaultColumnWidth: dimensions.defaultColumnWidth } : {}),
     merges,
     frozenPanes: freeze,
     ...(sheetFilter ? { filter: sheetFilter } : {}),
@@ -689,17 +698,44 @@ function readDimensions(raw: Element, usedMaxRow: number, usedMaxColumn: number,
   styles: ReturnType<typeof readStyles>, report: XlsxReport): {
   rows: SheetDocument['rows'];
   columns: SheetDocument['columns'];
+  defaultRowHeight?: number;
+  defaultColumnWidth?: number;
   rowStyleByIndex: ReadonlyMap<number, number>;
   colStyleByIndex: ReadonlyMap<number, number>;
 } {
   const rows: { index: number; size?: number; hidden?: boolean; style?: CellStyle }[] = [];
   const rowStyleByIndex = new Map<number, number>();
   const colStyleByIndex = new Map<number, number>();
-  const defaultRowHeight = Number(attr(firstChild(raw, 'sheetFormatPr'), 'defaultRowHeight') ?? '15');
-  if (Number.isFinite(defaultRowHeight) && Math.abs(defaultRowHeight - 15) > .001) {
-    report.add(exchangeCodes.defaultDimensions,
-      'Nonstandard sheet default sizes are retained on explicit axes only; unlisted axes use native defaults.');
+  const sheetFormatPr = firstChild(raw, 'sheetFormatPr');
+  const rawDefaultRowHeight = attr(sheetFormatPr, 'defaultRowHeight');
+  const parsedDefaultRowHeight = rawDefaultRowHeight === undefined ? undefined : Number(rawDefaultRowHeight);
+  const sheetDefaultRowPoints = parsedDefaultRowHeight !== undefined && Number.isFinite(parsedDefaultRowHeight) && parsedDefaultRowHeight > 0
+    ? parsedDefaultRowHeight : 15;
+  let defaultRowHeight: number | undefined;
+  if (sheetFormatPr !== undefined && parsedDefaultRowHeight !== undefined &&
+    Number.isFinite(parsedDefaultRowHeight) && parsedDefaultRowHeight > 0 &&
+    (isTruthyAttribute(sheetFormatPr, 'customHeight') || parsedDefaultRowHeight < 14 || parsedDefaultRowHeight > 15.75)) {
+    const rawPx = parsedDefaultRowHeight / .75;
+    if (parsedDefaultRowHeight * 1000 < 4000 || rawPx > 4096) {
+      report.add(exchangeCodes.dimensionLimits, 'Dimensions outside native bounds were clamped.');
+    }
+    defaultRowHeight = Math.min(4096, Math.max(4, rawPx));
   }
+
+  const rawDefaultColWidth = attr(sheetFormatPr, 'defaultColWidth');
+  const parsedDefaultColWidth = rawDefaultColWidth === undefined ? undefined : Number(rawDefaultColWidth);
+  const sheetDefaultColWidth = parsedDefaultColWidth !== undefined && Number.isFinite(parsedDefaultColWidth) && parsedDefaultColWidth > 0
+    ? parsedDefaultColWidth : 8.43;
+  let defaultColumnWidth: number | undefined;
+  if (parsedDefaultColWidth !== undefined && Number.isFinite(parsedDefaultColWidth) && parsedDefaultColWidth > 0 &&
+    Math.abs(parsedDefaultColWidth - 8.43) > .001) {
+    const rawColPx = parsedDefaultColWidth < 1 ? parsedDefaultColWidth * 12 : parsedDefaultColWidth * 7 + 5;
+    if (rawColPx < 4 || rawColPx > 4096) {
+      report.add(exchangeCodes.dimensionLimits, 'Dimensions outside native bounds were clamped.');
+    }
+    defaultColumnWidth = Math.min(4096, Math.max(4, rawColPx));
+  }
+
   for (const row of childElements(firstChild(raw, 'sheetData'), 'row')) {
     const index = Number(attr(row, 'r'));
     if (!Number.isInteger(index) || index < 1 || index > documentLimits.rows) continue;
@@ -716,7 +752,7 @@ function readDimensions(raw: Element, usedMaxRow: number, usedMaxColumn: number,
     let size: number | undefined;
     if (heightText !== undefined) {
       const height = Number(heightText);
-      if (Number.isFinite(height) && Math.abs(height - 15) > .001) {
+      if (Number.isFinite(height) && Math.abs(height - sheetDefaultRowPoints) > .001) {
         if (height * 1000 < 4000 || height / .75 > 4096) {
           report.add(exchangeCodes.dimensionLimits, 'Dimensions outside native bounds were clamped.');
         }
@@ -749,7 +785,7 @@ function readDimensions(raw: Element, usedMaxRow: number, usedMaxColumn: number,
     const width = widthText === undefined ? undefined : Number(widthText);
     const pixels = width === undefined || !Number.isFinite(width) ? undefined :
       width < 1 ? width * 12 : width * 7 + 5;
-    const differs = width !== undefined && pixels !== undefined && Math.abs(width - 8.43) > .001;
+    const differs = width !== undefined && pixels !== undefined && Math.abs(width - sheetDefaultColWidth) > .001;
     if (pixels !== undefined && differs && (pixels < 4 || pixels > 4096)) {
       report.add(exchangeCodes.dimensionLimits, 'Dimensions outside native bounds were clamped.');
     }
@@ -760,7 +796,14 @@ function readDimensions(raw: Element, usedMaxRow: number, usedMaxColumn: number,
       columns.set(index, { index, ...(size !== undefined ? { size } : {}), hidden, ...(style !== undefined ? { style } : {}) });
     }
   }
-  return { rows, columns: [...columns.values()].sort((left, right) => left.index - right.index), rowStyleByIndex, colStyleByIndex };
+  return {
+    rows,
+    columns: [...columns.values()].sort((left, right) => left.index - right.index),
+    ...(defaultRowHeight !== undefined ? { defaultRowHeight } : {}),
+    ...(defaultColumnWidth !== undefined ? { defaultColumnWidth } : {}),
+    rowStyleByIndex,
+    colStyleByIndex,
+  };
 }
 
 function readFreeze(raw: Element, report: XlsxReport): SheetDocument['frozenPanes'] {
@@ -1221,6 +1264,7 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
   const relationships = parseXmlPart(relationshipBytes, 'The XLSX relationships part');
   const targets = new Map<string, string>();
   let sheetMetadataTarget: string | undefined;
+  let themeTarget: string | undefined;
   for (const relationship of childElements(relationships.root, 'Relationship')) {
     const id = attr(relationship, 'Id');
     const target = attr(relationship, 'Target');
@@ -1230,6 +1274,8 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
     targets.set(id, resolved);
     if (attr(relationship, 'Type') === sheetMetadataRelType) {
       sheetMetadataTarget = resolved;
+    } else if (attr(relationship, 'Type') === themeRelType) {
+      themeTarget = resolved;
     }
   }
 
@@ -1254,7 +1300,8 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
   }
 
   const shared = readSharedStrings(parts.get('xl/sharedstrings.xml'), report);
-  const styles = readStyles(parts.get('xl/styles.xml'), report);
+  const themeColors = readThemeColors(parts.get((themeTarget ?? 'xl/theme/theme1.xml').toLowerCase()));
+  const styles = readStyles(parts.get('xl/styles.xml'), report, themeColors);
   const sheetMetas: ParsedSheetMeta[] = [];
   for (const sheet of sheetElements) {
     const name = attr(sheet, 'name');
@@ -1282,9 +1329,17 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
 
   const dynamicArrayCm = readDynamicArrayMetadata(parts.get((sheetMetadataTarget ?? 'xl/metadata.xml').toLowerCase()));
   const counters = { cells: 0, formulas: 0 };
-  const sheets: SheetDocument[] = sheetMetas.map(meta =>
-    readWorksheet(meta.root, meta.id, meta.name, meta.merges, tables, filterBySheetId.get(meta.id),
-      dynamicArrayCm, shared, styles, use1904, report, makeId, counters));
+  const sheets: SheetDocument[] = sheetMetas.map(meta => {
+    const baseSheet = readWorksheet(meta.root, meta.id, meta.name, meta.merges, tables, filterBySheetId.get(meta.id),
+      dynamicArrayCm, shared, styles, themeColors, use1904, report, makeId, counters);
+    const commentsRel = meta.rels.find(rel => rel.type === commentsRelType);
+    const vmlRel = meta.rels.find(rel => rel.type === vmlDrawingRelType);
+    const commentsBytes = commentsRel ? parts.get(commentsRel.target.toLowerCase()) : undefined;
+    if (!commentsBytes) return baseSheet;
+    const vmlBytes = vmlRel ? parts.get(vmlRel.target.toLowerCase()) : undefined;
+    const comments = readSheetComments(commentsBytes, vmlBytes);
+    return comments.length > 0 ? { ...baseSheet, comments } : baseSheet;
+  });
 
   const baseDocument: WorkbookDocument = {
     id: makeId(),

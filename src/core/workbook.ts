@@ -168,6 +168,7 @@ export interface PythonBlock {
 }
 
 import type { ChartDocument } from './chart';
+import type { CellComment } from './comment';
 import type { ConditionalFormatRule } from './conditional-format';
 import type { DataValidationRule } from './data-validation';
 import type { PivotTableDocument } from './pivot';
@@ -204,6 +205,9 @@ export interface SheetDocument {
   readonly conditionalFormats?: readonly ConditionalFormatRule[];
   readonly sparklineGroups?: readonly SparklineGroup[];
   readonly dataValidations?: readonly DataValidationRule[];
+  readonly comments?: readonly CellComment[];
+  readonly defaultRowHeight?: number;
+  readonly defaultColumnWidth?: number;
   readonly hidden?: boolean;
 }
 export interface WorkbookDocument {

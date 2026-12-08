@@ -6,6 +6,7 @@ import { applyFlashFill, synthesizeFlashFill } from '../core/flash-fill';
 import { formatCellValue } from '../core/formats/cell-format';
 import { columnLetters, copyReferences } from '../core/formula-references';
 import { maskRows, RowMask } from '../core/row-mask';
+import { compactCommentsForDeletedRows, remapCommentsForSort } from '../core/comment';
 import {
   rewriteSparklineFormula,
   withSparklineGroups,
@@ -191,6 +192,21 @@ export function sortData(basis: WorkbookSnapshot, range: CellExtent & { readonly
     ),
     remapDataValidationsForSort(sheet.dataValidations, first, lastRow(work), work.column, lastColumn(work), ordered, rows),
   );
+  if (sheet.comments?.length) {
+    const sortRowMap = new Map<number, number>();
+    for (let index = 0; index < rows.length; index++) {
+      sortRowMap.set(ordered[index]!, rows[index]!);
+    }
+    const nextComments = remapCommentsForSort(
+      sheet.comments,
+      { row: first, column: work.column, rows: lastRow(work) - first + 1, columns: work.columns },
+      sortRowMap,
+    );
+    if (nextComments !== sheet.comments) {
+      const { comments: _prevComments, ...restSheet } = updated;
+      updated = nextComments?.length ? { ...restSheet, comments: nextComments } : restSheet;
+    }
+  }
   const filter = sheet.filter;
   if (filter && work.row <= lastRow(filter) && lastRow(work) >= filter.row &&
       work.column <= lastColumn(filter) && lastColumn(work) >= filter.column) {
@@ -364,6 +380,21 @@ export function removeDuplicates(
     ),
     remapDataValidationsForRemovedRows(sheet.dataValidations, first, lastWorkRow, work.column, lastColumn(work), rowMap),
   );
+  if (sheet.comments?.length) {
+    const dupRowMap = new Map<number, number | undefined>();
+    for (let row = first; row <= lastWorkRow; row++) {
+      dupRowMap.set(row, rowMap.get(row));
+    }
+    const nextComments = compactCommentsForDeletedRows(
+      sheet.comments,
+      { row: first, column: work.column, rows: lastWorkRow - first + 1, columns: work.columns },
+      dupRowMap,
+    );
+    if (nextComments !== sheet.comments) {
+      const { comments: _prevComments, ...restSheet } = updated;
+      updated = nextComments?.length ? { ...restSheet, comments: nextComments } : restSheet;
+    }
+  }
 
   const filter = sheet.filter;
   if (filter && ((matchedTable && ownsTableFilter(filter, matchedTable)) ||

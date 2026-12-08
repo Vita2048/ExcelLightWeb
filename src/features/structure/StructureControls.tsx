@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import type { Axis } from '../../core/axis-edit';
 import type { SheetDocument } from '../../core/workbook';
-import { RibbonFlyout, type RibbonItem } from '../shell/RibbonFlyout';
+import { RibbonFlyout, RibbonGlyph, type RibbonItem } from '../shell/RibbonFlyout';
 import { DialogTitleBar } from '../dialogs/DialogTitleBar';
 import { DialogActions } from '../dialogs/DialogActions';
 
@@ -104,14 +104,16 @@ export function StructureDialog({ action, target, sheets, initialSize, onSubmit,
 
 export interface StructureSubmenuAction {
   readonly label: string;
+  readonly icon?: string;
   readonly disabled?: boolean;
   readonly onSelect: () => void;
 }
 
-export function StructureMenu({ x, y, actions, disabledActions, sparklineActions, onAction, onClose }: {
+export function StructureMenu({ x, y, actions, disabledActions, sparklineActions, commentActions, onAction, onClose }: {
   x: number; y: number; actions: readonly StructureAction[];
   disabledActions?: readonly StructureAction[] | undefined;
   sparklineActions?: readonly StructureSubmenuAction[] | undefined;
+  commentActions?: readonly StructureSubmenuAction[] | undefined;
   onAction: (action: StructureAction) => void; onClose: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -159,6 +161,24 @@ export function StructureMenu({ x, y, actions, disabledActions, sparklineActions
       }
     }}>
       {actions.map(action => <button key={action} type="button" disabled={disabledActions?.includes(action)} onClick={() => onAction(action)}>{structureLabels[action]}</button>)}
+      {commentActions && commentActions.length > 0 && <>
+        <div className="structure-menu-separator" role="separator" />
+        {commentActions.map(item => (
+          <button
+            key={item.label}
+            type="button"
+            className="structure-menu-with-icon"
+            disabled={item.disabled}
+            onClick={() => {
+              onClose();
+              item.onSelect();
+            }}
+          >
+            {item.icon && <RibbonGlyph name={item.icon} />}
+            <span>{item.label}</span>
+          </button>
+        ))}
+      </>}
       {sparklineActions && sparklineActions.length > 0 && (
         <button
           ref={subTriggerRef}

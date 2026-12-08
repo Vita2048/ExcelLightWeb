@@ -35,8 +35,9 @@ import { PivotAnalyzeRibbon, type PivotAnalyzeRibbonProps } from '../pivot/Pivot
 import { PivotDesignRibbon } from '../pivot/PivotDesignRibbon';
 import type { PivotTableDocument } from '../../core/pivot';
 import { DataSortFilterRibbon, SortFilterHomeMenu, type FilterCommands } from '../data/DataRibbon';
+import { ReviewCommentsRibbon, type ReviewCommentsRibbonProps } from '../comments/ReviewCommentsRibbon';
 
-const families = ['File', 'Home', 'Insert', 'Formulas', 'Data', 'View'] as const;
+const families = ['File', 'Home', 'Insert', 'Formulas', 'Data', 'Review', 'View'] as const;
 type Family = typeof families[number];
 
 export interface SheetView {
@@ -120,6 +121,7 @@ interface RibbonProps {
     readonly onCircleInvalid: () => void;
     readonly onClearCircles: () => void;
   };
+  readonly comments?: ReviewCommentsRibbonProps;
 }
 
 function EditMenu({ label, choices, onEdit }: {
@@ -149,7 +151,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
   onCalculationMode, onCalculate, pythonOpen, onPython, recentFunctions, onInsertFunction, onOpenInsertFunctionDialog, cell, style = cell?.style, onNumberFormat, onAppearance, onAppearanceError, onFormatDialog, painter, onPainter, borders, conditionalFormatting,
   activeTable, onTableRename, onTableResize, onTableChangeDesign, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onRecommendedCharts, onAllCharts, onInsertSparkline, sparklineRibbon, chartRibbon, pivotRibbon,
   definedNames, activeSheetId, onNameManagerClick, onDefineNameClick, onApplyNamesClick, onUseInFormula, onPasteNamesClick, onCreateFromSelectionClick,
-  filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter, onFlashFill, onRemoveDuplicates, onFind, onReplace, dataValidation }: RibbonProps) {
+  filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter, onFlashFill, onRemoveDuplicates, onFind, onReplace, dataValidation, comments }: RibbonProps) {
   const [active, setActive] = useState<string>('Home');
   const [trackedTableId, setTrackedTableId] = useState<string | undefined>(undefined);
   const [knownTables, setKnownTables] = useState<ReadonlySet<string>>(() => new Set());
@@ -367,8 +369,42 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
       {tabList.map(name => {
         const slug = name.replace(/[^A-Za-z0-9_-]/g, '-');
         return (
-          <div key={name} className="ribbon-panel" role="tabpanel" hidden={active !== name}
-            id={id + '-panel-' + slug} aria-labelledby={id + '-tab-' + slug}>
+          <div
+            key={name}
+            className="ribbon-panel"
+            role="tabpanel"
+            hidden={active !== name}
+            id={id + '-panel-' + slug}
+            aria-labelledby={id + '-tab-' + slug}
+            onMouseDown={event => {
+              const target = event.target as HTMLElement | null;
+              if (!target || target.closest('input, textarea, select, [contenteditable]')) return;
+              if (target.closest('button:not([aria-haspopup])')) {
+                event.preventDefault();
+              }
+            }}
+            onClick={event => {
+              if (event.detail <= 0) return;
+              const target = event.target as HTMLElement | null;
+              if (!target || target.closest('input, textarea, select, [contenteditable]')) return;
+              if (target.closest('button:not([aria-haspopup])')) {
+                requestAnimationFrame(() => {
+                  if (document.querySelector('dialog[open], .ribbon-flyout')) return;
+                  const activeEl = document.activeElement;
+                  if (
+                    activeEl === null ||
+                    activeEl === document.body ||
+                    activeEl === document.documentElement ||
+                    activeEl.closest('.ribbon')
+                  ) {
+                    if (!(activeEl instanceof HTMLElement && activeEl.matches('input, textarea, select, [contenteditable]'))) {
+                      onFocusGrid?.();
+                    }
+                  }
+                });
+              }
+            }}
+          >
           {name === 'Table Design' && activeTable ? (
             <TableDesignRibbon
               table={activeTable}
@@ -517,7 +553,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
               ]} />
               <EditMenu label="Clear" onEdit={onEdit} choices={[
                 ['Clear All', { kind: 'clear', mode: 'all' }], ['Clear Formats', { kind: 'clear', mode: 'formats' }],
-                ['Clear Contents', { kind: 'clear', mode: 'contents' }],
+                ['Clear Contents', { kind: 'clear', mode: 'contents' }], ['Clear Comments', { kind: 'clear', mode: 'comments' }],
               ]} />
               </div>
               <SortFilterHomeMenu filter={filter} onSort={onSort} onToggleFilter={onToggleFilter}
@@ -655,6 +691,8 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
                 ]}
               />
             </fieldset>
+          </> : name === 'Review' ? <>
+            {comments && <ReviewCommentsRibbon {...comments} />}
           </> : null}
           </div>
         );

@@ -8,7 +8,9 @@ import { evaluateSheetSparklines, type SheetSparklineResult } from '../calculati
 import type { ConditionalFormatRule } from '../core/conditional-format';
 import { findDataValidationAt } from '../core/data-validation';
 import type { BorderMode, BorderSegment } from '../core/formats/borders';
+import type { CommentGeometry } from '../application/comment-commands';
 import { mergeAt } from '../application/border-commands';
+import { CommentOverlay, type EditingCommentState } from '../features/comments/CommentOverlay';
 import { describeConditionalFormat } from './conditional-format-rendering';
 import { describeSparkline } from './sparkline-rendering';
 import { drawGesture, hitBorder, type BorderHit, type DrawGesture } from './border-geometry';
@@ -121,6 +123,14 @@ interface WorksheetProps {
   readonly onOpenFormatChartPane?: (chartId: DocumentId, el?: ChartSelectedElement) => void;
   readonly showValidationCircles?: boolean;
   readonly onCommitValidationValue?: (point: Coordinate, value: string) => void;
+  readonly showAllComments?: boolean;
+  readonly previewedComment?: Coordinate | undefined;
+  readonly editingComment?: EditingCommentState | undefined;
+  readonly commentAuthor?: string;
+  readonly onInsertOrEditComment?: (coord?: Coordinate) => void;
+  readonly onCommitComment?: (coord: Coordinate, text: string, geometry?: Partial<CommentGeometry>) => void;
+  readonly onCancelNewComment?: () => void;
+  readonly onMoveResizeComment?: (coord: Coordinate, geometry: Partial<CommentGeometry>) => void;
   readonly ref: Ref<WorksheetHandle>;
 }
 
@@ -278,6 +288,11 @@ export function Worksheet(props: WorksheetProps) {
   const [figureCursor, setFigureCursor] = useState<{ readonly ownerId: string; readonly x: number; readonly y: number }>();
   const figureDrag = useRef<FigureDrag | null>(null);
   const [validationOpenSignal, setValidationOpenSignal] = useState(0);
+  const [hoveredCommentCoord, setHoveredCommentCoord] = useState<Coordinate | undefined>(undefined);
+  const commentKeySet = useMemo(() => {
+    if (!sheet.comments?.length) return undefined;
+    return new Set(sheet.comments.map(c => cellKey(c)));
+  }, [sheet.comments]);
   const scale = zoom / 100;
   const [fontGeneration, setFontGeneration] = useState(0);
   useEffect(() => {
@@ -308,9 +323,11 @@ export function Worksheet(props: WorksheetProps) {
     if (next.equals(filteredRef.current)) return filteredRef.current;
     return (filteredRef.current = next);
   }, [sheet]);
-  const rows = useMemo(() => new GridAxis(worksheetViewport.rows, gridMetrics.row, sheet.rows, scale,
-    sheet.frozenPanes.rows, filtered.spans()), [sheet.rows, scale, sheet.frozenPanes.rows, filtered]);
-  const columns = useMemo(() => new GridAxis(worksheetViewport.columns, gridMetrics.column, sheet.columns, scale, sheet.frozenPanes.columns), [sheet.columns, scale, sheet.frozenPanes.columns]);
+  const defaultRowSize = sheet.defaultRowHeight ?? gridMetrics.row;
+  const defaultColumnSize = sheet.defaultColumnWidth ?? gridMetrics.column;
+  const rows = useMemo(() => new GridAxis(worksheetViewport.rows, defaultRowSize, sheet.rows, scale,
+    sheet.frozenPanes.rows, filtered.spans()), [defaultRowSize, sheet.rows, scale, sheet.frozenPanes.rows, filtered]);
+  const columns = useMemo(() => new GridAxis(worksheetViewport.columns, defaultColumnSize, sheet.columns, scale, sheet.frozenPanes.columns), [defaultColumnSize, sheet.columns, scale, sheet.frozenPanes.columns]);
   useEffect(() => {
     window.clearTimeout(shrinkTimer.current);
     const reset = { row: 1, column: 1 };
@@ -342,20 +359,20 @@ export function Worksheet(props: WorksheetProps) {
   const portHeight = Math.max(0, view.height - top);
   const scrollContentWidth = useMemo(() => smartAxisExtent(
     columns, usedBounds.maxColumn, explored.column, selectionMaxCol,
-    portWidth, gridMetrics.column * scale, smartScrollDefaults.minColumns, smartScrollDefaults.bufferColumns, usedBounds.extraWidthPx,
-  ), [columns, usedBounds.maxColumn, usedBounds.extraWidthPx, explored.column, selectionMaxCol, portWidth, scale]);
+    portWidth, defaultColumnSize * scale, smartScrollDefaults.minColumns, smartScrollDefaults.bufferColumns, usedBounds.extraWidthPx,
+  ), [columns, usedBounds.maxColumn, usedBounds.extraWidthPx, explored.column, selectionMaxCol, portWidth, defaultColumnSize, scale]);
   const scrollContentHeight = useMemo(() => smartAxisExtent(
     rows, usedBounds.maxRow, explored.row, selectionMaxRow,
-    portHeight, gridMetrics.row * scale, smartScrollDefaults.minRows, smartScrollDefaults.bufferRows, usedBounds.extraHeightPx,
-  ), [rows, usedBounds.maxRow, usedBounds.extraHeightPx, explored.row, selectionMaxRow, portHeight, scale]);
+    portHeight, defaultRowSize * scale, smartScrollDefaults.minRows, smartScrollDefaults.bufferRows, usedBounds.extraHeightPx,
+  ), [rows, usedBounds.maxRow, usedBounds.extraHeightPx, explored.row, selectionMaxRow, portHeight, defaultRowSize, scale]);
   const baseExtentWidth = useMemo(() => smartAxisExtent(
     columns, usedBounds.maxColumn, 1, selectionMaxCol,
-    portWidth, gridMetrics.column * scale, smartScrollDefaults.minColumns, smartScrollDefaults.bufferColumns, usedBounds.extraWidthPx,
-  ), [columns, usedBounds.maxColumn, usedBounds.extraWidthPx, selectionMaxCol, portWidth, scale]);
+    portWidth, defaultColumnSize * scale, smartScrollDefaults.minColumns, smartScrollDefaults.bufferColumns, usedBounds.extraWidthPx,
+  ), [columns, usedBounds.maxColumn, usedBounds.extraWidthPx, selectionMaxCol, portWidth, defaultColumnSize, scale]);
   const baseExtentHeight = useMemo(() => smartAxisExtent(
     rows, usedBounds.maxRow, 1, selectionMaxRow,
-    portHeight, gridMetrics.row * scale, smartScrollDefaults.minRows, smartScrollDefaults.bufferRows, usedBounds.extraHeightPx,
-  ), [rows, usedBounds.maxRow, usedBounds.extraHeightPx, selectionMaxRow, portHeight, scale]);
+    portHeight, defaultRowSize * scale, smartScrollDefaults.minRows, smartScrollDefaults.bufferRows, usedBounds.extraHeightPx,
+  ), [rows, usedBounds.maxRow, usedBounds.extraHeightPx, selectionMaxRow, portHeight, defaultRowSize, scale]);
   const extentRef = useRef({ width: scrollContentWidth, height: scrollContentHeight });
   extentRef.current = { width: scrollContentWidth, height: scrollContentHeight };
   const shrinkStateRef = useRef({ baseW: baseExtentWidth, baseH: baseExtentHeight, left, top });
@@ -380,10 +397,10 @@ export function Worksheet(props: WorksheetProps) {
       column: Math.max(exploredRef.current.column, nextCol),
     };
     const nextW = neededX > prevW
-      ? smartAxisExtent(columns, usedBounds.maxColumn, mergedExplored.column, selectionMaxCol, portX, gridMetrics.column * scale, smartScrollDefaults.minColumns, smartScrollDefaults.bufferColumns, usedBounds.extraWidthPx)
+      ? smartAxisExtent(columns, usedBounds.maxColumn, mergedExplored.column, selectionMaxCol, portX, defaultColumnSize * scale, smartScrollDefaults.minColumns, smartScrollDefaults.bufferColumns, usedBounds.extraWidthPx)
       : prevW;
     const nextH = neededY > prevH
-      ? smartAxisExtent(rows, usedBounds.maxRow, mergedExplored.row, selectionMaxRow, portY, gridMetrics.row * scale, smartScrollDefaults.minRows, smartScrollDefaults.bufferRows, usedBounds.extraHeightPx)
+      ? smartAxisExtent(rows, usedBounds.maxRow, mergedExplored.row, selectionMaxRow, portY, defaultRowSize * scale, smartScrollDefaults.minRows, smartScrollDefaults.bufferRows, usedBounds.extraHeightPx)
       : prevH;
     extentRef.current = { width: nextW, height: nextH };
     if (spacerRef.current) {
@@ -511,13 +528,13 @@ export function Worksheet(props: WorksheetProps) {
   function expandForScrollbarArrow(node: HTMLElement, direction: 'down' | 'right') {
     const origin = scrollOrigin(node);
     if (direction === 'down') {
-      if (extentRef.current.height < rows.total && origin.y + origin.portY >= extentRef.current.height - 3 * gridMetrics.row * scale) {
-        ensureContentExtent(node, extentRef.current.width, origin.y + origin.portY + 15 * gridMetrics.row * scale);
+      if (extentRef.current.height < rows.total && origin.y + origin.portY >= extentRef.current.height - 3 * defaultRowSize * scale) {
+        ensureContentExtent(node, extentRef.current.width, origin.y + origin.portY + 15 * defaultRowSize * scale);
       }
       return;
     }
-    if (extentRef.current.width < columns.total && origin.x + origin.portX >= extentRef.current.width - 2 * gridMetrics.column * scale) {
-      ensureContentExtent(node, origin.x + origin.portX + 8 * gridMetrics.column * scale, extentRef.current.height);
+    if (extentRef.current.width < columns.total && origin.x + origin.portX >= extentRef.current.width - 2 * defaultColumnSize * scale) {
+      ensureContentExtent(node, origin.x + origin.portX + 8 * defaultColumnSize * scale, extentRef.current.height);
     }
   }
 
@@ -583,12 +600,12 @@ export function Worksheet(props: WorksheetProps) {
     const node = scroll.current;
     if (!node) return;
     const dy = event.deltaMode === 1
-      ? event.deltaY * gridMetrics.row * scale
+      ? event.deltaY * defaultRowSize * scale
       : event.deltaMode === 2
         ? event.deltaY * node.clientHeight
         : event.deltaY;
     const dx = event.deltaMode === 1
-      ? event.deltaX * gridMetrics.column * scale
+      ? event.deltaX * defaultColumnSize * scale
       : event.deltaMode === 2
         ? event.deltaX * node.clientWidth
         : event.deltaX;
@@ -598,8 +615,8 @@ export function Worksheet(props: WorksheetProps) {
     const expandX = dx > 0 && extentRef.current.width < columns.total &&
       origin.x + origin.portX + dx >= extentRef.current.width - 2;
     if (!expandX && !expandY) return;
-    const neededX = expandX ? origin.x + origin.portX + Math.max(dx * 2, 8 * gridMetrics.column * scale) : extentRef.current.width;
-    const neededY = expandY ? origin.y + origin.portY + Math.max(dy * 2, 15 * gridMetrics.row * scale) : extentRef.current.height;
+    const neededX = expandX ? origin.x + origin.portX + Math.max(dx * 2, 8 * defaultColumnSize * scale) : extentRef.current.width;
+    const neededY = expandY ? origin.y + origin.portY + Math.max(dy * 2, 15 * defaultRowSize * scale) : extentRef.current.height;
     ensureContentExtent(node, neededX, neededY);
   }
   wheelHandlerRef.current = handleWheel;
@@ -1152,11 +1169,31 @@ export function Worksheet(props: WorksheetProps) {
       return;
     }
     const active = drag.current;
-    if (!active || active.id !== event.pointerId) return;
-    active.x = event.clientX;
-    active.y = event.clientY;
-    cancelAnimationFrame(frame.current);
-    moveDrag();
+    if (active && active.id === event.pointerId) {
+      if (hoveredCommentCoord) setHoveredCommentCoord(undefined);
+      active.x = event.clientX;
+      active.y = event.clientY;
+      cancelAnimationFrame(frame.current);
+      moveDrag();
+      return;
+    }
+    if (commentKeySet && !props.rangePicking && !props.editor && !props.editingComment && !props.borderTool) {
+      const localX = event.clientX - bounds.left;
+      const localY = event.clientY - bounds.top;
+      if (localX >= left && localY >= top && localX < node.clientWidth && localY < node.clientHeight) {
+        const pt = pointAt(localX, localY, 'cells');
+        const anchorPt = pt ? (mergeAt(sheet, pt.row, pt.column) ?? pt) : undefined;
+        const nextHover = anchorPt && commentKeySet.has(cellKey(anchorPt))
+          ? { row: anchorPt.row, column: anchorPt.column }
+          : undefined;
+        setHoveredCommentCoord(prev =>
+          prev?.row === nextHover?.row && prev?.column === nextHover?.column ? prev : nextHover);
+      } else if (hoveredCommentCoord) {
+        setHoveredCommentCoord(undefined);
+      }
+    } else if (hoveredCommentCoord) {
+      setHoveredCommentCoord(undefined);
+    }
   }
 
   function endDrag(event: PointerEvent<HTMLDivElement>) {
@@ -1231,6 +1268,13 @@ export function Worksheet(props: WorksheetProps) {
       if (rule?.type === 'list' && rule.showDropDown !== false && !props.rangePicking && !props.editor) {
         event.preventDefault();
         setValidationOpenSignal(n => n + 1);
+      }
+      return;
+    }
+    if (!event.nativeEvent.isComposing && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && event.key === 'F2') {
+      if (!props.rangePicking && !props.editor) {
+        event.preventDefault();
+        props.onInsertOrEditComment?.(selection.anchor);
       }
       return;
     }
@@ -1469,7 +1513,10 @@ export function Worksheet(props: WorksheetProps) {
         onScroll={handleScroll} onKeyDown={keyDown}
         onMouseDown={event => { handleScrollbarArrowDown(event); }}
         onPointerDown={event => { if (event.button === 0) pointerHeld.current = true; handleScrollbarArrowDown(event); pointerDown(event); }} onPointerMove={pointerMove}
-        onPointerLeave={event => { if (!resize.current) event.currentTarget.style.cursor = ''; }}
+        onPointerLeave={event => {
+          if (!resize.current) event.currentTarget.style.cursor = '';
+          setHoveredCommentCoord(undefined);
+        }}
         onCopy={event => props.onClipboard(event, 'copy')} onCut={event => props.onClipboard(event, 'cut')}
         onPaste={event => props.onClipboard(event, 'paste')}
         onContextMenu={event => {
@@ -1767,6 +1814,23 @@ export function Worksheet(props: WorksheetProps) {
           />
         );
       })()}
+      {!props.rangePicking && !props.editor && (sheet.comments?.length || props.editingComment?.sheetId === sheet.id) && (
+        <CommentOverlay
+          sheet={sheet}
+          scale={scale}
+          showAllComments={Boolean(props.showAllComments)}
+          hoveredCoord={hoveredCommentCoord}
+          previewedCoord={props.previewedComment}
+          editingComment={props.editingComment}
+          defaultAuthor={props.commentAuthor ?? ''}
+          cellBounds={cellBounds}
+          viewport={{ left, top, width: view.width, height: view.height }}
+          onStartEdit={coord => props.onInsertOrEditComment?.(coord)}
+          onCommitEdit={(coord, text, geometry) => props.onCommitComment?.(coord, text, geometry)}
+          onCancelNewEdit={() => props.onCancelNewComment?.()}
+          onMoveResize={(coord, geometry) => props.onMoveResizeComment?.(coord, geometry)}
+        />
+      )}
       {!props.rangePicking && !props.editor && (() => {
         const activeRule = findDataValidationAt(sheet, selection.anchor);
         if (!activeRule) return null;

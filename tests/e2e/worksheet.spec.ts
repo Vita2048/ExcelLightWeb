@@ -195,7 +195,7 @@ test('ribbon operates by keyboard, changes view independently of chrome, and exp
   await expect(page.getByRole('tab', { name: 'Insert' })).toBeFocused();
   await expect(page.getByRole('tabpanel').getByRole('button', { name: 'Table', exact: true })).toBeVisible();
   await page.keyboard.press('End');
-  await expect(page.getByRole('tab', { name: 'View' })).toBeFocused();
+  await expect(page.getByRole('tab', { name: 'View', exact: true })).toBeFocused();
   const titleHeight = (await page.locator('.title-bar').boundingBox())!.height;
   const formulaBar = page.getByRole('textbox', { name: 'Formula bar' });
   await page.getByRole('checkbox', { name: 'Formula Bar' }).uncheck();
@@ -217,7 +217,7 @@ test('semantic worksheet and command controls pass axe on a narrow viewport', as
   // The test runner injects axe as a pre-document init script; production CSP stays restrictive.
   await page.context().addInitScript(axe.source);
   await page.goto(path);
-  await page.getByRole('tab', { name: 'View' }).click();
+  await page.getByRole('tab', { name: 'View', exact: true }).click();
   await page.getByRole('grid').focus();
   const result = await page.evaluate(async () => (await (window as Window & { axe?: typeof axe }).axe!.run({
     runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] },
