@@ -256,6 +256,65 @@ function validateDimensions(dimensions: readonly AxisDimension[], max: number): 
   }
 }
 
+import type { FilterClause, FilterComparisonOp, FilterCondition, SortLevel, SortOn } from './workbook';
+
+const filterComparisonOps: ReadonlySet<FilterComparisonOp> = new Set([
+  'eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'beginsWith', 'endsWith', 'contains', 'notContains',
+]);
+const sortOnModes: ReadonlySet<SortOn> = new Set(['values', 'cellColor', 'fontColor', 'icon']);
+
+function validateSortLevel(level: SortLevel, minCol: number, maxCol: number): void {
+  requireDocument(level && typeof level === 'object' && inRange(level.column, minCol, maxCol) &&
+    sortOnModes.has(level.on) && typeof level.ascending === 'boolean', 'Invalid sort level.');
+  if (level.color !== undefined) {
+    requireDocument(typeof level.color === 'string' && isFilterRgb(level.color), 'Invalid sort color.');
+  }
+  if (level.icon !== undefined) {
+    requireDocument(typeof level.icon === 'string' && validText(level.icon, 64), 'Invalid sort icon.');
+  }
+  if (level.customList !== undefined) {
+    requireDocument(Array.isArray(level.customList) && level.customList.length <= 256 &&
+      level.customList.every(item => validText(item, 256)), 'Invalid custom sort list.');
+  }
+}
+
+function isFilterRgb(rgb: string): boolean {
+  return rgb === '' || /^[0-9A-F]{6}$/u.test(rgb);
+}
+
+function validateFilterClause(clause: FilterClause): void {
+  requireDocument(clause && typeof clause === 'object' && filterComparisonOps.has(clause.op), 'Invalid filter operator.');
+  if (typeof clause.value === 'number') {
+    requireDocument(Number.isFinite(clause.value), 'Invalid numeric filter value.');
+  } else {
+    requireDocument(validText(clause.value), 'Invalid text filter value.');
+  }
+}
+
+function validateFilterCondition(condition: FilterCondition): void {
+  requireDocument(condition && typeof condition === 'object', 'Invalid filter condition.');
+  switch (condition.kind) {
+    case 'custom':
+      requireDocument(condition.logic === 'and' || condition.logic === 'or', 'Invalid filter logic.');
+      validateFilterClause(condition.first);
+      if (condition.second !== undefined) validateFilterClause(condition.second);
+      break;
+    case 'top10':
+      requireDocument(typeof condition.top === 'boolean' && typeof condition.percent === 'boolean' &&
+        Number.isInteger(condition.count) && condition.count >= 1 && condition.count <= 500, 'Invalid Top 10 filter condition.');
+      break;
+    case 'average':
+      requireDocument(typeof condition.above === 'boolean', 'Invalid average filter condition.');
+      break;
+    case 'color':
+      requireDocument((condition.target === 'fill' || condition.target === 'font') &&
+        typeof condition.rgb === 'string' && isFilterRgb(condition.rgb), 'Invalid color filter condition.');
+      break;
+    default:
+      throw new DocumentError('Unsupported filter condition.');
+  }
+}
+
 function validateFilter(filter: SheetDocument['filter']): void {
   if (filter === undefined) return;
   validateExtent(filter);
@@ -263,15 +322,39 @@ function validateFilter(filter: SheetDocument['filter']): void {
   requireDocument(Array.isArray(filter.criteria) && filter.criteria.length <= filter.columns, 'Invalid filter criteria.');
   requireDocument(filter.sort === undefined || filter.sort && inRange(filter.sort.column, filter.column, max) &&
     typeof filter.sort.ascending === 'boolean', 'Invalid filter sort.');
+  if (filter.sortLevels !== undefined) {
+    requireDocument(Array.isArray(filter.sortLevels) && filter.sortLevels.length >= 1 && filter.sortLevels.length <= 64,
+      'Invalid filter sort levels.');
+    for (const level of filter.sortLevels) validateSortLevel(level, filter.column, max);
+  }
   const columns = new Set<number>();
   for (const criterion of filter.criteria) {
     requireDocument(criterion && inRange(criterion.column, filter.column, max) && !columns.has(criterion.column),
       'Invalid or duplicate filter column.');
     columns.add(criterion.column);
-    requireDocument(Array.isArray(criterion.allowed) && criterion.allowed.length <= limits.rows &&
-      criterion.allowed.every((value: string) => validText(value)) &&
-      new Set(criterion.allowed).size === criterion.allowed.length, 'Invalid or duplicate filter value.');
+    requireDocument(criterion.allowed !== undefined || criterion.condition !== undefined,
+      'Filter criterion requires allowed values or a condition.');
+    if (criterion.allowed !== undefined) {
+      requireDocument(Array.isArray(criterion.allowed) && criterion.allowed.length <= limits.rows &&
+        criterion.allowed.every((value: string) => validText(value)) &&
+        new Set(criterion.allowed).size === criterion.allowed.length, 'Invalid or duplicate filter value.');
+    }
+    if (criterion.condition !== undefined) {
+      validateFilterCondition(criterion.condition);
+    }
   }
+}
+
+function validateSortState(sortState: SheetDocument['sortState']): void {
+  if (sortState === undefined) return;
+  requireDocument(typeof sortState === 'object' && sortState !== null, 'Invalid sort state.');
+  validateExtent(sortState.range);
+  requireDocument(typeof sortState.header === 'boolean' && typeof sortState.caseSensitive === 'boolean',
+    'Invalid sort state flags.');
+  requireDocument(Array.isArray(sortState.levels) && sortState.levels.length >= 1 && sortState.levels.length <= 64,
+    'Invalid sort state levels.');
+  const max = sortState.range.column + sortState.range.columns - 1;
+  for (const level of sortState.levels) validateSortLevel(level, sortState.range.column, max);
 }
 
 function validateCfvoThreshold(threshold: CfvoThreshold): void {
@@ -570,6 +653,7 @@ function validateSheets(document: WorkbookDocument, addId: (id: DocumentId) => v
     validateDimensions(sheet.rows, limits.rows);
     validateDimensions(sheet.columns, limits.columns);
     validateFilter(sheet.filter);
+    validateSortState(sheet.sortState);
     validateConditionalFormats(sheet.conditionalFormats, addId);
     validateSparklineGroups(sheet.sparklineGroups, addId);
     validateDataValidations(sheet.dataValidations, addId);

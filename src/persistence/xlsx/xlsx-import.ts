@@ -27,6 +27,7 @@ import { supportedFunctions } from '../../calculation/formula-functions';
 import { desktopZipBudget } from '../bounded-zip';
 import { PackageException } from '../native';
 import { commentsRelType, readSheetComments, vmlDrawingRelType } from './xlsx-comments';
+import { readAutoFilterElement, readSheetAutoFilter, readWorksheetSortState } from './xlsx-autofilter';
 import { readSheetConditionalFormats } from './xlsx-conditional-formats';
 import { readSheetDataValidations } from './xlsx-data-validations';
 import { readDynamicArrayMetadata, sheetMetadataRelType } from './xlsx-metadata';
@@ -660,9 +661,27 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
   });
 
   const freeze = readFreeze(raw, report);
-  if (firstChild(raw, 'autoFilter')) {
-    report.add(exchangeCodes.filterFreeze, 'Excel AutoFilter criteria/sort indicators are omitted; manually hidden rows remain hidden.');
-  }
+  const rawAutoFilter = readSheetAutoFilter(raw, styles, report);
+  const resolvedFilter: SheetFilter | undefined = sheetFilter
+    ? (rawAutoFilter && rawAutoFilter.row === sheetFilter.row && rawAutoFilter.column === sheetFilter.column &&
+      rawAutoFilter.columns === sheetFilter.columns
+      ? {
+          ...sheetFilter,
+          criteria: sheetFilter.criteria.length > 0 ? sheetFilter.criteria : rawAutoFilter.criteria,
+          ...((sheetFilter.sort ?? rawAutoFilter.sort) ? { sort: sheetFilter.sort ?? rawAutoFilter.sort } : {}),
+          ...((sheetFilter.sortLevels ?? rawAutoFilter.sortLevels) ? { sortLevels: sheetFilter.sortLevels ?? rawAutoFilter.sortLevels } : {}),
+        }
+      : sheetFilter)
+    : rawAutoFilter;
+  const standaloneSortState = !rawAutoFilter ? readWorksheetSortState(raw, styles, report) : undefined;
+  const resolvedSortState = standaloneSortState ?? (resolvedFilter?.sortLevels?.length
+    ? {
+        range: { row: resolvedFilter.row, column: resolvedFilter.column, rows: resolvedFilter.rows, columns: resolvedFilter.columns },
+        header: true,
+        caseSensitive: false,
+        levels: resolvedFilter.sortLevels,
+      }
+    : undefined);
   if (firstChild(raw, 'sheetProtection')) report.add(exchangeCodes.protection, 'Worksheet protection is not retained.');
   const dataValidations = readSheetDataValidations(raw, makeId, report);
   const conditionalFormats = readSheetConditionalFormats(raw, styles, makeId, report);
@@ -679,7 +698,8 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
     ...(dimensions.defaultColumnWidth !== undefined ? { defaultColumnWidth: dimensions.defaultColumnWidth } : {}),
     merges,
     frozenPanes: freeze,
-    ...(sheetFilter ? { filter: sheetFilter } : {}),
+    ...(resolvedFilter ? { filter: resolvedFilter } : {}),
+    ...(resolvedSortState ? { sortState: resolvedSortState } : {}),
     ...(dataValidations.length > 0 ? { dataValidations } : {}),
     ...(conditionalFormats.length > 0 ? { conditionalFormats } : {}),
     ...(sparklineGroups.length > 0 ? { sparklineGroups } : {}),
@@ -862,6 +882,8 @@ interface ParsedSheetMeta {
 function importTables(
   sheetMetas: readonly ParsedSheetMeta[],
   parts: ReadonlyMap<string, Uint8Array>,
+  styles: ReturnType<typeof readStyles>,
+  report: XlsxReport,
   makeId: IdFactory,
 ): {
   readonly tables: readonly WorkbookName[];
@@ -950,12 +972,15 @@ function importTables(
         importedTableParts.add(key);
 
         if (headerRow && filterButton && !filterBySheetId.has(sheetMeta.id)) {
+          const parsedAf = readAutoFilterElement(firstChild(root, 'autoFilter'), styles, report, firstChild(root, 'sortState'));
           filterBySheetId.set(sheetMeta.id, {
             row: area.row,
             column: area.column,
             rows: Math.max(1, area.rows - (totalRow ? 1 : 0)),
             columns: area.columns,
-            criteria: [],
+            criteria: parsedAf?.criteria ?? [],
+            ...(parsedAf?.sort ? { sort: parsedAf.sort } : {}),
+            ...(parsedAf?.sortLevels ? { sortLevels: parsedAf.sortLevels } : {}),
           });
         }
       } catch {
@@ -1325,7 +1350,7 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
     });
   }
 
-  const { tables, filterBySheetId, importedTableParts } = importTables(sheetMetas, parts, makeId);
+  const { tables, filterBySheetId, importedTableParts } = importTables(sheetMetas, parts, styles, report, makeId);
 
   const dynamicArrayCm = readDynamicArrayMetadata(parts.get((sheetMetadataTarget ?? 'xl/metadata.xml').toLowerCase()));
   const counters = { cells: 0, formulas: 0 };

@@ -37,13 +37,67 @@ export interface FrozenPanes {
   readonly rows: number;
   readonly columns: number;
 }
+export type SortOn = 'values' | 'cellColor' | 'fontColor' | 'icon';
+export interface SortLevel {
+  readonly column: number;
+  readonly on: SortOn;
+  readonly ascending: boolean;
+  readonly color?: string;
+  readonly icon?: string;
+  readonly customList?: readonly string[];
+}
+export type FilterComparisonOp =
+  | 'eq'
+  | 'neq'
+  | 'gt'
+  | 'gte'
+  | 'lt'
+  | 'lte'
+  | 'beginsWith'
+  | 'endsWith'
+  | 'contains'
+  | 'notContains';
+export interface FilterClause {
+  readonly op: FilterComparisonOp;
+  readonly value: string | number;
+}
+export type FilterCondition =
+  | {
+      readonly kind: 'custom';
+      readonly logic: 'and' | 'or';
+      readonly first: FilterClause;
+      readonly second?: FilterClause;
+    }
+  | {
+      readonly kind: 'top10';
+      readonly top: boolean;
+      readonly percent: boolean;
+      readonly count: number;
+    }
+  | {
+      readonly kind: 'average';
+      readonly above: boolean;
+    }
+  | {
+      readonly kind: 'color';
+      readonly target: 'fill' | 'font';
+      readonly rgb: string;
+    };
 export interface FilterCriterion {
   readonly column: number;
-  readonly allowed: readonly string[];
+  readonly allowed?: readonly string[];
+  readonly condition?: FilterCondition;
 }
 export interface SheetFilter extends CellExtent {
   readonly criteria: readonly FilterCriterion[];
   readonly sort?: { readonly column: number; readonly ascending: boolean };
+  readonly sortLevels?: readonly SortLevel[];
+}
+export interface SheetSortState {
+  readonly range: CellExtent;
+  readonly header: boolean;
+  readonly caseSensitive: boolean;
+  readonly levels: readonly SortLevel[];
 }
 
 export interface TableDesign {
@@ -202,6 +256,7 @@ export interface SheetDocument {
   readonly merges: readonly CellExtent[];
   readonly frozenPanes: FrozenPanes;
   readonly filter?: SheetFilter;
+  readonly sortState?: SheetSortState;
   readonly conditionalFormats?: readonly ConditionalFormatRule[];
   readonly sparklineGroups?: readonly SparklineGroup[];
   readonly dataValidations?: readonly DataValidationRule[];

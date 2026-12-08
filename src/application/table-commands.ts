@@ -194,9 +194,11 @@ function syncFilter(document: WorkbookDocument, table: WorkbookName, prior?: Wor
   const { row, column, rows, columns } = tableInputExtent(table);
   const inColumn = (index: number) => index >= column && index < column + columns;
   const sort = owned?.sort;
+  const sortLevels = owned?.sortLevels?.filter(level => inColumn(level.column));
   return replaceSheet(document, { ...sheet, filter: { row, column, rows, columns,
     criteria: owned?.criteria.filter(item => inColumn(item.column)) ?? [],
-    ...(sort && inColumn(sort.column) && { sort }) } });
+    ...(sort && inColumn(sort.column) && { sort }),
+    ...(sortLevels && sortLevels.length > 0 && { sortLevels }) } });
 }
 
 export function defineName(basis: WorkbookSnapshot, entry: WorkbookName): StructureCommand {

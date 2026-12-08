@@ -127,8 +127,11 @@ test('uses the desktop Sort dialog, its options, the sort warning and the Home S
   await expect(sort.getByRole('combobox', { name: 'Sort column' })).toHaveValue('1');
   await expect(sort.getByRole('combobox', { name: 'Sort column' }).locator('option')).toHaveText(['Name', 'Score']);
   await expect(sort.getByRole('combobox', { name: 'Sort on' })).toHaveValue('values');
+  await expect(sort.getByRole('combobox', { name: 'Sort on' }).locator('option'))
+    .toHaveText(['Cell Values', 'Cell Color', 'Font Color', 'Conditional Formatting Icon']);
   await expect(sort.getByRole('combobox', { name: 'Sort order' })).toHaveValue('asc');
-  await expect(sort.getByRole('combobox', { name: 'Sort order' }).locator('option')).toHaveText(['A to Z', 'Z to A']);
+  await expect(sort.getByRole('combobox', { name: 'Sort order' }).locator('option')).toHaveText(['A to Z', 'Z to A', 'Custom List...']);
+  await expect(sort.getByRole('button', { name: /Custom list/i })).toHaveCount(0);
 
   await sort.getByRole('button', { name: 'Options...' }).click();
   await expect(sort).toBeHidden();
@@ -305,4 +308,154 @@ test('filters a column to (Blanks) only', async ({ page }) => {
   await expect(page.getByRole('gridcell', { name: 'A2, T-1' })).toBeAttached();
   await expect(page.getByRole('gridcell', { name: 'A3, T-2' })).toBeAttached();
   await expect(page.getByRole('gridcell', { name: 'A4, T-3' })).toBeAttached();
+});
+
+test('performs multi-level sorting and conditional Number Filters with live SUBTOTAL updates', async ({ page }) => {
+  await page.goto(path);
+  await enter(page, [
+    ['A1', 'Dept'], ['B1', 'Score'],
+    ['A2', 'Sales'], ['B2', '10'],
+    ['A3', 'Ops'], ['B3', '30'],
+    ['A4', 'Ops'], ['B4', '20'],
+    ['A5', 'Sales'], ['B5', '40'],
+    ['A7', 'Total'], ['B7', '=SUBTOTAL(109,B2:B5)'],
+  ]);
+
+  // Multi-level sort: Dept A->Z, then Score Largest to Smallest.
+  await extend(page, 'A1', 4, 1);
+  await page.getByRole('tab', { name: 'Data', exact: true }).click();
+  await page.getByRole('button', { name: 'Sort', exact: true }).click();
+  const sort = page.getByRole('dialog', { name: 'Sort', exact: true });
+  await sort.getByRole('button', { name: 'Add Level' }).click();
+  await sort.getByRole('combobox', { name: 'Sort column 2' }).selectOption('2');
+  await sort.getByRole('combobox', { name: 'Sort order 2' }).selectOption('desc');
+  await sort.getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(sort).toBeHidden();
+
+  await expect(page.locator('.edit-status')).toContainText('Sorted A1:B5 by 2 levels.');
+  await expect(page.getByRole('gridcell', { name: 'A2, Ops' })).toBeAttached();
+  await expect(page.getByRole('gridcell', { name: 'B2, 30' })).toBeAttached();
+  await expect(page.getByRole('gridcell', { name: 'B3, 20' })).toBeAttached();
+  await expect(page.getByRole('gridcell', { name: 'A4, Sales' })).toBeAttached();
+  await expect(page.getByRole('gridcell', { name: 'B4, 40' })).toBeAttached();
+
+  // Filter Score > 25 via Number Filters -> Greater Than...
+  await go(page, 'A1');
+  await page.getByRole('button', { name: 'Filter', exact: true }).click();
+  await page.getByRole('button', { name: 'Filter Score', exact: true }).click();
+  const dropdown = page.getByRole('dialog', { name: 'Filter Score', exact: true });
+  await dropdown.getByRole('button', { name: /Number Filters/ }).click();
+  await dropdown.getByRole('menuitem', { name: 'Greater Than...' }).click();
+  const custom = page.getByRole('dialog', { name: 'Custom AutoFilter', exact: true });
+  await custom.getByRole('textbox', { name: 'First value' }).fill('25');
+  await custom.getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(custom).toBeHidden();
+
+  await expect(page.locator('.edit-status')).toContainText('Filtered Score. 2 of 4 records');
+  await expect(page.getByRole('gridcell', { name: 'B7, 70' })).toBeAttached();
+
+  // Switch Score filter to Above Average (mean of 10, 20, 30, 40 = 25 -> 30 and 40 -> sum 70)
+  await page.getByRole('button', { name: 'Filter Score', exact: true }).click();
+  const reopened = page.getByRole('dialog', { name: 'Filter Score', exact: true });
+  await reopened.getByRole('button', { name: /Number Filters/ }).click();
+  await reopened.getByRole('menuitem', { name: 'Above Average' }).click();
+  await expect(page.getByRole('gridcell', { name: 'B7, 70' })).toBeAttached();
+});
+
+test('retains multi-level table sort state when reopening Sort dialog and shows sort arrows on all sorted columns', async ({ page }) => {
+  await page.goto(path);
+  await enter(page, [
+    ['A1', 'Region'], ['B1', 'Units'],
+    ['A2', 'West'], ['B2', '10'],
+    ['A3', 'East'], ['B3', '50'],
+    ['A4', 'East'], ['B4', '20'],
+  ]);
+  await go(page, 'A1');
+  await page.getByRole('tab', { name: 'Insert', exact: true }).click();
+  await page.getByRole('button', { name: 'Table', exact: true }).click();
+  const create = page.getByRole('dialog', { name: 'Create Table' });
+  await create.getByRole('textbox', { name: 'Range', exact: true }).fill("='Sheet1'!$A$1:$B$4");
+  await create.getByRole('checkbox', { name: 'My table has headers' }).check();
+  await create.getByRole('button', { name: 'OK', exact: true }).click();
+
+  await go(page, 'A1');
+  await page.getByRole('tab', { name: 'Data', exact: true }).click();
+  await page.getByRole('button', { name: 'Sort', exact: true }).click();
+  const sort = page.getByRole('dialog', { name: 'Sort', exact: true });
+  await sort.getByRole('button', { name: 'Add Level' }).click();
+  await sort.getByRole('combobox', { name: 'Sort column 2' }).selectOption('2');
+  await sort.getByRole('combobox', { name: 'Sort order 2' }).selectOption('desc');
+  await sort.getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(sort).toBeHidden();
+
+  // Both sorted table header funnel buttons must show their respective sort direction arrows.
+  await expect(page.getByRole('button', { name: 'Filter Region', exact: true })).toHaveAttribute('data-sort', 'asc');
+  await expect(page.getByRole('button', { name: 'Filter Units', exact: true })).toHaveAttribute('data-sort', 'desc');
+
+  // Reopening Sort dialog preserves both levels.
+  await page.getByRole('button', { name: 'Sort', exact: true }).click();
+  const reopenedSort = page.getByRole('dialog', { name: 'Sort', exact: true });
+  await expect(reopenedSort.getByRole('combobox', { name: 'Sort column', exact: true })).toHaveValue('1');
+  await expect(reopenedSort.getByRole('combobox', { name: 'Sort order', exact: true })).toHaveValue('asc');
+  await expect(reopenedSort.getByRole('combobox', { name: 'Sort column 2', exact: true })).toHaveValue('2');
+  await expect(reopenedSort.getByRole('combobox', { name: 'Sort order 2', exact: true })).toHaveValue('desc');
+
+  // Deleting all levels in Sort dialog and clicking OK clears header sort arrows.
+  await reopenedSort.getByRole('button', { name: 'Delete Level' }).click();
+  await reopenedSort.getByRole('button', { name: 'Delete Level' }).click();
+  await expect(reopenedSort.getByRole('button', { name: 'Delete Level' })).toBeDisabled();
+  await reopenedSort.getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(reopenedSort).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Filter Region', exact: true })).not.toHaveAttribute('data-sort', /.+/);
+  await expect(page.getByRole('button', { name: 'Filter Units', exact: true })).not.toHaveAttribute('data-sort', /.+/);
+});
+
+test('supports NEW LIST in Custom Lists, disables predefined lists, and remembers non-table sort after moving away and back', async ({ page }) => {
+  await page.goto(path);
+  await enter(page, [
+    ['A1', 'Priority'], ['B1', 'Item'],
+    ['A2', 'Low'], ['B2', '2'],
+    ['A3', 'High'], ['B3', '1'],
+    ['A4', 'Medium'], ['B4', '3'],
+  ]);
+
+  await go(page, 'A1');
+  await page.getByRole('tab', { name: 'Data', exact: true }).click();
+  await page.getByRole('button', { name: 'Sort', exact: true }).click();
+  const sort = page.getByRole('dialog', { name: 'Sort', exact: true });
+
+  // Open Custom Lists from Order dropdown.
+  await sort.getByRole('combobox', { name: 'Sort order', exact: true }).selectOption('custom');
+  const lists = page.getByRole('dialog', { name: 'Custom Lists', exact: true });
+  await expect(lists).toBeVisible();
+  const entries = lists.getByRole('textbox', { name: 'List entries' });
+  await expect(entries).toBeEnabled();
+
+  // Selecting a predefined list disables editing the entries textarea and Add button.
+  await lists.getByRole('option', { name: 'Sun, Mon, Tue, Wed, Thu, Fri, Sat' }).click();
+  await expect(entries).toBeDisabled();
+  await expect(lists.getByRole('button', { name: 'Add', exact: true })).toBeDisabled();
+
+  // Switching back to NEW LIST lets the user create and save a custom list.
+  await lists.getByRole('option', { name: 'NEW LIST' }).click();
+  await expect(entries).toBeEnabled();
+  await entries.fill('High\nMedium\nLow');
+  await lists.getByRole('button', { name: 'Add', exact: true }).click();
+  await lists.getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(lists).toBeHidden();
+
+  await sort.getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(sort).toBeHidden();
+  await expect(page.getByRole('gridcell', { name: 'A2, High' })).toBeAttached();
+  await expect(page.getByRole('gridcell', { name: 'A3, Medium' })).toBeAttached();
+  await expect(page.getByRole('gridcell', { name: 'A4, Low' })).toBeAttached();
+
+  // Move caret completely outside the sorted block, then move back and reopen Sort dialog.
+  await go(page, 'E8');
+  await go(page, 'B3');
+  await page.getByRole('button', { name: 'Sort', exact: true }).click();
+  const reopened = page.getByRole('dialog', { name: 'Sort', exact: true });
+  await expect(reopened.getByRole('combobox', { name: 'Sort column', exact: true })).toHaveValue('1');
+  await expect(reopened.getByRole('combobox', { name: 'Sort order', exact: true })).toHaveValue('custom-asc');
+  await reopened.getByRole('button', { name: 'Cancel', exact: true }).click();
 });

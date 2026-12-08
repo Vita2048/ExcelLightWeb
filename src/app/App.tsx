@@ -32,9 +32,11 @@ import { FormatCellsDialog, type FormatTab } from '../features/formatting/Format
 import { activeFormatBrush, captureFormatBrush, formatStyles, paintStyles, type FormatBrush } from '../application/style-commands';
 import { underlinePatch, updateAppearance, type AppearancePatch } from '../core/formats/appearance';
 import { changeDimensions, changeSheet, editAxis } from '../application/structure-commands';
+import type { FilterComparisonOp, FilterCondition } from '../core/workbook';
 import {
-  columnValues, currentRegion, filterRange, filteredRows, flashFill, headerLabel, localeTextOrder, looksLikeHeader,
-  rangeLabel, recordSummary, removeDuplicates, setFilter, sortData, sortKeyFor, type FilterValue,
+  clearSortState, columnColors, columnValues, currentRegion, filterRange, filteredRows, flashFill, headerLabel,
+  localeTextOrder, looksLikeHeader, rangeLabel, recordSummary, removeDuplicates, setFilter, sortData, sortDataMulti,
+  sortKeyFor, type FilterValue,
 } from '../application/data-commands';
 import {
   emptySearchHistory, findMatches, matchLabel, rememberSearch, replaceMatches, searchResultRows,
@@ -45,7 +47,9 @@ import { FindReplaceDialog, type SearchOutcome } from '../features/search/FindRe
 import { ZoomDialog } from '../features/view/ZoomDialog';
 import { columnLetters } from '../core/formula-references';
 import type { RowMask } from '../core/row-mask';
-import { FilterDropdown } from '../features/data/FilterDropdown';
+import {
+  CustomAutoFilterDialog, FilterDropdown, Top10AutoFilterDialog, type FilterColorOptions,
+} from '../features/data/FilterDropdown';
 import {
   RemoveDuplicatesDialog, RemoveDuplicatesResultDialog, RemoveDuplicatesWarningDialog,
 } from '../features/data/RemoveDuplicatesDialog';
@@ -443,7 +447,17 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   }>();
   const [filterMenu, setFilterMenu] = useState<{
     basis: WorkbookSnapshot; column: number; header: string; textColumn: boolean; values: readonly FilterValue[];
-    selected: readonly string[]; hasColumnFilter: boolean; anchor: { x: number; y: number };
+    colors: FilterColorOptions; selected: readonly string[]; activeCondition?: FilterCondition;
+    hasColumnFilter: boolean; anchor: { x: number; y: number };
+  }>();
+  const [customFilterDialog, setCustomFilterDialog] = useState<{
+    basis: WorkbookSnapshot; column: number; header: string; textColumn: boolean;
+    initialCondition?: Extract<FilterCondition, { readonly kind: 'custom' }>;
+    initialFirstOp: FilterComparisonOp; initialSecondOp?: FilterComparisonOp;
+  }>();
+  const [top10FilterDialog, setTop10FilterDialog] = useState<{
+    basis: WorkbookSnapshot; column: number; header: string;
+    initialCondition?: Extract<FilterCondition, { readonly kind: 'top10' }>;
   }>();
   const [searchDialog, setSearchDialog] = useState<{ replace: boolean; sheetId: string }>();
   const [searchHistory, setSearchHistory] = useState<SearchHistory>(emptySearchHistory);
@@ -3263,15 +3277,19 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
 
   function runSort(range: SortExtent, draft: SortDraft) {
     const basis = session.capture();
-    const outcome = session.execute(sortData(basis, { sheetId: sheet.id, ...range }, draft.column,
-      draft.header, draft.ascending, draft.caseSensitive, textOrder));
+    const outcome = session.execute(sortDataMulti(basis, { sheetId: sheet.id, ...range }, draft.levels,
+      draft.header, draft.caseSensitive, textOrder));
     if (outcome.changed) {
       editing.selectionChanged();
       editing.clearCut();
       workbookChanged(true);
     }
-    editing.report('Sorted ' + rangeLabel(range) + ' by column ' + columnLetters(draft.column) + ', ' +
-      (draft.ascending ? 'smallest to largest' : 'largest to smallest') + '. Records moved together.');
+    const primary = draft.levels[0]!;
+    editing.report(draft.levels.length === 1 && primary.on === 'values'
+      ? 'Sorted ' + rangeLabel(range) + ' by column ' + columnLetters(primary.column) + ', ' +
+        (primary.ascending ? 'smallest to largest' : 'largest to smallest') + '. Records moved together.'
+      : 'Sorted ' + rangeLabel(range) + ' by ' + draft.levels.length + ' ' +
+        (draft.levels.length === 1 ? 'level' : 'levels') + '. Records moved together.');
     scheduleFocusGrid();
   }
 
@@ -3304,15 +3322,42 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         }
         range = choice === 'expand' ? region : selectedRange;
       } else range = selectedRange;
-      const filterHeader = sheet.filter && range.row === sheet.filter.row && lastRow(range) === lastRow(sheet.filter);
+      const tableInput = activeTable ? tableInputExtent(activeTable) : undefined;
+      const expectedTop = tableInput ? tableInput.row : range.row;
+      const expectedBottom = tableInput ? lastRow(tableInput) : lastRow(range);
+      const filterHeader = sheet.filter && expectedTop === sheet.filter.row &&
+        range.column === sheet.filter.column &&
+        lastColumn(range) === lastColumn(sheet.filter) &&
+        expectedBottom === lastRow(sheet.filter);
+      const existingLevels = filterHeader && sheet.filter?.sortLevels?.length
+        ? sheet.filter.sortLevels.filter(level => level.column >= range.column && level.column <= lastColumn(range))
+        : undefined;
       const applied = filterHeader && sheet.filter?.sort && sheet.filter.sort.column >= range.column &&
         sheet.filter.sort.column <= lastColumn(range) ? sheet.filter.sort : undefined;
+      const savedSort = sheet.sortState;
+      const matchesSavedSort = !!savedSort && savedSort.levels.length > 0 && (
+        (savedSort.range.row === range.row && savedSort.range.column === range.column &&
+          savedSort.range.rows === range.rows && savedSort.range.columns === range.columns) ||
+        (!savedSort.header && savedSort.range.column === range.column && savedSort.range.columns === range.columns &&
+          savedSort.range.row === range.row + 1 && savedSort.range.rows === range.rows - 1)
+      );
+      const restoredLevels = existingLevels?.length
+        ? existingLevels
+        : matchesSavedSort
+          ? savedSort.levels
+          : undefined;
       const draft: SortDraft = {
-        column: dialog && applied ? applied.column : clamp(selection.anchor.column, range.column, lastColumn(range)),
+        levels: dialog && restoredLevels?.length
+          ? restoredLevels
+          : [{
+              column: dialog && applied ? applied.column : clamp(selection.anchor.column, range.column, lastColumn(range)),
+              on: 'values',
+              ascending: dialog && applied ? applied.ascending : ascending,
+            }],
         header: activeTable ? tableDesign(activeTable).headerRow :
+          dialog && matchesSavedSort ? (savedSort.header || !!(filterHeader || looksLikeHeader(basis, { sheetId: sheet.id, ...range }))) :
           !!(filterHeader || looksLikeHeader(basis, { sheetId: sheet.id, ...range })),
-        ascending: dialog && applied ? applied.ascending : ascending,
-        caseSensitive: false,
+        caseSensitive: dialog && matchesSavedSort ? savedSort.caseSensitive : false,
       };
       if (dialog) { setSortDialog({ basis, range, draft }); return; }
       runSort(range, draft);
@@ -3325,6 +3370,17 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     setSortDialog(undefined);
     try {
       requireDocument(session.isCurrentAuthored(open.basis), 'The workbook changed. Open Sort again.');
+      if (draft.levels.length === 0) {
+        const outcome = session.execute(clearSortState(open.basis, sheet.id, open.range));
+        if (outcome.changed) {
+          editing.selectionChanged();
+          editing.clearCut();
+          workbookChanged(true);
+        }
+        editing.report('Cleared sort levels.');
+        scheduleFocusGrid();
+        return;
+      }
       runSort(open.range, draft);
     } catch (error) { editing.reject(error); }
   }
@@ -3537,12 +3593,15 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       const filter = current.filter;
       if (!filter || column < filter.column || column > lastColumn(filter)) return;
       const values = columnValues(current, filter, column, textOrder);
+      const colors = columnColors(current, filter, column);
       const criterion = filter.criteria.find(item => item.column === column);
       const textKeys = current.cells.filter(cell => cell.column === column && cell.row > filter.row &&
         cell.row <= lastRow(filter)).map(cell => sortKeyFor(cell, cell.row)).filter(key => key.kind !== 'blank');
       setFilterMenu({ basis, column, header: headerLabel(current, filter.row, column),
         textColumn: textKeys.length > 0 && textKeys.every(key => key.kind === 'text'),
-        values, selected: criterion ? [...criterion.allowed] : values.map(value => value.key),
+        values, colors,
+        selected: criterion?.allowed ? [...criterion.allowed] : values.map(value => value.key),
+        ...(criterion?.condition ? { activeCondition: criterion.condition } : {}),
         hasColumnFilter: !!criterion, anchor: { x, y } });
     } catch (error) { editing.reject(error); }
   }
@@ -3560,9 +3619,9 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       const criterion = live.criteria.find(item => item.column === open.column);
       const chosen = new Set(selected);
       const picked = open.values.filter(value => chosen.has(value.key)).map(value => value.key);
-      const kept = criterion ? criterion.allowed.filter(key => !valueKeys.has(key)) : [];
+      const kept = criterion?.allowed ? criterion.allowed.filter(key => !valueKeys.has(key)) : [];
       const criteria = live.criteria.filter(item => item.column !== open.column);
-      if (picked.length !== open.values.length || (criterion && criteria.length > 0)) {
+      if (picked.length !== open.values.length || (criterion?.allowed && criteria.length > 0)) {
         criteria.push({ column: open.column, allowed: [...picked, ...kept] });
       }
       criteria.sort((left, right) => left.column - right.column);
@@ -3574,6 +3633,52 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       }
       const applied = session.active.sheets.find(item => item.id === sheet.id)!;
       editing.report('Filtered ' + open.header + '. ' + (recordSummary(applied) ?? ''));
+    } catch (error) { editing.reject(error); }
+    scheduleFocusGrid();
+  }
+
+  function applyFilterCondition(basis: WorkbookSnapshot, column: number, header: string, condition: FilterCondition) {
+    try {
+      requireDocument(session.isCurrentAuthored(basis), 'Workbook changed. Open the filter again to apply this filter.');
+      const latest = session.capture();
+      const live = latest.document.sheets.find(item => item.id === sheet.id)?.filter;
+      requireDocument(live, 'The filter was removed.');
+      const criteria = [...live.criteria.filter(item => item.column !== column), { column, condition }]
+        .sort((left, right) => left.column - right.column);
+      const outcome = session.execute(setFilter(latest, sheet.id, { ...live, criteria }));
+      if (outcome.changed) {
+        editing.selectionChanged();
+        editing.clearCut();
+        workbookChanged(true);
+      }
+      const applied = session.active.sheets.find(item => item.id === sheet.id)!;
+      editing.report('Filtered ' + header + '. ' + (recordSummary(applied) ?? ''));
+    } catch (error) { editing.reject(error); }
+    scheduleFocusGrid();
+  }
+
+  function sortFilterColumnByColor(target: 'fill' | 'font', rgb: string) {
+    const open = filterMenu;
+    if (!open) return;
+    setFilterMenu(undefined);
+    try {
+      const basis = session.capture();
+      const live = basis.document.sheets.find(item => item.id === sheet.id)?.filter;
+      requireDocument(live, 'There is no filter to sort.');
+      const outcome = session.execute(sortDataMulti(
+        basis,
+        { sheetId: sheet.id, row: live.row, column: live.column, rows: live.rows, columns: live.columns },
+        [{ column: open.column, on: target === 'fill' ? 'cellColor' : 'fontColor', ascending: true, color: rgb }],
+        true,
+        false,
+        textOrder,
+      ));
+      if (outcome.changed) {
+        editing.selectionChanged();
+        editing.clearCut();
+        workbookChanged(true);
+      }
+      editing.report('Sorted filtered records by ' + (target === 'fill' ? 'cell' : 'font') + ' color.');
     } catch (error) { editing.reject(error); }
     scheduleFocusGrid();
   }
@@ -5879,8 +5984,12 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       {rangePicker && <RangePickerWidget initialRange={rangePicker.initial}
         onConfirm={range => rangePicker.onDone(range)}
         onCancel={() => rangePicker.onDone(null)} />}
-      {sortDialog && <SortDialog sheet={sortDialog.basis.document.sheets.find(item => item.id === sheet.id)!}
-        range={sortDialog.range} draft={sortDialog.draft} onSubmit={submitSort} onOptions={openSortOptions}
+      {sortDialog && <SortDialog document={sortDialog.basis.document}
+        sheet={sortDialog.basis.document.sheets.find(item => item.id === sheet.id)!}
+        range={sortDialog.range} draft={sortDialog.draft}
+        customLists={preferences.customSortLists ?? []}
+        onSaveCustomLists={next => setPreferences(current => ({ ...current, customSortLists: next }))}
+        onSubmit={submitSort} onOptions={openSortOptions}
         onCancel={() => { setSortDialog(undefined); scheduleFocusGrid(); }} />}
       {sortOptions && <SortOptionsDialog caseSensitive={sortOptions.draft.caseSensitive}
         onSubmit={finishSortOptions} onCancel={cancelSortOptions} />}
@@ -5936,10 +6045,64 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         onCancel={() => { setFunctionArgsDialog(undefined); scheduleFocusGrid(); }}
       />}
       {filterMenu && <FilterDropdown anchor={filterMenu.anchor} header={filterMenu.header}
-        textColumn={filterMenu.textColumn} values={filterMenu.values} selected={filterMenu.selected}
-        hasColumnFilter={filterMenu.hasColumnFilter} onApply={applyFilter} onClearColumn={clearFilterColumn}
+        textColumn={filterMenu.textColumn} values={filterMenu.values} colors={filterMenu.colors}
+        selected={filterMenu.selected}
+        {...(filterMenu.activeCondition !== undefined ? { activeCondition: filterMenu.activeCondition } : {})}
+        hasColumnFilter={filterMenu.hasColumnFilter} onApply={applyFilter}
+        onApplyCondition={condition => {
+          const open = filterMenu;
+          setFilterMenu(undefined);
+          if (open) applyFilterCondition(open.basis, open.column, open.header, condition);
+        }}
+        onOpenCustomDialog={(initialFirstOp, initialSecondOp) => {
+          const open = filterMenu;
+          setFilterMenu(undefined);
+          if (!open) return;
+          setCustomFilterDialog({
+            basis: open.basis,
+            column: open.column,
+            header: open.header,
+            textColumn: open.textColumn,
+            ...(open.activeCondition?.kind === 'custom' ? { initialCondition: open.activeCondition } : {}),
+            initialFirstOp,
+            ...(initialSecondOp !== undefined ? { initialSecondOp } : {}),
+          });
+        }}
+        onOpenTop10Dialog={() => {
+          const open = filterMenu;
+          setFilterMenu(undefined);
+          if (!open) return;
+          setTop10FilterDialog({
+            basis: open.basis,
+            column: open.column,
+            header: open.header,
+            ...(open.activeCondition?.kind === 'top10' ? { initialCondition: open.activeCondition } : {}),
+          });
+        }}
+        onClearColumn={clearFilterColumn}
         onSort={sortFilterColumn}
+        onSortByColor={sortFilterColumnByColor}
         onCancel={() => { setFilterMenu(undefined); scheduleFocusGrid(); }} />}
+      {customFilterDialog && <CustomAutoFilterDialog
+        header={customFilterDialog.header}
+        textColumn={customFilterDialog.textColumn}
+        {...(customFilterDialog.initialCondition !== undefined ? { initialCondition: customFilterDialog.initialCondition } : {})}
+        initialFirstOp={customFilterDialog.initialFirstOp}
+        {...(customFilterDialog.initialSecondOp !== undefined ? { initialSecondOp: customFilterDialog.initialSecondOp } : {})}
+        onSubmit={condition => {
+          const open = customFilterDialog;
+          setCustomFilterDialog(undefined);
+          applyFilterCondition(open.basis, open.column, open.header, condition);
+        }}
+        onCancel={() => { setCustomFilterDialog(undefined); scheduleFocusGrid(); }} />}
+      {top10FilterDialog && <Top10AutoFilterDialog
+        {...(top10FilterDialog.initialCondition !== undefined ? { initialCondition: top10FilterDialog.initialCondition } : {})}
+        onSubmit={condition => {
+          const open = top10FilterDialog;
+          setTop10FilterDialog(undefined);
+          applyFilterCondition(open.basis, open.column, open.header, condition);
+        }}
+        onCancel={() => { setTop10FilterDialog(undefined); scheduleFocusGrid(); }} />}
       {quickCfDraft && <QuickConditionalFormatDialog
         draft={quickCfDraft}
         suspended={rangePicker !== undefined || cfCustomFormatState !== undefined}

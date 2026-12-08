@@ -10,6 +10,7 @@ import {
   commentsRelType,
   vmlDrawingRelType,
 } from './xlsx-comments';
+import { writeSheetAutoFilter, writeSortStateXml } from './xlsx-autofilter';
 import { writeSheetConditionalFormats } from './xlsx-conditional-formats';
 import { writeSheetDataValidations } from './xlsx-data-validations';
 import { writeSheetSparklines } from './xlsx-sparklines';
@@ -70,10 +71,6 @@ export function inspectXlsxExport(document: WorkbookDocument): XlsxReport {
   if (document.sheets.some(sheet => sheet.cells.some(cell => cell.requiresExternalCalculation))) {
     report.add(exchangeCodes.unsupportedFormulas,
       'Unsupported/legacy array formula sources and caches are retained without evaluation; native .exlt retains external-calculation metadata.');
-  }
-  if (document.sheets.some(sheet => sheet.filter !== undefined)) {
-    report.add(exchangeCodes.filterFreeze,
-      'Selected-value AutoFilter criteria and sort indicators are native-only and omitted from XLSX; manual hiding and frozen panes are exported.');
   }
   report.add(exchangeCodes.pythonSnapshots,
     'Only materialized scalar/table snapshot cells are exported. Python source, bindings, trust and figures are native-only. Export never executes Python.');
@@ -274,6 +271,22 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
   }
   const merges = sheet.merges.map(merge => `<mergeCell ref="${address(merge.row, merge.column)}:` +
     `${address(merge.row + merge.rows - 1, merge.column + merge.columns - 1)}"/>`).join('');
+  const autoFilterXml = writeSheetAutoFilter(sheet, dxfIndexOf);
+  const sortStateXml = !autoFilterXml && sheet.sortState && sheet.sortState.levels.length > 0
+    ? writeSortStateXml(
+        sheet.sortState.header && sheet.sortState.range.rows > 1
+          ? {
+              row: sheet.sortState.range.row + 1,
+              column: sheet.sortState.range.column,
+              rows: sheet.sortState.range.rows - 1,
+              columns: sheet.sortState.range.columns,
+            }
+          : sheet.sortState.range,
+        sheet.sortState.levels,
+        sheet.sortState.caseSensitive,
+        dxfIndexOf,
+      )
+    : '';
   const { standardXml, extXml: cfExtXml } = writeSheetConditionalFormats(sheet, dxfIndexOf);
   const { standardXml: dvStandardXml, extXml: dvExtXml } = writeSheetDataValidations(sheet);
   const sparklineExtXml = writeSheetSparklines(sheet);
@@ -296,6 +309,8 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
     sheetFormatPrXml +
     (columnsXml ? `<cols>${columnsXml}</cols>` : '') +
     `<sheetData>${rowsXml}</sheetData>` +
+    autoFilterXml +
+    sortStateXml +
     (merges ? `<mergeCells count="${sheet.merges.length}">${merges}</mergeCells>` : '') +
     standardXml +
     dvStandardXml +

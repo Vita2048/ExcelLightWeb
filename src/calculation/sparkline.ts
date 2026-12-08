@@ -2,7 +2,8 @@ import { formatCellValue } from '../core/formats/cell-format';
 import {
   parseFormula, referenceBox, sameSheet,
 } from '../core/formula-references';
-import { maskRows, RowMask } from '../core/row-mask';
+import { RowMask } from '../core/row-mask';
+import { evaluateFilterMask } from '../core/filter-eval';
 import {
   normalizeSparklineFormula,
   type SparklineEmptyCellMode,
@@ -66,20 +67,7 @@ interface SheetVisibility {
 }
 
 function sheetFilterMask(sheet: SheetDocument): RowMask {
-  const filter = sheet.filter;
-  if (!filter || filter.criteria.length === 0) return RowMask.none();
-  const from = filter.row + 1;
-  const to = lastRow(filter);
-  if (from > to) return RowMask.none();
-  const columns = new Set(filter.criteria.map(c => c.column));
-  const rules = filter.criteria.map(c => ({ column: c.column, allowed: new Set(c.allowed) }));
-  const cells = [];
-  for (const cell of sheet.cells) {
-    if (cell.row < from || cell.row > to || !columns.has(cell.column)) continue;
-    const key = formatCellValue(cell, resolvedCellStyle(sheet, cell, cell)?.numberFormat).text;
-    cells.push({ row: cell.row, column: cell.column, key });
-  }
-  return maskRows(from, to, rules, '', cells);
+  return evaluateFilterMask(sheet);
 }
 
 function getSheetVisibility(

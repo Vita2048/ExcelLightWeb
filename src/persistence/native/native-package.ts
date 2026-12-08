@@ -1,8 +1,8 @@
 import { BlobReader, BlobWriter, TextReader, TextWriter, ZipReader, ZipWriter } from '@zip.js/zip.js';
 import type {
   AxisDimension, CellBorder, CellCache, CellDocument, CellExtent, CellFill, CellStyle,
-  Coordinate, DocumentId, FigurePlacement, FilterCriterion, FrozenPanes,
-  PythonBinding, PythonBlock, PythonFigure, PythonTable, SheetDocument, SheetFilter,
+  Coordinate, DocumentId, FigurePlacement, FilterClause, FilterComparisonOp, FilterCondition, FilterCriterion, FrozenPanes,
+  PythonBinding, PythonBlock, PythonFigure, PythonTable, SheetDocument, SheetFilter, SheetSortState, SortLevel, SortOn,
   TableDesign, WorkbookDocument, WorkbookName,
 } from '../../core/workbook';
 import type {
@@ -887,7 +887,7 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
   const rootObj = requireObject(parseStrictJson(readEntryText(bytes)), expectedId);
   rejectUnknown(
     rootObj,
-    'sheetId', 'name', 'cells', 'rows', 'columns', 'filter', 'freeze', 'merges',
+    'sheetId', 'name', 'cells', 'rows', 'columns', 'filter', 'sortState', 'freeze', 'merges',
     'conditionalFormats', 'sparklineGroups', 'dataValidations', 'comments', 'defaultRowHeight', 'defaultColumnWidth', 'hidden',
   );
 
@@ -913,6 +913,7 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
   const merges = readMerges(rootObj);
   const frozenPanes = readFreeze(rootObj);
   const filter = readFilter(rootObj);
+  const sortState = readSheetSortState(rootObj);
   const conditionalFormats = readConditionalFormats(rootObj);
   const sparklineGroups = readSparklineGroups(rootObj);
   const dataValidations = readDataValidations(rootObj);
@@ -933,6 +934,7 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
     ...(defaultRowHeight !== undefined ? { defaultRowHeight } : {}),
     ...(defaultColumnWidth !== undefined ? { defaultColumnWidth } : {}),
     ...(filter !== undefined ? { filter } : {}),
+    ...(sortState !== undefined ? { sortState } : {}),
     ...(conditionalFormats !== undefined && conditionalFormats.length > 0 ? { conditionalFormats } : {}),
     ...(sparklineGroups !== undefined && sparklineGroups.length > 0 ? { sparklineGroups } : {}),
     ...(dataValidations !== undefined && dataValidations.length > 0 ? { dataValidations } : {}),
@@ -996,12 +998,104 @@ function readFreeze(root: Record<string, unknown>): FrozenPanes {
   return { rows, columns };
 }
 
+const filterOps = new Set<FilterComparisonOp>([
+  'eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'beginsWith', 'endsWith', 'contains', 'notContains',
+]);
+
+function readFilterClause(raw: unknown, label: string): FilterClause {
+  const obj = requireObject(raw, label);
+  rejectUnknown(obj, 'op', 'value');
+  const op = requireString(requireProperty(obj, 'op'), `${label}.op`) as FilterComparisonOp;
+  if (!filterOps.has(op)) throw new PackageException(`Invalid filter operator in ${label}.`);
+  const value = requireProperty(obj, 'value');
+  if (typeof value !== 'string' && !(typeof value === 'number' && Number.isFinite(value))) {
+    throw new PackageException(`Filter value must be a string or finite number in ${label}.`);
+  }
+  return { op, value };
+}
+
+function readFilterCondition(raw: unknown): FilterCondition {
+  const obj = requireObject(raw, 'filter.condition');
+  const kind = requireString(requireProperty(obj, 'kind'), 'filter.condition.kind');
+  switch (kind) {
+    case 'custom': {
+      rejectUnknown(obj, 'kind', 'logic', 'first', 'second');
+      const logic = requireString(requireProperty(obj, 'logic'), 'filter.condition.logic');
+      if (logic !== 'and' && logic !== 'or') throw new PackageException('Filter logic must be and/or.');
+      const first = readFilterClause(requireProperty(obj, 'first'), 'filter.condition.first');
+      const second = Object.hasOwn(obj, 'second') && obj.second !== undefined
+        ? readFilterClause(obj.second, 'filter.condition.second')
+        : undefined;
+      return { kind: 'custom', logic, first, ...(second !== undefined ? { second } : {}) };
+    }
+    case 'top10': {
+      rejectUnknown(obj, 'kind', 'top', 'percent', 'count');
+      const top = requireProperty(obj, 'top');
+      const percent = requireProperty(obj, 'percent');
+      const count = requireInt(requireProperty(obj, 'count'), 'filter.condition.count');
+      if (typeof top !== 'boolean' || typeof percent !== 'boolean' || count < 1 || count > 500) {
+        throw new PackageException('Invalid top10 filter condition.');
+      }
+      return { kind: 'top10', top, percent, count };
+    }
+    case 'average': {
+      rejectUnknown(obj, 'kind', 'above');
+      const above = requireProperty(obj, 'above');
+      if (typeof above !== 'boolean') throw new PackageException('Invalid average filter condition.');
+      return { kind: 'average', above };
+    }
+    case 'color': {
+      rejectUnknown(obj, 'kind', 'target', 'rgb');
+      const target = requireString(requireProperty(obj, 'target'), 'filter.condition.target');
+      const rgb = requireString(requireProperty(obj, 'rgb'), 'filter.condition.rgb');
+      if ((target !== 'fill' && target !== 'font') || (rgb !== '' && !/^[0-9A-F]{6}$/u.test(rgb))) {
+        throw new PackageException('Invalid color filter condition.');
+      }
+      return { kind: 'color', target, rgb };
+    }
+    default:
+      throw new PackageException(`Unsupported filter condition kind: ${kind}.`);
+  }
+}
+
+const validSortOn = new Set<SortOn>(['values', 'cellColor', 'fontColor', 'icon']);
+
+function readSortLevels(raw: unknown): SortLevel[] {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 64) {
+    throw new PackageException('Sort levels must be a non-empty array.');
+  }
+  return raw.map((item, idx) => {
+    const obj = requireObject(item, `filter.sortLevels[${idx}]`);
+    rejectUnknown(obj, 'column', 'on', 'ascending', 'color', 'icon', 'customList');
+    const column = requireInt(requireProperty(obj, 'column'), 'column');
+    const on = requireString(requireProperty(obj, 'on'), 'on') as SortOn;
+    if (!validSortOn.has(on)) throw new PackageException(`Invalid sort mode: ${on}.`);
+    const ascending = requireProperty(obj, 'ascending');
+    if (typeof ascending !== 'boolean') throw new PackageException('Sort direction must be a boolean.');
+    const color = Object.hasOwn(obj, 'color') && obj.color !== undefined ? requireString(obj.color, 'color') : undefined;
+    const icon = Object.hasOwn(obj, 'icon') && obj.icon !== undefined ? requireString(obj.icon, 'icon') : undefined;
+    let customList: string[] | undefined;
+    if (Object.hasOwn(obj, 'customList') && obj.customList !== undefined) {
+      if (!Array.isArray(obj.customList)) throw new PackageException('Custom sort list must be an array.');
+      customList = obj.customList.map(entry => requireString(entry, 'customList'));
+    }
+    return {
+      column,
+      on,
+      ascending,
+      ...(color !== undefined ? { color } : {}),
+      ...(icon !== undefined ? { icon } : {}),
+      ...(customList !== undefined ? { customList } : {}),
+    };
+  });
+}
+
 function readFilter(root: Record<string, unknown>): SheetFilter | undefined {
   if (!Object.hasOwn(root, 'filter')) return undefined;
   const val = root.filter;
   if (val === null || val === undefined) return undefined;
   const filter = requireObject(val, 'filter');
-  rejectUnknown(filter, 'row', 'column', 'rows', 'columns', 'criteria', 'sort');
+  rejectUnknown(filter, 'row', 'column', 'rows', 'columns', 'criteria', 'sort', 'sortLevels');
 
   const row = requireInt(requireProperty(filter, 'row'), 'row');
   const column = requireInt(requireProperty(filter, 'column'), 'column');
@@ -1009,7 +1103,7 @@ function readFilter(root: Record<string, unknown>): SheetFilter | undefined {
   const columns = requireInt(requireProperty(filter, 'columns'), 'columns');
 
   let sort: { column: number; ascending: boolean } | undefined;
-  if (Object.hasOwn(filter, 'sort') && filter.sort !== null) {
+  if (Object.hasOwn(filter, 'sort') && filter.sort !== null && filter.sort !== undefined) {
     const order = requireObject(filter.sort, 'sort');
     rejectUnknown(order, 'column', 'ascending');
     const ascProp = requireProperty(order, 'ascending');
@@ -1021,6 +1115,9 @@ function readFilter(root: Record<string, unknown>): SheetFilter | undefined {
       ascending: ascProp,
     };
   }
+  const sortLevels = Object.hasOwn(filter, 'sortLevels') && filter.sortLevels !== null && filter.sortLevels !== undefined
+    ? readSortLevels(filter.sortLevels)
+    : undefined;
 
   const criteriaElement = requireProperty(filter, 'criteria');
   if (!Array.isArray(criteriaElement)) {
@@ -1030,20 +1127,64 @@ function readFilter(root: Record<string, unknown>): SheetFilter | undefined {
   const criteria: FilterCriterion[] = [];
   for (const item of criteriaElement) {
     const criterion = requireObject(item, 'criterion');
-    rejectUnknown(criterion, 'column', 'allowed');
+    rejectUnknown(criterion, 'column', 'allowed', 'condition');
     const col = requireInt(requireProperty(criterion, 'column'), 'column');
-    const allowedElement = requireProperty(criterion, 'allowed');
-    if (!Array.isArray(allowedElement)) {
-      throw new PackageException('Filter values must be an array.');
+    let allowed: string[] | undefined;
+    if (Object.hasOwn(criterion, 'allowed') && criterion.allowed !== undefined) {
+      if (!Array.isArray(criterion.allowed)) {
+        throw new PackageException('Filter values must be an array.');
+      }
+      allowed = criterion.allowed.map(entry => requireString(entry, 'allowed'));
     }
-    const allowed: string[] = [];
-    for (const entry of allowedElement) {
-      allowed.push(requireString(entry, 'allowed'));
+    const condition = Object.hasOwn(criterion, 'condition') && criterion.condition !== undefined
+      ? readFilterCondition(criterion.condition)
+      : undefined;
+    if (allowed === undefined && condition === undefined) {
+      throw new PackageException('Filter criterion must include allowed values or a condition.');
     }
-    criteria.push({ column: col, allowed });
+    criteria.push({
+      column: col,
+      ...(allowed !== undefined ? { allowed } : {}),
+      ...(condition !== undefined ? { condition } : {}),
+    });
   }
 
-  return { row, column, rows, columns, criteria, ...(sort ? { sort } : {}) };
+  return {
+    row, column, rows, columns, criteria,
+    ...(sort ? { sort } : {}),
+    ...(sortLevels ? { sortLevels } : {}),
+  };
+}
+
+function readSheetSortState(root: Record<string, unknown>): SheetSortState | undefined {
+  if (!Object.hasOwn(root, 'sortState')) return undefined;
+  const val = root.sortState;
+  if (val === null || val === undefined) return undefined;
+  const obj = requireObject(val, 'sortState');
+  rejectUnknown(obj, 'range', 'header', 'caseSensitive', 'levels');
+  const rangeObj = requireObject(requireProperty(obj, 'range'), 'sortState.range');
+  rejectUnknown(rangeObj, 'row', 'column', 'rows', 'columns');
+  const range: CellExtent = {
+    row: requireInt(requireProperty(rangeObj, 'row'), 'row'),
+    column: requireInt(requireProperty(rangeObj, 'column'), 'column'),
+    rows: requireInt(requireProperty(rangeObj, 'rows'), 'rows'),
+    columns: requireInt(requireProperty(rangeObj, 'columns'), 'columns'),
+  };
+  const header = requireBool(requireProperty(obj, 'header'), 'sortState.header');
+  const caseSensitive = requireBool(requireProperty(obj, 'caseSensitive'), 'sortState.caseSensitive');
+  const levels = readSortLevels(requireProperty(obj, 'levels'));
+  return { range, header, caseSensitive, levels };
+}
+
+function serializeSortLevels(levels: readonly SortLevel[]) {
+  return levels.map(level => ({
+    column: level.column,
+    on: level.on,
+    ascending: level.ascending,
+    ...(level.color !== undefined ? { color: level.color } : {}),
+    ...(level.icon !== undefined ? { icon: level.icon } : {}),
+    ...(level.customList !== undefined ? { customList: level.customList } : {}),
+  }));
 }
 
 function readCell(item: unknown, styledRows?: ReadonlySet<number>, styledCols?: ReadonlySet<number>): CellDocument {
@@ -1574,10 +1715,28 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
               ascending: sheet.filter.sort.ascending,
             },
           } : {}),
+          ...(sheet.filter.sortLevels?.length ? {
+            sortLevels: serializeSortLevels(sheet.filter.sortLevels),
+          } : {}),
           criteria: sheet.filter.criteria.map(c => ({
             column: c.column,
-            allowed: c.allowed,
+            ...(c.allowed !== undefined ? { allowed: c.allowed } : {}),
+            ...(c.condition !== undefined ? { condition: c.condition } : {}),
           })),
+        };
+      }
+
+      if (sheet.sortState) {
+        sheetObj.sortState = {
+          range: {
+            row: sheet.sortState.range.row,
+            column: sheet.sortState.range.column,
+            rows: sheet.sortState.range.rows,
+            columns: sheet.sortState.range.columns,
+          },
+          header: sheet.sortState.header,
+          caseSensitive: sheet.sortState.caseSensitive,
+          levels: serializeSortLevels(sheet.sortState.levels),
         };
       }
 

@@ -975,15 +975,43 @@ button:disabled { cursor: default; opacity: .5; }
 }
 
 /* S15 sort, filter and worksheet funnels. */
-.sort-dialog { width: min(620px, calc(100vw - 24px)); }
-.sort-tools { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; }
+.sort-dialog { width: min(680px, calc(100vw - 24px)); }
+.sort-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; min-height: 36px; }
+.sort-tool-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .paste-dialog .sort-tools label, .paste-dialog .sort-check { display: flex; align-items: center; gap: 6px; min-height: 32px; }
 .sort-grid {
-  display: grid; grid-template-columns: auto minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.3fr);
-  gap: 4px 8px; margin-top: 8px; align-items: center;
+  display: grid; grid-template-columns: 64px minmax(0, 1.2fr) minmax(0, .95fr) minmax(0, 1.5fr);
+  gap: 6px 8px; margin-top: 8px; align-items: center; max-height: 240px; overflow-y: auto; padding-right: 2px;
 }
-.sort-grid > span:not(:first-child) { font-size: 13px; color: var(--muted); }
-.sort-grid select { height: 32px; padding: 0 8px; background: var(--top-field); border: 1px solid var(--border); border-radius: 4px; }
+.sort-grid > span { font-size: 13px; color: var(--muted); }
+.sort-level-row {
+  display: grid; grid-column: 1 / -1; grid-template-columns: inherit; gap: inherit; align-items: center;
+  padding: 2px 4px; border-radius: 4px; border: 1px solid transparent;
+}
+.sort-level-row.sort-level-active { background: rgb(255 255 255 / 4%); border-color: var(--border); }
+.sort-row-label { font-size: 13px; color: var(--text); }
+.sort-grid select { height: 32px; padding: 0 8px; background: var(--top-field); border: 1px solid var(--border); border-radius: 4px; min-width: 0; }
+.sort-color-order-cell { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; min-width: 0; }
+.custom-lists-dialog { width: min(580px, calc(100vw - 24px)); }
+.custom-lists-body { display: grid; grid-template-columns: 1.2fr 1fr auto; gap: 12px; margin: 8px 0; align-items: start; }
+.custom-lists-pane { display: grid; gap: 6px; min-width: 0; align-content: start; }
+.custom-lists-heading { font-size: 13px; color: var(--muted); }
+.custom-lists-items {
+  display: grid; gap: 2px; height: 180px; overflow-y: auto; padding: 4px; align-content: start;
+  border: 1px solid var(--border); border-radius: 4px; background: var(--top-field);
+}
+.custom-list-item {
+  text-align: start; padding: 6px 8px; font-size: 12px; border: 1px solid transparent;
+  border-radius: 3px; background: transparent; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.custom-list-item.selected { background: var(--raised); border-color: var(--accent); }
+.custom-lists-preview {
+  height: 180px; resize: none; padding: 8px; font-size: 12px; background: var(--top-field);
+  border: 1px solid var(--border); border-radius: 4px; color: var(--text);
+}
+.custom-lists-preview:disabled { opacity: .55; color: var(--muted); cursor: not-allowed; }
+.custom-lists-side-actions { display: grid; gap: 6px; padding-top: 22px; }
+.custom-lists-side-actions button { min-width: 84px; min-height: 30px; }
 .sort-options-dialog { width: min(280px, calc(100vw - 24px)); }
 .sort-heading { font-size: 13px; font-weight: 600; margin: 12px 0 2px; }
 .sort-warning-dialog { width: min(440px, calc(100vw - 24px)); }
@@ -1005,6 +1033,26 @@ button:disabled { cursor: default; opacity: .5; }
 }
 .filter-dropdown button:disabled { opacity: .5; }
 .filter-action { display: block; width: 100%; text-align: start; }
+.filter-submenu-trigger { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.filter-submenu {
+  display: grid; gap: 2px; padding: 4px; margin: 2px 0; max-height: 180px; overflow-y: auto;
+  background: var(--top-bar); border: 1px solid var(--border); border-radius: 4px;
+}
+.filter-submenu button { display: flex; align-items: center; gap: 6px; min-height: 28px; text-align: start; border-color: transparent; background: transparent; }
+.filter-submenu button:hover, .filter-submenu button:focus-visible { background: var(--raised); border-color: var(--border); }
+.filter-swatch { width: 14px; height: 14px; border-radius: 2px; border: 1px solid var(--border); flex: 0 0 auto; }
+.filter-swatch-empty { background: transparent; border-style: dashed; }
+.custom-filter-dialog { width: min(440px, calc(100vw - 24px)); }
+.custom-filter-caption { font-size: 13px; margin: 4px 0 8px; }
+.custom-filter-row { display: grid; grid-template-columns: 1.1fr 1fr; gap: 8px; align-items: center; }
+.custom-filter-row select, .custom-filter-row input, .top10-filter-row select, .top10-filter-row input {
+  height: 32px; padding: 0 8px; background: var(--top-field); border: 1px solid var(--border); border-radius: 4px; min-width: 0;
+}
+.custom-filter-logic { display: flex; gap: 16px; margin: 8px 0; }
+.custom-filter-logic label { display: flex; align-items: center; gap: 6px; min-height: 28px; }
+.custom-filter-hint { font-size: 12px; color: var(--muted); margin: 10px 0 0; }
+.top10-filter-dialog { width: min(380px, calc(100vw - 24px)); }
+.top10-filter-row { display: grid; grid-template-columns: auto 1fr 72px 1fr; gap: 8px; align-items: center; margin: 8px 0; }
 .filter-dropdown hr { border: 0; border-top: 1px solid var(--border); margin: 4px 0; width: 100%; }
 .filter-search { min-height: 32px; padding: 0 8px; background: var(--top-field); border: 1px solid var(--border); border-radius: 4px; }
 .filter-values { border: 1px solid var(--border); padding: 4px; margin-top: 4px; }
@@ -1015,8 +1063,9 @@ button:disabled { cursor: default; opacity: .5; }
 .filter-actions button[type='submit'] { background: var(--accent); border-color: var(--accent); color: var(--top-bar); }
 
 @media (forced-colors: active) {
-  .filter-button, .filter-dropdown, .filter-values, .sort-grid select, .pivot-toggle-button { border-color: CanvasText; }
-  .filter-actions button[type='submit'], .pivot-filter-single-option.selected { background: Highlight; color: HighlightText; border-color: Highlight; }
+  .filter-button, .filter-dropdown, .filter-values, .filter-submenu, .sort-grid select, .sort-level-row.sort-level-active, .custom-lists-items, .custom-lists-preview, .custom-filter-row select, .custom-filter-row input, .top10-filter-row select, .top10-filter-row input, .pivot-toggle-button { border-color: CanvasText; }
+  .custom-lists-preview:disabled { border-color: GrayText; color: GrayText; }
+  .filter-actions button[type='submit'], .pivot-filter-single-option.selected, .custom-list-item.selected { background: Highlight; color: HighlightText; border-color: Highlight; }
 }
 
 /* Find and Replace follows SearchDialog.cs: Find/Replace tabs, Options, the result table and equal footer buttons. */

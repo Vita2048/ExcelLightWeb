@@ -4,7 +4,8 @@ import {
   parseFormula, referenceBox, UnsupportedFormulaReference,
   type FormulaExpression, type FormulaReference,
 } from '../core/formula-references';
-import { maskRows, RowMask } from '../core/row-mask';
+import { RowMask } from '../core/row-mask';
+import { evaluateFilterMask } from '../core/filter-eval';
 import {
   cellKey, documentLimits, resolvedCellStyle,
   type CellCache, type CellDocument, type CellExtent, type CellReference, type SheetDocument, type WorkbookDocument,
@@ -126,18 +127,7 @@ function evaluationOrder(nodes: Iterable<FormulaNode>) {
 }
 
 function filterVisibility(sheet: SheetDocument, keyOf: (cell: CellDocument | undefined, sheet?: SheetDocument) => string): RowMask {
-  const filter = sheet.filter;
-  if (!filter?.criteria.length) return RowMask.none();
-  const from = filter.row + 1;
-  const to = filter.row + filter.rows - 1;
-  const rules = filter.criteria.map(criterion => ({ column: criterion.column, allowed: new Set(criterion.allowed) }));
-  const columns = new Set(rules.map(rule => rule.column));
-  const cells = [];
-  for (const cell of sheet.cells) {
-    if (cell.row < from || cell.row > to || !columns.has(cell.column)) continue;
-    cells.push({ row: cell.row, column: cell.column, key: keyOf(cell, sheet) });
-  }
-  return maskRows(from, to, rules, keyOf(undefined, sheet), cells);
+  return evaluateFilterMask(sheet, sheet.filter, undefined, keyOf);
 }
 
 function defaultFilterText(cell: CellDocument | undefined, sheet?: SheetDocument): string {

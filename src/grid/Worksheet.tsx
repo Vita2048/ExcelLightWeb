@@ -1477,7 +1477,11 @@ export function Worksheet(props: WorksheetProps) {
         if (!owns(row.index, column.index)) continue;
         const bounds = cellBounds(row.index, column.index);
         if (!bounds) continue;
-        const sort = filter && filter.row === row.index && filter.sort?.column === column.index ? filter.sort : undefined;
+        const sortEntry = filter && filter.row === row.index
+          ? (filter.sortLevels?.find(level => level.column === column.index)
+              ?? (filter.sort?.column === column.index ? filter.sort : undefined))
+          : undefined;
+        const sort = sortEntry ? { ascending: sortEntry.ascending } : undefined;
         const intendedWidth = Math.min(bounds.width, (sort ? 27.5 : 18) * scale);
         const controlLeft = bounds.right - intendedWidth;
         const overlapsFrozenColumn = columns.frozen > 0 && bounds.left < splitX && bounds.right >= splitX - dividerThickness;
@@ -1695,6 +1699,7 @@ export function Worksheet(props: WorksheetProps) {
         className={'filter-button' + (control.active ? ' filter-active' : '')}
         aria-label={'Filter ' + control.label}
         title={'Filter ' + control.label}
+        data-sort={control.sort ? (control.sort.ascending ? 'asc' : 'desc') : undefined}
         style={{ transform: `translate3d(${control.left}px, ${control.top}px, 0)`, width: control.width, height: control.height }}
         onClick={event => {
           const bounds = event.currentTarget.getBoundingClientRect();

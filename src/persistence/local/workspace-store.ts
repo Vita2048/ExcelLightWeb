@@ -29,6 +29,7 @@ export interface LocalWorkspacePreferences {
   readonly searchLook: SearchLook;
   readonly recentFunctions?: readonly string[];
   readonly userName?: string;
+  readonly customSortLists?: readonly (readonly string[])[];
 }
 
 export interface WorkspaceFileHandle {
@@ -116,6 +117,19 @@ function validUserName(value: unknown): boolean {
   return value === undefined || (typeof value === 'string' && value.length <= 200 && !value.includes('\0'));
 }
 
+function validCustomSortLists(value: unknown): boolean {
+  return value === undefined || (
+    Array.isArray(value) &&
+    value.length <= 50 &&
+    value.every(list =>
+      Array.isArray(list) &&
+      list.length >= 2 &&
+      list.length <= 256 &&
+      list.every(entry => typeof entry === 'string' && entry.length > 0 && entry.length <= 256 && !entry.includes('\0')),
+    )
+  );
+}
+
 export function migrateLegacyPreferences(value: unknown): LocalWorkspacePreferences {
   if (value === undefined) return defaultWorkspacePreferences;
   if (!isRecord(value)) throw new LocalWorkspaceError('Local settings are malformed; existing workspace data was kept.');
@@ -155,6 +169,7 @@ export function migrateLegacyPreferences(value: unknown): LocalWorkspacePreferen
     searchLook: value.searchLook ?? defaultWorkspacePreferences.searchLook,
     ...(value.recentFunctions !== undefined && { recentFunctions: value.recentFunctions }),
     ...(value.userName !== undefined && { userName: value.userName }),
+    ...(value.customSortLists !== undefined && { customSortLists: value.customSortLists }),
   });
 }
 
@@ -167,7 +182,8 @@ function validatePreferences(value: unknown): LocalWorkspacePreferences {
       typeof value.view.headings !== 'boolean' || typeof value.view.gridlines !== 'boolean' ||
       typeof value.view.formulaBar !== 'boolean' || typeof value.view.showFormulas !== 'boolean' ||
       !isRecord(value.searchHistory) || !validHistory(value.searchHistory.find) || !validHistory(value.searchHistory.replace) ||
-      !validRecentFunctions(value.recentFunctions) || !validUserName(value.userName)) {
+      !validRecentFunctions(value.recentFunctions) || !validUserName(value.userName) ||
+      !validCustomSortLists(value.customSortLists)) {
     throw new LocalWorkspaceError('Local settings are invalid; existing workspace data was kept.');
   }
   return value as unknown as LocalWorkspacePreferences;

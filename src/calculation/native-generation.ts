@@ -38,17 +38,28 @@ export function runNativeGeneration(document: WorkbookDocument, scope: NativeCal
     }
     const filter = input.sheet.filter;
     const criteria = new Set(filter?.criteria.map(rule => rule.column));
+    const hasColorFilter = !!filter?.criteria.some(rule => rule.condition?.kind === 'color');
     if (filter && criteria.size) {
-      const prevCols = new Map(prior.sheet.columns.map(col => [col.index, col.style?.numberFormat]));
-      const nextCols = new Map(input.sheet.columns.map(col => [col.index, col.style?.numberFormat]));
+      const prevCols = new Map(prior.sheet.columns.map(col => [col.index, col.style]));
+      const nextCols = new Map(input.sheet.columns.map(col => [col.index, col.style]));
       for (const column of criteria) {
-        if (prevCols.get(column) !== nextCols.get(column)) { visibilityChanged.add(sheetId); break; }
+        const left = prevCols.get(column);
+        const right = nextCols.get(column);
+        if (left?.numberFormat !== right?.numberFormat ||
+            (hasColorFilter && (left?.fillRgb !== right?.fillRgb || left?.textRgb !== right?.textRgb))) {
+          visibilityChanged.add(sheetId);
+          break;
+        }
       }
       if (!visibilityChanged.has(sheetId)) {
-        const prevRows = new Map(prior.sheet.rows.map(r => [r.index, r.style?.numberFormat]));
-        const nextRows = new Map(input.sheet.rows.map(r => [r.index, r.style?.numberFormat]));
+        const prevRows = new Map(prior.sheet.rows.map(r => [r.index, r.style]));
+        const nextRows = new Map(input.sheet.rows.map(r => [r.index, r.style]));
         for (const index of new Set([...prevRows.keys(), ...nextRows.keys()])) {
-          if (index > filter.row && index < filter.row + filter.rows && prevRows.get(index) !== nextRows.get(index)) {
+          const left = prevRows.get(index);
+          const right = nextRows.get(index);
+          if (index > filter.row && index < filter.row + filter.rows &&
+              (left?.numberFormat !== right?.numberFormat ||
+                (hasColorFilter && (left?.fillRgb !== right?.fillRgb || left?.textRgb !== right?.textRgb)))) {
             visibilityChanged.add(sheetId);
             break;
           }
@@ -69,8 +80,11 @@ export function runNativeGeneration(document: WorkbookDocument, scope: NativeCal
       const cacheChanged = !equalDto(expected, cell.cache);
       if (contentChanged || cacheChanged || !equalDto(before?.spillExtent, cell.spillExtent)) changes.push(cell);
       // Filter display uses the cache at the start of the generation.
+      const prevStyle = filter && criteria.has(cell.column) ? resolvedCellStyle(prior.sheet, cell, before) : undefined;
+      const nextStyle = filter && criteria.has(cell.column) ? resolvedCellStyle(input.sheet, cell, cell) : undefined;
       if (filter && criteria.has(cell.column) && cell.row > filter.row && cell.row < filter.row + filter.rows &&
-          (contentChanged || resolvedCellStyle(prior.sheet, cell, before)?.numberFormat !== resolvedCellStyle(input.sheet, cell, cell)?.numberFormat ||
+          (contentChanged || prevStyle?.numberFormat !== nextStyle?.numberFormat ||
+            (hasColorFilter && (prevStyle?.fillRgb !== nextStyle?.fillRgb || prevStyle?.textRgb !== nextStyle?.textRgb)) ||
             !equalDto(before?.cache, cell.cache))) visibilityChanged.add(sheetId);
     }
     for (const [key, before] of prior.cells) {

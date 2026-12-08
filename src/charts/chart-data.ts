@@ -15,7 +15,8 @@ import {
   type FormulaReference,
   type StructuredReference,
 } from '../core/formula-references';
-import { maskRows, RowMask } from '../core/row-mask';
+import { RowMask } from '../core/row-mask';
+import { evaluateFilterMask } from '../core/filter-eval';
 import {
   documentLimits,
   findCell,
@@ -817,19 +818,7 @@ export function inferChartSeriesFromSource(
 }
 
 function sheetFilterMask(sheet: SheetDocument): RowMask {
-  const filter = sheet.filter;
-  if (!filter || filter.criteria.length === 0) return RowMask.none();
-  const from = filter.row + 1;
-  const to = lastRow(filter);
-  const columns = new Set(filter.criteria.map(criterion => criterion.column));
-  const rules = filter.criteria.map(criterion => ({ column: criterion.column, allowed: new Set(criterion.allowed) }));
-  const cells = [];
-  for (const cell of sheet.cells) {
-    if (cell.row < from || cell.row > to || !columns.has(cell.column)) continue;
-    const key = formatCellValue(cell, resolvedCellStyle(sheet, cell, cell)?.numberFormat).text;
-    cells.push({ row: cell.row, column: cell.column, key });
-  }
-  return maskRows(from, to, rules, '', cells);
+  return evaluateFilterMask(sheet);
 }
 
 interface SheetVisibility {

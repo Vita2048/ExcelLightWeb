@@ -1,11 +1,14 @@
+import { evaluateSheetConditionalFormats } from '../calculation/conditional-format';
 import {
-  conditionalFormatLimits, remapExtentsForRemovedRows, remapExtentsForSort, withConditionalFormats, type ConditionalFormatRule,
+  conditionalFormatLimits, iconSetCount, remapExtentsForRemovedRows, remapExtentsForSort,
+  withConditionalFormats, type ConditionalFormatRule, type IconSetName,
 } from '../core/conditional-format';
 import { remapDataValidationsForRemovedRows, remapDataValidationsForSort, withDataValidations } from '../core/data-validation';
 import { applyFlashFill, synthesizeFlashFill } from '../core/flash-fill';
 import { formatCellValue } from '../core/formats/cell-format';
 import { columnLetters, copyReferences } from '../core/formula-references';
-import { maskRows, RowMask } from '../core/row-mask';
+import { columnColors, evaluateFilterMask } from '../core/filter-eval';
+import { RowMask } from '../core/row-mask';
 import { compactCommentsForDeletedRows, remapCommentsForSort } from '../core/comment';
 import {
   rewriteSparklineFormula,
@@ -13,7 +16,7 @@ import {
   type SparklineGroup,
 } from '../core/sparkline';
 import { cellKey, documentLimits, findCell, resolvedCellStyle, worksheetViewport, type CellContent, type CellDocument, type CellExtent,
-  type IdFactory, type SheetDocument, type SheetFilter, type WorkbookDocument, type WorkbookName } from '../core/workbook';
+  type IdFactory, type SheetDocument, type SheetFilter, type SortLevel, type WorkbookDocument, type WorkbookName } from '../core/workbook';
 import { extentContains, lastColumn, lastRow, ownsTableFilter, tableDesign, tableInputExtent } from '../core/workbook-names';
 import { overlaps, requireDocument, validateExtent } from '../core/workbook-validation';
 import { rewritePythonContent } from '../python/references';
@@ -79,17 +82,118 @@ function sortRank(kind: SortKind, ascending: boolean): number {
   }
 }
 
-export function compareSortKeys(left: SortKey, right: SortKey, ascending: boolean, caseSensitive: boolean,
+function compareSortKeysOnly(left: SortKey, right: SortKey, ascending: boolean, caseSensitive: boolean,
   order: TextOrder = ordinalOrder): number {
   const rank = sortRank(left.kind, ascending) - sortRank(right.kind, ascending);
   if (rank !== 0) return rank;
-  if (left.kind === 'blank') return left.index - right.index;
+  if (left.kind === 'blank') return 0;
   const direction = ascending ? 1 : -1;
   const value = left.kind === 'number' ? left.number === right.number ? 0 : left.number < right.number ? -1 : 1 :
     left.kind === 'text' ? order(left.text, right.text, caseSensitive) :
     left.kind === 'boolean' ? (left.flag === right.flag ? 0 : left.flag ? 1 : -1) :
     ordinalOrder(left.text, right.text, true);
-  return value !== 0 ? value * direction : left.index - right.index;
+  return value * direction;
+}
+
+export function compareSortKeys(left: SortKey, right: SortKey, ascending: boolean, caseSensitive: boolean,
+  order: TextOrder = ordinalOrder): number {
+  const cmp = compareSortKeysOnly(left, right, ascending, caseSensitive, order);
+  return cmp !== 0 ? cmp : left.index - right.index;
+}
+
+export const builtinCustomSortLists: readonly {
+  readonly id: string;
+  readonly label: string;
+  readonly values: readonly string[];
+}[] = [
+  { id: 'weekdays-short', label: 'Sun, Mon, Tue, Wed, Thu, Fri, Sat', values: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] },
+  { id: 'weekdays-long', label: 'Sunday, Monday, Tuesday, Wednesday, Thursday, Friday, Saturday', values: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] },
+  { id: 'months-short', label: 'Jan, Feb, Mar, Apr, May, Jun, Jul, Aug, Sep, Oct, Nov, Dec', values: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] },
+  { id: 'months-long', label: 'January, February, March, April, May, June, July, August, September, October, November, December', values: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'] },
+];
+
+export { columnColors };
+
+export interface SortIconOption {
+  readonly key: string;
+  readonly iconSet: IconSetName;
+  readonly index: number;
+  readonly label: string;
+}
+
+function formatIconSetTitle(iconSet: IconSetName): string {
+  return iconSet
+    .replace(/^(\d+)([A-Z])/u, '$1 $2')
+    .replace(/([a-z])([A-Z])/gu, '$1 $2')
+    .replace(/(\D)(\d+)$/u, '$1 $2');
+}
+
+/** Distinct Conditional Formatting icons evaluated in one column of a candidate sort range. */
+export function sortColumnIcons(
+  document: WorkbookDocument,
+  sheet: SheetDocument,
+  range: CellExtent,
+  column: number,
+  hasHeader: boolean,
+): readonly SortIconOption[] {
+  if (!sheet.conditionalFormats?.length) return [];
+  const first = hasHeader ? range.row + 1 : range.row;
+  const last = lastRow(range);
+  if (first > last) return [];
+  const cfResult = evaluateSheetConditionalFormats(document, sheet.id);
+  const found = new Map<string, SortIconOption>();
+  for (let row = first; row <= last; row++) {
+    const icon = cfResult.get(row, column)?.icon;
+    if (!icon) continue;
+    const key = `${icon.iconSet}:${icon.index}`;
+    if (found.has(key)) continue;
+    const count = iconSetCount(icon.iconSet);
+    found.set(key, {
+      key,
+      iconSet: icon.iconSet,
+      index: icon.index,
+      label: `${formatIconSetTitle(icon.iconSet)} (${icon.index + 1} of ${count})`,
+    });
+  }
+  return [...found.values()].sort((a, b) => a.iconSet.localeCompare(b.iconSet) || b.index - a.index);
+}
+
+/** Distinct fill and font RGB colors (including evaluated CF rules) present in one column of a sort range. */
+export function sortColumnColors(
+  sheet: SheetDocument,
+  range: CellExtent,
+  column: number,
+  hasHeader: boolean,
+  document?: WorkbookDocument,
+): { readonly fills: readonly string[]; readonly fonts: readonly string[] } {
+  const first = hasHeader ? range.row + 1 : range.row;
+  const last = lastRow(range);
+  const fills = new Set<string>();
+  const fonts = new Set<string>();
+  for (const cell of sheet.cells) {
+    if (cell.column !== column || cell.row < first || cell.row > last) continue;
+    const style = resolvedCellStyle(sheet, cell, cell);
+    if (style?.fillRgb) fills.add(style.fillRgb);
+    if (style?.textRgb) fonts.add(style.textRgb);
+  }
+  for (const rowDim of sheet.rows) {
+    if (rowDim.index < first || rowDim.index > last) continue;
+    if (rowDim.style?.fillRgb) fills.add(rowDim.style.fillRgb);
+    if (rowDim.style?.textRgb) fonts.add(rowDim.style.textRgb);
+  }
+  const colStyle = sheet.columns.find(col => col.index === column)?.style;
+  if (colStyle?.fillRgb) fills.add(colStyle.fillRgb);
+  if (colStyle?.textRgb) fonts.add(colStyle.textRgb);
+  if (document && sheet.conditionalFormats?.length && first <= last) {
+    const cfResult = evaluateSheetConditionalFormats(document, sheet.id);
+    for (let row = first; row <= last; row++) {
+      const cf = cfResult.get(row, column);
+      const cfFill = cf?.dxf?.fillRgb ?? cf?.colorScaleFillRgb;
+      if (cfFill) fills.add(cfFill);
+      if (cf?.dxf?.textRgb) fonts.add(cf.dxf.textRgb);
+    }
+  }
+  return { fills: [...fills].sort(), fonts: [...fonts].sort() };
 }
 
 function sameExtent(left: CellExtent, right: CellExtent) {
@@ -121,24 +225,35 @@ export function setFilter(basis: WorkbookSnapshot, sheetId: string, filter: Shee
 }
 
 /**
- * Sort complete records by one column. Blanks stay last in both directions, equal keys keep their
- * original order, and moving formulas shift their relative references by the row delta.
+ * Sort complete records by one or more priority levels (values, custom lists, cell fill color, or font color).
+ * Blanks stay last on value sorts, equal keys keep their original order, and moving formulas shift relative references.
  */
-export function sortData(basis: WorkbookSnapshot, range: CellExtent & { readonly sheetId: string }, keyColumn: number,
-  hasHeader: boolean, ascending: boolean, caseSensitive: boolean, order: TextOrder = ordinalOrder): StructureCommand {
+export function sortDataMulti(
+  basis: WorkbookSnapshot,
+  range: CellExtent & { readonly sheetId: string },
+  levels: readonly SortLevel[],
+  hasHeader: boolean,
+  caseSensitive: boolean,
+  order: TextOrder = ordinalOrder,
+): StructureCommand {
   validateExtent(range);
   const sheet = sheetById(basis.document, range.sheetId);
   requireDocument(sheet, 'The worksheet no longer exists.');
   requireDocument(!sheet.cells.some(cell => extentContains(range, cell) &&
     (cell.spillOwner || cell.content.kind === 'python' && cell.content.block?.spillActive)),
   'Cannot sort a Python spill. Sort the DataFrame in its source or insert a values copy first.');
-  requireDocument(keyColumn >= range.column && keyColumn <= lastColumn(range),
-    'The sort key must be a column inside the selection.');
+  requireDocument(levels.length > 0 && levels.length <= 64, 'Select at least one sort level.');
+  for (const level of levels) {
+    requireDocument(level.column >= range.column && level.column <= lastColumn(range),
+      'The sort key must be a column inside the selection.');
+  }
   let work = extentOf(range);
+  let matchedTable: WorkbookName | undefined;
   for (const table of basis.document.names) {
-    if (!table.isTable || table.area.invalid) continue;
+    if (!table.isTable || table.area.invalid || table.area.sheetId !== range.sheetId) continue;
     const extent = extentOf(table.area);
     if (!overlaps(extent, work)) continue;
+    matchedTable = table;
     const design = tableDesign(table);
     if (design.totalRow && lastRow(work) >= lastRow(extent)) {
       if (sameExtent(work, extent)) work = extentOf(tableInputExtent(table));
@@ -156,10 +271,66 @@ export function sortData(basis: WorkbookSnapshot, range: CellExtent & { readonly
   requireDocument(!sheet.merges.some(merge => overlaps(merge, work)), 'Unmerge cells before sorting this range.');
   const rows = Array.from({ length: lastRow(work) - first + 1 }, (_, index) => first + index);
   const located = new Map(sheet.cells.map(cell => [cellKey(cell), cell]));
-  const ordered = rows.map((row, index) => ({
-    row, key: sortKeyFor(located.get(cellKey({ row, column: keyColumn })), index),
-  })).sort((left, right) => compareSortKeys(left.key, right.key, ascending, caseSensitive, order))
-    .map(item => item.row);
+  const cfResult = levels.some(l => l.on !== 'values') && sheet.conditionalFormats?.length
+    ? evaluateSheetConditionalFormats(basis.document, sheet.id)
+    : undefined;
+
+  const compiledLevels = levels.map(level => {
+    const customRank = level.on === 'values' && level.customList?.length
+      ? new Map(level.customList.map((item, idx) => [item.trim().toLowerCase(), idx]))
+      : undefined;
+    const keys = level.on === 'values'
+      ? rows.map((row, index) => sortKeyFor(located.get(cellKey({ row, column: level.column })), index))
+      : undefined;
+    const tokens = level.on === 'icon'
+      ? rows.map(row => {
+          const icon = cfResult?.get(row, level.column)?.icon;
+          return icon ? `${icon.iconSet}:${icon.index}` : '';
+        })
+      : level.on !== 'values'
+        ? rows.map(row => {
+            const cell = located.get(cellKey({ row, column: level.column }));
+            const style = resolvedCellStyle(sheet, { row, column: level.column }, cell);
+            const cf = cfResult?.get(row, level.column);
+            const rgb = level.on === 'cellColor'
+              ? (cf?.dxf?.fillRgb ?? cf?.colorScaleFillRgb ?? style?.fillRgb ?? '')
+              : (cf?.dxf?.textRgb ?? style?.textRgb ?? '');
+            return rgb.toUpperCase();
+          })
+        : undefined;
+    const targetToken = level.on === 'icon' ? (level.icon ?? '') : (level.color ?? '').toUpperCase();
+    return { level, targetToken, customRank, keys, tokens };
+  });
+
+  const ordered = rows.map((row, index) => ({ row, index })).sort((left, right) => {
+    for (const compiled of compiledLevels) {
+      const { level } = compiled;
+      if (compiled.tokens) {
+        const matchLeft = compiled.tokens[left.index] === compiled.targetToken;
+        const matchRight = compiled.tokens[right.index] === compiled.targetToken;
+        if (matchLeft !== matchRight) {
+          return level.ascending ? (matchLeft ? -1 : 1) : (matchLeft ? 1 : -1);
+        }
+        continue;
+      }
+      const leftKey = compiled.keys![left.index]!;
+      const rightKey = compiled.keys![right.index]!;
+      if (compiled.customRank && leftKey.kind === 'text' && rightKey.kind === 'text') {
+        const rankLeft = compiled.customRank.get(leftKey.text.trim().toLowerCase());
+        const rankRight = compiled.customRank.get(rightKey.text.trim().toLowerCase());
+        if (rankLeft !== undefined || rankRight !== undefined) {
+          if (rankLeft !== undefined && rankRight !== undefined) {
+            if (rankLeft !== rankRight) return (rankLeft - rankRight) * (level.ascending ? 1 : -1);
+            continue;
+          }
+          return rankLeft !== undefined ? -1 : 1;
+        }
+      }
+      const cmp = compareSortKeysOnly(leftKey, rightKey, level.ascending, caseSensitive, order);
+      if (cmp !== 0) return cmp;
+    }
+    return left.index - right.index;
+  }).map(item => item.row);
   const block = new Map<number, CellDocument>();
   const rest: CellDocument[] = [];
   for (const cell of sheet.cells) {
@@ -207,16 +378,82 @@ export function sortData(basis: WorkbookSnapshot, range: CellExtent & { readonly
       updated = nextComments?.length ? { ...restSheet, comments: nextComments } : restSheet;
     }
   }
+  const primary = levels[0]!;
   const filter = sheet.filter;
   if (filter && work.row <= lastRow(filter) && lastRow(work) >= filter.row &&
       work.column <= lastColumn(filter) && lastColumn(work) >= filter.column) {
     const matches = work.column <= filter.column && lastColumn(work) >= lastColumn(filter) &&
-      keyColumn >= filter.column && keyColumn <= lastColumn(filter) &&
+      levels.every(level => level.column >= filter.column && level.column <= lastColumn(filter)) &&
       lastRow(work) === lastRow(filter) && (hasHeader ? work.row === filter.row : work.row === filter.row + 1);
-    const { sort: _sort, ...withoutSort } = filter;
-    updated = { ...updated, filter: matches ? { ...filter, sort: { column: keyColumn, ascending } } : withoutSort };
+    const { sort: _sort, sortLevels: _sortLevels, ...withoutSort } = filter;
+    updated = {
+      ...updated,
+      filter: matches
+        ? { ...withoutSort, sort: { column: primary.column, ascending: primary.ascending }, sortLevels: levels }
+        : withoutSort,
+    };
+  } else if (!filter && matchedTable) {
+    const design = tableDesign(matchedTable);
+    if (design.headerRow && design.filterButton) {
+      const input = tableInputExtent(matchedTable);
+      if (work.row === input.row && work.column === input.column &&
+          work.rows === input.rows && work.columns === input.columns) {
+        updated = {
+          ...updated,
+          filter: {
+            row: input.row,
+            column: input.column,
+            rows: input.rows,
+            columns: input.columns,
+            criteria: [],
+            sort: { column: primary.column, ascending: primary.ascending },
+            sortLevels: levels,
+          },
+        };
+      }
+    }
   }
+  updated = {
+    ...updated,
+    sortState: {
+      range: work,
+      header: hasHeader,
+      caseSensitive,
+      levels,
+    },
+  };
   return { kind: 'structure', label: 'Sort', document: replaceSheet(basis.document, updated) };
+}
+
+/** Clears remembered sort levels and header sort arrows when all sort levels are deleted. */
+export function clearSortState(
+  basis: WorkbookSnapshot,
+  sheetId: string,
+  range: CellExtent,
+): StructureCommand {
+  validateExtent(range);
+  const sheet = sheetById(basis.document, sheetId);
+  requireDocument(sheet, 'The worksheet no longer exists.');
+  const { sortState: priorSortState, ...baseSheet } = sheet;
+  let nextSheet: SheetDocument = baseSheet;
+  if (priorSortState && !overlaps(priorSortState.range, range)) {
+    nextSheet = { ...nextSheet, sortState: priorSortState };
+  }
+  const filter = sheet.filter;
+  if (filter && overlaps(filter, range)) {
+    const { sort: _sort, sortLevels: _sortLevels, ...withoutSort } = filter;
+    nextSheet = { ...nextSheet, filter: withoutSort };
+  }
+  return { kind: 'structure', label: 'Clear sort', document: replaceSheet(basis.document, nextSheet) };
+}
+
+/**
+ * Sort complete records by one column. Blanks stay last in both directions, equal keys keep their
+ * original order, and moving formulas shift their relative references by the row delta.
+ */
+export function sortData(basis: WorkbookSnapshot, range: CellExtent & { readonly sheetId: string }, keyColumn: number,
+  hasHeader: boolean, ascending: boolean, caseSensitive: boolean, order: TextOrder = ordinalOrder): StructureCommand {
+  return sortDataMulti(basis, range, [{ column: keyColumn, on: 'values', ascending }], hasHeader, caseSensitive, order);
 }
 
 /** Normalized key matching Excel's Remove Duplicates equality (case-insensitive text, unformatted numbers). */
@@ -579,19 +816,7 @@ function remapSparklineGroupsForSort(
 /** Rows hidden by filter criteria. Manually hidden dimensions are not part of this mask. */
 export function filteredRows(sheet: SheetDocument, filter: SheetFilter | undefined = sheet.filter,
   exceptColumn?: number): RowMask {
-  if (!filter) return RowMask.none();
-  const criteria = filter.criteria.filter(criterion => criterion.column !== exceptColumn);
-  if (!criteria.length) return RowMask.none();
-  const from = filter.row + 1;
-  const to = lastRow(filter);
-  const columns = new Set(criteria.map(criterion => criterion.column));
-  const rules = criteria.map(criterion => ({ column: criterion.column, allowed: new Set(criterion.allowed) }));
-  const cells = [];
-  for (const cell of sheet.cells) {
-    if (cell.row < from || cell.row > to || !columns.has(cell.column)) continue;
-    cells.push({ row: cell.row, column: cell.column, key: filterKey(cell, resolvedCellStyle(sheet, cell, cell)?.numberFormat) });
-  }
-  return maskRows(from, to, rules, filterKey(undefined), cells);
+  return evaluateFilterMask(sheet, filter, exceptColumn);
 }
 
 export function recordSummary(sheet: SheetDocument): string | undefined {

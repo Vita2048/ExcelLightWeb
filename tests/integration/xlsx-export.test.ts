@@ -56,10 +56,11 @@ it('reports stable ids, omitted metadata, dimensions, stale caches and missing c
   };
   const report = inspectXlsxExport(document);
   for (const code of ['stable-ids', 'unevaluated-formulas', 'omitted-objects', 'defined-names',
-    'tables', 'unsupported-formulas', 'filter-freeze', 'python-snapshots', 'dimension-limits',
+    'tables', 'unsupported-formulas', 'python-snapshots', 'dimension-limits',
     'column-width', 'cache-freshness', 'missing-cache']) {
     expect(report.has(code), code).toBe(true);
   }
+  expect(report.has('filter-freeze')).toBe(false);
   expect(report.issues.find(issue => issue.code === 'missing-cache')?.detail).toContain('Sheet1!A3');
   expect(report.has('macros')).toBe(false);
 });
@@ -132,7 +133,7 @@ it('exports only materialized Python values and never its source, bindings or ex
   expect(report.has('python-snapshots')).toBe(true);
 });
 
-it('omits filters and defined names from the output while reporting them', async () => {
+it('omits defined names while exporting sheet autoFilter metadata', async () => {
   const document = workbookOf([
     { id: makeId(), row: 1, column: 1, content: { kind: 'number', value: 1 } },
   ]);
@@ -142,9 +143,12 @@ it('omits filters and defined names from the output while reporting them', async
     names: [{ id: makeId(), name: 'Total', area: { sheetId, row: 1, column: 1, rows: 1, columns: 1 } }],
     sheets: [{ ...document.sheets[0]!, filter: { row: 1, column: 1, rows: 1, columns: 1, criteria: [] } }],
   };
-  const parts = await partsOf((await writeXlsx(withMetadata)).blob);
+  const { blob, report } = await writeXlsx(withMetadata);
+  const parts = await partsOf(blob);
   expect(parts.get('xl/workbook.xml')).not.toContain('definedNames');
-  expect(parts.get('xl/worksheets/sheet1.xml')).not.toContain('autoFilter');
+  expect(parts.get('xl/worksheets/sheet1.xml')).toContain('<autoFilter ref="A1:A1"');
+  expect(report.has('defined-names')).toBe(true);
+  expect(report.has('filter-freeze')).toBe(false);
 });
 
 it('round trips the showcase workbook content, caches, styles, dimensions and freeze', async () => {

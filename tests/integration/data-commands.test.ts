@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
-  columnValues, compareSortKeys, currentRegion, duplicateKeyFor, filterKey, filterRange, filteredRows, flashFill,
-  headerLabel, localeTextOrder, looksLikeHeader, recordSummary, removeDuplicates, setFilter, sortData, sortKeyFor,
+  builtinCustomSortLists, clearSortState, columnColors, columnValues, compareSortKeys, currentRegion, duplicateKeyFor,
+  filterKey, filterRange, filteredRows, flashFill, headerLabel, localeTextOrder, looksLikeHeader, recordSummary,
+  removeDuplicates, setFilter, sortColumnIcons, sortData, sortDataMulti, sortKeyFor,
 } from '../../src/application/data-commands';
+import { loadNativePackage, saveNativePackage } from '../../src/persistence/native';
+import { importXlsx, writeXlsx } from '../../src/persistence/xlsx';
 import { changeDimensions } from '../../src/application/structure-commands';
 import { WorkbookSession } from '../../src/application/workbook-session';
 import { createTable, changeTableDesign } from '../../src/application/table-commands';
@@ -763,5 +766,218 @@ describe('flash fill', () => {
     };
     session.execute({ kind: 'structure', label: 'Add spill', document: spillDoc });
     expect(() => flashFill(session.capture(), range(sheetId, 1, 2, 1, 1), makeId)).toThrow(/spill/i);
+  });
+});
+
+describe('Sprint 1.1 multi-level sort and conditional/color AutoFilter', () => {
+  it('sorts stably across multiple levels including Cell Color, Font Color, custom lists, and undo/redo', () => {
+    const { session, sheetId } = book([
+      cell(1, 1, { kind: 'text', value: 'Dept' }), cell(1, 2, { kind: 'text', value: 'Day' }), cell(1, 3, { kind: 'text', value: 'Score' }),
+      cell(2, 1, { kind: 'text', value: 'Ops' }, { fillRgb: '2266AA' }), cell(2, 2, { kind: 'text', value: 'Fri' }), cell(2, 3, { kind: 'number', value: 10 }),
+      cell(3, 1, { kind: 'text', value: 'Sales' }), cell(3, 2, { kind: 'text', value: 'Mon' }), cell(3, 3, { kind: 'number', value: 30 }),
+      cell(4, 1, { kind: 'text', value: 'Ops' }), cell(4, 2, { kind: 'text', value: 'Tue' }, { textRgb: 'FFCC00' }), cell(4, 3, { kind: 'number', value: 50 }),
+      cell(5, 1, { kind: 'text', value: 'Ops' }, { fillRgb: '2266AA' }), cell(5, 2, { kind: 'text', value: 'Mon' }), cell(5, 3, { kind: 'number', value: 25 }),
+    ]);
+    const target = range(sheetId, 1, 1, 5, 3);
+    const shortWeekdays = builtinCustomSortLists[0]!.values;
+
+    session.execute(sortDataMulti(session.capture(), target, [
+      { column: 1, on: 'cellColor', ascending: true, color: '2266AA' },
+      { column: 2, on: 'values', ascending: true, customList: shortWeekdays },
+      { column: 3, on: 'values', ascending: false },
+    ], true, false, order));
+
+    const sorted = session.active.sheets[0]!;
+    const rowsOut = [2, 3, 4, 5].map(r => [
+      findCell(sorted, { row: r, column: 1 })?.content,
+      findCell(sorted, { row: r, column: 2 })?.content,
+      findCell(sorted, { row: r, column: 3 })?.content,
+    ]);
+    expect(rowsOut).toEqual([
+      [{ kind: 'text', value: 'Ops' }, { kind: 'text', value: 'Mon' }, { kind: 'number', value: 25 }],
+      [{ kind: 'text', value: 'Ops' }, { kind: 'text', value: 'Fri' }, { kind: 'number', value: 10 }],
+      [{ kind: 'text', value: 'Sales' }, { kind: 'text', value: 'Mon' }, { kind: 'number', value: 30 }],
+      [{ kind: 'text', value: 'Ops' }, { kind: 'text', value: 'Tue' }, { kind: 'number', value: 50 }],
+    ]);
+
+    session.execute(sortDataMulti(session.capture(), target, [
+      { column: 2, on: 'fontColor', ascending: true, color: 'FFCC00' },
+    ], true, false, order));
+    expect(findCell(session.active.sheets[0]!, { row: 2, column: 2 })?.content).toEqual({ kind: 'text', value: 'Tue' });
+
+    session.undo();
+    session.undo();
+    expect(findCell(session.active.sheets[0]!, { row: 2, column: 2 })?.content).toEqual({ kind: 'text', value: 'Fri' });
+  });
+
+  it('evaluates custom, wildcard, top10, average, and color filters with SUBTOTAL and .exlt persistence', async () => {
+    const { session, sheetId } = book([
+      cell(1, 1, { kind: 'text', value: 'Tag' }), cell(1, 2, { kind: 'text', value: 'Value' }),
+      cell(2, 1, { kind: 'text', value: 'alpha-1' }, { fillRgb: '2266AA' }), cell(2, 2, { kind: 'number', value: 10 }),
+      cell(3, 1, { kind: 'text', value: 'beta-2' }), cell(3, 2, { kind: 'number', value: 40 }),
+      cell(4, 1, { kind: 'text', value: 'alpha-9' }, { textRgb: 'FF8800' }), cell(4, 2, { kind: 'number', value: 40 }),
+      cell(5, 1, { kind: 'text', value: 'gamma' }, { fillRgb: '2266AA' }), cell(5, 2, { kind: 'number', value: 100 }),
+      cell(7, 1, { kind: 'formula', source: '=SUBTOTAL(109,B2:B5)' }),
+    ]);
+
+    session.execute(setFilter(session.capture(), sheetId, {
+      row: 1, column: 1, rows: 5, columns: 2,
+      criteria: [{ column: 1, condition: { kind: 'custom', logic: 'and', first: { op: 'beginsWith', value: 'alpha-' } } }],
+    }));
+    expect(filteredRows(session.active.sheets[0]!).spans()).toEqual([{ start: 3, end: 3 }, { start: 5, end: 5 }]);
+    expect(calculateNative(session.active).updates.find(u => u.target.row === 7)?.cache).toEqual({ kind: 'number', value: 50 });
+
+    session.execute(setFilter(session.capture(), sheetId, {
+      row: 1, column: 1, rows: 5, columns: 2,
+      criteria: [{ column: 2, condition: { kind: 'custom', logic: 'and', first: { op: 'gte', value: 20 }, second: { op: 'lte', value: 80 } } }],
+    }));
+    expect(filteredRows(session.active.sheets[0]!).spans()).toEqual([{ start: 2, end: 2 }, { start: 5, end: 5 }]);
+    expect(calculateNative(session.active).updates.find(u => u.target.row === 7)?.cache).toEqual({ kind: 'number', value: 80 });
+
+    session.execute(setFilter(session.capture(), sheetId, {
+      row: 1, column: 1, rows: 5, columns: 2,
+      criteria: [{ column: 2, condition: { kind: 'top10', top: true, percent: false, count: 2 } }],
+    }));
+    expect(filteredRows(session.active.sheets[0]!).spans()).toEqual([{ start: 2, end: 2 }]);
+
+    session.execute(setFilter(session.capture(), sheetId, {
+      row: 1, column: 1, rows: 5, columns: 2,
+      criteria: [{ column: 2, condition: { kind: 'average', above: true } }],
+    }));
+    expect(filteredRows(session.active.sheets[0]!).spans()).toEqual([{ start: 2, end: 4 }]);
+    expect(calculateNative(session.active).updates.find(u => u.target.row === 7)?.cache).toEqual({ kind: 'number', value: 100 });
+
+    const activeFilter = session.active.sheets[0]!.filter!;
+    // Column 2 currently hides row 4 (FF8800 font), leaving only row 5's 2266AA fill visible in column 1.
+    expect(columnColors(session.active.sheets[0]!, activeFilter, 1)).toEqual({ fills: ['2266AA'], fonts: [] });
+    session.execute(setFilter(session.capture(), sheetId, {
+      row: 1, column: 1, rows: 5, columns: 2, criteria: [],
+    }));
+    expect(columnColors(session.active.sheets[0]!, session.active.sheets[0]!.filter!, 1)).toEqual({ fills: ['2266AA'], fonts: ['FF8800'] });
+    session.execute(setFilter(session.capture(), sheetId, {
+      row: 1, column: 1, rows: 5, columns: 2,
+      criteria: [{ column: 1, condition: { kind: 'color', target: 'fill', rgb: '2266AA' } }],
+    }));
+    expect(filteredRows(session.active.sheets[0]!).spans()).toEqual([{ start: 3, end: 4 }]);
+    expect(calculateNative(session.active).updates.find(u => u.target.row === 7)?.cache).toEqual({ kind: 'number', value: 110 });
+
+    const nativeDoc: WorkbookDocument = {
+      id: '11111111-1111-4111-8111-111111111110',
+      formatVersion: 1,
+      dateSystem: '1900',
+      sheets: [{
+        ...session.active.sheets[0]!,
+        id: '11111111-1111-4111-8111-111111111111',
+        cells: session.active.sheets[0]!.cells.map((entry, idx) => ({
+          ...entry,
+          id: '22222222-2222-4222-8222-' + String(idx + 1).padStart(12, '0'),
+        })),
+      }],
+      names: [],
+    };
+    const saved = await saveNativePackage(nativeDoc);
+    const loaded = await loadNativePackage(saved);
+    expect(loaded.sheets[0]!.filter).toEqual(nativeDoc.sheets[0]!.filter);
+  });
+
+  it('sorts by Conditional Formatting Icon and persists multi-level table sortLevels across .exlt v1 and .xlsx', async () => {
+    const { session, sheetId, makeId } = book([
+      cell(1, 1, { kind: 'text', value: 'Region' }), cell(1, 2, { kind: 'text', value: 'Units' }),
+      cell(2, 1, { kind: 'text', value: 'West' }), cell(2, 2, { kind: 'number', value: 10 }),
+      cell(3, 1, { kind: 'text', value: 'East' }), cell(3, 2, { kind: 'number', value: 90 }),
+      cell(4, 1, { kind: 'text', value: 'East' }), cell(4, 2, { kind: 'number', value: 50 }),
+    ]);
+    const table: WorkbookName = {
+      id: 't1', name: 'Orders', isTable: true,
+      area: { sheetId, row: 1, column: 1, rows: 4, columns: 2 },
+    };
+    session.execute(createTable(session.capture(), table, true, makeId));
+    // Add a 3Arrows icon set on B2:B4 (index 0 = <33%, index 1 = >=33%, index 2 = >=67%)
+    const cfRule = {
+      id: 'cf-icons',
+      kind: 'iconSet' as const,
+      priority: 1,
+      appliesTo: [{ row: 2, column: 2, rows: 3, columns: 1 }],
+      iconSet: '3Arrows' as const,
+      thresholds: [
+        { type: 'percent' as const, value: '33', gte: true },
+        { type: 'percent' as const, value: '67', gte: true },
+      ],
+    };
+    session.execute({
+      kind: 'structure',
+      label: 'Add icon CF',
+      document: {
+        ...session.active,
+        sheets: [{ ...session.active.sheets[0]!, conditionalFormats: [cfRule] }],
+      },
+    });
+
+    const icons = sortColumnIcons(session.active, session.active.sheets[0]!, { row: 1, column: 1, rows: 4, columns: 2 }, 2, true);
+    expect(icons.map(i => i.key)).toEqual(['3Arrows:2', '3Arrows:1', '3Arrows:0']);
+
+    session.execute(sortDataMulti(session.capture(), { sheetId, row: 1, column: 1, rows: 4, columns: 2 }, [
+      { column: 2, on: 'icon', ascending: true, icon: '3Arrows:1' },
+      { column: 1, on: 'values', ascending: true },
+    ], true, false, order));
+
+    // Row with middle icon (Units=50) moves to top (row 2).
+    expect(findCell(session.active.sheets[0]!, { row: 2, column: 2 })?.content).toEqual({ kind: 'number', value: 50 });
+    expect(session.active.sheets[0]!.filter?.sortLevels).toEqual([
+      { column: 2, on: 'icon', ascending: true, icon: '3Arrows:1' },
+      { column: 1, on: 'values', ascending: true },
+    ]);
+
+    // Multi-level value sort round-trips cleanly through XLSX <sortState> and .exlt v1.
+    session.execute(sortDataMulti(session.capture(), { sheetId, row: 1, column: 1, rows: 4, columns: 2 }, [
+      { column: 1, on: 'values', ascending: true },
+      { column: 2, on: 'values', ascending: false },
+    ], true, false, order));
+    const sortedSheet = session.active.sheets[0]!;
+    expect(sortedSheet.filter?.sortLevels).toHaveLength(2);
+
+    const exported = await writeXlsx(session.active);
+    const reimported = await importXlsx(exported.blob);
+    expect(reimported.report.has('filter-freeze')).toBe(false);
+    expect(reimported.document.sheets[0]!.filter?.sortLevels).toEqual([
+      { column: 1, on: 'values', ascending: true },
+      { column: 2, on: 'values', ascending: false },
+    ]);
+
+    // Clearing all sort levels removes filter.sort, filter.sortLevels, and sheet.sortState.
+    session.execute(clearSortState(session.capture(), sheetId, { row: 1, column: 1, rows: 4, columns: 2 }));
+    expect(session.active.sheets[0]!.filter?.sort).toBeUndefined();
+    expect(session.active.sheets[0]!.filter?.sortLevels).toBeUndefined();
+    expect(session.active.sheets[0]!.sortState).toBeUndefined();
+
+    // Non-table sort saves sheet.sortState with header/caseSensitive and round-trips via .exlt v1.
+    const guidSheetId = '11111111-1111-4111-8111-111111111111';
+    const { session: rangeSession } = {
+      session: new WorkbookSession({
+        id: '11111111-1111-4111-8111-111111111110',
+        formatVersion: 1,
+        dateSystem: '1900',
+        sheets: [{
+          ...emptySheet(guidSheetId, 'RangeSort'),
+          cells: [
+            { id: '22222222-2222-4222-8222-000000000001', row: 1, column: 1, content: { kind: 'text', value: 'K' } },
+            { id: '22222222-2222-4222-8222-000000000002', row: 2, column: 1, content: { kind: 'text', value: 'b' } },
+            { id: '22222222-2222-4222-8222-000000000003', row: 3, column: 1, content: { kind: 'text', value: 'a' } },
+          ],
+        }],
+        names: [],
+      }, { makeId }),
+    };
+    rangeSession.execute(sortDataMulti(rangeSession.capture(), { sheetId: guidSheetId, row: 1, column: 1, rows: 3, columns: 1 }, [
+      { column: 1, on: 'values', ascending: true, customList: ['b', 'a'] },
+    ], true, true, order));
+    expect(rangeSession.active.sheets[0]!.sortState).toEqual({
+      range: { row: 1, column: 1, rows: 3, columns: 1 },
+      header: true,
+      caseSensitive: true,
+      levels: [{ column: 1, on: 'values', ascending: true, customList: ['b', 'a'] }],
+    });
+    const roundTripped = await loadNativePackage(await saveNativePackage(rangeSession.active));
+    expect(roundTripped.sheets[0]!.sortState).toEqual(rangeSession.active.sheets[0]!.sortState);
   });
 });

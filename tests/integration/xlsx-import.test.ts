@@ -193,7 +193,8 @@ it('keeps the merged anchor and reports covered values it discards', async () =>
 it('reports every omitted workbook object family it can detect', async () => {
   const sheet = worksheetXml('<row r="1"><c r="A1"><v>1</v></c></row>',
     '<pane xSplit="1" ySplit="1" topLeftCell="B2" activePane="bottomRight" state="split"/>').replace('</worksheet>',
-    '<autoFilter ref="A1:B2"/><sheetProtection sheet="1"/>' +
+    '<autoFilter ref="A1:B2"><filterColumn colId="0"><dynamicFilter type="thisQuarter"/></filterColumn></autoFilter>' +
+    '<sheetProtection sheet="1"/>' +
     '<dataValidations count="1"><dataValidation sqref="A1"><whole/></dataValidation></dataValidations>' +
     '<conditionalFormatting sqref="A1"><cfRule type="cellIs" priority="1"/></conditionalFormatting>' +
     '<hyperlinks><hyperlink ref="A1"/></hyperlinks></worksheet>');
@@ -676,4 +677,129 @@ it('retains custom sheet defaultRowHeight and defaultColWidth across .xlsx and .
   expect(reimported.document.sheets[0]!.defaultRowHeight).toBe(40);
   expect(reimported.document.sheets[0]!.defaultColumnWidth).toBe(131);
   expect(reimported.document.sheets[0]!.rows).toEqual([{ index: 2, size: 20, hidden: false }]);
+});
+
+it('round-trips AutoFilter checklists, custom predicates, top10, averages, color filters, and sort state cleanly', async () => {
+  const doc = {
+    id: 'af-book',
+    formatVersion: 1 as const,
+    dateSystem: '1900' as const,
+    sheets: [{
+      id: 'af-sheet',
+      name: 'FilterData',
+      cells: [
+        { id: 'c1', row: 1, column: 1, content: { kind: 'text' as const, value: 'Dept' } },
+        { id: 'c2', row: 1, column: 2, content: { kind: 'text' as const, value: 'Amount' } },
+        { id: 'c3', row: 1, column: 3, content: { kind: 'text' as const, value: 'Rank' } },
+        { id: 'c4', row: 1, column: 4, content: { kind: 'text' as const, value: 'AvgFlag' } },
+        { id: 'c5', row: 1, column: 5, content: { kind: 'text' as const, value: 'Tag' } },
+        { id: 'c6', row: 2, column: 1, content: { kind: 'text' as const, value: 'Ops' } },
+        { id: 'c7', row: 2, column: 2, content: { kind: 'number' as const, value: 50 }, style: { fillRgb: 'FFCC00' } },
+        { id: 'c8', row: 2, column: 3, content: { kind: 'number' as const, value: 100 } },
+        { id: 'c9', row: 2, column: 4, content: { kind: 'number' as const, value: 40 } },
+        { id: 'c10', row: 2, column: 5, content: { kind: 'text' as const, value: 'keep' }, style: { fillRgb: '2266AA' } },
+      ],
+      rows: [],
+      columns: [],
+      merges: [],
+      frozenPanes: { rows: 0, columns: 0 },
+      filter: {
+        row: 1,
+        column: 1,
+        rows: 5,
+        columns: 5,
+        sort: { column: 2, ascending: false },
+        criteria: [
+          { column: 1, allowed: ['Ops', ''] },
+          { column: 2, condition: { kind: 'custom' as const, logic: 'and' as const, first: { op: 'gte' as const, value: 10 }, second: { op: 'lte' as const, value: 90 } } },
+          { column: 3, condition: { kind: 'top10' as const, top: true, percent: true, count: 25 } },
+          { column: 4, condition: { kind: 'average' as const, above: true } },
+          { column: 5, condition: { kind: 'color' as const, target: 'fill' as const, rgb: '2266AA' } },
+        ],
+      },
+    }],
+    names: [],
+  };
+
+  const exported = await writeXlsx(doc);
+  expect(exported.report.has('filter-freeze')).toBe(false);
+
+  const imported = await importXlsx(exported.blob);
+  expect(imported.report.has('filter-freeze')).toBe(false);
+  expect(imported.document.sheets[0]!.filter).toEqual({
+    row: 1,
+    column: 1,
+    rows: 5,
+    columns: 5,
+    sort: { column: 2, ascending: false },
+    sortLevels: [{ column: 2, on: 'values', ascending: false }],
+    criteria: [
+      { column: 1, allowed: ['', 'Ops'] },
+      { column: 2, condition: { kind: 'custom', logic: 'and', first: { op: 'gte', value: '10' }, second: { op: 'lte', value: '90' } } },
+      { column: 3, condition: { kind: 'top10', top: true, percent: true, count: 25 } },
+      { column: 4, condition: { kind: 'average', above: true } },
+      { column: 5, condition: { kind: 'color', target: 'fill', rgb: '2266AA' } },
+    ],
+  });
+});
+
+it('imports OOXML Excel Table sibling <sortState> and standalone worksheet <sortState> without warnings', async () => {
+  const pkg = await packageOf({
+    '[Content_Types].xml': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+      '<Default Extension="xml" ContentType="application/xml"/>' +
+      '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+      '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+      '<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+      '<Override PartName="/xl/tables/table1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"/>' +
+      '</Types>',
+    'xl/workbook.xml': workbookXml(
+      '<sheet name="TableSort" sheetId="1" r:id="rId1"/>' +
+      '<sheet name="RangeSort" sheetId="2" r:id="rId2"/>',
+    ),
+    'xl/_rels/workbook.xml.rels': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+      '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>' +
+      '</Relationships>',
+    'xl/worksheets/sheet1.xml': worksheetXml(
+      '<row r="1"><c r="A1" t="inlineStr"><is><t>Region</t></is></c><c r="B1" t="inlineStr"><is><t>Units</t></is></c></row>' +
+      '<row r="2"><c r="A2" t="inlineStr"><is><t>East</t></is></c><c r="B2"><v>50</v></c></row>' +
+      '<row r="3"><c r="A3" t="inlineStr"><is><t>East</t></is></c><c r="B3"><v>20</v></c></row>' +
+      '<row r="4"><c r="A4" t="inlineStr"><is><t>West</t></is></c><c r="B4"><v>10</v></c></row>',
+    )
+      .replace('<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">',
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">')
+      .replace('</worksheet>', '<tableParts count="1"><tablePart r:id="rId1"/></tableParts></worksheet>'),
+    'xl/worksheets/_rels/sheet1.xml.rels': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table1.xml"/>' +
+      '</Relationships>',
+    'xl/tables/table1.xml': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="Sales" displayName="Sales" ref="A1:B4">' +
+      '<autoFilter ref="A1:B4"/>' +
+      '<sortState ref="A2:B4"><sortCondition ref="A2:A4"/><sortCondition ref="B2:B4" descending="1"/></sortState>' +
+      '<tableColumns count="2"><tableColumn id="1" name="Region"/><tableColumn id="2" name="Units"/></tableColumns>' +
+      '</table>',
+    'xl/worksheets/sheet2.xml': worksheetXml(
+      '<row r="1"><c r="A1" t="inlineStr"><is><t>Code</t></is></c></row>' +
+      '<row r="2"><c r="A2" t="inlineStr"><is><t>B</t></is></c></row>' +
+      '<row r="3"><c r="A3" t="inlineStr"><is><t>A</t></is></c></row>',
+    ).replace('</worksheet>', '<sortState ref="A2:A3"><sortCondition ref="A2:A3" descending="1"/></sortState></worksheet>'),
+  });
+
+  const { document, report } = await importXlsx(pkg);
+  expect(report.has('filter-freeze')).toBe(false);
+  expect(document.sheets[0]!.filter?.sort).toEqual({ column: 1, ascending: true });
+  expect(document.sheets[0]!.filter?.sortLevels).toEqual([
+    { column: 1, on: 'values', ascending: true },
+    { column: 2, on: 'values', ascending: false },
+  ]);
+  expect(document.sheets[1]!.sortState).toEqual({
+    range: { row: 2, column: 1, rows: 2, columns: 1 },
+    header: false,
+    caseSensitive: false,
+    levels: [{ column: 1, on: 'values', ascending: false }],
+  });
 });
