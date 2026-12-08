@@ -50,7 +50,7 @@ export function sameAuthoredWorkbook(left: WorkbookDocument, right: WorkbookDocu
   });
 }
 
-function sheetState({ cells: _cells, rows, columns, merges, filter, conditionalFormats, sparklineGroups, dataValidations, comments, ...state }: SheetDocument): unknown {
+function sheetState({ cells: _cells, rows, columns, merges, filter, conditionalFormats, sparklineGroups, dataValidations, comments, hyperlinks, ...state }: SheetDocument): unknown {
   return {
     ...state,
     rows: [...rows].sort((a, b) => a.index - b.index),
@@ -61,6 +61,7 @@ function sheetState({ cells: _cells, rows, columns, merges, filter, conditionalF
     ...(sparklineGroups?.length ? { sparklineGroups } : {}),
     ...(dataValidations?.length ? { dataValidations } : {}),
     ...(comments?.length ? { comments: [...comments].sort((a, b) => cellKey(a) - cellKey(b)) } : {}),
+    ...(hyperlinks?.length ? { hyperlinks: [...hyperlinks].sort((a, b) => cellKey(a) - cellKey(b)) } : {}),
   };
 }
 

@@ -1,6 +1,7 @@
 import type { EvaluatedCellConditionalFormat, SheetConditionalFormatResult } from '../calculation/conditional-format';
 import type { EvaluatedSparkline, SheetSparklineResult } from '../calculation/sparkline';
 import { findSparklineAt } from '../core/sparkline';
+import { defaultHyperlinkTextRgb } from '../core/hyperlink';
 import { cellKey, findCell, findColumnStyle, findRowStyle, type CellBorder, type CellDocument, type CellExtent, type CellStyle, type SheetDocument, type WorkbookName } from '../core/workbook';
 import { mergeAt } from '../application/border-commands';
 import { cellBorders, type BorderSegment } from '../core/formats/borders';
@@ -160,6 +161,9 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
   const rowMergesMap = getSheetRowMerges(frame.sheet);
   const commentKeys = frame.sheet.comments?.length
     ? new Set(frame.sheet.comments.map(comment => cellKey(comment)))
+    : undefined;
+  const hyperlinkKeys = frame.sheet.hyperlinks?.length
+    ? new Set(frame.sheet.hyperlinks.map(link => cellKey(link)))
     : undefined;
 
   function clip(target: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
@@ -411,19 +415,24 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
         drawConditionalIcon(target, cf.icon, iconX, iconY, iconSize, forced);
       }
       if (!hideValue) {
+        const hasDefaultHyperlinkLook = cell.style === undefined && Boolean(hyperlinkKeys?.has(cellKey(cell)));
+        const renderStyle = hasDefaultHyperlinkLook
+          ? { ...(style ?? {}), underline: true, textRgb: style?.textRgb ?? defaultHyperlinkTextRgb }
+          : style;
         const textBox = cf?.icon && iconSize >= 4
           ? { x: cellX + iconSize + 4 * scale, y: cellY, width: Math.max(0, width - iconSize - 4 * scale), height }
           : { x: cellX, y: cellY, width, height };
-        const authoredColor = color ?? style?.textRgb;
-        target.fillStyle = forced ? selected && !active ? 'HighlightText' : textColor :
-          authoredColor ? '#' + authoredColor : usesLightPaper(style) ? '#1b1b1b' : textColor;
-        if (style?.textRotation) {
+        const authoredColor = color ?? renderStyle?.textRgb;
+        target.fillStyle = forced
+          ? (selected && !active ? 'HighlightText' : hasDefaultHyperlinkLook ? 'LinkText' : textColor)
+          : authoredColor ? '#' + authoredColor : usesLightPaper(renderStyle) ? '#1b1b1b' : textColor;
+        if (renderStyle?.textRotation) {
           target.save();
-          drawAlignedText(target, label, style, fontFamily, scale,
+          drawAlignedText(target, label, renderStyle, fontFamily, scale,
             textBox, value?.kind ?? 'blank', defaultFont, 'ltr');
           target.restore();
         } else {
-          drawAlignedText(target, label, style, fontFamily, scale,
+          drawAlignedText(target, label, renderStyle, fontFamily, scale,
             textBox, value?.kind ?? 'blank', defaultFont, 'ltr');
         }
       }

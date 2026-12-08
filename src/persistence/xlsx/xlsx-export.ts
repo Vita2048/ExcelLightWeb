@@ -13,6 +13,7 @@ import {
 import { writeSheetAutoFilter, writeSortStateXml } from './xlsx-autofilter';
 import { writeSheetConditionalFormats } from './xlsx-conditional-formats';
 import { writeSheetDataValidations } from './xlsx-data-validations';
+import { buildHyperlinksXml, hyperlinkRelType, type BuiltHyperlinkRelationship } from './xlsx-hyperlinks';
 import { writeSheetSparklines } from './xlsx-sparklines';
 import { createStyleWriter } from './xlsx-styles';
 import { escapeAttribute, escapeText } from './xlsx-xml';
@@ -206,7 +207,7 @@ function paneXml(sheet: SheetDocument): string {
 
 function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | undefined) => number,
   dxfIndexOf: (style: CellStyle) => number, strings: SharedStrings, report: XlsxReport,
-  exportState: { hasDynamicArrays: boolean }): string {
+  exportState: { hasDynamicArrays: boolean }): { readonly xml: string; readonly hyperlinkRels: readonly BuiltHyperlinkRelationship[] } {
   const dimensionRows = new Map(sheet.rows.map(row => [row.index, row]));
   const dimensionColumns = new Map(sheet.columns.map(column => [column.index, column]));
   const cellsByRow = new Map<number, CellDocument[]>();
@@ -263,6 +264,10 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
 
   for (const row of sheet.rows) if (row.index > maxRow) maxRow = row.index;
   for (const column of sheet.columns) if (column.index > maxColumn) maxColumn = column.index;
+  for (const link of sheet.hyperlinks ?? []) {
+    if (link.row > maxRow) maxRow = link.row;
+    if (link.column > maxColumn) maxColumn = link.column;
+  }
   for (const group of sheet.sparklineGroups ?? []) {
     for (const item of group.sparklines) {
       if (item.location.row > maxRow) maxRow = item.location.row;
@@ -295,6 +300,10 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
 
   const hasComments = (sheet.comments?.length ?? 0) > 0;
   const legacyDrawingXml = hasComments ? '<legacyDrawing r:id="rId1"/>' : '';
+  const { xml: hyperlinksXml, relationships: hyperlinkRels } = buildHyperlinksXml(
+    sheet.hyperlinks,
+    hasComments ? 3 : 1,
+  );
 
   const defaultRowPoints = sheet.defaultRowHeight === undefined ? 15 : Math.min(maxRowPoints, sheet.defaultRowHeight * .75);
   const defaultColChars = sheet.defaultColumnWidth === undefined ? undefined :
@@ -302,7 +311,7 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
   const sheetFormatPrXml = `<sheetFormatPr defaultRowHeight="${defaultRowPoints}"` +
     (sheet.defaultRowHeight !== undefined ? ' customHeight="1"' : '') +
     (defaultColChars !== undefined ? ` defaultColWidth="${defaultColChars}"` : '') + '/>';
-  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+  const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     `<worksheet xmlns="${spreadsheetNamespace}" xmlns:r="${relationshipNamespace}">` +
     `<dimension ref="A1:${address(maxRow, maxColumn)}"/>` +
     `<sheetViews>${paneXml(sheet)}</sheetViews>` +
@@ -314,9 +323,11 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
     (merges ? `<mergeCells count="${sheet.merges.length}">${merges}</mergeCells>` : '') +
     standardXml +
     dvStandardXml +
+    hyperlinksXml +
     legacyDrawingXml +
     extLstXml +
     '</worksheet>';
+  return { xml, hyperlinkRels };
 }
 
 function contentTypesXml(
@@ -399,20 +410,31 @@ export async function writeXlsx(document: WorkbookDocument): Promise<XlsxExport>
     await writer.add('xl/styles.xml', new TextReader(styles.toXml()));
     if (hasSharedStrings) await writer.add('xl/sharedStrings.xml', new TextReader(strings.xml));
     if (exportState.hasDynamicArrays) await writer.add('xl/metadata.xml', new TextReader(writeDynamicArrayMetadataXml()));
-    for (const [index, xml] of sheets.entries()) {
+    for (const [index, sheetEntry] of sheets.entries()) {
       const sheetNum = index + 1;
-      await writer.add(`xl/worksheets/sheet${sheetNum}.xml`, new TextReader(xml));
+      await writer.add(`xl/worksheets/sheet${sheetNum}.xml`, new TextReader(sheetEntry.xml));
       const sheetComments = document.sheets[index]!.comments;
+      const relEntries: string[] = [];
       if (sheetComments?.length) {
         await writer.add(`xl/comments${sheetNum}.xml`, new TextReader(buildCommentsXml(sheetComments)));
         await writer.add(`xl/drawings/vmlDrawing${sheetNum}.vml`, new TextReader(buildCommentsVmlXml(sheetComments)));
+        relEntries.push(
+          `<Relationship Id="rId1" Type="${vmlDrawingRelType}" Target="../drawings/vmlDrawing${sheetNum}.vml"/>`,
+          `<Relationship Id="rId2" Type="${commentsRelType}" Target="../comments${sheetNum}.xml"/>`,
+        );
+      }
+      for (const rel of sheetEntry.hyperlinkRels) {
+        relEntries.push(
+          `<Relationship Id="${rel.id}" Type="${hyperlinkRelType}" Target="${escapeAttribute(rel.target)}" TargetMode="External"/>`,
+        );
+      }
+      if (relEntries.length > 0) {
         await writer.add(
           `xl/worksheets/_rels/sheet${sheetNum}.xml.rels`,
           new TextReader(
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
             `<Relationships xmlns="${packageRelationshipNamespace}">` +
-            `<Relationship Id="rId1" Type="${vmlDrawingRelType}" Target="../drawings/vmlDrawing${sheetNum}.vml"/>` +
-            `<Relationship Id="rId2" Type="${commentsRelType}" Target="../comments${sheetNum}.xml"/>` +
+            relEntries.join('') +
             '</Relationships>',
           ),
         );

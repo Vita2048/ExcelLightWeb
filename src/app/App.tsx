@@ -122,6 +122,22 @@ import {
 import type { EditingCommentState } from '../features/comments/CommentOverlay';
 import type { ReviewCommentsRibbonProps } from '../features/comments/ReviewCommentsRibbon';
 import {
+  findHyperlinkAt,
+  parseInternalLocation,
+  resolveHyperlinkAnchor,
+  type CellHyperlink,
+} from '../core/hyperlink';
+import {
+  removeHyperlinks,
+  setHyperlink,
+  setHyperlinksRange,
+} from '../application/hyperlink-commands';
+import {
+  HyperlinkDialog,
+  OpenHyperlinkDialog,
+  type HyperlinkDialogResult,
+} from '../features/editing/HyperlinkDialog';
+import {
   dataValidationSettingsEqual,
   findDataValidationAt,
   operatorRequiresSecondFormula,
@@ -196,7 +212,7 @@ import { StructureDialog, StructureMenu, type DialogAction, type StructureAction
 import { fitDimensions } from '../grid/autofit';
 import { address, clamp, gridMetrics } from '../grid/grid-geometry';
 import {
-  includes, mergeSelection, parseAddress, primaryArea, selectionAddress, selectionAreas, selectionStatistics, singleSelection, type Area, type GridSelection,
+  includes, mergeSelection, parseAddress, presentCell, primaryArea, selectionAddress, selectionAreas, selectionStatistics, singleSelection, type Area, type GridSelection,
 } from '../grid/grid-selection';
 
 const defaultSelection = singleSelection();
@@ -636,6 +652,15 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const [editingComment, setEditingComment] = useState<EditingCommentState | undefined>(undefined);
   const [previewedComment, setPreviewedComment] = useState<{ readonly sheetId: DocumentId; readonly row: number; readonly column: number } | undefined>(undefined);
   const [showAllComments, setShowAllComments] = useState(false);
+  const [hyperlinkDialog, setHyperlinkDialog] = useState<{
+    readonly sheetId: DocumentId;
+    readonly anchor: Coordinate;
+    readonly extents: readonly CellExtent[];
+    readonly existingLink?: CellHyperlink;
+    readonly initialDisplayText: string;
+    readonly displayTextDisabled: boolean;
+  } | undefined>(undefined);
+  const [openHyperlinkTarget, setOpenHyperlinkTarget] = useState<string | undefined>(undefined);
   const [validationDialogDraft, setValidationDialogDraft] = useState<{
     readonly sheetId: DocumentId;
     readonly areas: readonly CellExtent[];
@@ -2397,6 +2422,128 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     }
   }
 
+  function handleOpenHyperlinkDialog(coord?: Coordinate) {
+    if (!python.barrier() || !editing.commit()) return;
+    const raw = coord ?? selection.anchor;
+    const anchor = resolveHyperlinkAnchor(sheet, raw);
+    const currentExtents = selectedCellExtents();
+    const extents = coord
+      ? [{ row: anchor.row, column: anchor.column, rows: 1, columns: 1 }]
+      : currentExtents;
+    const existingLink = findHyperlinkAt(sheet, anchor);
+    const cellCount = extents.reduce((sum, ext) => sum + ext.rows * ext.columns, 0);
+    const activeMerge = mergeAt(sheet, anchor.row, anchor.column);
+    const isSingleTarget = extents.length === 1 && (
+      cellCount === 1 ||
+      Boolean(
+        activeMerge &&
+        extents[0]!.row === activeMerge.row &&
+        extents[0]!.column === activeMerge.column &&
+        extents[0]!.rows === activeMerge.rows &&
+        extents[0]!.columns === activeMerge.columns,
+      )
+    );
+    const targetCell = findCell(sheet, anchor);
+    const displayTextDisabled = !isSingleTarget || targetCell?.content.kind === 'formula' || targetCell?.content.kind === 'python';
+    const targetStyle = targetCell ? resolvedCellStyle(sheet, anchor, targetCell) : undefined;
+    const initialDisplayText = !displayTextDisabled && targetCell
+      ? presentCell(targetCell, false, separator, targetStyle?.numberFormat).text
+      : '';
+    setHyperlinkDialog({
+      sheetId: sheet.id,
+      anchor,
+      extents,
+      ...(existingLink ? { existingLink } : {}),
+      initialDisplayText,
+      displayTextDisabled,
+    });
+  }
+
+  function handleCommitHyperlink(result: HyperlinkDialogResult): string | undefined {
+    if (!hyperlinkDialog) return undefined;
+    try {
+      const basis = session.capture();
+      const isSingle = hyperlinkDialog.extents.length === 1 &&
+        hyperlinkDialog.extents[0]!.rows === 1 &&
+        hyperlinkDialog.extents[0]!.columns === 1;
+      const cmd = isSingle
+        ? setHyperlink(basis, hyperlinkDialog.sheetId, hyperlinkDialog.anchor, result)
+        : setHyperlinksRange(basis, hyperlinkDialog.sheetId, hyperlinkDialog.extents, result);
+      applyStyleCommand(cmd);
+      setHyperlinkDialog(undefined);
+      scheduleFocusGrid();
+      return undefined;
+    } catch (err: unknown) {
+      return err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  function handleRemoveHyperlink(extents: readonly CellExtent[], sheetId: DocumentId = sheet.id) {
+    if (!python.barrier() || !editing.commit()) return;
+    try {
+      const basis = session.capture();
+      const cmd = removeHyperlinks(basis, sheetId, extents, { clearStyle: true });
+      if (cmd) applyStyleCommand(cmd);
+      setHyperlinkDialog(undefined);
+      scheduleFocusGrid();
+    } catch (err: unknown) {
+      editing.reject(err);
+    }
+  }
+
+  function handleActivateHyperlink(coord: Coordinate) {
+    if (!python.barrier() || !editing.commit()) return;
+    const anchor = resolveHyperlinkAnchor(sheet, coord);
+    const link = findHyperlinkAt(sheet, anchor);
+    if (!link) return;
+    if (link.location) {
+      const resolved = parseInternalLocation(session.active, sheet.id, link.location);
+      const targetSheet = resolved ? session.active.sheets.find(s => s.id === resolved.sheetId) : undefined;
+      if (!resolved || !targetSheet || targetSheet.hidden) {
+        editing.reject(new Error("Reference isn't valid."));
+        return;
+      }
+      const nextSelection: GridSelection = {
+        anchor: { row: resolved.extent.row, column: resolved.extent.column },
+        end: {
+          row: resolved.extent.row + resolved.extent.rows - 1,
+          column: resolved.extent.column + resolved.extent.columns - 1,
+        },
+        kind: 'cells',
+        additional: [],
+      };
+      setSelections(current => new Map(current).set(resolved.sheetId, nextSelection));
+      if (resolved.sheetId !== activeSheetId) setActiveSheetId(resolved.sheetId);
+      requestAnimationFrame(() => {
+        worksheet.current?.reveal({ row: resolved.extent.row, column: resolved.extent.column }, false);
+        worksheet.current?.focus();
+      });
+      return;
+    }
+    if (link.target) {
+      setOpenHyperlinkTarget(link.target);
+    }
+  }
+
+  function handleConfirmOpenHyperlink() {
+    const target = openHyperlinkTarget;
+    setOpenHyperlinkTarget(undefined);
+    if (target) {
+      if (target.toLowerCase().startsWith('mailto:')) {
+        const anchor = document.createElement('a');
+        anchor.href = target;
+        anchor.rel = 'noopener noreferrer';
+        anchor.style.display = 'none';
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+      } else {
+        window.open(target, '_blank', 'noopener,noreferrer');
+      }
+    }
+    scheduleFocusGrid();
+  }
+
   function handleNavigateComment(direction: 'next' | 'previous') {
     if (!python.barrier() || !editing.commit()) return;
     setEditingComment(undefined);
@@ -3743,6 +3890,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   searchRequest.current = openSearch;
   const flashFillRequest = useRef<() => void>(() => {});
   flashFillRequest.current = runFlashFill;
+  const hyperlinkRequest = useRef<() => void>(() => {});
+  hyperlinkRequest.current = () => handleOpenHyperlinkDialog();
   const flashFillBlocked = useRef(false);
   flashFillBlocked.current = backstageOpen || !!workspaceConflict;
   useEffect(() => {
@@ -3760,6 +3909,14 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         if (target instanceof Element && target.closest('input, textarea, select, [contenteditable], .monaco-editor')) return;
         event.preventDefault();
         flashFillRequest.current();
+        return;
+      }
+      if (key === 'k') {
+        if (flashFillBlocked.current || document.querySelector('dialog[open]')) return;
+        const target = event.target;
+        if (target instanceof Element && target.closest('input, textarea, select, [contenteditable], .monaco-editor')) return;
+        event.preventDefault();
+        hyperlinkRequest.current();
       }
     }
     document.addEventListener('keydown', keydown);
@@ -4783,6 +4940,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onRecommendedCharts: () => {},
     onAllCharts: (_category?: CoreChartCategoryTab) => {},
     onInsertSparkline: (_type: SparklineType) => {},
+    onInsertHyperlink: () => {},
     onFind: () => {},
     onReplace: () => {},
     onNameManagerClick: () => {},
@@ -4858,6 +5016,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onRecommendedCharts: () => openInsertChartDialog('recommended'),
     onAllCharts: (category?: CoreChartCategoryTab) => openInsertChartDialog('all', category),
     onInsertSparkline: (type: SparklineType) => openCreateSparklinesDialog(type),
+    onInsertHyperlink: () => handleOpenHyperlinkDialog(),
     onFind: () => openSearch(false),
     onReplace: () => openSearch(true),
     onNameManagerClick: () => { if (editing.commit()) setNameManagerOpen(true); },
@@ -4908,6 +5067,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onRecommendedCharts: () => ribbonLatest.current.onRecommendedCharts(),
     onAllCharts: (category?: CoreChartCategoryTab) => ribbonLatest.current.onAllCharts(category),
     onInsertSparkline: (type: SparklineType) => ribbonLatest.current.onInsertSparkline(type),
+    onInsertHyperlink: () => ribbonLatest.current.onInsertHyperlink(),
     onFind: () => ribbonLatest.current.onFind(),
     onReplace: () => ribbonLatest.current.onReplace(),
     onNameManagerClick: () => ribbonLatest.current.onNameManagerClick(),
@@ -5239,6 +5399,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         onRecommendedCharts={ribbonHandlers.onRecommendedCharts}
         onAllCharts={ribbonHandlers.onAllCharts}
         onInsertSparkline={ribbonHandlers.onInsertSparkline}
+        onInsertHyperlink={ribbonHandlers.onInsertHyperlink}
         {...(sparklineRibbonProps && { sparklineRibbon: sparklineRibbonProps })}
         {...(chartRibbonProps && { chartRibbon: chartRibbonProps })}
         {...(pivotRibbonProps && { pivotRibbon: pivotRibbonProps })}
@@ -5376,6 +5537,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             onCommitComment={handleCommitComment}
             onCancelNewComment={handleCancelNewComment}
             onMoveResizeComment={handleMoveResizeComment}
+            onActivateHyperlink={handleActivateHyperlink}
           />
           {pythonOpen && <>
             <div className="python-divider" role="separator" aria-label="Resize Python workspace"
@@ -5699,6 +5861,36 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             },
           ];
         })()}
+        hyperlinkActions={(() => {
+          if (menu.target.id !== sheet.id || !menu.target.ranges.length) return undefined;
+          if (menu.actions.some(a => a.endsWith('-row') || a.endsWith('-column') || a.endsWith('-sheet'))) return undefined;
+          const anchor = resolveHyperlinkAnchor(sheet, { row: menu.target.ranges[0]!.row, column: menu.target.ranges[0]!.column });
+          const existing = findHyperlinkAt(sheet, anchor);
+          if (!existing) {
+            return [{
+              label: 'Link...',
+              icon: 'Link',
+              onSelect: () => handleOpenHyperlinkDialog(anchor),
+            }];
+          }
+          return [
+            {
+              label: 'Edit Hyperlink...',
+              icon: 'Edit Hyperlink',
+              onSelect: () => handleOpenHyperlinkDialog(anchor),
+            },
+            {
+              label: 'Open Hyperlink',
+              icon: 'Open Hyperlink',
+              onSelect: () => handleActivateHyperlink(anchor),
+            },
+            {
+              label: 'Remove Hyperlink',
+              icon: 'Remove Hyperlink',
+              onSelect: () => handleRemoveHyperlink(menu.target.ranges, sheet.id),
+            },
+          ];
+        })()}
         onAction={action => openStructure(action, menu.target)}
         onClose={() => { setMenu(undefined); scheduleFocusGrid(); }} />}
       {formatDraft && (() => {
@@ -5729,6 +5921,29 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         setMergeConfirmation(undefined);
         if (!formatDraft) scheduleFocusGrid();
       }} />}
+      {hyperlinkDialog && <HyperlinkDialog
+        sheets={snapshot.document.sheets}
+        activeSheetId={hyperlinkDialog.sheetId}
+        definedNames={snapshot.document.names}
+        initialDisplayText={hyperlinkDialog.initialDisplayText}
+        displayTextDisabled={hyperlinkDialog.displayTextDisabled}
+        {...(hyperlinkDialog.existingLink ? {
+          existingLink: hyperlinkDialog.existingLink,
+          onRemove: () => handleRemoveHyperlink([{
+            row: hyperlinkDialog.anchor.row,
+            column: hyperlinkDialog.anchor.column,
+            rows: 1,
+            columns: 1,
+          }], hyperlinkDialog.sheetId),
+        } : {})}
+        onSubmit={handleCommitHyperlink}
+        onCancel={() => { setHyperlinkDialog(undefined); scheduleFocusGrid(); }}
+      />}
+      {openHyperlinkTarget && <OpenHyperlinkDialog
+        target={openHyperlinkTarget}
+        onConfirm={handleConfirmOpenHyperlink}
+        onCancel={() => { setOpenHyperlinkTarget(undefined); scheduleFocusGrid(); }}
+      />}
       {structure && <StructureDialog action={structure.action} sheets={structure.basis.document.sheets}
         target={structure.basis.document.sheets.find(item => item.id === structure.target.id)!}
         initialSize={(() => {

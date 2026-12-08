@@ -225,6 +225,7 @@ import type { ChartDocument } from './chart';
 import type { CellComment } from './comment';
 import type { ConditionalFormatRule } from './conditional-format';
 import type { DataValidationRule } from './data-validation';
+import type { CellHyperlink } from './hyperlink';
 import type { PivotTableDocument } from './pivot';
 import type { SparklineGroup } from './sparkline';
 
@@ -261,6 +262,7 @@ export interface SheetDocument {
   readonly sparklineGroups?: readonly SparklineGroup[];
   readonly dataValidations?: readonly DataValidationRule[];
   readonly comments?: readonly CellComment[];
+  readonly hyperlinks?: readonly CellHyperlink[];
   readonly defaultRowHeight?: number;
   readonly defaultColumnWidth?: number;
   readonly hidden?: boolean;

@@ -198,7 +198,7 @@ it('reports every omitted workbook object family it can detect', async () => {
     '<dataValidations count="1"><dataValidation sqref="A1"><whole/></dataValidation></dataValidations>' +
     '<conditionalFormatting sqref="A1"><cfRule type="cellIs" priority="1"/></conditionalFormatting>' +
     '<hyperlinks><hyperlink ref="A1"/></hyperlinks></worksheet>');
-  const workbookExtra = '<definedNames><definedName name="Total">Sheet1!$A$1</definedName></definedNames>';
+  const workbookExtra = '<definedNames><definedName name="Total">OFFSET(Sheet1!$A$1,0,0,5,1)</definedName></definedNames>';
   const { document, report } = await importXlsx(await packageOf({
     '[Content_Types].xml': contentTypes,
     'xl/workbook.xml': workbookXml(
@@ -225,6 +225,58 @@ it('reports every omitted workbook object family it can detect', async () => {
     'drawings', 'pivots', 'external-links', 'freeze-panes']) {
     expect(report.has(code), code).toBe(true);
   }
+});
+
+it('imports workbook-scoped and sheet-scoped rectangular defined names cleanly and evaluates formulas using them', async () => {
+  const sheet1 = worksheetXml(
+    '<row r="1"><c r="A1"><f>SUM(East)</f><v>15</v></c></row>' +
+    '<row r="11"><c r="H11"><v>10</v></c><c r="I11"><v>5</v></c></row>',
+  );
+  const sheet2 = worksheetXml('<row r="1"><c r="A1"><v>7</v></c></row>');
+  const workbookExtra =
+    '<definedNames>' +
+    '<definedName name="East" comment="Eastern region">Dashboard!$H$11:$S$11</definedName>' +
+    '<definedName name="LocalCell" localSheetId="1">\'Order Summary\'!$A$1</definedName>' +
+    '<definedName name="_xlnm.Print_Area" localSheetId="0">Dashboard!$A$1:$S$11</definedName>' +
+    '</definedNames>';
+  const { document, report } = await importXlsx(await packageOf({
+    '[Content_Types].xml': contentTypes,
+    'xl/workbook.xml': workbookXml(
+      '<sheet name="Dashboard" sheetId="1" r:id="rId1"/><sheet name="Order Summary" sheetId="2" r:id="rId2"/>',
+      workbookExtra,
+    ),
+    'xl/_rels/workbook.xml.rels': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="worksheet" Target="worksheets/sheet1.xml"/>' +
+      '<Relationship Id="rId2" Type="worksheet" Target="worksheets/sheet2.xml"/></Relationships>',
+    'xl/worksheets/sheet1.xml': sheet1,
+    'xl/worksheets/sheet2.xml': sheet2,
+  }));
+
+  expect(document.names).toHaveLength(2);
+  expect(document.names[0]).toMatchObject({
+    name: 'East',
+    comment: 'Eastern region',
+    area: { sheetId: document.sheets[0]!.id, row: 11, column: 8, rows: 1, columns: 12 },
+  });
+  expect(document.names[0]!.scopeSheetId).toBeUndefined();
+  expect(document.names[1]).toMatchObject({
+    name: 'LocalCell',
+    scopeSheetId: document.sheets[1]!.id,
+    area: { sheetId: document.sheets[1]!.id, row: 1, column: 1, rows: 1, columns: 1 },
+  });
+  // Built-in _xlnm.Print_Area is omitted and reported while rectangular East and LocalCell succeed
+  expect(report.has('defined-names')).toBe(true);
+  expect(report.issues.find(i => i.code === 'defined-names')?.detail).toContain('_xlnm.Print_Area');
+  expect(report.issues.find(i => i.code === 'defined-names')?.detail).not.toContain('East=');
+
+  // Formula referencing imported defined name is natively evaluated rather than flagged external
+  const a1 = cell(document.sheets[0]!, 1, 1);
+  expect(a1?.requiresExternalCalculation).toBeUndefined();
+
+  // Persisting to native package succeeds without document.names[*].isTable mismatch
+  const saved = await saveNativePackage(document);
+  expect(await loadNativePackage(saved)).toEqual(document);
 });
 
 it('saves every imported fixture as an equal native package for browser storage', async () => {

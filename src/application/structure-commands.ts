@@ -1,5 +1,9 @@
 import { axisLimit, shiftBox, shiftIndex, validateAxisEdit, type Axis, type AxisEdit } from '../core/axis-edit';
 import { rewriteCommentsForAxisEdit } from '../core/comment';
+import {
+  rewriteHyperlinksForAxisEdit,
+  rewriteHyperlinksForSheetRename,
+} from '../core/hyperlink';
 import { nextChartName, rewriteChartFormulaRefs } from '../core/chart';
 import {
   cloneConditionalFormatsForSheetCopy, rewriteConditionalFormatsForSheetChange,
@@ -111,7 +115,10 @@ export function changeSheet(basis: WorkbookSnapshot, id: string, change: SheetCh
           updatedSparklines,
           rewriteDataValidationsForSheetChange(updatedSparklines.dataValidations, target.name, name),
         );
-        return sheet.id === id ? { ...updatedValidations, name } : updatedValidations;
+        const nextHyperlinks = rewriteHyperlinksForSheetRename(updatedValidations.hyperlinks, target.name, name);
+        const { hyperlinks: _prevHyperlinks, ...restUpdated } = updatedValidations;
+        const withHyperlinks = nextHyperlinks?.length ? { ...restUpdated, hyperlinks: nextHyperlinks } : restUpdated;
+        return sheet.id === id ? { ...withHyperlinks, name } : withHyperlinks;
       });
       if (charts) {
         charts = charts.map(chart => rewriteChartFormulaRefs(chart, source => rewriteSheetReferences(source, target.name, name)));
@@ -144,9 +151,10 @@ export function changeSheet(basis: WorkbookSnapshot, id: string, change: SheetCh
       const copiedCf = cloneConditionalFormatsForSheetCopy(target.conditionalFormats, target.name, name, makeId);
       const copiedSparklines = cloneSparklineGroupsForSheetCopy(target.sparklineGroups, target.name, name, makeId);
       const copiedValidations = cloneDataValidationsForSheetCopy(target.dataValidations, target.name, name, makeId);
-      const { hidden: _copyHidden, ...copyVisible } = copy;
+      const copiedHyperlinks = rewriteHyperlinksForSheetRename(target.hyperlinks, target.name, name);
+      const { hidden: _copyHidden, hyperlinks: _origHyperlinks, ...copyVisible } = copy;
       next = withDataValidations(withSparklineGroups(
-        withConditionalFormats({ ...copyVisible, id: active, name, cells: copy.cells.map(cell => {
+        withConditionalFormats({ ...copyVisible, id: active, name, ...(copiedHyperlinks?.length ? { hyperlinks: copiedHyperlinks } : {}), cells: copy.cells.map(cell => {
           if (cell.spillKind === 'pivot') {
             const { spillOwner: _owner, spillKind: _kind, ...rest } = cell;
             return { ...rest, id: makeId() };
@@ -332,10 +340,14 @@ export function editAxis(basis: WorkbookSnapshot, id: string, edit: AxisEdit): S
     );
     const withOverlays = (s: SheetDocument) => {
       const base = withDataValidations(withSparklineGroups(withConditionalFormats(s, nextCf), nextSparklines), nextValidations);
-      if (s.id !== id) return base;
-      const nextComments = rewriteCommentsForAxisEdit(s.comments, edit);
-      const { comments: _prevComments, ...restSheet } = base;
-      return nextComments?.length ? { ...restSheet, comments: nextComments } : restSheet;
+      const nextHyperlinks = rewriteHyperlinksForAxisEdit(base.hyperlinks, edit, target.name, s.id === id, s.name);
+      const { comments: _prevComments, hyperlinks: _prevHyperlinks, ...restSheet } = base;
+      const nextComments = s.id === id ? rewriteCommentsForAxisEdit(base.comments, edit) : base.comments;
+      return {
+        ...restSheet,
+        ...(nextComments?.length ? { comments: nextComments } : {}),
+        ...(nextHyperlinks?.length ? { hyperlinks: nextHyperlinks } : {}),
+      };
     };
     if (sheet.id !== id) {
       return withOverlays(

@@ -24,7 +24,8 @@
     "Insert": [
       "Tables",
       "Charts",
-      "Sparklines"
+      "Sparklines",
+      "Links"
     ],
     "Formulas": [
       "Function Library",
@@ -205,7 +206,8 @@
         "Clear All",
         "Clear Formats",
         "Clear Contents",
-        "Clear Comments"
+        "Clear Comments",
+        "Clear Hyperlinks"
       ]
     },
     {

@@ -14,6 +14,11 @@ import {
   type DataValidationRule,
 } from './data-validation';
 import {
+  hyperlinkLimits,
+  isValidHyperlinkTarget,
+  type CellHyperlink,
+} from './hyperlink';
+import {
   pivotAggregations, pivotReportLayouts, pivotShowValuesAsModes, pivotStyles, pivotSubtotalPositions,
 } from './pivot';
 import {
@@ -580,6 +585,34 @@ function validateComments(comments: readonly CellComment[] | undefined): void {
   }
 }
 
+function validateHyperlinks(hyperlinks: readonly CellHyperlink[] | undefined): void {
+  if (hyperlinks === undefined) return;
+  requireDocument(Array.isArray(hyperlinks) && hyperlinks.length <= hyperlinkLimits.hyperlinksPerSheet,
+    `A worksheet may contain at most ${hyperlinkLimits.hyperlinksPerSheet} hyperlinks.`);
+  const seen = new Set<number>();
+  for (const link of hyperlinks) {
+    requireDocument(link && typeof link === 'object', 'Invalid cell hyperlink.');
+    requireDocument(isCoordinate(link), 'Hyperlink coordinate is outside workbook limits.');
+    const key = cellKey(link);
+    requireDocument(!seen.has(key), 'Duplicate hyperlink coordinate.');
+    seen.add(key);
+    const hasTarget = link.target !== undefined;
+    const hasLocation = link.location !== undefined;
+    requireDocument(hasTarget || hasLocation, 'Hyperlink requires a target URL or internal location.');
+    if (link.target !== undefined) {
+      requireDocument(typeof link.target === 'string' && isValidHyperlinkTarget(link.target), 'Hyperlink target URL is invalid or uses an unsupported scheme.');
+    }
+    if (link.location !== undefined) {
+      requireDocument(typeof link.location === 'string' && link.location.trim().length > 0 &&
+        validText(link.location, hyperlinkLimits.locationLength), 'Hyperlink location is invalid.');
+    }
+    if (link.tooltip !== undefined) {
+      requireDocument(typeof link.tooltip === 'string' && validText(link.tooltip, hyperlinkLimits.tooltipLength),
+        'Hyperlink ScreenTip is invalid.');
+    }
+  }
+}
+
 function validateDataValidations(
   rules: readonly DataValidationRule[] | undefined,
   addId: (id: DocumentId) => void,
@@ -658,6 +691,7 @@ function validateSheets(document: WorkbookDocument, addId: (id: DocumentId) => v
     validateSparklineGroups(sheet.sparklineGroups, addId);
     validateDataValidations(sheet.dataValidations, addId);
     validateComments(sheet.comments);
+    validateHyperlinks(sheet.hyperlinks);
     if (sheet.defaultRowHeight !== undefined) {
       requireDocument(Number.isFinite(sheet.defaultRowHeight) && inRange(sheet.defaultRowHeight, 4, 4096),
         'Default row height must be between 4 and 4096.');

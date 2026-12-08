@@ -109,11 +109,12 @@ export interface StructureSubmenuAction {
   readonly onSelect: () => void;
 }
 
-export function StructureMenu({ x, y, actions, disabledActions, sparklineActions, commentActions, onAction, onClose }: {
+export function StructureMenu({ x, y, actions, disabledActions, sparklineActions, commentActions, hyperlinkActions, onAction, onClose }: {
   x: number; y: number; actions: readonly StructureAction[];
   disabledActions?: readonly StructureAction[] | undefined;
   sparklineActions?: readonly StructureSubmenuAction[] | undefined;
   commentActions?: readonly StructureSubmenuAction[] | undefined;
+  hyperlinkActions?: readonly StructureSubmenuAction[] | undefined;
   onAction: (action: StructureAction) => void; onClose: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -164,6 +165,24 @@ export function StructureMenu({ x, y, actions, disabledActions, sparklineActions
       {commentActions && commentActions.length > 0 && <>
         <div className="structure-menu-separator" role="separator" />
         {commentActions.map(item => (
+          <button
+            key={item.label}
+            type="button"
+            className="structure-menu-with-icon"
+            disabled={item.disabled}
+            onClick={() => {
+              onClose();
+              item.onSelect();
+            }}
+          >
+            {item.icon && <RibbonGlyph name={item.icon} />}
+            <span>{item.label}</span>
+          </button>
+        ))}
+      </>}
+      {hyperlinkActions && hyperlinkActions.length > 0 && <>
+        <div className="structure-menu-separator" role="separator" />
+        {hyperlinkActions.map(item => (
           <button
             key={item.label}
             type="button"

@@ -9,6 +9,7 @@ import type { ConditionalFormatRule } from '../core/conditional-format';
 import { findDataValidationAt } from '../core/data-validation';
 import type { BorderMode, BorderSegment } from '../core/formats/borders';
 import type { CommentGeometry } from '../application/comment-commands';
+import { findHyperlinkAt, type CellHyperlink } from '../core/hyperlink';
 import { mergeAt } from '../application/border-commands';
 import { CommentOverlay, type EditingCommentState } from '../features/comments/CommentOverlay';
 import { describeConditionalFormat } from './conditional-format-rendering';
@@ -131,6 +132,7 @@ interface WorksheetProps {
   readonly onCommitComment?: (coord: Coordinate, text: string, geometry?: Partial<CommentGeometry>) => void;
   readonly onCancelNewComment?: () => void;
   readonly onMoveResizeComment?: (coord: Coordinate, geometry: Partial<CommentGeometry>) => void;
+  readonly onActivateHyperlink?: (coord: Coordinate) => void;
   readonly ref: Ref<WorksheetHandle>;
 }
 
@@ -226,9 +228,11 @@ const ProjectedRow = memo(function ProjectedRow({
           : dvRule?.type === 'list' && dvRule.showDropDown !== false
             ? 'List dropdown'
             : undefined;
+        const link = sheet.hyperlinks?.length ? findHyperlinkAt(sheet, point) : undefined;
+        const linkDesc = link ? `Hyperlink: ${link.tooltip || link.target || link.location || ''}` : undefined;
         const statusDesc = cell && calculatingCells.has(cell.id) ? 'Calculating' :
           cell && staleCells.has(cell.id) ? 'Calculation needed' : undefined;
-        const parts = [statusDesc, cfSummary, sparkSummary, dvDesc].filter(Boolean);
+        const parts = [statusDesc, linkDesc, cfSummary, sparkSummary, dvDesc].filter(Boolean);
         const ariaDesc = parts.length > 0 ? parts.join('; ') : undefined;
         const numberFormat = cf?.dxf?.numberFormat ?? resolvedCellStyle(sheet, point, cell)?.numberFormat;
         const value = cellDisplay(cell, showFormulas, separator, numberFormat);
@@ -293,6 +297,22 @@ export function Worksheet(props: WorksheetProps) {
     if (!sheet.comments?.length) return undefined;
     return new Set(sheet.comments.map(c => cellKey(c)));
   }, [sheet.comments]);
+  const [hoveredHyperlinkCoord, setHoveredHyperlinkCoord] = useState<Coordinate | undefined>(undefined);
+  const pendingHyperlinkClick = useRef<{
+    readonly pointerId: number;
+    readonly coord: Coordinate;
+    readonly downX: number;
+    readonly downY: number;
+    readonly downAt: number;
+  } | null>(null);
+  const hyperlinkMap = useMemo(() => {
+    if (!sheet.hyperlinks?.length) return undefined;
+    const map = new Map<number, CellHyperlink>();
+    for (const link of sheet.hyperlinks) {
+      map.set(cellKey(link), link);
+    }
+    return map;
+  }, [sheet.hyperlinks]);
   const scale = zoom / 100;
   const [fontGeneration, setFontGeneration] = useState(0);
   useEffect(() => {
@@ -1130,6 +1150,22 @@ export function Worksheet(props: WorksheetProps) {
     const next = select(selection, point, kind, event.shiftKey, additive);
     if (!onSelection(next)) return;
     focus();
+    if (kind === 'cells' && !event.shiftKey && !additive && !props.borderTool && !props.paintActive && hyperlinkMap) {
+      const anchorPt = mergeAt(sheet, point.row, point.column) ?? point;
+      if (hyperlinkMap.has(cellKey(anchorPt))) {
+        pendingHyperlinkClick.current = {
+          pointerId: event.pointerId,
+          coord: { row: anchorPt.row, column: anchorPt.column },
+          downX: event.clientX,
+          downY: event.clientY,
+          downAt: performance.now(),
+        };
+      } else {
+        pendingHyperlinkClick.current = null;
+      }
+    } else {
+      pendingHyperlinkClick.current = null;
+    }
     const paint = props.paintActive && !next.additional.length && !additive;
     if (paint && kind === 'sheet') {
       event.preventDefault();
@@ -1158,45 +1194,62 @@ export function Worksheet(props: WorksheetProps) {
     const header = headerAt(event.clientX - bounds.left, event.clientY - bounds.top, true);
     const axis = header?.axis;
     const heading = header ?? headerAt(event.clientX - bounds.left, event.clientY - bounds.top, false);
-    node.style.cursor = axis === 'row' ? 'row-resize' : axis === 'column' ? 'col-resize' :
+    const baseCursor = axis === 'row' ? 'row-resize' : axis === 'column' ? 'col-resize' :
       heading?.axis === 'row' ? `url("${selectRowCursor}") 14 8, default` :
       heading?.axis === 'column' ? `url("${selectColumnCursor}") 8 14, default` : props.borderTool === 'erase' ? `url("${eraseBorderCursor}") 7 17, cell` :
       props.borderTool ? `url("${drawBorderCursor}") 2 18, crosshair` :
       props.paintActive ? `url("${formatPainterCursor}") 6 6, crosshair` : '';
     const stroke = borderDrag.current;
     if (stroke?.id === event.pointerId) {
+      node.style.cursor = baseCursor;
       if (stroke.mode === props.borderTool) updateBorder(stroke, event);
       return;
     }
     const active = drag.current;
     if (active && active.id === event.pointerId) {
+      node.style.cursor = baseCursor;
       if (hoveredCommentCoord) setHoveredCommentCoord(undefined);
+      if (hoveredHyperlinkCoord) setHoveredHyperlinkCoord(undefined);
       active.x = event.clientX;
       active.y = event.clientY;
       cancelAnimationFrame(frame.current);
       moveDrag();
       return;
     }
-    if (commentKeySet && !props.rangePicking && !props.editor && !props.editingComment && !props.borderTool) {
+    let hoverCursor = baseCursor;
+    const canHoverCell = !props.rangePicking && !props.editor && !props.editingComment && !props.borderTool && !header && !heading;
+    if (canHoverCell && (commentKeySet || hyperlinkMap)) {
       const localX = event.clientX - bounds.left;
       const localY = event.clientY - bounds.top;
       if (localX >= left && localY >= top && localX < node.clientWidth && localY < node.clientHeight) {
         const pt = pointAt(localX, localY, 'cells');
         const anchorPt = pt ? (mergeAt(sheet, pt.row, pt.column) ?? pt) : undefined;
-        const nextHover = anchorPt && commentKeySet.has(cellKey(anchorPt))
-          ? { row: anchorPt.row, column: anchorPt.column }
+        const anchorKey = anchorPt ? cellKey(anchorPt) : undefined;
+        const nextCommentHover = anchorKey !== undefined && commentKeySet?.has(anchorKey)
+          ? { row: anchorPt!.row, column: anchorPt!.column }
           : undefined;
         setHoveredCommentCoord(prev =>
-          prev?.row === nextHover?.row && prev?.column === nextHover?.column ? prev : nextHover);
-      } else if (hoveredCommentCoord) {
-        setHoveredCommentCoord(undefined);
+          prev?.row === nextCommentHover?.row && prev?.column === nextCommentHover?.column ? prev : nextCommentHover);
+        const nextLinkHover = !props.paintActive && anchorKey !== undefined && hyperlinkMap?.has(anchorKey)
+          ? { row: anchorPt!.row, column: anchorPt!.column }
+          : undefined;
+        if (nextLinkHover && !hoverCursor) hoverCursor = 'pointer';
+        setHoveredHyperlinkCoord(prev =>
+          prev?.row === nextLinkHover?.row && prev?.column === nextLinkHover?.column ? prev : nextLinkHover);
+      } else {
+        if (hoveredCommentCoord) setHoveredCommentCoord(undefined);
+        if (hoveredHyperlinkCoord) setHoveredHyperlinkCoord(undefined);
       }
-    } else if (hoveredCommentCoord) {
-      setHoveredCommentCoord(undefined);
+    } else {
+      if (hoveredCommentCoord) setHoveredCommentCoord(undefined);
+      if (hoveredHyperlinkCoord) setHoveredHyperlinkCoord(undefined);
     }
+    node.style.cursor = hoverCursor;
   }
 
   function endDrag(event: PointerEvent<HTMLDivElement>) {
+    const pendingLink = pendingHyperlinkClick.current;
+    pendingHyperlinkClick.current = null;
     const stroke = borderDrag.current;
     if (stroke?.id === event.pointerId) {
       borderDrag.current = null;
@@ -1229,7 +1282,21 @@ export function Worksheet(props: WorksheetProps) {
     } else active.reference?.cancel();
     drag.current = null;
     cancelAnimationFrame(frame.current);
-    if (active.paint && event.type === 'pointerup') props.onPaint(primaryArea(mergeSelection(sheet, active.selection)));
+    if (active.paint && event.type === 'pointerup') {
+      props.onPaint(primaryArea(mergeSelection(sheet, active.selection)));
+      return;
+    }
+    if (
+      pendingLink &&
+      pendingLink.pointerId === event.pointerId &&
+      event.type === 'pointerup' &&
+      event.detail <= 1 &&
+      !active.reference &&
+      Math.hypot(event.clientX - pendingLink.downX, event.clientY - pendingLink.downY) < 4 &&
+      performance.now() - pendingLink.downAt < 450
+    ) {
+      props.onActivateHyperlink?.(pendingLink.coord);
+    }
   }
 
   function keyDown(event: KeyboardEvent<HTMLDivElement>) {
@@ -1520,6 +1587,7 @@ export function Worksheet(props: WorksheetProps) {
         onPointerLeave={event => {
           if (!resize.current) event.currentTarget.style.cursor = '';
           setHoveredCommentCoord(undefined);
+          setHoveredHyperlinkCoord(undefined);
         }}
         onCopy={event => props.onClipboard(event, 'copy')} onCut={event => props.onClipboard(event, 'cut')}
         onPaste={event => props.onClipboard(event, 'paste')}
@@ -1836,6 +1904,29 @@ export function Worksheet(props: WorksheetProps) {
           onMoveResize={(coord, geometry) => props.onMoveResizeComment?.(coord, geometry)}
         />
       )}
+      {!props.rangePicking && !props.editor && hoveredHyperlinkCoord && hyperlinkMap && (() => {
+        const link = hyperlinkMap.get(cellKey(hoveredHyperlinkCoord));
+        if (!link) return null;
+        const bounds = cellBounds(hoveredHyperlinkCoord.row, hoveredHyperlinkCoord.column);
+        if (!bounds) return null;
+        const tooltipLeft = Math.max(left + 4, Math.min(bounds.left, Math.max(left + 4, view.width - 280)));
+        const placeAbove = bounds.bottom + 54 > view.height && bounds.top - 54 >= top;
+        const tooltipTop = placeAbove ? Math.max(top + 4, bounds.top - 48) : bounds.bottom + 4;
+        const tipText = link.tooltip?.trim() ?? '';
+        const primaryLine = tipText || link.target || link.location || '';
+        return (
+          <div
+            className="hyperlink-tooltip"
+            role="tooltip"
+            style={{ left: tooltipLeft, top: tooltipTop }}
+          >
+            <div className="hyperlink-tooltip-primary">{primaryLine}</div>
+            {!tipText && (
+              <div className="hyperlink-tooltip-hint">Click once to follow. Click and hold to select this cell.</div>
+            )}
+          </div>
+        );
+      })()}
       {!props.rangePicking && !props.editor && (() => {
         const activeRule = findDataValidationAt(sheet, selection.anchor);
         if (!activeRule) return null;

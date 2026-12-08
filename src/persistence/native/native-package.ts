@@ -13,6 +13,7 @@ import type {
   ChartTickMark, ChartTitleConfig, ChartTrendline, ChartType,
 } from '../../core/chart';
 import type { CellComment } from '../../core/comment';
+import { isValidHyperlinkTarget, type CellHyperlink } from '../../core/hyperlink';
 import type {
   CellIsOperator, CfvoThreshold, CfvoType, ColorScaleStop, ConditionalFormatRule,
   DataBarAxisPosition, DataBarDirection, DataBarFillType, DateTimePeriod,
@@ -888,7 +889,7 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
   rejectUnknown(
     rootObj,
     'sheetId', 'name', 'cells', 'rows', 'columns', 'filter', 'sortState', 'freeze', 'merges',
-    'conditionalFormats', 'sparklineGroups', 'dataValidations', 'comments', 'defaultRowHeight', 'defaultColumnWidth', 'hidden',
+    'conditionalFormats', 'sparklineGroups', 'dataValidations', 'comments', 'hyperlinks', 'defaultRowHeight', 'defaultColumnWidth', 'hidden',
   );
 
   const id = requireGuid(requireProperty(rootObj, 'sheetId'), 'sheetId');
@@ -918,6 +919,7 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
   const sparklineGroups = readSparklineGroups(rootObj);
   const dataValidations = readDataValidations(rootObj);
   const comments = readComments(rootObj);
+  const hyperlinks = readHyperlinks(rootObj);
   const defaultRowHeight = Object.hasOwn(rootObj, 'defaultRowHeight') ? requireFinite(rootObj.defaultRowHeight, 'defaultRowHeight') : undefined;
   const defaultColumnWidth = Object.hasOwn(rootObj, 'defaultColumnWidth') ? requireFinite(rootObj.defaultColumnWidth, 'defaultColumnWidth') : undefined;
   const hidden = Object.hasOwn(rootObj, 'hidden') ? requireBool(rootObj.hidden, 'hidden') : false;
@@ -939,6 +941,7 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
     ...(sparklineGroups !== undefined && sparklineGroups.length > 0 ? { sparklineGroups } : {}),
     ...(dataValidations !== undefined && dataValidations.length > 0 ? { dataValidations } : {}),
     ...(comments !== undefined && comments.length > 0 ? { comments } : {}),
+    ...(hyperlinks !== undefined && hyperlinks.length > 0 ? { hyperlinks } : {}),
   };
 }
 
@@ -1756,6 +1759,10 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
         sheetObj.comments = sheet.comments.map(serializeComment);
       }
 
+      if (sheet.hyperlinks && sheet.hyperlinks.length > 0) {
+        sheetObj.hyperlinks = sheet.hyperlinks.map(serializeHyperlink);
+      }
+
       if (sheet.defaultRowHeight !== undefined) {
         sheetObj.defaultRowHeight = sheet.defaultRowHeight;
       }
@@ -2430,5 +2437,44 @@ function serializeComment(comment: CellComment): Record<string, unknown> {
     ...(comment.offsetY !== undefined ? { offsetY: comment.offsetY } : {}),
     ...(comment.width !== undefined ? { width: comment.width } : {}),
     ...(comment.height !== undefined ? { height: comment.height } : {}),
+  };
+}
+
+function readHyperlinks(root: Record<string, unknown>): readonly CellHyperlink[] | undefined {
+  if (!Object.hasOwn(root, 'hyperlinks')) return undefined;
+  const val = root.hyperlinks;
+  if (!Array.isArray(val)) {
+    throw new PackageException('hyperlinks must be an array.');
+  }
+  return val.map(readHyperlink);
+}
+
+function readHyperlink(raw: unknown): CellHyperlink {
+  const obj = requireObject(raw, 'hyperlink');
+  rejectUnknown(obj, 'row', 'column', 'target', 'location', 'tooltip');
+  const row = requireInt(requireProperty(obj, 'row'), 'hyperlink.row');
+  const column = requireInt(requireProperty(obj, 'column'), 'hyperlink.column');
+  const target = Object.hasOwn(obj, 'target') ? requireString(obj.target, 'hyperlink.target') : undefined;
+  const location = Object.hasOwn(obj, 'location') ? requireString(obj.location, 'hyperlink.location') : undefined;
+  const tooltip = Object.hasOwn(obj, 'tooltip') ? requireString(obj.tooltip, 'hyperlink.tooltip') : undefined;
+  if (target !== undefined && !isValidHyperlinkTarget(target)) {
+    throw new PackageException('hyperlink.target has an invalid or unsupported URI scheme.');
+  }
+  return {
+    row,
+    column,
+    ...(target !== undefined ? { target } : {}),
+    ...(location !== undefined ? { location } : {}),
+    ...(tooltip !== undefined ? { tooltip } : {}),
+  };
+}
+
+function serializeHyperlink(link: CellHyperlink): Record<string, unknown> {
+  return {
+    row: link.row,
+    column: link.column,
+    ...(link.target !== undefined ? { target: link.target } : {}),
+    ...(link.location !== undefined ? { location: link.location } : {}),
+    ...(link.tooltip !== undefined ? { tooltip: link.tooltip } : {}),
   };
 }

@@ -92,6 +92,7 @@ interface RibbonProps {
   readonly onRecommendedCharts?: () => void;
   readonly onAllCharts?: (category?: ChartDialogCategory) => void;
   readonly onInsertSparkline?: (type: SparklineType) => void;
+  readonly onInsertHyperlink?: () => void;
   readonly sparklineRibbon?: SparklineRibbonProps;
   readonly chartRibbon?: Omit<ChartDesignRibbonProps, never> & Omit<ChartFormatRibbonProps, never>;
   readonly pivotRibbon?: PivotAnalyzeRibbonProps & {
@@ -149,7 +150,7 @@ function AutoSum({ onEdit }: { onEdit: RibbonProps['onEdit'] }) {
 
 export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBackstage, onFocusGrid, onAlign, onMerge, merged, view, onView, onZoomToSelection, onZoomDialog, frozen, onFreeze, onEdit, onStructure, calculationMode,
   onCalculationMode, onCalculate, pythonOpen, onPython, recentFunctions, onInsertFunction, onOpenInsertFunctionDialog, cell, style = cell?.style, onNumberFormat, onAppearance, onAppearanceError, onFormatDialog, painter, onPainter, borders, conditionalFormatting,
-  activeTable, onTableRename, onTableResize, onTableChangeDesign, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onRecommendedCharts, onAllCharts, onInsertSparkline, sparklineRibbon, chartRibbon, pivotRibbon,
+  activeTable, onTableRename, onTableResize, onTableChangeDesign, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onRecommendedCharts, onAllCharts, onInsertSparkline, onInsertHyperlink, sparklineRibbon, chartRibbon, pivotRibbon,
   definedNames, activeSheetId, onNameManagerClick, onDefineNameClick, onApplyNamesClick, onUseInFormula, onPasteNamesClick, onCreateFromSelectionClick,
   filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter, onFlashFill, onRemoveDuplicates, onFind, onReplace, dataValidation, comments }: RibbonProps) {
   const [active, setActive] = useState<string>('Home');
@@ -486,6 +487,12 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
               <InsertSparklinesRibbon
                 onInsertSparkline={onInsertSparkline ?? (() => {})}
               />
+              <fieldset>
+                <legend>Links</legend>
+                <button type="button" className="ribbon-command ribbon-large" onClick={onInsertHyperlink}>
+                  <RibbonGlyph name="Link" size={30} />Link
+                </button>
+              </fieldset>
             </>
           ) : name === 'View' ? <>
             <fieldset>
@@ -554,6 +561,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
               <EditMenu label="Clear" onEdit={onEdit} choices={[
                 ['Clear All', { kind: 'clear', mode: 'all' }], ['Clear Formats', { kind: 'clear', mode: 'formats' }],
                 ['Clear Contents', { kind: 'clear', mode: 'contents' }], ['Clear Comments', { kind: 'clear', mode: 'comments' }],
+                ['Clear Hyperlinks', { kind: 'clear', mode: 'hyperlinks' }],
               ]} />
               </div>
               <SortFilterHomeMenu filter={filter} onSort={onSort} onToggleFilter={onToggleFilter}

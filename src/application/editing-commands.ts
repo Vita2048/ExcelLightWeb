@@ -4,6 +4,10 @@ import {
   type CellComment,
 } from '../core/comment';
 import {
+  sortHyperlinks,
+  type CellHyperlink,
+} from '../core/hyperlink';
+import {
   boxToExtent, conditionalFormatLimits, intersectExtent, normalizeRulePriorities,
   rewriteConditionalFormatFormulas, subtractExtent, subtractExtents, type ConditionalFormatRule,
 } from '../core/conditional-format';
@@ -31,7 +35,7 @@ import type { WorkbookSnapshot } from './workbook-protocol';
 import type { CellEdit, SetCellsCommand, WorkbookCommand } from './workbook-session';
 
 export type PasteMode = 'all' | 'values' | 'formulas';
-export type ClearMode = 'all' | 'contents' | 'formats' | 'comments';
+export type ClearMode = 'all' | 'contents' | 'formats' | 'comments' | 'hyperlinks';
 export type FillDirection = 'down' | 'right' | 'up' | 'left';
 export type Aggregate = 'SUM' | 'AVERAGE' | 'COUNT' | 'MAX' | 'MIN';
 export interface EditRange extends CellExtent { readonly sheetId: string }
@@ -42,6 +46,7 @@ export interface ClipboardBlock {
   readonly cells: readonly (CellDocument | null)[];
   readonly merges: readonly CellExtent[];
   readonly comments?: readonly CellComment[];
+  readonly hyperlinks?: readonly CellHyperlink[];
   readonly cut: boolean;
 }
 export const clipboardTextLimit = 4 * 1024 * 1024;
@@ -153,9 +158,11 @@ export function captureClipboard(basis: WorkbookSnapshot, selection: EditRange, 
     }
   }
   const comments = sheet.comments?.filter(comment => extentContainsCoord(range, comment)) ?? [];
+  const hyperlinks = sheet.hyperlinks?.filter(link => extentContainsCoord(range, link)) ?? [];
   return ownDto({ sessionId: basis.sessionId, authoredRevision: basis.authoredRevision, range, cells, cut,
     merges: sheet.merges.filter(merge => intersection(box(merge), box(range))),
     ...(comments.length > 0 && { comments }),
+    ...(hyperlinks.length > 0 && { hyperlinks }),
   });
 }
 
@@ -399,6 +406,9 @@ export function pasteBlock(basis: WorkbookSnapshot, target: EditRange, block: Cl
   const commentUpdates = mode === 'all' && !scalarInMerge
     ? updateCommentsForPaste(sourceSheet, sheet, boxToExtent(from), boxToExtent(into), block.comments ?? [], block.cut, tileOffsets)
     : undefined;
+  const hyperlinkUpdates = mode === 'all' && !scalarInMerge
+    ? updateHyperlinksForPaste(sourceSheet, sheet, boxToExtent(from), boxToExtent(into), block.hyperlinks ?? [], block.cut, tileOffsets)
+    : undefined;
   return { ...command(block.cut ? 'Move cells' : 'Paste cells', [...edits.values()]),
     ...(names && { names }),
     ...(merges.size > 0 && { merges: [...merges].map(([sheetId, ranges]) => ({ sheetId, ranges })) }),
@@ -406,6 +416,7 @@ export function pasteBlock(basis: WorkbookSnapshot, target: EditRange, block: Cl
     ...(sparklineGroups && sparklineGroups.length > 0 && { sparklineGroups }),
     ...(dataValidations && dataValidations.length > 0 && { dataValidations }),
     ...(commentUpdates && commentUpdates.length > 0 && { comments: commentUpdates }),
+    ...(hyperlinkUpdates && hyperlinkUpdates.length > 0 && { hyperlinks: hyperlinkUpdates }),
   };
 }
 
@@ -480,13 +491,15 @@ export function clear(basis: WorkbookSnapshot, selections: readonly EditRange[],
       ? 'Clear Contents'
       : mode === 'formats'
         ? 'Clear Formats'
-        : 'Clear Comments';
+        : mode === 'comments'
+          ? 'Clear Comments'
+          : 'Clear Hyperlinks';
   const bySheet = new Map<SheetDocument, EditRange[]>();
   let hasAxisSpan = false;
   for (const selection of selections) {
     const sheet = checkedSheet(basis, selection);
     const area = expandMerges(selection, sheet);
-    if (mode !== 'contents' && mode !== 'comments' && rangeSpanKind(area) !== 'cells') hasAxisSpan = true;
+    if (mode !== 'contents' && mode !== 'comments' && mode !== 'hyperlinks' && rangeSpanKind(area) !== 'cells') hasAxisSpan = true;
     const areas = bySheet.get(sheet) ?? [];
     areas.push(area);
     bySheet.set(sheet, areas);
@@ -505,12 +518,27 @@ export function clear(basis: WorkbookSnapshot, selections: readonly EditRange[],
       ...(commentUpdates.length > 0 && { comments: commentUpdates }),
     };
   }
+  if (mode === 'hyperlinks') {
+    const hyperlinkUpdates: { readonly sheetId: string; readonly hyperlinks: readonly CellHyperlink[] }[] = [];
+    for (const [sheet, sheetAreas] of bySheet) {
+      if (!sheet.hyperlinks?.length) continue;
+      const remaining = sheet.hyperlinks.filter(link => !sheetAreas.some(area => extentContainsCoord(area, link)));
+      if (remaining.length !== sheet.hyperlinks.length) {
+        hyperlinkUpdates.push({ sheetId: sheet.id, hyperlinks: remaining });
+      }
+    }
+    return {
+      ...command(label, []),
+      ...(hyperlinkUpdates.length > 0 && { hyperlinks: hyperlinkUpdates }),
+    };
+  }
   if (!hasAxisSpan) {
     const edits: CellEdit[] = [];
     const cfUpdates: { readonly sheetId: string; readonly rules: readonly ConditionalFormatRule[] }[] = [];
     const sparklineUpdates: { readonly sheetId: string; readonly groups: readonly SparklineGroup[] }[] = [];
     const dvUpdates: { readonly sheetId: string; readonly rules: readonly DataValidationRule[] }[] = [];
     const commentUpdates: { readonly sheetId: string; readonly comments: readonly CellComment[] }[] = [];
+    const hyperlinkUpdates: { readonly sheetId: string; readonly hyperlinks: readonly CellHyperlink[] }[] = [];
     for (const [sheet, sheetAreas] of bySheet) {
       if (mode !== 'contents' && sheet.conditionalFormats?.length) {
         const nextRules = clearRulesInExtents(sheet.conditionalFormats, sheetAreas);
@@ -536,8 +564,17 @@ export function clear(basis: WorkbookSnapshot, selections: readonly EditRange[],
           commentUpdates.push({ sheetId: sheet.id, comments: remaining });
         }
       }
+      if (mode === 'all' && sheet.hyperlinks?.length) {
+        const remaining = sheet.hyperlinks.filter(link => !sheetAreas.some(area => extentContainsCoord(area, link)));
+        if (remaining.length !== sheet.hyperlinks.length) {
+          hyperlinkUpdates.push({ sheetId: sheet.id, hyperlinks: remaining });
+        }
+      }
       const areas = sheetAreas.map(box);
       const cellMap = new Map(sheet.cells.map(cell => [cellKey(cell), cell]));
+      const hyperlinkKeys = mode === 'formats' && sheet.hyperlinks?.length
+        ? new Set(sheet.hyperlinks.map(link => cellKey(link)))
+        : undefined;
       const touched = new Set<number>();
       for (const cell of sheet.cells) {
         const target = point(sheet.id, cell.row, cell.column);
@@ -547,8 +584,9 @@ export function clear(basis: WorkbookSnapshot, selections: readonly EditRange[],
             edits.push({ target, content: blank, preserveStyle: true });
           } else {
             const inherited = findRowStyle(sheet, cell.row) ?? findColumnStyle(sheet, cell.column);
+            const keepEmptyOverride = Boolean(inherited || hyperlinkKeys?.has(cellKey(cell)));
             edits.push({ target, content: mode === 'formats' ? cell.content : blank, preserveStyle: false,
-              ...(inherited && { style: {} }) });
+              ...(keepEmptyOverride && { style: {} }) });
           }
         } else if (mode !== 'contents') {
           const effective = resolvedCellStyle(sheet, cell, cell);
@@ -620,6 +658,7 @@ export function clear(basis: WorkbookSnapshot, selections: readonly EditRange[],
       ...(sparklineUpdates.length > 0 && { sparklineGroups: sparklineUpdates }),
       ...(dvUpdates.length > 0 && { dataValidations: dvUpdates }),
       ...(commentUpdates.length > 0 && { comments: commentUpdates }),
+      ...(hyperlinkUpdates.length > 0 && { hyperlinks: hyperlinkUpdates }),
     };
   }
 
@@ -782,7 +821,10 @@ export function clear(basis: WorkbookSnapshot, selections: readonly EditRange[],
     const nextComments = mode === 'all' && sheet.comments?.length
       ? sheet.comments.filter(comment => !sheetAreas.some(area => extentContainsCoord(area, comment)))
       : sheet.comments;
-    const { conditionalFormats: _prevCf, sparklineGroups: _prevSp, dataValidations: _prevDv, comments: _prevComments, ...sheetWithoutOverlays } = sheet;
+    const nextHyperlinks = mode === 'all' && sheet.hyperlinks?.length
+      ? sheet.hyperlinks.filter(link => !sheetAreas.some(area => extentContainsCoord(area, link)))
+      : sheet.hyperlinks;
+    const { conditionalFormats: _prevCf, sparklineGroups: _prevSp, dataValidations: _prevDv, comments: _prevComments, hyperlinks: _prevHyperlinks, ...sheetWithoutOverlays } = sheet;
     nextSheets.set(sheet.id, {
       ...sheetWithoutOverlays,
       rows: [...rowDims.values()].sort((a, b) => a.index - b.index),
@@ -791,6 +833,7 @@ export function clear(basis: WorkbookSnapshot, selections: readonly EditRange[],
       ...(nextSparklines && nextSparklines.length > 0 ? { sparklineGroups: nextSparklines } : {}),
       ...(nextValidations && nextValidations.length > 0 ? { dataValidations: nextValidations } : {}),
       ...(nextComments && nextComments.length > 0 ? { comments: nextComments } : {}),
+      ...(nextHyperlinks && nextHyperlinks.length > 0 ? { hyperlinks: nextHyperlinks } : {}),
     });
   }
   return {
@@ -1278,6 +1321,51 @@ function updateCommentsForPaste(
     const prev = sheet.comments ?? [];
     if (!equalDto(prev, next)) {
       updates.push({ sheetId: sheet.id, comments: next });
+    }
+  }
+  return updates;
+}
+
+function updateHyperlinksForPaste(
+  sourceSheet: SheetDocument,
+  destSheet: SheetDocument,
+  from: CellExtent,
+  into: CellExtent,
+  copiedLinks: readonly CellHyperlink[],
+  cut: boolean,
+  tileOffsets: readonly { readonly dr: number; readonly dc: number }[],
+): readonly { readonly sheetId: string; readonly hyperlinks: readonly CellHyperlink[] }[] {
+  const bySheet = new Map<string, readonly CellHyperlink[]>();
+  const srcPrev = sourceSheet.hyperlinks ?? [];
+  const destPrev = destSheet.hyperlinks ?? [];
+
+  if (cut) {
+    const srcRemaining = srcPrev.filter(link => !extentContainsCoord(from, link));
+    bySheet.set(sourceSheet.id, srcRemaining);
+  }
+  const baseDest = sourceSheet.id === destSheet.id && cut
+    ? bySheet.get(sourceSheet.id) ?? []
+    : destPrev;
+  const destMap = new Map<number, CellHyperlink>();
+  for (const link of baseDest) {
+    if (cut && extentContainsCoord(into, link)) continue;
+    destMap.set(cellKey(link), link);
+  }
+  for (const { dr: tileDr, dc: tileDc } of tileOffsets) {
+    for (const link of copiedLinks) {
+      const moved: CellHyperlink = { ...link, row: link.row + tileDr, column: link.column + tileDc };
+      destMap.set(cellKey(moved), moved);
+    }
+  }
+  bySheet.set(destSheet.id, sortHyperlinks([...destMap.values()]));
+
+  const updates: { readonly sheetId: string; readonly hyperlinks: readonly CellHyperlink[] }[] = [];
+  for (const sheet of sourceSheet.id === destSheet.id ? [destSheet] : [sourceSheet, destSheet]) {
+    const next = bySheet.get(sheet.id);
+    if (!next) continue;
+    const prev = sheet.hyperlinks ?? [];
+    if (!equalDto(prev, next)) {
+      updates.push({ sheetId: sheet.id, hyperlinks: next });
     }
   }
   return updates;

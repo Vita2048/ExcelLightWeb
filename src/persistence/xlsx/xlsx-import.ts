@@ -19,6 +19,7 @@ import type {
   CellCache, CellDocument, CellExtent, CellStyle, DocumentId, IdFactory, SheetDocument, SheetFilter,
   SpillDimensions, TableDesign, WorkbookDocument, WorkbookName,
 } from '../../core/workbook';
+import { parseCellReferenceOrRange, splitLocationSheetAndRef } from '../../core/hyperlink';
 import { cellKey, documentLimits, DocumentError, formulaErrors } from '../../core/workbook';
 import { newTableDesign } from '../../core/workbook-names';
 import { ordinalNameKey, overlaps, validateExtent, validateWorkbook } from '../../core/workbook-validation';
@@ -30,6 +31,7 @@ import { commentsRelType, readSheetComments, vmlDrawingRelType } from './xlsx-co
 import { readAutoFilterElement, readSheetAutoFilter, readWorksheetSortState } from './xlsx-autofilter';
 import { readSheetConditionalFormats } from './xlsx-conditional-formats';
 import { readSheetDataValidations } from './xlsx-data-validations';
+import { hyperlinkRelType, readSheetHyperlinks } from './xlsx-hyperlinks';
 import { readDynamicArrayMetadata, sheetMetadataRelType } from './xlsx-metadata';
 import { readSheetSparklines } from './xlsx-sparklines';
 import { readStyles } from './xlsx-styles';
@@ -235,6 +237,27 @@ function readRelationships(parts: ReadonlyMap<string, Uint8Array>, partPath: str
   return rels;
 }
 
+function readExternalHyperlinkRelationships(
+  parts: ReadonlyMap<string, Uint8Array>,
+  partPath: string,
+): ReadonlyMap<string, string> {
+  const bytes = parts.get(relsPathFor(partPath).toLowerCase());
+  const externalRels = new Map<string, string>();
+  if (!bytes) return externalRels;
+  const doc = parseXmlPart(bytes, `Relationships for ${partPath}`);
+  for (const rel of childElements(doc.root, 'Relationship')) {
+    const id = attr(rel, 'Id');
+    const type = attr(rel, 'Type') ?? '';
+    const rawTarget = attr(rel, 'Target');
+    const targetMode = attr(rel, 'TargetMode');
+    if (!id || !rawTarget) continue;
+    if (type.toLowerCase() === hyperlinkRelType.toLowerCase() && targetMode === 'External') {
+      externalRels.set(id, rawTarget);
+    }
+  }
+  return externalRels;
+}
+
 function workspaceSerial(iso: string): number {
   const parsed = Date.parse(iso);
   if (!Number.isFinite(parsed)) throw new PackageException('XLSX contains an invalid date value. No document was adopted.');
@@ -265,12 +288,22 @@ function formulaNeedsExternalCalculation(
   function structuredSupported(reference: Extract<ReturnType<typeof parseFormula>['expression'], { kind: 'structured' }>['reference']): boolean {
     if (reference.table) {
       const targetKey = ordinalNameKey(reference.table);
-      return tables.some(entry => ordinalNameKey(entry.name) === targetKey);
+      return tables.some(entry => entry.isTable && ordinalNameKey(entry.name) === targetKey);
     }
     return tables.some(entry =>
+      entry.isTable &&
       entry.area.sheetId === sheetId &&
       row >= entry.area.row && row < entry.area.row + entry.area.rows &&
       column >= entry.area.column && column < entry.area.column + entry.area.columns,
+    );
+  }
+  function nameSupported(nameText: string): boolean {
+    const targetKey = ordinalNameKey(nameText);
+    return tables.some(entry =>
+      !entry.isTable &&
+      !entry.area.invalid &&
+      (entry.scopeSheetId === undefined || entry.scopeSheetId === sheetId) &&
+      ordinalNameKey(entry.name) === targetKey,
     );
   }
   function visit(node: ReturnType<typeof parseFormula>['expression']): boolean {
@@ -278,7 +311,7 @@ function formulaNeedsExternalCalculation(
       case 'call': return !supportedFunctions.has(node.name) || node.args.some(visit);
       case 'reference': return node.reference.endSheet !== undefined;
       case 'name':
-        return true;
+        return !nameSupported(node.name);
       case 'structured':
         return !structuredSupported(node.reference);
       case 'spill':
@@ -419,7 +452,8 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
   dynamicArrayCm: ReadonlySet<number>,
   shared: readonly string[], styles: ReturnType<typeof readStyles>,
   themeColors: readonly string[],
-  use1904: boolean, report: XlsxReport, makeId: IdFactory, counters: { cells: number; formulas: number }): SheetDocument {
+  use1904: boolean, report: XlsxReport, makeId: IdFactory, counters: { cells: number; formulas: number },
+  externalRels: ReadonlyMap<string, string>): SheetDocument {
   const sheetData = firstChild(raw, 'sheetData');
   const rows = sheetData ? childElements(sheetData, 'row') : [];
   const rawCells: RawCell[] = [];
@@ -686,7 +720,7 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
   const dataValidations = readSheetDataValidations(raw, makeId, report);
   const conditionalFormats = readSheetConditionalFormats(raw, styles, makeId, report);
   const sparklineGroups = readSheetSparklines(raw, makeId, report, themeColors);
-  if (firstChild(raw, 'hyperlinks')) report.add(exchangeCodes.hyperlinks, 'Hyperlinks are imported as cell text only; link targets are omitted.');
+  const hyperlinks = readSheetHyperlinks(raw, externalRels, report);
 
   return {
     id: sheetId,
@@ -703,6 +737,7 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
     ...(dataValidations.length > 0 ? { dataValidations } : {}),
     ...(conditionalFormats.length > 0 ? { conditionalFormats } : {}),
     ...(sparklineGroups.length > 0 ? { sparklineGroups } : {}),
+    ...(hyperlinks.length > 0 ? { hyperlinks } : {}),
   };
 }
 
@@ -1272,6 +1307,106 @@ function importPivotTables(
   return { document, importedPivotParts };
 }
 
+function importDefinedNames(
+  workbookRoot: Element,
+  sheetMetas: readonly ParsedSheetMeta[],
+  tables: readonly WorkbookName[],
+  makeId: IdFactory,
+  report: XlsxReport,
+): readonly WorkbookName[] {
+  const container = firstChild(workbookRoot, 'definedNames');
+  if (!container) return [];
+  const tableNames = new Set(tables.map(t => t.name.toUpperCase()));
+  const seenKeys = new Set<string>();
+  const sheetByName = new Map(sheetMetas.map(s => [ordinalNameKey(s.name), s]));
+  const imported: WorkbookName[] = [];
+  const omitted: string[] = [];
+  const validNamePattern = /^[A-Za-z_][A-Za-z_0-9]{0,254}$/u;
+  const reservedNamePattern = /^(?:[a-z]+[0-9]+|r[0-9]*c[0-9]*|r|c)$/iu;
+  const invalidControlPattern = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u;
+
+  for (const el of childElements(container, 'definedName')) {
+    const rawName = (attr(el, 'name') ?? '').trim();
+    const rawFormula = (textOf(el) ?? '').trim();
+    const label = rawName ? `${rawName}=${rawFormula}` : rawFormula;
+    if (!rawName || !validNamePattern.test(rawName) || reservedNamePattern.test(rawName)) {
+      if (label) omitted.push(label);
+      continue;
+    }
+
+    let scopeSheetId: DocumentId | undefined;
+    const rawLocalId = attr(el, 'localSheetId');
+    if (rawLocalId !== undefined) {
+      const idx = Number(rawLocalId);
+      if (!Number.isInteger(idx) || idx < 0 || idx >= sheetMetas.length) {
+        omitted.push(label);
+        continue;
+      }
+      scopeSheetId = sheetMetas[idx]!.id;
+    }
+
+    const formulaBody = rawFormula.startsWith('=') ? rawFormula.slice(1).trim() : rawFormula;
+    const split = splitLocationSheetAndRef(formulaBody);
+    if (!split) {
+      omitted.push(label);
+      continue;
+    }
+    const targetSheet = split.sheetName !== undefined
+      ? sheetByName.get(ordinalNameKey(split.sheetName))
+      : scopeSheetId !== undefined
+        ? sheetMetas.find(s => s.id === scopeSheetId)
+        : undefined;
+    if (!targetSheet) {
+      omitted.push(label);
+      continue;
+    }
+    const extent = parseCellReferenceOrRange(split.ref);
+    if (!extent) {
+      omitted.push(label);
+      continue;
+    }
+
+    const upper = rawName.toUpperCase();
+    const scopedKey = `${scopeSheetId ?? ''}\0${upper}`;
+    if (tableNames.has(upper) || seenKeys.has(scopedKey) || tables.length + imported.length >= documentLimits.names) {
+      omitted.push(label);
+      continue;
+    }
+    seenKeys.add(scopedKey);
+
+    const rawComment = attr(el, 'comment')?.trim();
+    const comment = rawComment && rawComment.length <= documentLimits.textLength && !invalidControlPattern.test(rawComment)
+      ? rawComment
+      : undefined;
+
+    imported.push({
+      id: makeId(),
+      name: rawName,
+      area: {
+        sheetId: targetSheet.id,
+        row: extent.row,
+        column: extent.column,
+        rows: extent.rows,
+        columns: extent.columns,
+      },
+      isTable: false,
+      ...(scopeSheetId !== undefined ? { scopeSheetId } : {}),
+      ...(comment !== undefined ? { comment } : {}),
+    });
+  }
+
+  if (omitted.length > 0) {
+    report.add(
+      exchangeCodes.definedNames,
+      'Defined names were not imported: ' +
+        omitted.slice(0, maxReportedNames).join(', ') +
+        (omitted.length > maxReportedNames ? ` and ${omitted.length - maxReportedNames} more` : '') +
+        '.',
+    );
+  }
+  return imported;
+}
+
 export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFactory }): Promise<XlsxImport> {
   const makeId = options?.makeId ?? (() => crypto.randomUUID());
   const report = new XlsxReport();
@@ -1317,12 +1452,6 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
   if (sheetElements.length > documentLimits.sheets) {
     throw new PackageException(`The workbook has more than ${documentLimits.sheets} sheets. No document was adopted.`);
   }
-  const names = childElements(firstChild(workbook.root, 'definedNames'), 'definedName')
-    .map(name => textOf(name) ?? '').filter(name => name.length > 0);
-  if (names.length > 0) {
-    report.add(exchangeCodes.definedNames, 'Defined names were not imported: ' +
-      names.slice(0, maxReportedNames).join(', ') + (names.length > maxReportedNames ? ` and ${names.length - maxReportedNames} more` : '') + '.');
-  }
 
   const shared = readSharedStrings(parts.get('xl/sharedstrings.xml'), report);
   const themeColors = readThemeColors(parts.get((themeTarget ?? 'xl/theme/theme1.xml').toLowerCase()));
@@ -1351,12 +1480,15 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
   }
 
   const { tables, filterBySheetId, importedTableParts } = importTables(sheetMetas, parts, styles, report, makeId);
+  const definedNames = importDefinedNames(workbook.root, sheetMetas, tables, makeId, report);
+  const allNames = [...tables, ...definedNames];
 
   const dynamicArrayCm = readDynamicArrayMetadata(parts.get((sheetMetadataTarget ?? 'xl/metadata.xml').toLowerCase()));
   const counters = { cells: 0, formulas: 0 };
   const sheets: SheetDocument[] = sheetMetas.map(meta => {
-    const baseSheet = readWorksheet(meta.root, meta.id, meta.name, meta.merges, tables, filterBySheetId.get(meta.id),
-      dynamicArrayCm, shared, styles, themeColors, use1904, report, makeId, counters);
+    const externalRels = readExternalHyperlinkRelationships(parts, meta.targetPath);
+    const baseSheet = readWorksheet(meta.root, meta.id, meta.name, meta.merges, allNames, filterBySheetId.get(meta.id),
+      dynamicArrayCm, shared, styles, themeColors, use1904, report, makeId, counters, externalRels);
     const commentsRel = meta.rels.find(rel => rel.type === commentsRelType);
     const vmlRel = meta.rels.find(rel => rel.type === vmlDrawingRelType);
     const commentsBytes = commentsRel ? parts.get(commentsRel.target.toLowerCase()) : undefined;
@@ -1371,7 +1503,7 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
     formatVersion: 1,
     dateSystem: '1900',
     sheets,
-    names: [...tables],
+    names: allNames,
   };
 
   const { document: withPivotsDoc, importedPivotParts } = importPivotTables(baseDocument, sheetMetas, parts, styles, makeId);

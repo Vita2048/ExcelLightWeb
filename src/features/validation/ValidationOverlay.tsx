@@ -42,6 +42,7 @@ export function ValidationOverlay({
   const containerRef = useRef<HTMLDivElement>(null);
   const listboxRef = useRef<HTMLDivElement>(null);
   const handledSignal = useRef(openSignal);
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
 
   const hasDropdown = rule.type === 'list' && rule.showDropDown !== false;
   const entries = useMemo(
@@ -70,7 +71,7 @@ export function ValidationOverlay({
     const matchIdx = entries.findIndex(entry => entry.display.toLowerCase() === currentValueText.toLowerCase() ||
       entry.raw.toLowerCase() === currentValueText.toLowerCase());
     setActiveIndex(matchIdx >= 0 ? matchIdx : 0);
-    queueMicrotask(() => listboxRef.current?.focus());
+    listboxRef.current?.focus();
   }, [open, items.length]);
 
   // Close on outside click.
@@ -208,7 +209,15 @@ export function ValidationOverlay({
                     (highlighted ? ' active' : '') +
                     (selected ? ' selected' : '')
                   }
-                  onMouseEnter={() => setActiveIndex(idx)}
+                  onPointerDown={event => {
+                    lastPointerRef.current = { x: event.clientX, y: event.clientY };
+                  }}
+                  onPointerMove={event => {
+                    const prev = lastPointerRef.current;
+                    if (prev && prev.x === event.clientX && prev.y === event.clientY) return;
+                    lastPointerRef.current = { x: event.clientX, y: event.clientY };
+                    setActiveIndex(idx);
+                  }}
                   onClick={() => commitIndex(idx)}
                 >
                   {item}

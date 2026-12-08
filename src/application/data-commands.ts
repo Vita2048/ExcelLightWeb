@@ -10,6 +10,7 @@ import { columnLetters, copyReferences } from '../core/formula-references';
 import { columnColors, evaluateFilterMask } from '../core/filter-eval';
 import { RowMask } from '../core/row-mask';
 import { compactCommentsForDeletedRows, remapCommentsForSort } from '../core/comment';
+import { compactHyperlinksForDeletedRows, remapHyperlinksForSort } from '../core/hyperlink';
 import {
   rewriteSparklineFormula,
   withSparklineGroups,
@@ -363,19 +364,25 @@ export function sortDataMulti(
     ),
     remapDataValidationsForSort(sheet.dataValidations, first, lastRow(work), work.column, lastColumn(work), ordered, rows),
   );
-  if (sheet.comments?.length) {
+  if (sheet.comments?.length || sheet.hyperlinks?.length) {
     const sortRowMap = new Map<number, number>();
     for (let index = 0; index < rows.length; index++) {
       sortRowMap.set(ordered[index]!, rows[index]!);
     }
-    const nextComments = remapCommentsForSort(
-      sheet.comments,
-      { row: first, column: work.column, rows: lastRow(work) - first + 1, columns: work.columns },
-      sortRowMap,
-    );
-    if (nextComments !== sheet.comments) {
-      const { comments: _prevComments, ...restSheet } = updated;
-      updated = nextComments?.length ? { ...restSheet, comments: nextComments } : restSheet;
+    const sortExtent = { row: first, column: work.column, rows: lastRow(work) - first + 1, columns: work.columns };
+    if (sheet.comments?.length) {
+      const nextComments = remapCommentsForSort(sheet.comments, sortExtent, sortRowMap);
+      if (nextComments !== sheet.comments) {
+        const { comments: _prevComments, ...restSheet } = updated;
+        updated = nextComments?.length ? { ...restSheet, comments: nextComments } : restSheet;
+      }
+    }
+    if (sheet.hyperlinks?.length) {
+      const nextHyperlinks = remapHyperlinksForSort(sheet.hyperlinks, sortExtent, sortRowMap);
+      if (nextHyperlinks !== sheet.hyperlinks) {
+        const { hyperlinks: _prevHyperlinks, ...restSheet } = updated;
+        updated = nextHyperlinks?.length ? { ...restSheet, hyperlinks: nextHyperlinks } : restSheet;
+      }
     }
   }
   const primary = levels[0]!;
@@ -617,19 +624,25 @@ export function removeDuplicates(
     ),
     remapDataValidationsForRemovedRows(sheet.dataValidations, first, lastWorkRow, work.column, lastColumn(work), rowMap),
   );
-  if (sheet.comments?.length) {
+  if (sheet.comments?.length || sheet.hyperlinks?.length) {
     const dupRowMap = new Map<number, number | undefined>();
     for (let row = first; row <= lastWorkRow; row++) {
       dupRowMap.set(row, rowMap.get(row));
     }
-    const nextComments = compactCommentsForDeletedRows(
-      sheet.comments,
-      { row: first, column: work.column, rows: lastWorkRow - first + 1, columns: work.columns },
-      dupRowMap,
-    );
-    if (nextComments !== sheet.comments) {
-      const { comments: _prevComments, ...restSheet } = updated;
-      updated = nextComments?.length ? { ...restSheet, comments: nextComments } : restSheet;
+    const dupExtent = { row: first, column: work.column, rows: lastWorkRow - first + 1, columns: work.columns };
+    if (sheet.comments?.length) {
+      const nextComments = compactCommentsForDeletedRows(sheet.comments, dupExtent, dupRowMap);
+      if (nextComments !== sheet.comments) {
+        const { comments: _prevComments, ...restSheet } = updated;
+        updated = nextComments?.length ? { ...restSheet, comments: nextComments } : restSheet;
+      }
+    }
+    if (sheet.hyperlinks?.length) {
+      const nextHyperlinks = compactHyperlinksForDeletedRows(sheet.hyperlinks, dupExtent, dupRowMap);
+      if (nextHyperlinks !== sheet.hyperlinks) {
+        const { hyperlinks: _prevHyperlinks, ...restSheet } = updated;
+        updated = nextHyperlinks?.length ? { ...restSheet, hyperlinks: nextHyperlinks } : restSheet;
+      }
     }
   }
 
