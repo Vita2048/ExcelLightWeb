@@ -105,13 +105,15 @@ export function StructureDialog({ action, target, sheets, initialSize, onSubmit,
 export interface StructureSubmenuAction {
   readonly label: string;
   readonly icon?: string;
+  readonly divider?: boolean;
   readonly disabled?: boolean;
   readonly onSelect: () => void;
 }
 
-export function StructureMenu({ x, y, actions, disabledActions, sparklineActions, commentActions, hyperlinkActions, onAction, onClose }: {
+export function StructureMenu({ x, y, actions, disabledActions, pasteSpecialActions, sparklineActions, commentActions, hyperlinkActions, onAction, onClose }: {
   x: number; y: number; actions: readonly StructureAction[];
   disabledActions?: readonly StructureAction[] | undefined;
+  pasteSpecialActions?: readonly StructureSubmenuAction[] | undefined;
   sparklineActions?: readonly StructureSubmenuAction[] | undefined;
   commentActions?: readonly StructureSubmenuAction[] | undefined;
   hyperlinkActions?: readonly StructureSubmenuAction[] | undefined;
@@ -119,8 +121,16 @@ export function StructureMenu({ x, y, actions, disabledActions, sparklineActions
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const subRef = useRef<HTMLDivElement>(null);
-  const subTriggerRef = useRef<HTMLButtonElement>(null);
-  const [subOpen, setSubOpen] = useState(false);
+  const pasteTriggerRef = useRef<HTMLButtonElement>(null);
+  const sparklineTriggerRef = useRef<HTMLButtonElement>(null);
+  const [openSubmenu, setOpenSubmenu] = useState<'pasteSpecial' | 'sparklines' | null>(null);
+
+  const activeSubmenuItems = openSubmenu === 'pasteSpecial'
+    ? pasteSpecialActions
+    : openSubmenu === 'sparklines'
+      ? sparklineActions
+      : undefined;
+  const activeTriggerRef = openSubmenu === 'pasteSpecial' ? pasteTriggerRef : sparklineTriggerRef;
 
   useLayoutEffect(() => {
     const node = ref.current!;
@@ -136,23 +146,30 @@ export function StructureMenu({ x, y, actions, disabledActions, sparklineActions
   }, [x, y]);
 
   useLayoutEffect(() => {
-    if (!subOpen || !subRef.current || !subTriggerRef.current) return;
-    const triggerRect = subTriggerRef.current.getBoundingClientRect();
+    if (!openSubmenu || !subRef.current || !activeTriggerRef.current) return;
+    const triggerRect = activeTriggerRef.current.getBoundingClientRect();
     const panel = subRef.current;
     const toRight = innerWidth - triggerRect.right - 4;
     const leftPos = toRight >= panel.offsetWidth ? triggerRect.right : triggerRect.left - panel.offsetWidth;
     panel.style.left = Math.max(4, Math.min(leftPos, innerWidth - panel.offsetWidth - 4)) + 'px';
     panel.style.top = Math.max(4, Math.min(triggerRect.top, innerHeight - panel.offsetHeight - 4)) + 'px';
     panel.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
-  }, [subOpen]);
+  }, [openSubmenu]);
 
   return <>
     <div ref={ref} className="structure-menu" role="group" aria-label="Structure commands" onKeyDown={event => {
       if (event.key === 'Escape') { event.preventDefault(); onClose(); }
-      if (event.key === 'ArrowRight' && document.activeElement === subTriggerRef.current && sparklineActions?.length) {
-        event.preventDefault();
-        setSubOpen(true);
-        return;
+      if (event.key === 'ArrowRight') {
+        if (document.activeElement === pasteTriggerRef.current && pasteSpecialActions?.length) {
+          event.preventDefault();
+          setOpenSubmenu('pasteSpecial');
+          return;
+        }
+        if (document.activeElement === sparklineTriggerRef.current && sparklineActions?.length) {
+          event.preventDefault();
+          setOpenSubmenu('sparklines');
+          return;
+        }
       }
       if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
         event.preventDefault();
@@ -162,6 +179,20 @@ export function StructureMenu({ x, y, actions, disabledActions, sparklineActions
       }
     }}>
       {actions.map(action => <button key={action} type="button" disabled={disabledActions?.includes(action)} onClick={() => onAction(action)}>{structureLabels[action]}</button>)}
+      {pasteSpecialActions && pasteSpecialActions.length > 0 && <>
+        <div className="structure-menu-separator" role="separator" />
+        <button
+          ref={pasteTriggerRef}
+          type="button"
+          className="structure-submenu-trigger"
+          aria-haspopup="menu"
+          aria-expanded={openSubmenu === 'pasteSpecial'}
+          onClick={() => setOpenSubmenu(cur => cur === 'pasteSpecial' ? null : 'pasteSpecial')}
+        >
+          <span>Paste Special</span>
+          <span className="ribbon-submenu-chevron" aria-hidden="true" />
+        </button>
+      </>}
       {commentActions && commentActions.length > 0 && <>
         <div className="structure-menu-separator" role="separator" />
         {commentActions.map(item => (
@@ -200,30 +231,31 @@ export function StructureMenu({ x, y, actions, disabledActions, sparklineActions
       </>}
       {sparklineActions && sparklineActions.length > 0 && (
         <button
-          ref={subTriggerRef}
+          ref={sparklineTriggerRef}
           type="button"
           className="structure-submenu-trigger"
           aria-haspopup="menu"
-          aria-expanded={subOpen}
-          onClick={() => setSubOpen(open => !open)}
+          aria-expanded={openSubmenu === 'sparklines'}
+          onClick={() => setOpenSubmenu(cur => cur === 'sparklines' ? null : 'sparklines')}
         >
           <span>Sparklines</span>
           <span className="ribbon-submenu-chevron" aria-hidden="true" />
         </button>
       )}
     </div>
-    {subOpen && sparklineActions && (
+    {openSubmenu && activeSubmenuItems && (
       <div
         ref={subRef}
         className="structure-menu structure-submenu"
         role="menu"
-        aria-label="Sparklines"
+        aria-label={openSubmenu === 'pasteSpecial' ? 'Paste Special' : 'Sparklines'}
         onKeyDown={event => {
           if (event.key === 'Escape') { event.preventDefault(); onClose(); return; }
           if (event.key === 'ArrowLeft') {
             event.preventDefault();
-            setSubOpen(false);
-            subTriggerRef.current?.focus();
+            const targetTrigger = activeTriggerRef.current;
+            setOpenSubmenu(null);
+            targetTrigger?.focus();
             return;
           }
           if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
@@ -234,19 +266,23 @@ export function StructureMenu({ x, y, actions, disabledActions, sparklineActions
           }
         }}
       >
-        {sparklineActions.map(item => (
-          <button
-            key={item.label}
-            type="button"
-            role="menuitem"
-            disabled={item.disabled}
-            onClick={() => {
-              onClose();
-              item.onSelect();
-            }}
-          >
-            {item.label}
-          </button>
+        {activeSubmenuItems.map(item => (
+          <div key={item.label} role="none">
+            {item.divider && <div className="structure-menu-separator" role="separator" />}
+            <button
+              type="button"
+              role="menuitem"
+              className={item.icon ? 'structure-menu-with-icon' : undefined}
+              disabled={item.disabled}
+              onClick={() => {
+                onClose();
+                item.onSelect();
+              }}
+            >
+              {item.icon && <RibbonGlyph name={item.icon} />}
+              <span>{item.label}</span>
+            </button>
+          </div>
         ))}
       </div>
     )}

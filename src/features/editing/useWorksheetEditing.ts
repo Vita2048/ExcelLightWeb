@@ -1,11 +1,11 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   commitValidatedCellEdit,
   validatePendingCellEdit,
   type PendingValidationOutcome,
 } from '../../application/data-validation-commands';
 import { autoSum, captureClipboard, clear, clipboardText, editorEntryText, expandMerges, fill, parseEntry, pasteBlock, pasteText,
-  type Aggregate, type ClearMode, type ClipboardBlock, type EditRange, type FillDirection, type PasteMode,
+  type Aggregate, type ClearMode, type ClipboardBlock, type EditRange, type FillDirection, type PasteMode, type PasteOperation, type PasteSpecialOptions,
 } from '../../application/editing-commands';
 import type { WorkbookSession } from '../../application/workbook-session';
 import type { WorkbookSnapshot } from '../../application/workbook-protocol';
@@ -21,7 +21,7 @@ export type EditSurface = 'inline' | 'formula';
 export type AfterEditKey = 'Enter' | 'Tab' | 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight';
 export type EditAction =
   | { kind: 'copy' | 'cut' }
-  | { kind: 'paste'; mode: PasteMode }
+  | { kind: 'paste'; mode: PasteMode; operation?: PasteOperation; skipBlanks?: boolean; transpose?: boolean }
   | { kind: 'clear'; mode: ClearMode }
   | { kind: 'fill'; direction: FillDirection }
   | { kind: 'autosum'; aggregate: Aggregate };
@@ -43,11 +43,12 @@ interface LocalClipboard {
   readonly token: string;
   readonly block: ClipboardBlock;
   readonly text: string;
+  readonly wroteSystemClipboard: boolean;
 }
 interface ManualPaste {
   readonly basis: WorkbookSnapshot;
   readonly range: EditRange;
-  readonly mode: PasteMode;
+  readonly options: PasteSpecialOptions;
 }
 
 const clipboardType = 'application/x-excellight-cells';
@@ -71,8 +72,46 @@ export function useWorksheetEditing(
   const [draft, renderDraft] = useState<Draft | null>(null);
   const [status, setStatus] = useState('');
   const localClipboard = useRef<LocalClipboard | null>(null);
+  const [clipboardSource, setClipboardSource] = useState<{ readonly sessionId: string; readonly range: EditRange } | null>(null);
   const [manualPaste, setManualPaste] = useState<ManualPaste | null>(null);
   const intent = useRef(0);
+
+  useEffect(() => {
+    function onWindowFocus() {
+      const rich = localClipboard.current;
+      if (!rich || !rich.wroteSystemClipboard) return;
+      void (async () => {
+        try {
+          const permission = await navigator.permissions?.query({ name: 'clipboard-read' as PermissionName });
+          if (permission?.state !== 'granted') return;
+          const text = await navigator.clipboard.readText();
+          if (localClipboard.current === rich && text.replaceAll('\r\n', '\n') !== rich.text.replaceAll('\r\n', '\n')) {
+            localClipboard.current = null;
+            setClipboardSource(null);
+          }
+        } catch {
+          // Ignore clipboard probe failures on window focus.
+        }
+      })();
+    }
+    function onDocumentCopyOrCut(event: ClipboardEvent) {
+      if (!localClipboard.current) return;
+      const target = event.target;
+      if (target instanceof Element && target.closest('[role="grid"]') && !target.matches('input, textarea, [contenteditable]')) {
+        return;
+      }
+      localClipboard.current = null;
+      setClipboardSource(null);
+    }
+    window.addEventListener('focus', onWindowFocus);
+    document.addEventListener('copy', onDocumentCopyOrCut);
+    document.addEventListener('cut', onDocumentCopyOrCut);
+    return () => {
+      window.removeEventListener('focus', onWindowFocus);
+      document.removeEventListener('copy', onDocumentCopyOrCut);
+      document.removeEventListener('cut', onDocumentCopyOrCut);
+    };
+  }, []);
 
   function showDraft(next: Draft | null) {
     liveDraft.current = next;
@@ -99,6 +138,10 @@ export function useWorksheetEditing(
       return;
     }
     intent.current++;
+    if (localClipboard.current) {
+      localClipboard.current = null;
+      setClipboardSource(null);
+    }
     setStatus('');
     const original = findReferencedCell(session.active, target);
     const originalStyle = resolvedStyleAt(session.active, target, original);
@@ -258,7 +301,13 @@ export function useWorksheetEditing(
                   });
                   if (forced.ok) {
                     const outcome = session.execute(forced.command);
-                    if (outcome.changed) changed(false);
+                    if (outcome.changed) {
+                      if (localClipboard.current?.block.cut) {
+                        localClipboard.current = null;
+                        setClipboardSource(null);
+                      }
+                      changed(false);
+                    }
                   }
                   showDraft(null);
                   setStatus('');
@@ -283,7 +332,13 @@ export function useWorksheetEditing(
           throw new Error(validated.violation.message);
         }
         const outcome = session.execute(validated.command);
-        if (outcome.changed) changed(false);
+        if (outcome.changed) {
+          if (localClipboard.current?.block.cut) {
+            localClipboard.current = null;
+            setClipboardSource(null);
+          }
+          changed(false);
+        }
       } else {
         const validation = validatePendingCellEdit(basis.document, current.target.sheetId, current.target, canonical, { locale });
         if (!validation.allowed) {
@@ -348,7 +403,13 @@ export function useWorksheetEditing(
                 });
                 if (forced.ok) {
                   const outcome = session.execute(forced.command);
-                  if (outcome.changed) changed(false);
+                  if (outcome.changed) {
+                    if (localClipboard.current?.block.cut) {
+                      localClipboard.current = null;
+                      setClipboardSource(null);
+                    }
+                    changed(false);
+                  }
                 }
                 setStatus('');
                 requestAnimationFrame(focusGrid);
@@ -367,7 +428,13 @@ export function useWorksheetEditing(
         throw new Error(validated.violation.message);
       }
       const outcome = session.execute(validated.command);
-      if (outcome.changed) changed(false);
+      if (outcome.changed) {
+        if (localClipboard.current?.block.cut) {
+          localClipboard.current = null;
+          setClipboardSource(null);
+        }
+        changed(false);
+      }
       setStatus('');
       return true;
     } catch (error) {
@@ -398,11 +465,14 @@ export function useWorksheetEditing(
     return ranges[0]!;
   }
 
-  function paste(basis: WorkbookSnapshot, range: EditRange, mode: PasteMode, rich: LocalClipboard | null, text?: string) {
-    const operation = rich ? pasteBlock(basis, range, rich.block, mode, makeId) :
-      pasteText(basis, range, text ?? '', mode, locale, makeId);
+  function paste(basis: WorkbookSnapshot, range: EditRange, options: PasteSpecialOptions, rich: LocalClipboard | null, text?: string) {
+    const operation = rich ? pasteBlock(basis, range, rich.block, options, makeId) :
+      pasteText(basis, range, text ?? '', options, locale, makeId);
     const outcome = session.execute(operation);
-    if (rich?.block.cut && localClipboard.current === rich) localClipboard.current = null;
+    if (rich?.block.cut && localClipboard.current === rich) {
+      localClipboard.current = null;
+      setClipboardSource(null);
+    }
     if (outcome.changed) changed(outcome.delta.kind !== 'cells' || outcome.delta.changes.length > 1);
   }
 
@@ -416,9 +486,75 @@ export function useWorksheetEditing(
     if (!manualPaste) return;
     try {
       requireDocument(session.isCurrentAuthored(manualPaste.basis), 'The worksheet changed before the paste completed.');
-      paste(session.capture(), manualPaste.range, manualPaste.mode, null, text);
+      paste(session.capture(), manualPaste.range, manualPaste.options, null, text);
       closeManualPaste();
     } catch (error) { reject(error); }
+  }
+
+  type ResolvedClipboard =
+    | { readonly kind: 'rich'; readonly rich: LocalClipboard }
+    | { readonly kind: 'text'; readonly text: string | undefined; readonly denied: boolean };
+
+  async function resolveClipboardForPaste(basis: WorkbookSnapshot, richCandidate: LocalClipboard | null): Promise<ResolvedClipboard> {
+    const rich = richCandidate && richCandidate.block.sessionId === basis.sessionId ? richCandidate : null;
+    if (rich && !rich.wroteSystemClipboard) {
+      return { kind: 'rich', rich };
+    }
+    let text: string | undefined;
+    let denied = false;
+    try {
+      if (rich) {
+        // Firefox and WebKit may show a browser paste prompt for programmatic reads.
+        const permission = await navigator.permissions.query({ name: 'clipboard-read' as PermissionName });
+        if (permission.state !== 'granted') throw new Error('System clipboard permission is unavailable.');
+      }
+      text = await navigator.clipboard.readText();
+    } catch {
+      denied = true;
+    }
+    if (rich && (denied || text === undefined || text.replaceAll('\r\n', '\n') === rich.text.replaceAll('\r\n', '\n'))) {
+      return { kind: 'rich', rich };
+    }
+    if (rich && localClipboard.current === rich) {
+      localClipboard.current = null;
+      setClipboardSource(null);
+    }
+    return { kind: 'text', text, denied };
+  }
+
+  async function pasteSpecial(options: PasteSpecialOptions, ranges: readonly EditRange[]): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> {
+    if (!commit()) return { ok: false, error: 'Commit the active cell edit before pasting.' };
+    const serial = ++intent.current;
+    const basis = session.capture();
+    setStatus('');
+    try {
+      const range = onlyRange(ranges);
+      const resolved = await resolveClipboardForPaste(basis, localClipboard.current);
+      if (serial !== intent.current || !session.isCurrentAuthored(basis)) {
+        return { ok: false, error: 'The worksheet changed before the paste completed.' };
+      }
+      if (resolved.kind === 'rich') {
+        paste(session.capture(), range, options, resolved.rich);
+        focusGrid();
+        return { ok: true };
+      }
+      if (options.mode === 'link') {
+        return { ok: false, error: 'Paste Link requires an in-workbook clipboard selection.' };
+      }
+      if (options.mode === 'formats' || options.mode === 'comments' || options.mode === 'validation' || options.mode === 'columnWidths') {
+        return { ok: false, error: 'This Paste Special mode requires an in-workbook clipboard selection.' };
+      }
+      if (resolved.denied || resolved.text === undefined) {
+        setManualPaste({ basis, range, options });
+        return { ok: true };
+      }
+      requireDocument(resolved.text !== '', 'The system clipboard contains no worksheet text.');
+      paste(session.capture(), range, options, null, resolved.text);
+      focusGrid();
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : 'Paste Special failed.' };
+    }
   }
 
   async function run(action: EditAction, ranges: readonly EditRange[], event?: DataTransfer): Promise<CellReference | undefined> {
@@ -431,21 +567,33 @@ export function useWorksheetEditing(
         const block = captureClipboard(basis, onlyRange(ranges), action.kind === 'cut');
         const text = clipboardText(block);
         const token = crypto.randomUUID();
-        localClipboard.current = { text, block, token };
+        const entry: LocalClipboard = { text, block, token, wroteSystemClipboard: Boolean(event) };
+        localClipboard.current = entry;
+        setClipboardSource({ sessionId: basis.sessionId, range: block.range });
         if (block.cut) setStatus('Cut selection. Paste to move it.');
         if (event) {
           event.setData('text/plain', text);
           try { event.setData(clipboardType, token); } catch { /* Plain text is already available. */ }
         } else {
           focusGrid();
-          try { await navigator.clipboard.writeText(text); }
-          catch {
+          try {
+            await navigator.clipboard.writeText(text);
+            if (localClipboard.current?.token === token) {
+              localClipboard.current = { ...entry, wroteSystemClipboard: true };
+            }
+          } catch {
             if (serial === intent.current) setStatus(block.cut ? 'Cut selection. Use the ribbon to paste it.' :
               'Copied to this workbook. System clipboard access is unavailable.');
           }
         }
       } else if (action.kind === 'paste') {
         const range = onlyRange(ranges);
+        const options: PasteSpecialOptions = {
+          mode: action.mode,
+          ...(action.operation !== undefined && { operation: action.operation }),
+          ...(action.skipBlanks !== undefined && { skipBlanks: action.skipBlanks }),
+          ...(action.transpose !== undefined && { transpose: action.transpose }),
+        };
         const rich = localClipboard.current;
         if (event) {
           const text = event.getData('text/plain');
@@ -453,41 +601,51 @@ export function useWorksheetEditing(
           // Browsers may strip custom formats. An exact plain-text match preserves the in-page block.
           if (rich && (token === rich.token || !rich.block.cut && !token &&
               text.replaceAll('\r\n', '\n') === rich.text.replaceAll('\r\n', '\n'))) {
-            paste(basis, range, action.mode, rich);
+            paste(basis, range, options, rich);
           } else if (text || Array.from(event.types).includes('text/plain')) {
-            paste(basis, range, action.mode, null, text);
+            if (rich) {
+              localClipboard.current = null;
+              setClipboardSource(null);
+            }
+            paste(basis, range, options, null, text);
           } else requireDocument(false, 'The clipboard contains no worksheet text.');
         } else {
-          let text: string | undefined;
-          let denied = false;
-          // Base the completion on the original selection and revision.
-          try {
-            if (rich) {
-              // Firefox and WebKit may show a browser paste prompt for programmatic reads.
-              const permission = await navigator.permissions.query({ name: 'clipboard-read' as PermissionName });
-              if (permission.state !== 'granted') throw new Error('System clipboard permission is unavailable.');
-            }
-            text = await navigator.clipboard.readText();
-          }
-          catch { denied = true; }
+          const resolved = await resolveClipboardForPaste(basis, rich);
           if (serial !== intent.current || !session.isCurrentAuthored(basis)) return;
-          if (rich && (denied || text?.replaceAll('\r\n', '\n') === rich.text.replaceAll('\r\n', '\n'))) {
-            paste(session.capture(), range, action.mode, rich);
+          if (resolved.kind === 'rich') {
+            paste(session.capture(), range, options, resolved.rich);
+          } else if (resolved.denied || resolved.text === undefined) {
+            setManualPaste({ basis, range, options });
           } else {
-            if (denied || text === undefined) setManualPaste({ basis, range, mode: action.mode });
-            else {
-              requireDocument(text !== '', 'The system clipboard contains no worksheet text.');
-              paste(session.capture(), range, action.mode, null, text);
-            }
+            requireDocument(resolved.text !== '', 'The system clipboard contains no worksheet text.');
+            paste(session.capture(), range, options, null, resolved.text);
           }
         }
       } else if (action.kind === 'clear') {
-        if (session.execute(clear(basis, ranges, action.mode)).changed) changed(true);
+        if (session.execute(clear(basis, ranges, action.mode)).changed) {
+          if (localClipboard.current?.block.cut) {
+            localClipboard.current = null;
+            setClipboardSource(null);
+          }
+          changed(true);
+        }
       } else if (action.kind === 'fill') {
-        if (session.execute(fill(basis, onlyRange(ranges), action.direction, makeId)).changed) changed(true);
+        if (session.execute(fill(basis, onlyRange(ranges), action.direction, makeId)).changed) {
+          if (localClipboard.current?.block.cut) {
+            localClipboard.current = null;
+            setClipboardSource(null);
+          }
+          changed(true);
+        }
       } else if (action.kind === 'autosum') {
         const result = autoSum(basis, onlyRange(ranges), action.aggregate);
-        if (session.execute(result.command).changed) changed(false);
+        if (session.execute(result.command).changed) {
+          if (localClipboard.current?.block.cut) {
+            localClipboard.current = null;
+            setClipboardSource(null);
+          }
+          changed(false);
+        }
         return result.target;
       }
     } catch (error) { reject(error); }
@@ -495,7 +653,8 @@ export function useWorksheetEditing(
   }
 
   return {
-    draft, status, begin, update, insertText, commit, commitFormula, cancel, moveHistory, run, manualPaste, closeManualPaste, submitManualPaste,
+    draft, status, begin, update, insertText, commit, commitFormula, cancel, moveHistory, run, pasteSpecial, manualPaste, closeManualPaste, submitManualPaste,
+    clipboardRange: clipboardSource?.sessionId === session.sessionId ? clipboardSource.range : null,
     pickSlot, beginReferencePick, showCrossSheetDraft,
     suspendBlur: (suspended: boolean) => { blurSuspended.current = suspended; },
     blur: (surface: EditSurface) => {
@@ -506,6 +665,13 @@ export function useWorksheetEditing(
     compose: (active: boolean) => { composing.current = active; },
     keepCaret: () => { if (liveDraft.current?.direct) showDraft({ ...liveDraft.current, direct: false }); },
     selectionChanged: () => { validationAlertOpen.current = false; intent.current++; },
-    clearCut: () => { if (localClipboard.current?.block.cut) localClipboard.current = null; },
+    clearCut: () => {
+      if (localClipboard.current?.block.cut) localClipboard.current = null;
+      setClipboardSource(null);
+    },
+    clearClipboard: () => {
+      localClipboard.current = null;
+      setClipboardSource(null);
+    },
   };
 }

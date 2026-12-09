@@ -3,9 +3,16 @@ import {
   autoSum, captureClipboard, clear, clipboardText, fill, parseEntry, pasteBlock, pasteText, type EditRange,
 } from '../../src/application/editing-commands';
 import { addConditionalFormatRule } from '../../src/application/conditional-format-commands';
+import { setCellComment } from '../../src/application/comment-commands';
 import { setDataValidation } from '../../src/application/data-validation-commands';
+import { setHyperlink } from '../../src/application/hyperlink-commands';
+import { createPivotTable } from '../../src/application/pivot-commands';
+import { changeDimensions } from '../../src/application/structure-commands';
+import { createTable } from '../../src/application/table-commands';
 import { WorkbookSession, type CellEdit } from '../../src/application/workbook-session';
 import { calculateNative } from '../../src/calculation/native-calculator';
+import { findCommentAt } from '../../src/core/comment';
+import { findHyperlinkAt } from '../../src/core/hyperlink';
 import { copyReferences } from '../../src/core/formula-references';
 import { documentLimits, emptySheet, findReferencedCell, type WorkbookDocument } from '../../src/core/workbook';
 
@@ -89,13 +96,13 @@ describe('S06 typed entry and TSV', () => {
     }
   });
 
-  it('keeps formula-looking external text inert in Values and skips nonformulas in Formulas', () => {
+  it('keeps formula-looking external text inert in Values and pastes formulas and constants in Formulas', () => {
     const { session: s, range, find, makeId } = workbook();
     s.execute(pasteText(s.capture(), range(1, 1), '=1+2\t"001"', 'values', 'en-US', makeId));
     expect(find(1, 1)?.content).toEqual(text('=1+2'));
     s.execute(pasteText(s.capture(), range(1, 1), '=4\t"=5"', 'formulas', 'en-US', makeId));
     expect(find(1, 1)?.content).toEqual(formula('=4'));
-    expect(find(1, 2)?.content).toEqual(text('001'));
+    expect(find(1, 2)?.content).toEqual(text('=5'));
   });
 });
 
@@ -129,7 +136,7 @@ describe('S06 clipboard transactions and references', () => {
     expect(find(4, 1)).toMatchObject({ content: number(4), style: { italic: true } });
     s.execute(pasteBlock(s.capture(), range(4, 1), frozen, 'formulas', makeId));
     expect(find(4, 1)).toMatchObject({ content: formula('=A3+$A$1'), style: { italic: true } });
-    expect(find(4, 2)).toBeUndefined();
+    expect(find(4, 2)?.content).toEqual(text('kept text'));
     set({ target: at(4, 2), content: formula('=1/0') });
     calculate();
     const invalid = captureClipboard(s.capture(), range(4, 2), false);
@@ -336,5 +343,354 @@ describe('S06 Fill, Clear and AutoSum', () => {
     s.execute(pasteText(s.capture(), range(14, 1, 2, 2), '=A1*2', 'all', 'en-US', makeId));
     expect(find(14, 1)?.content).toEqual(formula('=A1*2'));
     expect(find(15, 2)?.content).toEqual(formula('=A1*2'));
+  });
+});
+
+describe('Sprint 1.3 Paste Special', () => {
+  it('supports formats, allExceptBorders, formulasAndNumberFormats, valuesAndNumberFormats, comments, validation, and columnWidths with atomic Undo/Redo', () => {
+    const { session: s, range, at, find, set, calculate, makeId } = workbook();
+    const sheetId = s.active.sheets[0]!.id;
+    const richStyle = {
+      bold: true,
+      fillRgb: '334455',
+      numberFormat: '$#,##0.00',
+      borders: 'tblr',
+      borderDetails: { top: { style: 'thin' }, bottom: { style: 'medium' }, left: { style: 'thin' }, right: { style: 'thin' } },
+    };
+    set(
+      { target: at(1, 1), content: number(10) },
+      { target: at(1, 2), content: formula('=A1*2.5'), style: richStyle, preserveStyle: false },
+      { target: at(1, 3), content: number(42), style: { italic: true, numberFormat: '0.0%' }, preserveStyle: false },
+    );
+    s.execute(setCellComment(s.capture(), sheetId, { row: 1, column: 2 }, { author: 'Tester', text: 'Formula note' }));
+    s.execute(setDataValidation(s.capture(), sheetId, [{ row: 1, column: 2, rows: 1, columns: 1 }], {
+      type: 'decimal',
+      operator: 'greaterThan',
+      formula1: '0',
+    }, makeId));
+    s.execute(addConditionalFormatRule(s.capture(), sheetId, {
+      kind: 'cellIs',
+      operator: 'greaterThan',
+      formula1: '5',
+      appliesTo: [{ row: 1, column: 2, rows: 1, columns: 1 }],
+      dxf: { fillRgb: '112233' },
+    }, makeId));
+    s.execute(changeDimensions(s.capture(), sheetId, 'column', [{ index: 2, size: 156 }]));
+    calculate();
+
+    const clip = captureClipboard(s.capture(), range(1, 2, 1, 2), false);
+
+    // 1. Formats only: keeps destination values, copies style & CF, skips comments/DV
+    set({ target: at(3, 2), content: number(99), style: { italic: true }, preserveStyle: false });
+    s.execute(pasteBlock(s.capture(), range(3, 2), clip, 'formats', makeId));
+    expect(find(3, 2)).toMatchObject({ content: number(99), style: richStyle });
+    expect(find(3, 3)).toMatchObject({ style: { italic: true, numberFormat: '0.0%' } });
+    expect(findCommentAt(s.active.sheets[0]!, { row: 3, column: 2 })).toBeUndefined();
+    expect(s.active.sheets[0]!.conditionalFormats![0]!.appliesTo).toEqual([
+      { row: 1, column: 2, rows: 1, columns: 1 },
+      { row: 3, column: 2, rows: 1, columns: 1 },
+    ]);
+
+    // 2. All except borders: copies content, fill, bold, numberFormat, comments, DV, but strips borders/borderDetails
+    s.execute(pasteBlock(s.capture(), range(4, 2), clip, 'allExceptBorders', makeId));
+    expect(find(4, 2)?.content).toEqual(formula('=A4*2.5'));
+    expect(find(4, 2)?.style).toEqual({ bold: true, fillRgb: '334455', numberFormat: '$#,##0.00' });
+    expect(findCommentAt(s.active.sheets[0]!, { row: 4, column: 2 })?.text).toBe('Formula note');
+
+    // 3. Formulas and number formats: copies formulas/constants and numberFormat while keeping destination fill/italic
+    set({ target: at(5, 2), content: number(1), style: { fillRgb: 'AABBCC', italic: true, numberFormat: '0' }, preserveStyle: false });
+    s.execute(pasteBlock(s.capture(), range(5, 2), clip, 'formulasAndNumberFormats', makeId));
+    expect(find(5, 2)).toMatchObject({
+      content: formula('=A5*2.5'),
+      style: { fillRgb: 'AABBCC', italic: true, numberFormat: '$#,##0.00' },
+    });
+    expect(find(5, 3)).toMatchObject({
+      content: number(42),
+      style: { numberFormat: '0.0%' },
+    });
+
+    // 4. Values and number formats: copies evaluated scalar cache and numberFormat while keeping destination fill/italic
+    set({ target: at(6, 2), content: number(1), style: { fillRgb: '111111', italic: true }, preserveStyle: false });
+    s.execute(pasteBlock(s.capture(), range(6, 2), clip, 'valuesAndNumberFormats', makeId));
+    expect(find(6, 2)).toMatchObject({
+      content: number(25),
+      style: { fillRgb: '111111', italic: true, numberFormat: '$#,##0.00' },
+    });
+
+    // 5. Comments only: keeps destination value/style, adds comment
+    set({ target: at(7, 2), content: text('keep me'), style: { bold: true }, preserveStyle: false });
+    s.execute(pasteBlock(s.capture(), range(7, 2), clip, 'comments', makeId));
+    expect(find(7, 2)).toMatchObject({ content: text('keep me'), style: { bold: true } });
+    expect(findCommentAt(s.active.sheets[0]!, { row: 7, column: 2 })?.text).toBe('Formula note');
+
+    // 6. Validation only: keeps destination value/style, copies validation sqref
+    set({ target: at(8, 2), content: number(5) });
+    s.execute(pasteBlock(s.capture(), range(8, 2), clip, 'validation', makeId));
+    expect(find(8, 2)?.content).toEqual(number(5));
+    expect(s.active.sheets[0]!.dataValidations![0]!.sqref).toContainEqual({ row: 8, column: 2, rows: 1, columns: 1 });
+
+    // 7. Column widths: copies column widths and supports atomic Undo/Redo
+    const beforeWidths = s.capture();
+    s.execute(pasteBlock(beforeWidths, range(1, 5), clip, 'columnWidths', makeId));
+    expect(s.active.sheets[0]!.columns.find(c => c.index === 5)?.size).toBe(156);
+    expect(s.active.sheets[0]!.columns.find(c => c.index === 6)?.size).toBeUndefined();
+    expect(s.undo()).toBe(true);
+    expect(s.active.sheets[0]!.columns.find(c => c.index === 5)).toBeUndefined();
+    expect(s.redo()).toBe(true);
+    expect(s.active.sheets[0]!.columns.find(c => c.index === 5)?.size).toBe(156);
+  });
+
+  it('applies Add, Subtract, Multiply, and Divide operations across numbers, blanks, formulas, and division by zero', () => {
+    const { session: s, range, at, find, set, calculate, makeId } = workbook();
+    set(
+      { target: at(1, 1), content: number(10) },
+      { target: at(1, 2), content: number(0) },
+      { target: at(1, 3), content: formula('=A1+5') },
+      { target: at(1, 4), content: text('skip') },
+      { target: at(2, 1), content: number(20) },
+      { target: at(2, 2), content: number(5) },
+      { target: at(2, 3), content: formula('=A2*2') },
+      { target: at(2, 4), content: text('kept') },
+      // Row 3 starts blank in A3, text in D3
+      { target: at(3, 4), content: text('dest text') },
+    );
+    calculate();
+    const src = captureClipboard(s.capture(), range(1, 1, 1, 4), false);
+
+    // Add to row 2
+    s.execute(pasteBlock(s.capture(), range(2, 1), src, { mode: 'values', operation: 'add' }, makeId));
+    expect(find(2, 1)?.content).toEqual(number(30));
+    expect(find(2, 2)?.content).toEqual(number(5));
+    expect(find(2, 3)?.content).toEqual(formula('=(A2*2)+15'));
+    expect(find(2, 4)?.content).toEqual(text('kept'));
+
+    // Subtract from blank A3 -> 0 - 10 = -10; Multiply on row 2
+    s.execute(pasteBlock(s.capture(), range(3, 1), src, { mode: 'values', operation: 'subtract' }, makeId));
+    expect(find(3, 1)?.content).toEqual(number(-10));
+    expect(find(3, 4)?.content).toEqual(text('dest text'));
+
+    s.execute(pasteBlock(s.capture(), range(2, 1), src, { mode: 'formulas', operation: 'multiply' }, makeId));
+    expect(find(2, 1)?.content).toEqual(number(300));
+    expect(find(2, 2)?.content).toEqual(number(0));
+    expect(find(2, 3)?.content).toEqual(formula('=((A2*2)+15)*(A2+5)'));
+    expect(find(2, 4)?.content).toEqual(text('kept'));
+
+    // Divide by zero writes =<val>/0 and evaluates to #DIV/0!
+    s.execute(pasteBlock(s.capture(), range(2, 2), captureClipboard(s.capture(), range(1, 2), false), { mode: 'values', operation: 'divide' }, makeId));
+    expect(find(2, 2)?.content).toEqual(formula('=0/0'));
+    calculate();
+    expect(find(2, 2)?.cache).toEqual({ kind: 'error', value: '#DIV/0!' });
+  });
+
+  it('respects Skip blanks and Transpose for values, relative formulas, merges, comments, hyperlinks, CF, and DV', () => {
+    const { session: s, range, at, find, set, calculate, makeId } = workbook();
+    const sheetId = s.active.sheets[0]!.id;
+    set(
+      { target: at(1, 1), content: number(1) },
+      { target: at(1, 2), content: number(2) },
+      { target: at(1, 3), content: formula('=A1*10') },
+      { target: at(2, 1), content: number(4) },
+      // (2,2) intentionally blank for Skip blanks check
+      { target: at(2, 3), content: number(6) },
+    );
+    s.execute(setCellComment(s.capture(), sheetId, { row: 1, column: 3 }, { author: 'A', text: 'Note C1' }));
+    s.execute(setHyperlink(s.capture(), sheetId, { row: 2, column: 1 }, { target: 'https://example.com/row2' }));
+    s.execute(setDataValidation(s.capture(), sheetId, [{ row: 1, column: 2, rows: 1, columns: 2 }], {
+      type: 'whole', operator: 'between', formula1: '1', formula2: '100',
+    }, makeId));
+    s.execute(addConditionalFormatRule(s.capture(), sheetId, {
+      kind: 'cellIs', operator: 'greaterThan', formula1: '3',
+      appliesTo: [{ row: 2, column: 1, rows: 1, columns: 1 }],
+      dxf: { bold: true },
+    }, makeId));
+    calculate();
+
+    const clip = captureClipboard(s.capture(), range(1, 1, 2, 3), false);
+
+    // Pre-populate (5, 2) which corresponds to transposed blank (2, 2) -> row 5, col 2 (since start is (4,1): row 4+1, col 1+1)
+    set({ target: at(5, 2), content: text('preserved') });
+    s.execute(pasteBlock(s.capture(), range(4, 1), clip, { mode: 'all', skipBlanks: true, transpose: true }, makeId));
+
+    // Transposed 2x3 -> 3x2 at (4,1)..(6,2)
+    expect(find(4, 1)?.content).toEqual(number(1));
+    expect(find(5, 1)?.content).toEqual(number(2));
+    // C1 (=A1*10, at r=1,c=3) moves to (6,1), dr=+5, dc=-2 -> =#REF! since col 1-2 is out of bounds; let's test valid in-bounds shift next!
+    expect(find(6, 1)?.content).toEqual(formula('=#REF!*10'));
+    expect(find(4, 2)?.content).toEqual(number(4));
+    expect(find(5, 2)?.content).toEqual(text('preserved'));
+    expect(find(6, 2)?.content).toEqual(number(6));
+    expect(findCommentAt(s.active.sheets[0]!, { row: 6, column: 1 })?.text).toBe('Note C1');
+    expect(findHyperlinkAt(s.active.sheets[0]!, { row: 4, column: 2 })?.target).toBe('https://example.com/row2');
+    expect(s.active.sheets[0]!.dataValidations![0]!.sqref).toContainEqual({ row: 5, column: 1, rows: 2, columns: 1 });
+    expect(s.active.sheets[0]!.conditionalFormats![0]!.appliesTo).toContainEqual({ row: 4, column: 2, rows: 1, columns: 1 });
+
+    // Valid in-bounds transposed relative formula + merged range transpose
+    set({ target: at(10, 5), content: number(7) }, { target: at(11, 5), content: number(9) }, { target: at(11, 6), content: formula('=E10+3') });
+    s.execute({
+      kind: 'set-cells',
+      edits: [],
+      merges: [{ sheetId, ranges: [{ row: 10, column: 5, rows: 1, columns: 2 }] }],
+    });
+    const mergeClip = captureClipboard(s.capture(), range(10, 5, 2, 2), false);
+    s.execute(pasteBlock(s.capture(), range(12, 8), mergeClip, { mode: 'all', transpose: true }, makeId));
+    // Merged cell (10,5)..(10,6) transposes to (12,8)..(13,8) (2 rows x 1 col), and =E10+3 at (11,6) transposes to (13,9)
+    expect(s.active.sheets[0]!.merges).toContainEqual({ row: 12, column: 8, rows: 2, columns: 1 });
+    expect(find(12, 8)?.content).toEqual(number(7));
+    expect(find(12, 9)?.content).toEqual(number(9));
+    expect(find(13, 9)?.content).toEqual(formula('=H12+3'));
+  });
+
+  it('enforces spill, PivotTable, Table-merge, and cut guards, and supports pasteText Paste Special', () => {
+    const { session: s, range, at, find, set, calculate, makeId } = workbook();
+    const sheetId = s.active.sheets[0]!.id;
+    set(
+      { target: at(1, 1), content: number(10) },
+      { target: at(1, 2), content: number(20) },
+      { target: at(2, 1), content: formula('=SEQUENCE(2,1,1,1)') },
+      // Pivot source at D1:E3
+      { target: at(1, 4), content: text('Category') },
+      { target: at(1, 5), content: text('Amount') },
+      { target: at(2, 4), content: text('A') },
+      { target: at(2, 5), content: number(100) },
+      { target: at(3, 4), content: text('B') },
+      { target: at(3, 5), content: number(200) },
+      // Table source at G1:H2
+      { target: at(1, 7), content: text('Col1') },
+      { target: at(1, 8), content: text('Col2') },
+      { target: at(2, 7), content: number(1) },
+      { target: at(2, 8), content: number(2) },
+    );
+    calculate();
+    s.execute(createPivotTable(s.capture(), {
+      source: { kind: 'range', area: { sheetId, row: 1, column: 4, rows: 3, columns: 2 } },
+      target: { sheetId, row: 5, column: 4 },
+      rows: [{ fieldName: 'Category' }],
+      values: [{ id: makeId(), fieldName: 'Amount', aggregation: 'sum' }],
+    }, makeId));
+    s.execute(createTable(s.capture(), {
+      id: makeId(),
+      name: 'Table_1',
+      area: { sheetId, row: 1, column: 7, rows: 2, columns: 2 },
+      isTable: true,
+    }, true, makeId));
+
+    const numClip = captureClipboard(s.capture(), range(1, 1), false);
+    // Rejects pasting over formula spill child (3,1) and PivotTable (5,4)
+    expect(() => pasteBlock(s.capture(), range(3, 1), numClip, 'values', makeId)).toThrow(/generated spill/);
+    expect(() => pasteBlock(s.capture(), range(5, 4), numClip, 'values', makeId)).toThrow(/PivotTable/);
+
+    // Rejects pasting a merge into an Excel Table
+    set({ target: at(10, 1), content: number(5) });
+    s.execute({ kind: 'set-cells', edits: [], merges: [{ sheetId, ranges: [{ row: 10, column: 1, rows: 1, columns: 2 }] }] });
+    const mergedClip = captureClipboard(s.capture(), range(10, 1, 1, 2), false);
+    expect(() => pasteBlock(s.capture(), range(2, 7), mergedClip, 'all', makeId)).toThrow(/Excel Table/);
+
+    // Rejects cut with non-All options (operation / transpose / skipBlanks)
+    const cutClip = captureClipboard(s.capture(), range(1, 1), true);
+    expect(() => pasteBlock(s.capture(), range(12, 1), cutClip, { mode: 'all', operation: 'add' }, makeId)).toThrow(/not All/);
+    expect(() => pasteBlock(s.capture(), range(12, 1), cutClip, { mode: 'all', transpose: true }, makeId)).toThrow(/not All/);
+
+    // pasteText supports transpose, skipBlanks, and operation, and rejects rich-only modes
+    set({ target: at(15, 1), content: number(100) }, { target: at(16, 1), content: number(200) });
+    s.execute(pasteText(s.capture(), range(15, 1), '5\t\t10', { mode: 'values', operation: 'add', skipBlanks: true, transpose: true }, 'en-US', makeId));
+    expect(find(15, 1)?.content).toEqual(number(105));
+    expect(find(16, 1)?.content).toEqual(number(200));
+    expect(find(17, 1)?.content).toEqual(number(10));
+    expect(() => pasteText(s.capture(), range(15, 1), '5', 'formats', 'en-US', makeId)).toThrow(/in-workbook/);
+    expect(() => pasteText(s.capture(), range(15, 1), '5', 'columnWidths', 'en-US', makeId)).toThrow(/in-workbook/);
+    expect(() => pasteText(s.capture(), range(15, 1), '5', 'link', 'en-US', makeId)).toThrow(/Paste Link/);
+  });
+
+  it('captures row/column/table styles for Paste All, Paste Formats (including inside tables), All except borders, and Values & Source Formatting', () => {
+    const { session: s, range, at, find, set, calculate, makeId } = workbook();
+    const sheetId = s.active.sheets[0]!.id;
+
+    // Row 1 axis style + Table at A5:B7
+    s.execute({
+      kind: 'structure',
+      label: 'Row style',
+      document: {
+        ...s.active,
+        sheets: s.active.sheets.map(sh => sh.id === sheetId
+          ? { ...sh, rows: [{ index: 1, style: { fillRgb: '223344', bold: true, numberFormat: '0.00' } }] }
+          : sh),
+      },
+    });
+    set(
+      { target: at(1, 1), content: number(12.5) },
+      { target: at(1, 2), content: formula('=A1*2') },
+      { target: at(5, 1), content: text('Header1') },
+      { target: at(5, 2), content: text('Header2') },
+      { target: at(6, 1), content: number(100) },
+      { target: at(6, 2), content: number(200) },
+      { target: at(7, 1), content: number(300) },
+      { target: at(7, 2), content: number(400) },
+    );
+    calculate();
+    s.execute(createTable(s.capture(), {
+      id: makeId(),
+      name: 'SalesTable',
+      area: { sheetId, row: 5, column: 1, rows: 3, columns: 2 },
+      isTable: true,
+    }, true, makeId));
+
+    // Copy row-styled A1:B1 and paste Values & Source Formatting at D1, and Formats inside table at B6
+    const axisClip = captureClipboard(s.capture(), range(1, 1, 1, 2), false);
+    s.execute(pasteBlock(s.capture(), range(2, 4, 1, 2), axisClip, 'valuesAndSourceFormatting', makeId));
+    expect(find(2, 4)).toMatchObject({ content: number(12.5), style: { fillRgb: '223344', bold: true, numberFormat: '0.00' } });
+    expect(find(2, 5)).toMatchObject({ content: number(25), style: { fillRgb: '223344', bold: true, numberFormat: '0.00' } });
+
+    // Paste Formats from row-styled A1 into Table cell B6 (6,2)
+    s.execute(pasteBlock(s.capture(), range(6, 2), captureClipboard(s.capture(), range(1, 1), false), 'formats', makeId));
+    expect(find(6, 2)).toMatchObject({ content: number(200), style: { fillRgb: '223344', bold: true, numberFormat: '0.00' } });
+
+    // Copy Table header cell A5 (Blue table header style) and Paste All + All except borders outside table
+    const tableHeaderClip = captureClipboard(s.capture(), range(5, 1), false);
+    s.execute(pasteBlock(s.capture(), range(10, 1), tableHeaderClip, 'all', makeId));
+    expect(find(10, 1)).toMatchObject({ content: text('Header1'), style: { fillRgb: '4F81BD', textRgb: 'F5F5F5', bold: true } });
+
+    set({
+      target: at(11, 1),
+      content: text('keep-style-test'),
+      style: { fillRgb: 'ABCDEF', borders: 'tblr', borderDetails: { top: { style: 'thick' } } },
+      preserveStyle: false,
+    });
+    const borderedClip = captureClipboard(s.capture(), range(11, 1), false);
+    s.execute(pasteBlock(s.capture(), range(12, 1), borderedClip, 'allExceptBorders', makeId));
+    expect(find(12, 1)).toMatchObject({ content: text('keep-style-test'), style: { fillRgb: 'ABCDEF' } });
+    expect(find(12, 1)?.style?.borders).toBeUndefined();
+    expect(find(12, 1)?.style?.borderDetails).toBeUndefined();
+  });
+
+  it('supports Paste Link (same-sheet, cross-sheet, transpose, skipBlanks, tiling) and rejects cut/text Paste Link', () => {
+    const { session: s, range, at, find, set, calculate, makeId } = workbook();
+    set(
+      { target: at(1, 1), content: number(10) },
+      { target: at(1, 2), content: blank },
+      { target: at(2, 1), content: number(20) },
+      { target: at(2, 2), content: number(30) },
+    );
+    const clip = captureClipboard(s.capture(), range(1, 1, 2, 2), false);
+
+    // Same-sheet Paste Link with skipBlanks + transpose at D1
+    set({ target: at(2, 4), content: text('keep') });
+    s.execute(pasteBlock(s.capture(), range(1, 4), clip, { mode: 'link', skipBlanks: true, transpose: true }, makeId));
+    calculate();
+    expect(find(1, 4)).toMatchObject({ content: formula('=A1'), cache: number(10) });
+    expect(find(2, 4)?.content).toEqual(text('keep'));
+    expect(find(1, 5)).toMatchObject({ content: formula('=A2'), cache: number(20) });
+    expect(find(2, 5)).toMatchObject({ content: formula('=B2'), cache: number(30) });
+
+    // Cross-sheet Paste Link onto "O'Brien" sheet
+    const beforeCross = s.capture();
+    s.execute(pasteBlock(beforeCross, range(1, 1, 1, 1, 'other'), captureClipboard(beforeCross, range(1, 1), false), 'link', makeId));
+    calculate();
+    expect(find(1, 1, 'other')).toMatchObject({ content: formula("='Inputs'!A1"), cache: number(10) });
+    expect(s.undo()).toBe(true);
+    expect(find(1, 1, 'other')).toBeUndefined();
+
+    // Cut rejects Paste Link
+    const cut = captureClipboard(s.capture(), range(1, 1), true);
+    expect(() => pasteBlock(s.capture(), range(5, 1), cut, 'link', makeId)).toThrow(/not All/);
   });
 });

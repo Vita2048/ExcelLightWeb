@@ -29,12 +29,33 @@ import { cellKey, defaultPythonSource, documentLimits as limits, findCell, findC
 import { equalDto } from '../core/workbook-delta';
 import { parseTemporalEntry, temporalEntry } from '../core/formats/temporal';
 import { requireDocument } from '../core/workbook-validation';
-import { copyReferences, formulaAddress, intersection, moveReferences, type ReferenceBox, type ReferenceMove } from '../core/formula-references';
+import { copyReferences, formulaAddress, intersection, moveReferences, quoteSheet, type ReferenceBox, type ReferenceMove } from '../core/formula-references';
+import { effectiveCellStyle } from '../core/table-style';
+import { tablesOnSheet } from '../core/workbook-names';
 import { transformPythonBlock } from '../python/references';
 import type { WorkbookSnapshot } from './workbook-protocol';
 import type { CellEdit, SetCellsCommand, WorkbookCommand } from './workbook-session';
 
-export type PasteMode = 'all' | 'values' | 'formulas';
+export type PasteMode =
+  | 'all'
+  | 'formulas'
+  | 'values'
+  | 'formats'
+  | 'comments'
+  | 'validation'
+  | 'allExceptBorders'
+  | 'columnWidths'
+  | 'formulasAndNumberFormats'
+  | 'valuesAndNumberFormats'
+  | 'valuesAndSourceFormatting'
+  | 'link';
+export type PasteOperation = 'none' | 'add' | 'subtract' | 'multiply' | 'divide';
+export interface PasteSpecialOptions {
+  readonly mode: PasteMode;
+  readonly operation?: PasteOperation;
+  readonly skipBlanks?: boolean;
+  readonly transpose?: boolean;
+}
 export type ClearMode = 'all' | 'contents' | 'formats' | 'comments' | 'hyperlinks';
 export type FillDirection = 'down' | 'right' | 'up' | 'left';
 export type Aggregate = 'SUM' | 'AVERAGE' | 'COUNT' | 'MAX' | 'MIN';
@@ -44,7 +65,9 @@ export interface ClipboardBlock {
   readonly authoredRevision: number;
   readonly range: EditRange;
   readonly cells: readonly (CellDocument | null)[];
+  readonly styles?: readonly (CellStyle | null)[];
   readonly merges: readonly CellExtent[];
+  readonly columnWidths?: readonly (number | undefined)[];
   readonly comments?: readonly CellComment[];
   readonly hyperlinks?: readonly CellHyperlink[];
   readonly cut: boolean;
@@ -148,19 +171,30 @@ export function captureClipboard(basis: WorkbookSnapshot, selection: EditRange, 
   const sheet = checkedSheet(basis, selection);
   const range = expandMerges(selection, sheet);
   requireDocument(range.rows * range.columns <= limits.cells, 'Clipboard selection is too large.');
+  const sheetTables = tablesOnSheet(basis.document, sheet.id);
   const cells: (CellDocument | null)[] = [];
+  const styles: (CellStyle | null)[] = [];
   for (let row = range.row; row < range.row + range.rows; row++) {
     for (let column = range.column; column < range.column + range.columns; column++) {
       const cell = findCell(sheet, { row, column });
       requireDocument(!cell?.spillOwner && !(cell?.content.kind === 'python' && cell.content.block?.spillActive),
         'Copy or move the complete Python spill.');
       cells.push(cell ?? null);
+      const resolved = resolvedCellStyle(sheet, { row, column }, cell);
+      const effective = effectiveCellStyle(resolved, { row, column }, sheetTables);
+      styles.push(effective ?? null);
     }
   }
   const comments = sheet.comments?.filter(comment => extentContainsCoord(range, comment)) ?? [];
   const hyperlinks = sheet.hyperlinks?.filter(link => extentContainsCoord(range, link)) ?? [];
+  const columnWidths = Array.from({ length: range.columns }, (_, idx) => {
+    const colIndex = range.column + idx;
+    return sheet.columns.find(col => col.index === colIndex)?.size ?? sheet.defaultColumnWidth;
+  });
   return ownDto({ sessionId: basis.sessionId, authoredRevision: basis.authoredRevision, range, cells, cut,
     merges: sheet.merges.filter(merge => intersection(box(merge), box(range))),
+    ...(styles.some(style => style !== null) && { styles }),
+    ...(columnWidths.some(width => width !== undefined) && { columnWidths }),
     ...(comments.length > 0 && { comments }),
     ...(hyperlinks.length > 0 && { hyperlinks }),
   });
@@ -248,22 +282,130 @@ function destination(basis: WorkbookSnapshot, target: EditRange, rows: number, c
   };
 }
 
-export function pasteText(basis: WorkbookSnapshot, target: EditRange, text: string, mode: PasteMode, locale: string,
-  makeId: () => string): SetCellsCommand {
+function normalizePasteOptions(input: PasteMode | PasteSpecialOptions): {
+  readonly mode: PasteMode;
+  readonly operation: PasteOperation;
+  readonly skipBlanks: boolean;
+  readonly transpose: boolean;
+} {
+  if (typeof input === 'string') {
+    return { mode: input, operation: 'none', skipBlanks: false, transpose: false };
+  }
+  return {
+    mode: input.mode,
+    operation: input.operation ?? 'none',
+    skipBlanks: Boolean(input.skipBlanks),
+    transpose: Boolean(input.transpose),
+  };
+}
+
+function stripAllBorders(style: CellStyle | undefined): CellStyle | undefined {
+  if (!style) return undefined;
+  if (!style.borders && !style.borderDetails) return style;
+  const { borders: _borders, borderDetails: _borderDetails, ...remaining } = style;
+  return Object.keys(remaining).length > 0 ? remaining : undefined;
+}
+
+function mergeNumberFormatStyle(existing: CellStyle | undefined, sourceNumberFormat: string | undefined): CellStyle | undefined {
+  if (sourceNumberFormat !== undefined) {
+    return existing ? { ...existing, numberFormat: sourceNumberFormat } : { numberFormat: sourceNumberFormat };
+  }
+  if (!existing || existing.numberFormat === undefined) return existing;
+  const { numberFormat: _removed, ...rest } = existing;
+  return Object.keys(rest).length > 0 ? rest : undefined;
+}
+
+function formulaOperand(content: CellContent): string {
+  if (content.kind === 'blank') return '0';
+  if (content.kind === 'number') return content.value < 0 ? `(${content.value})` : String(content.value);
+  if (content.kind === 'formula') return `(${content.source.slice(1)})`;
+  return '0';
+}
+
+function applyPasteOperation(dest: CellContent, src: CellContent, op: PasteOperation): CellContent | undefined {
+  if (op === 'none') return src;
+  if (src.kind === 'blank') {
+    if (dest.kind === 'number' || dest.kind === 'formula') {
+      return applyPasteOperation(dest, { kind: 'number', value: 0 }, op);
+    }
+    return dest;
+  }
+  if (src.kind === 'text' || src.kind === 'boolean' || src.kind === 'python') return undefined;
+  if (dest.kind === 'text' || dest.kind === 'boolean' || dest.kind === 'python') return undefined;
+
+  const destNum = dest.kind === 'blank' ? 0 : dest.kind === 'number' ? dest.value : undefined;
+  const srcNum = src.kind === 'number' ? src.value : undefined;
+  if (destNum !== undefined && srcNum !== undefined) {
+    if (op === 'add') return { kind: 'number', value: destNum + srcNum };
+    if (op === 'subtract') return { kind: 'number', value: destNum - srcNum };
+    if (op === 'multiply') return { kind: 'number', value: destNum * srcNum };
+    if (srcNum === 0) return { kind: 'formula', source: `=${destNum < 0 ? `(${destNum})` : destNum}/0` };
+    const quotient = destNum / srcNum;
+    return Number.isFinite(quotient)
+      ? { kind: 'number', value: quotient }
+      : { kind: 'formula', source: `=${formulaOperand(dest)}/${formulaOperand(src)}` };
+  }
+  const symbol = op === 'add' ? '+' : op === 'subtract' ? '-' : op === 'multiply' ? '*' : '/';
+  return { kind: 'formula', source: `=${formulaOperand(dest)}${symbol}${formulaOperand(src)}` };
+}
+
+function isPivotOccupied(basis: WorkbookSnapshot, sheetId: string, area: ReferenceBox): boolean {
+  return Boolean(basis.document.pivots?.some(pivot =>
+    pivot.target.sheetId === sheetId &&
+    intersection(box(pivot.extent ?? { row: pivot.target.row, column: pivot.target.column, rows: 1, columns: 1 }), area)));
+}
+
+function isTableOccupied(basis: WorkbookSnapshot, sheetId: string, area: ReferenceBox): boolean {
+  return basis.document.names.some(name =>
+    name.isTable && !name.area.invalid && name.area.sheetId === sheetId && intersection(box(name.area), area));
+}
+
+export function pasteText(basis: WorkbookSnapshot, target: EditRange, text: string, modeOrOptions: PasteMode | PasteSpecialOptions,
+  locale: string, makeId: () => string): SetCellsCommand {
+  const options = normalizePasteOptions(modeOrOptions);
+  const { mode, operation, skipBlanks, transpose } = options;
+  requireDocument(mode !== 'link', 'Paste Link requires an in-workbook clipboard selection.');
+  requireDocument(
+    mode !== 'formats' && mode !== 'comments' && mode !== 'validation' && mode !== 'columnWidths',
+    'This Paste Special mode requires an in-workbook clipboard selection.',
+  );
   const fields = parseTsv(text);
-  const blockRows = fields.length;
-  const blockColumns = fields[0]!.length;
-  const { sheet, range, tileRows, tileColumns } = destination(basis, target, blockRows, blockColumns, false);
+  const rawRows = fields.length;
+  const rawColumns = fields[0]!.length;
+  const effRows = transpose ? rawColumns : rawRows;
+  const effColumns = transpose ? rawRows : rawColumns;
+  const { sheet, range, tileRows, tileColumns } = destination(basis, target, effRows, effColumns, false);
+  const into = box(range);
+  requireDocument(!isPivotOccupied(basis, sheet.id, into), 'Cannot paste over a PivotTable.');
+
   const edits: CellEdit[] = [];
+  const preserveStyle = mode !== 'all' && mode !== 'allExceptBorders' && mode !== 'valuesAndSourceFormatting';
+  const pasteNumberFormats = mode === 'formulasAndNumberFormats' || mode === 'valuesAndNumberFormats';
+  const valuesOnly = mode === 'values' || mode === 'valuesAndNumberFormats' || mode === 'valuesAndSourceFormatting';
   for (let tr = 0; tr < tileRows; tr++) {
     for (let tc = 0; tc < tileColumns; tc++) {
-      fields.forEach((row, y) => row.forEach((field, x) => {
-        const formula = !field.quoted && field.text.startsWith('=');
-        if (mode === 'formulas' && !formula) return;
-        const at = point(range.sheetId, range.row + tr * blockRows + y, range.column + tc * blockColumns + x);
-        const content: CellContent = field.quoted || mode === 'values' && formula ? { kind: 'text', value: field.text } :
-          parseEntry(field.text, mode === 'formulas' ? undefined : resolvedCellStyle(sheet, at), locale, { makeId });
-        edits.push({ target: at, content, resetCache: true });
+      fields.forEach((rowFields, y) => rowFields.forEach((field, x) => {
+        if (skipBlanks && !field.quoted && field.text === '') return;
+        const isFormula = !field.quoted && field.text.startsWith('=');
+        const destRow = range.row + tr * effRows + (transpose ? x : y);
+        const destCol = range.column + tc * effColumns + (transpose ? y : x);
+        const at = point(range.sheetId, destRow, destCol);
+        const existing = findCell(sheet, at);
+        requireDocument(!existing?.spillOwner, 'Cannot paste over a generated spill cell.');
+        const parsedContent: CellContent = field.quoted || (valuesOnly && isFormula)
+          ? { kind: 'text', value: field.text }
+          : parseEntry(field.text, preserveStyle && !pasteNumberFormats ? undefined : resolvedCellStyle(sheet, at, existing), locale, { makeId });
+        const finalContent = operation === 'none'
+          ? parsedContent
+          : applyPasteOperation(existing?.content ?? blank, parsedContent, operation);
+        if (finalContent === undefined) return;
+        const stylePatch = pasteNumberFormats ? mergeNumberFormatStyle(existing?.style, undefined) : undefined;
+        edits.push({
+          target: at,
+          content: finalContent,
+          ...(pasteNumberFormats && { preserveStyle: false, ...(stylePatch !== undefined && { style: stylePatch }) }),
+          resetCache: true,
+        });
       }));
     }
   }
@@ -290,74 +432,201 @@ interface Transfer {
   readonly cut: boolean;
 }
 
-function transferredCell(original: CellDocument | null, target: CellReference, mode: PasteMode,
-  transfer: Transfer): CellEdit | undefined {
-  if (mode === 'formulas' && original?.content.kind !== 'formula') return;
-  let content = mode === 'values' ? valueOf(original) : original?.content ?? blank;
+function pasteColumnWidths(basis: WorkbookSnapshot, target: EditRange, block: ClipboardBlock): WorkbookCommand {
+  const sheet = checkedSheet(basis, target);
+  const srcCols = block.range.columns;
+  const destCols = target.columns === 1 ? srcCols : target.columns;
+  requireDocument(destCols % srcCols === 0 && target.column + destCols - 1 <= limits.columns,
+    'Paste selection must match clipboard column widths or be a single column.');
+  const widths = block.columnWidths ?? Array.from({ length: srcCols }, () => undefined);
+  const colDims = new Map(sheet.columns.map(dim => [dim.index, dim]));
+  for (let i = 0; i < destCols; i++) {
+    const colIndex = target.column + i;
+    const width = widths[i % srcCols];
+    const existing = colDims.get(colIndex);
+    if (width !== undefined) {
+      colDims.set(colIndex, { ...(existing ?? { index: colIndex }), size: width });
+    } else if (existing) {
+      const { size: _removed, ...rest } = existing;
+      if (!rest.hidden && rest.style === undefined) colDims.delete(colIndex);
+      else colDims.set(colIndex, rest);
+    }
+  }
+  const nextSheet: SheetDocument = {
+    ...sheet,
+    columns: [...colDims.values()].sort((a, b) => a.index - b.index),
+  };
+  return {
+    kind: 'structure',
+    label: 'Paste Column Widths',
+    document: { ...basis.document, sheets: basis.document.sheets.map(s => s.id === sheet.id ? nextSheet : s) },
+  };
+}
+
+function pasteContentForCell(
+  original: CellDocument | null,
+  sourceStyle: CellStyle | undefined,
+  existing: CellDocument | undefined,
+  destInheritedStyle: CellStyle | undefined,
+  mode: PasteMode,
+  operation: PasteOperation,
+  transfer: Transfer,
+): { readonly content: CellContent; readonly style?: CellStyle; readonly preserveStyle: boolean; readonly resetCache: boolean } | undefined {
+  if (mode === 'formats') {
+    const reconciled = reconcileClearedStyle(sourceStyle, destInheritedStyle);
+    return {
+      content: existing?.content ?? blank,
+      ...(reconciled !== undefined && { style: reconciled }),
+      preserveStyle: false,
+      resetCache: false,
+    };
+  }
+  const valuesOnly = mode === 'values' || mode === 'valuesAndNumberFormats' || mode === 'valuesAndSourceFormatting';
+  let content: CellContent = valuesOnly ? valueOf(original) : original?.content ?? blank;
   if (content.kind === 'formula') content = { kind: 'formula', source: transfer.rewrite(content.source) };
   if (content.kind === 'python') {
     const block = transfer.rewritePython(content.block ?? { id: content.blockId, source: content.source, bindings: [] });
     content = { kind: 'python', blockId: block.id, source: block.source, block };
   }
+  if (operation !== 'none') {
+    const operated = applyPasteOperation(existing?.content ?? blank, content, operation);
+    if (operated === undefined) return undefined;
+    content = operated;
+  }
+  if (mode === 'all' || mode === 'valuesAndSourceFormatting') {
+    const reconciled = reconcileClearedStyle(sourceStyle, destInheritedStyle);
+    return {
+      content,
+      ...(reconciled !== undefined && { style: reconciled }),
+      preserveStyle: false,
+      resetCache: true,
+    };
+  }
+  if (mode === 'allExceptBorders') {
+    const stripped = stripAllBorders(sourceStyle);
+    const reconciled = reconcileClearedStyle(stripped, destInheritedStyle);
+    return {
+      content,
+      ...(reconciled !== undefined && { style: reconciled }),
+      preserveStyle: false,
+      resetCache: true,
+    };
+  }
+  if (mode === 'formulasAndNumberFormats' || mode === 'valuesAndNumberFormats') {
+    const merged = mergeNumberFormatStyle(existing?.style ?? destInheritedStyle, sourceStyle?.numberFormat);
+    const reconciled = reconcileClearedStyle(merged, destInheritedStyle);
+    return {
+      content,
+      ...(reconciled !== undefined && { style: reconciled }),
+      preserveStyle: false,
+      resetCache: true,
+    };
+  }
   return {
-    target, content, preserveStyle: mode !== 'all', resetCache: true,
-    ...(mode === 'all' && original?.style && { style: original.style }),
-    ...(transfer.cut && original && { cellId: original.id }),
-    ...(content.kind === 'formula' && original?.requiresExternalCalculation && { requiresExternalCalculation: true }),
+    content,
+    preserveStyle: true,
+    resetCache: true,
   };
 }
 
-export function pasteBlock(basis: WorkbookSnapshot, target: EditRange, block: ClipboardBlock, mode: PasteMode,
-  makeId: () => string): SetCellsCommand {
+export function pasteBlock(basis: WorkbookSnapshot, target: EditRange, block: ClipboardBlock,
+  modeOrOptions: PasteMode | PasteSpecialOptions, makeId: () => string): WorkbookCommand {
   requireDocument(basis.sessionId === block.sessionId, 'The internal clipboard belongs to another workbook session.');
-  requireDocument(!block.cut || mode === 'all' && block.authoredRevision === basis.authoredRevision,
+  const options = normalizePasteOptions(modeOrOptions);
+  const { mode, operation, skipBlanks, transpose } = options;
+  const isPlainAll = mode === 'all' && operation === 'none' && !skipBlanks && !transpose;
+  requireDocument(!block.cut || isPlainAll && block.authoredRevision === basis.authoredRevision,
     'Cut source changed or paste mode is not All. Cut the selection again.');
+
+  if (mode === 'columnWidths') {
+    return pasteColumnWidths(basis, target, block);
+  }
+
+  const effRows = transpose ? block.range.columns : block.range.rows;
+  const effColumns = transpose ? block.range.rows : block.range.columns;
   const { sheet, range, scalarInMerge, tileRows, tileColumns } = destination(
-    basis, target, block.range.rows, block.range.columns, block.cut,
+    basis, target, effRows, effColumns, block.cut,
   );
   const sourceSheet = checkedSheet(basis, block.range);
   const from = box(block.range), into = box(range);
   const dr = range.row - block.range.row, dc = range.column - block.range.column;
   if (block.cut && sourceSheet === sheet && dr === 0 && dc === 0) return command('Move cells', []);
+
+  const writesCells = mode !== 'comments' && mode !== 'validation';
+  const mutatesContent = writesCells && mode !== 'formats';
+  if (mutatesContent || mode === 'validation') {
+    requireDocument(!isPivotOccupied(basis, sheet.id, into), 'Cannot paste over a PivotTable.');
+  }
+
   const move: ReferenceMove = { sourceSheet: sourceSheet.name, destinationSheet: sheet.name, from, dr, dc };
-  const tileOffsets: readonly { readonly dr: number; readonly dc: number }[] = Array.from(
-    { length: tileRows * tileColumns },
-    (_, i) => {
-      const tr = Math.floor(i / tileColumns);
-      const tc = i % tileColumns;
-      return { dr: dr + tr * block.range.rows, dc: dc + tc * block.range.columns };
-    },
-  );
-  const transferFor = (tileDr: number, tileDc: number): Transfer => ({
+  const transferFor = (cellDr: number, cellDc: number): Transfer => ({
     cut: block.cut,
-    rewrite: source => block.cut ? moveReferences(source, sourceSheet.name, sheet.name, move) : copyReferences(source, tileDr, tileDc),
+    rewrite: source => block.cut ? moveReferences(source, sourceSheet.name, sheet.name, move) : copyReferences(source, cellDr, cellDc),
     rewritePython: prior => {
       if (block.cut) return transformPythonBlock(prior, reference =>
         moveReferences(reference, sourceSheet.name, sheet.name, move));
       const id = makeId();
-      const translated = transformPythonBlock(prior, reference => copyReferences(reference, tileDr, tileDc));
+      const translated = transformPythonBlock(prior, reference => copyReferences(reference, cellDr, cellDc));
       return { ...translated, id, status: 'never', placements: [] };
     },
   });
+
   const edits = new Map<string, CellEdit>();
   const add = (edit: CellEdit) => edits.set(edit.target.sheetId + ':' + cellKey(edit.target), edit);
+  const skippedBlankCoords = skipBlanks ? new Set<number>() : undefined;
 
   if (block.cut) {
     for (const original of block.cells) if (original) {
       add({ target: point(sourceSheet.id, original.row, original.column), content: blank, preserveStyle: false });
     }
   }
-  for (const { dr: tileDr, dc: tileDc } of tileOffsets) {
-    const transfer = transferFor(tileDr, tileDc);
-    block.cells.forEach((original, index) => {
-      const at = point(
-        sheet.id,
-        block.range.row + tileDr + Math.floor(index / block.range.columns),
-        block.range.column + tileDc + index % block.range.columns,
-      );
-      const edit = transferredCell(original, at, mode, transfer);
-      if (edit) add(edit);
-    });
+
+  for (let tr = 0; tr < tileRows; tr++) {
+    for (let tc = 0; tc < tileColumns; tc++) {
+      block.cells.forEach((original, index) => {
+        const srcR = Math.floor(index / block.range.columns);
+        const srcC = index % block.range.columns;
+        const destRow = range.row + tr * effRows + (transpose ? srcC : srcR);
+        const destCol = range.column + tc * effColumns + (transpose ? srcR : srcC);
+        const isBlankSource = !original || original.content.kind === 'blank';
+        if (skipBlanks && isBlankSource) {
+          skippedBlankCoords?.add(cellKey({ row: destRow, column: destCol }));
+          return;
+        }
+        if (!writesCells) return;
+        const at = point(sheet.id, destRow, destCol);
+        const existing = findCell(sheet, at);
+        if (mutatesContent) {
+          requireDocument(!existing?.spillOwner, 'Cannot paste over a generated spill cell.');
+        }
+        const cellDr = destRow - (block.range.row + srcR);
+        const cellDc = destCol - (block.range.column + srcC);
+        const transfer = transferFor(cellDr, cellDc);
+        const sourceStyle = block.styles ? (block.styles[index] ?? undefined) : original?.style;
+        const destInherited = findRowStyle(sheet, destRow) ?? findColumnStyle(sheet, destCol);
+        const prepared = mode === 'link'
+          ? {
+              content: {
+                kind: 'formula' as const,
+                source: (sourceSheet.id === sheet.id ? '=' : '=' + quoteSheet(sourceSheet.name)) +
+                  formulaAddress({ row: block.range.row + srcR, column: block.range.column + srcC }),
+              },
+              preserveStyle: true,
+              resetCache: true,
+            }
+          : pasteContentForCell(original, sourceStyle, existing, destInherited, mode, operation, transfer);
+        if (!prepared) return;
+        add({
+          target: at,
+          content: prepared.content,
+          preserveStyle: prepared.preserveStyle,
+          resetCache: prepared.resetCache,
+          ...(prepared.style !== undefined && { style: prepared.style }),
+          ...(transfer.cut && original && { cellId: original.id }),
+          ...(prepared.content.kind === 'formula' && original?.requiresExternalCalculation && { requiresExternalCalculation: true }),
+        });
+      });
+    }
   }
 
   if (block.cut) {
@@ -372,8 +641,9 @@ export function pasteBlock(basis: WorkbookSnapshot, target: EditRange, block: Cl
     }
   }
 
+  const copyMerges = mode === 'all' || mode === 'allExceptBorders' || mode === 'formats';
   const merges = new Map<string, readonly CellExtent[]>();
-  if (mode === 'all' && !scalarInMerge) {
+  if (copyMerges && !scalarInMerge) {
     if (block.cut && block.merges.length) {
       merges.set(sourceSheet.id, sourceSheet.merges.filter(merge => !intersection(box(merge), from)));
     }
@@ -384,30 +654,63 @@ export function pasteBlock(basis: WorkbookSnapshot, target: EditRange, block: Cl
       return false;
     });
     if (remaining.length !== previous.length || block.merges.length) {
-      const tiledMerges = tileOffsets.flatMap(({ dr: tileDr, dc: tileDc }) =>
-        block.merges.map(merge => ({ ...merge, row: merge.row + tileDr, column: merge.column + tileDc })));
+      const tiledMerges: CellExtent[] = [];
+      for (let tr = 0; tr < tileRows; tr++) {
+        for (let tc = 0; tc < tileColumns; tc++) {
+          for (const merge of block.merges) {
+            const lr = merge.row - block.range.row;
+            const lc = merge.column - block.range.column;
+            const shifted: CellExtent = transpose
+              ? {
+                  row: range.row + tr * effRows + lc,
+                  column: range.column + tc * effColumns + lr,
+                  rows: merge.columns,
+                  columns: merge.rows,
+                }
+              : {
+                  row: range.row + tr * effRows + lr,
+                  column: range.column + tc * effColumns + lc,
+                  rows: merge.rows,
+                  columns: merge.columns,
+                };
+            const shiftedBox = box(shifted);
+            requireDocument(!isTableOccupied(basis, sheet.id, shiftedBox), 'Cannot paste merged cells into an Excel Table.');
+            requireDocument(!isPivotOccupied(basis, sheet.id, shiftedBox), 'Cannot paste over a PivotTable.');
+            tiledMerges.push(shifted);
+          }
+        }
+      }
       merges.set(sheet.id, [...remaining, ...tiledMerges]);
     }
   }
+
   const names = block.cut ? basis.document.names.map(name => {
     if (name.area.invalid || name.area.sheetId !== sourceSheet.id || !intersection(box(name.area), from)) return name;
     if (!contains(from, box(name.area))) return { ...name, area: { ...name.area, invalid: true } };
     return { ...name, area: { ...name.area, sheetId: sheet.id, row: name.area.row + dr, column: name.area.column + dc } };
   }) : undefined;
-  const conditionalFormats = mode === 'all'
-    ? updateConditionalFormatsForPaste(basis.document.sheets, sourceSheet, sheet, boxToExtent(from), boxToExtent(into), dr, dc, block.cut, move, makeId, tileOffsets)
+
+  const pastePlacement = { from: boxToExtent(from), into: boxToExtent(into), effRows, effColumns, tileRows, tileColumns, transpose };
+  const copyCf = mode === 'all' || mode === 'allExceptBorders' || mode === 'formats';
+  const copySparklines = mode === 'all' || mode === 'allExceptBorders';
+  const copyValidations = mode === 'all' || mode === 'allExceptBorders' || mode === 'validation';
+  const copyComments = (mode === 'all' || mode === 'allExceptBorders' || mode === 'comments') && !scalarInMerge;
+  const copyHyperlinks = (mode === 'all' || mode === 'allExceptBorders') && !scalarInMerge;
+
+  const conditionalFormats = copyCf
+    ? updateConditionalFormatsForPaste(basis.document.sheets, sourceSheet, sheet, pastePlacement, dr, dc, block.cut, move, makeId)
     : undefined;
-  const sparklineGroups = mode === 'all'
-    ? updateSparklineGroupsForPaste(basis.document.sheets, sourceSheet, sheet, boxToExtent(from), boxToExtent(into), dr, dc, block.cut, move, makeId, tileOffsets)
+  const sparklineGroups = copySparklines
+    ? updateSparklineGroupsForPaste(basis.document.sheets, sourceSheet, sheet, pastePlacement, dr, dc, block.cut, move, makeId)
     : undefined;
-  const dataValidations = mode === 'all'
-    ? updateDataValidationsForPaste(basis.document.sheets, sourceSheet, sheet, boxToExtent(from), boxToExtent(into), dr, dc, block.cut, move, makeId, tileOffsets)
+  const dataValidations = copyValidations
+    ? updateDataValidationsForPaste(basis.document.sheets, sourceSheet, sheet, pastePlacement, dr, dc, block.cut, move, makeId)
     : undefined;
-  const commentUpdates = mode === 'all' && !scalarInMerge
-    ? updateCommentsForPaste(sourceSheet, sheet, boxToExtent(from), boxToExtent(into), block.comments ?? [], block.cut, tileOffsets)
+  const commentUpdates = copyComments
+    ? updateCommentsForPaste(sourceSheet, sheet, pastePlacement, block.comments ?? [], block.cut, skippedBlankCoords)
     : undefined;
-  const hyperlinkUpdates = mode === 'all' && !scalarInMerge
-    ? updateHyperlinksForPaste(sourceSheet, sheet, boxToExtent(from), boxToExtent(into), block.hyperlinks ?? [], block.cut, tileOffsets)
+  const hyperlinkUpdates = copyHyperlinks
+    ? updateHyperlinksForPaste(sourceSheet, sheet, pastePlacement, block.hyperlinks ?? [], block.cut, skippedBlankCoords)
     : undefined;
   return { ...command(block.cut ? 'Move cells' : 'Paste cells', [...edits.values()]),
     ...(names && { names }),
@@ -437,11 +740,20 @@ export function fill(basis: WorkbookSnapshot, range: EditRange, direction: FillD
       requireDocument(!original?.spillOwner && !(original?.content.kind === 'python' && original.content.block?.spillActive),
         'Fill the complete Python spill.');
       const at = point(sheet.id, row + dr, column + dc);
-      edits.push(transferredCell(original ?? null, at, 'all', {
-        cut: false, rewrite: source => copyReferences(source, dr, dc),
+      const prepared = pasteContentForCell(original ?? null, original?.style, undefined, undefined, 'all', 'none', {
+        cut: false,
+        rewrite: source => copyReferences(source, dr, dc),
         rewritePython: prior => ({ ...transformPythonBlock(prior, reference => copyReferences(reference, dr, dc)),
           id: makeId(), status: 'never', placements: [] }),
-      })!);
+      })!;
+      edits.push({
+        target: at,
+        content: prepared.content,
+        preserveStyle: prepared.preserveStyle,
+        resetCache: prepared.resetCache,
+        ...(prepared.style !== undefined && { style: prepared.style }),
+        ...(prepared.content.kind === 'formula' && original?.requiresExternalCalculation && { requiresExternalCalculation: true }),
+      });
     }
   }
   const cfRules = updateConditionalFormatsForFill(sheet, range, direction);
@@ -1002,20 +1314,59 @@ function updateAreaRulesForFill<T extends { readonly id: string }>(
   return changed ? adapter.finalize(next) : existing;
 }
 
+interface PastePlacement {
+  readonly from: CellExtent;
+  readonly into: CellExtent;
+  readonly effRows: number;
+  readonly effColumns: number;
+  readonly tileRows: number;
+  readonly tileColumns: number;
+  readonly transpose: boolean;
+}
+
+function mapPasteExtent(hit: CellExtent, placement: PastePlacement): readonly CellExtent[] {
+  const { from, into, effRows, effColumns, tileRows, tileColumns, transpose } = placement;
+  if (!transpose && tileRows * tileColumns > 1 &&
+      hit.row === from.row && hit.column === from.column &&
+      hit.rows === from.rows && hit.columns === from.columns) {
+    return [into];
+  }
+  const lr = hit.row - from.row;
+  const lc = hit.column - from.column;
+  const result: CellExtent[] = [];
+  for (let tr = 0; tr < tileRows; tr++) {
+    for (let tc = 0; tc < tileColumns; tc++) {
+      result.push(transpose
+        ? {
+            row: into.row + tr * effRows + lc,
+            column: into.column + tc * effColumns + lr,
+            rows: hit.columns,
+            columns: hit.rows,
+          }
+        : {
+            row: into.row + tr * effRows + lr,
+            column: into.column + tc * effColumns + lc,
+            rows: hit.rows,
+            columns: hit.columns,
+          });
+    }
+  }
+  return result;
+}
+
 function updateAreaRulesForPaste<T extends { readonly id: string }>(
   sheets: readonly SheetDocument[],
   sourceSheet: SheetDocument,
   destSheet: SheetDocument,
-  from: CellExtent,
-  into: CellExtent,
+  placement: PastePlacement,
   dr: number,
   dc: number,
   cut: boolean,
   move: ReferenceMove,
   makeId: () => string,
   adapter: AreaRuleAdapter<T>,
-  tileOffsets: readonly { readonly dr: number; readonly dc: number }[] = [{ dr, dc }],
 ): readonly { readonly sheetId: string; readonly rules: readonly T[] }[] {
+  const { from, into } = placement;
   const bySheet = new Map<string, readonly T[]>();
   for (const s of sheets) {
     let rules = adapter.getRules(s) ?? [];
@@ -1026,15 +1377,10 @@ function updateAreaRulesForPaste<T extends { readonly id: string }>(
   }
 
   const expandHits = (hits: readonly CellExtent[]): readonly CellExtent[] => {
-    if (cut || tileOffsets.length <= 1) {
+    if (cut && !placement.transpose) {
       return hits.map(h => ({ ...h, row: h.row + dr, column: h.column + dc }));
     }
-    if (hits.length === 1 && hits[0]!.row === from.row && hits[0]!.column === from.column &&
-        hits[0]!.rows === from.rows && hits[0]!.columns === from.columns) {
-      return [into];
-    }
-    return tileOffsets.flatMap(({ dr: tileDr, dc: tileDc }) =>
-      hits.map(h => ({ ...h, row: h.row + tileDr, column: h.column + tileDc })));
+    return hits.flatMap(h => mapPasteExtent(h, placement));
   };
 
   const srcRules = bySheet.get(sourceSheet.id) ?? [];
@@ -1114,16 +1460,14 @@ function updateConditionalFormatsForPaste(
   sheets: readonly SheetDocument[],
   sourceSheet: SheetDocument,
   destSheet: SheetDocument,
-  from: CellExtent,
-  into: CellExtent,
+  placement: PastePlacement,
   dr: number,
   dc: number,
   cut: boolean,
   move: ReferenceMove,
   makeId: () => string,
-  tileOffsets?: readonly { readonly dr: number; readonly dc: number }[],
 ): readonly { readonly sheetId: string; readonly rules: readonly ConditionalFormatRule[] }[] {
-  return updateAreaRulesForPaste(sheets, sourceSheet, destSheet, from, into, dr, dc, cut, move, makeId, cfRuleAdapter, tileOffsets);
+  return updateAreaRulesForPaste(sheets, sourceSheet, destSheet, placement, dr, dc, cut, move, makeId, cfRuleAdapter);
 }
 
 function updateDataValidationsForFill(
@@ -1138,16 +1482,14 @@ function updateDataValidationsForPaste(
   sheets: readonly SheetDocument[],
   sourceSheet: SheetDocument,
   destSheet: SheetDocument,
-  from: CellExtent,
-  into: CellExtent,
+  placement: PastePlacement,
   dr: number,
   dc: number,
   cut: boolean,
   move: ReferenceMove,
   makeId: () => string,
-  tileOffsets?: readonly { readonly dr: number; readonly dc: number }[],
 ): readonly { readonly sheetId: string; readonly rules: readonly DataValidationRule[] }[] {
-  return updateAreaRulesForPaste(sheets, sourceSheet, destSheet, from, into, dr, dc, cut, move, makeId, dvRuleAdapter, tileOffsets);
+  return updateAreaRulesForPaste(sheets, sourceSheet, destSheet, placement, dr, dc, cut, move, makeId, dvRuleAdapter);
 }
 
 function updateSparklineGroupsForFill(
@@ -1209,15 +1551,14 @@ function updateSparklineGroupsForPaste(
   sheets: readonly SheetDocument[],
   sourceSheet: SheetDocument,
   destSheet: SheetDocument,
-  from: CellExtent,
-  into: CellExtent,
+  placement: PastePlacement,
   dr: number,
   dc: number,
   cut: boolean,
   move: ReferenceMove,
   makeId: () => string,
-  tileOffsets: readonly { readonly dr: number; readonly dc: number }[] = [{ dr, dc }],
 ): readonly { readonly sheetId: string; readonly groups: readonly SparklineGroup[] }[] {
+  const { from, into, effRows, effColumns, tileRows, tileColumns, transpose } = placement;
   const bySheet = new Map<string, readonly SparklineGroup[]>();
   for (const s of sheets) {
     let groups = s.sparklineGroups ?? [];
@@ -1239,14 +1580,26 @@ function updateSparklineGroupsForPaste(
       nextSrc.push(remaining.length === group.sparklines.length ? group : { ...group, sparklines: remaining });
     }
     if (hits.length > 0) {
-      const shiftedItems: SparklineItem[] = tileOffsets.flatMap(({ dr: tileDr, dc: tileDc }) =>
-        hits.map(item => ({
-          location: { row: item.location.row + tileDr, column: item.location.column + tileDc },
-          formula: rewriteSparklineFormula(
-            item.formula,
-            src => cut ? moveReferences(src, sourceSheet.name, destSheet.name, move) : copyReferences(src, tileDr, tileDc),
-          ),
-        })));
+      const shiftedItems: SparklineItem[] = [];
+      for (let tr = 0; tr < tileRows; tr++) {
+        for (let tc = 0; tc < tileColumns; tc++) {
+          for (const item of hits) {
+            const lr = item.location.row - from.row;
+            const lc = item.location.column - from.column;
+            const destRow = into.row + tr * effRows + (transpose ? lc : lr);
+            const destCol = into.column + tc * effColumns + (transpose ? lr : lc);
+            const itemDr = destRow - item.location.row;
+            const itemDc = destCol - item.location.column;
+            shiftedItems.push({
+              location: { row: destRow, column: destCol },
+              formula: rewriteSparklineFormula(
+                item.formula,
+                src => cut ? moveReferences(src, sourceSheet.name, destSheet.name, move) : copyReferences(src, itemDr, itemDc),
+              ),
+            });
+          }
+        }
+      }
       const rewrittenGroup = rewriteSparklineGroupFormulas(
         group,
         src => cut ? moveReferences(src, sourceSheet.name, destSheet.name, move) : copyReferences(src, dr, dc),
@@ -1284,12 +1637,12 @@ function updateSparklineGroupsForPaste(
 function updateCommentsForPaste(
   sourceSheet: SheetDocument,
   destSheet: SheetDocument,
-  from: CellExtent,
-  into: CellExtent,
+  placement: PastePlacement,
   copiedComments: readonly CellComment[],
   cut: boolean,
-  tileOffsets: readonly { readonly dr: number; readonly dc: number }[],
+  skippedBlankCoords?: ReadonlySet<number>,
 ): readonly { readonly sheetId: string; readonly comments: readonly CellComment[] }[] {
+  const { from, into, effRows, effColumns, tileRows, tileColumns, transpose } = placement;
   const bySheet = new Map<string, readonly CellComment[]>();
   const srcPrev = sourceSheet.comments ?? [];
   const destPrev = destSheet.comments ?? [];
@@ -1306,10 +1659,17 @@ function updateCommentsForPaste(
     if (cut && extentContainsCoord(into, c)) continue;
     destMap.set(cellKey(c), c);
   }
-  for (const { dr: tileDr, dc: tileDc } of tileOffsets) {
-    for (const c of copiedComments) {
-      const moved: CellComment = { ...c, row: c.row + tileDr, column: c.column + tileDc };
-      destMap.set(cellKey(moved), moved);
+  for (let tr = 0; tr < tileRows; tr++) {
+    for (let tc = 0; tc < tileColumns; tc++) {
+      for (const c of copiedComments) {
+        const lr = c.row - from.row;
+        const lc = c.column - from.column;
+        const row = into.row + tr * effRows + (transpose ? lc : lr);
+        const column = into.column + tc * effColumns + (transpose ? lr : lc);
+        if (skippedBlankCoords?.has(cellKey({ row, column }))) continue;
+        const moved: CellComment = { ...c, row, column };
+        destMap.set(cellKey(moved), moved);
+      }
     }
   }
   bySheet.set(destSheet.id, sortComments([...destMap.values()]));
@@ -1329,12 +1689,12 @@ function updateCommentsForPaste(
 function updateHyperlinksForPaste(
   sourceSheet: SheetDocument,
   destSheet: SheetDocument,
-  from: CellExtent,
-  into: CellExtent,
+  placement: PastePlacement,
   copiedLinks: readonly CellHyperlink[],
   cut: boolean,
-  tileOffsets: readonly { readonly dr: number; readonly dc: number }[],
+  skippedBlankCoords?: ReadonlySet<number>,
 ): readonly { readonly sheetId: string; readonly hyperlinks: readonly CellHyperlink[] }[] {
+  const { from, into, effRows, effColumns, tileRows, tileColumns, transpose } = placement;
   const bySheet = new Map<string, readonly CellHyperlink[]>();
   const srcPrev = sourceSheet.hyperlinks ?? [];
   const destPrev = destSheet.hyperlinks ?? [];
@@ -1351,10 +1711,17 @@ function updateHyperlinksForPaste(
     if (cut && extentContainsCoord(into, link)) continue;
     destMap.set(cellKey(link), link);
   }
-  for (const { dr: tileDr, dc: tileDc } of tileOffsets) {
-    for (const link of copiedLinks) {
-      const moved: CellHyperlink = { ...link, row: link.row + tileDr, column: link.column + tileDc };
-      destMap.set(cellKey(moved), moved);
+  for (let tr = 0; tr < tileRows; tr++) {
+    for (let tc = 0; tc < tileColumns; tc++) {
+      for (const link of copiedLinks) {
+        const lr = link.row - from.row;
+        const lc = link.column - from.column;
+        const row = into.row + tr * effRows + (transpose ? lc : lr);
+        const column = into.column + tc * effColumns + (transpose ? lr : lc);
+        if (skippedBlankCoords?.has(cellKey({ row, column }))) continue;
+        const moved: CellHyperlink = { ...link, row, column };
+        destMap.set(cellKey(moved), moved);
+      }
     }
   }
   bySheet.set(destSheet.id, sortHyperlinks([...destMap.values()]));

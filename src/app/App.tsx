@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import type { EditRange } from '../application/editing-commands';
+import type { EditRange, PasteSpecialOptions } from '../application/editing-commands';
 import { applyNumberFormat, type NumberFormatChange } from '../application/number-format-command';
 import { changeAlignment, mergeState, proposeMerge, type AlignmentAction, type AlignmentPatch, type MergeMode } from '../application/alignment-commands';
 import type { BorderDraft } from '../core/formats/borders';
@@ -192,6 +192,7 @@ import { requireDocument } from '../core/workbook-validation';
 import { Ribbon, type SheetView } from '../features/shell/Ribbon';
 import { CellEditor, type CellEditorProps } from '../features/editing/CellEditor';
 import { PasteTextDialog } from '../features/editing/PasteTextDialog';
+import { PasteSpecialDialog } from '../features/editing/PasteSpecialDialog';
 import { localeArgumentSeparator } from '../features/formulas/formula-presentation';
 import { InsertFunctionDialog } from '../features/formulas/InsertFunctionDialog';
 import { FunctionArgumentsDialog } from '../features/formulas/FunctionArgumentsDialog';
@@ -434,6 +435,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const root = useRef<HTMLDivElement>(null);
   const requestedFocus = useRef(false);
   const [menu, setMenu] = useState<{ x: number; y: number; target: StructureTarget; actions: readonly StructureAction[] }>();
+  const [pasteSpecialDialog, setPasteSpecialDialog] = useState<{ readonly ranges: readonly EditRange[] }>();
+  const [pasteSpecialError, setPasteSpecialError] = useState('');
   const [mergeConfirmation, setMergeConfirmation] = useState<{ confirm: () => void }>();
   const [formatDraft, setFormatDraft] = useState<{ basis: WorkbookSnapshot; ranges: readonly EditRange[]; cell: CellReference; tab: FormatTab }>();
   const [lineStyle, setLineStyle] = useState<BorderStyle>('thin');
@@ -4293,10 +4296,30 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     ] : ['insert-cells', 'delete-cells', 'format-cells'] });
   }
 
-  function run(action: EditAction, event?: DataTransfer) {
+  function run(action: EditAction, event?: DataTransfer, targetRanges?: readonly EditRange[]) {
     if (!python.barrier()) return;
     setBrush(undefined);
-    void editing.run(action, ranges(), event).then(target => { if (target) worksheet.current?.goTo(target); });
+    void editing.run(action, targetRanges ?? ranges(), event).then(target => { if (target) worksheet.current?.goTo(target); });
+  }
+
+  function openPasteSpecialDialog(targetRanges: readonly EditRange[] = ranges()) {
+    if (!python.barrier() || !editing.commit()) return;
+    setBrush(undefined);
+    setBorderTool(undefined);
+    setPasteSpecialError('');
+    setPasteSpecialDialog({ ranges: targetRanges });
+  }
+
+  async function submitPasteSpecial(options: PasteSpecialOptions) {
+    if (!pasteSpecialDialog) return;
+    const result = await editing.pasteSpecial(options, pasteSpecialDialog.ranges);
+    if (result.ok) {
+      setPasteSpecialDialog(undefined);
+      setPasteSpecialError('');
+      scheduleFocusGrid();
+    } else {
+      setPasteSpecialError(result.error);
+    }
   }
 
   function moveHistory(undo: boolean) {
@@ -4675,8 +4698,13 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       return true;
     }
     if (key === 'escape') {
-      editing.clearCut();
+      editing.clearClipboard();
       return false;
+    }
+    if (control && event.altKey && !event.shiftKey && !event.getModifierState('AltGraph') && (key === 'v' || event.code === 'KeyV')) {
+      event.preventDefault();
+      openPasteSpecialDialog();
+      return true;
     }
     if (event.altKey && key !== '=' && !event.getModifierState('AltGraph')) return false;
     let handle: (() => void) | undefined;
@@ -4921,6 +4949,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onPainter: armPainter,
     onView,
     onEdit: run,
+    onPasteSpecial: () => openPasteSpecialDialog(),
     onStructure: openStructure,
     onCalculationMode: setCalculationMode,
     onPython: togglePython,
@@ -4972,6 +5001,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onPainter: armPainter,
     onView,
     onEdit: run,
+    onPasteSpecial: () => openPasteSpecialDialog(),
     onStructure: openStructure,
     onCalculationMode: setCalculationMode,
     onPython: togglePython,
@@ -5048,6 +5078,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onPainter: (locked: boolean) => ribbonLatest.current.onPainter(locked),
     onView: (patch: Partial<SheetView>) => ribbonLatest.current.onView(patch),
     onEdit: (action: EditAction) => ribbonLatest.current.onEdit(action),
+    onPasteSpecial: () => ribbonLatest.current.onPasteSpecial(),
     onStructure: (action: StructureAction) => ribbonLatest.current.onStructure(action),
     onCalculationMode: (mode: CalculationMode) => ribbonLatest.current.onCalculationMode(mode),
     onPython: () => ribbonLatest.current.onPython(),
@@ -5384,7 +5415,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         cell={activeCell} style={activeStyle} onNumberFormat={ribbonHandlers.onNumberFormat} onAppearance={ribbonHandlers.onAppearance}
         onAppearanceError={ribbonHandlers.onAppearanceError} onFormatDialog={ribbonHandlers.onFormatDialog}
         painter={painterMode} onPainter={ribbonHandlers.onPainter} view={view} onView={ribbonHandlers.onView}
-        onEdit={ribbonHandlers.onEdit} onStructure={ribbonHandlers.onStructure}
+        onEdit={ribbonHandlers.onEdit} hasRichClipboard={editing.clipboardRange !== null} onPasteSpecial={ribbonHandlers.onPasteSpecial} onStructure={ribbonHandlers.onStructure}
         calculationMode={calculation.mode} onCalculationMode={ribbonHandlers.onCalculationMode} pythonOpen={pythonOpen}
         onPython={ribbonHandlers.onPython} onCalculate={ribbonHandlers.onCalculate}
         recentFunctions={recentFunctions} onInsertFunction={ribbonHandlers.onInsertFunction}
@@ -5445,6 +5476,12 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             onExitBorder={() => setBorderTool(undefined)}
             referenceArea={pythonPick?.sheetId === sheet.id ? pythonPick.area :
               editing.draft?.pick?.sheetId === sheet.id ? editing.draft.pick.area : undefined}
+            copyArea={editing.clipboardRange && editing.clipboardRange.sheetId === sheet.id ? {
+              top: editing.clipboardRange.row,
+              left: editing.clipboardRange.column,
+              bottom: editing.clipboardRange.row + editing.clipboardRange.rows - 1,
+              right: editing.clipboardRange.column + editing.clipboardRange.columns - 1,
+            } : undefined}
             formulaHighlights={sheetFormulaHighlights}
             previewConditionalFormatRule={previewCfRule}
             onReferencePick={modifiers => {
@@ -5778,13 +5815,49 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           <button type="button" className="file-primary" onClick={() => window.location.reload()}>Reload workbook</button>
         </section>
       </div>}
-      {editing.manualPaste && <PasteTextDialog mode={editing.manualPaste.mode} error={editing.status}
+      {pasteSpecialDialog && <PasteSpecialDialog
+        hasRichClipboard={editing.clipboardRange !== null}
+        error={pasteSpecialError}
+        onSubmit={options => { void submitPasteSpecial(options); }}
+        onCancel={() => {
+          setPasteSpecialDialog(undefined);
+          setPasteSpecialError('');
+          scheduleFocusGrid();
+        }}
+      />}
+      {editing.manualPaste && <PasteTextDialog mode={editing.manualPaste.options.mode} error={editing.status}
         onSubmit={editing.submitManualPaste} onClose={editing.closeManualPaste} />}
       {menu && <StructureMenu {...menu}
         disabledActions={[
           ...(hiddenSheetCount === 0 ? ['unhide-sheet' as const] : []),
           ...(visibleSheets.length <= 1 ? ['hide-sheet' as const, 'delete-sheet' as const] : []),
         ].filter(action => menu.actions.includes(action))}
+        pasteSpecialActions={(() => {
+          if (menu.target.id !== sheet.id || !menu.target.ranges.length) return undefined;
+          if (menu.actions.some(a => a.endsWith('-row') || a.endsWith('-column') || a.endsWith('-sheet'))) return undefined;
+          const targetRanges = menu.target.ranges;
+          if (editing.clipboardRange === null) {
+            return [
+              { label: 'Paste', icon: 'paste', onSelect: () => run({ kind: 'paste', mode: 'all' }, undefined, targetRanges) },
+              { label: 'Paste Values', icon: 'pasteValues', onSelect: () => run({ kind: 'paste', mode: 'values' }, undefined, targetRanges) },
+              { label: 'Paste Special...', icon: 'pasteSpecial', divider: true, onSelect: () => openPasteSpecialDialog(targetRanges) },
+            ];
+          }
+          return [
+            { label: 'Paste', icon: 'paste', onSelect: () => run({ kind: 'paste', mode: 'all' }, undefined, targetRanges) },
+            { label: 'Paste Values', icon: 'pasteValues', onSelect: () => run({ kind: 'paste', mode: 'values' }, undefined, targetRanges) },
+            { label: 'Paste Formulas', icon: 'pasteFormulas', onSelect: () => run({ kind: 'paste', mode: 'formulas' }, undefined, targetRanges) },
+            { label: 'Transpose', icon: 'pasteTranspose', onSelect: () => run({ kind: 'paste', mode: 'all', transpose: true }, undefined, targetRanges) },
+            { label: 'Formatting', icon: 'pasteFormats', onSelect: () => run({ kind: 'paste', mode: 'formats' }, undefined, targetRanges) },
+            { label: 'Values & Number Formatting', icon: 'pasteValuesNumberFormats', onSelect: () => run({ kind: 'paste', mode: 'valuesAndNumberFormats' }, undefined, targetRanges) },
+            { label: 'Values & Source Formatting', icon: 'pasteValuesSourceFormatting', onSelect: () => run({ kind: 'paste', mode: 'valuesAndSourceFormatting' }, undefined, targetRanges) },
+            { label: 'Formulas & Number Formatting', icon: 'pasteFormulasNumberFormats', onSelect: () => run({ kind: 'paste', mode: 'formulasAndNumberFormats' }, undefined, targetRanges) },
+            { label: 'Keep Source Column Widths', icon: 'pasteColumnWidths', onSelect: () => run({ kind: 'paste', mode: 'columnWidths' }, undefined, targetRanges) },
+            { label: 'No Borders', icon: 'pasteNoBorders', onSelect: () => run({ kind: 'paste', mode: 'allExceptBorders' }, undefined, targetRanges) },
+            { label: 'Paste Link', icon: 'pasteLink', onSelect: () => run({ kind: 'paste', mode: 'link' }, undefined, targetRanges) },
+            { label: 'Paste Special...', icon: 'pasteSpecial', divider: true, onSelect: () => openPasteSpecialDialog(targetRanges) },
+          ];
+        })()}
         sparklineActions={(() => {
           if (menu.target.id !== sheet.id || !menu.target.ranges.length) return undefined;
           if (menu.actions.some(a => a.endsWith('-row') || a.endsWith('-column') || a.endsWith('-sheet'))) return undefined;

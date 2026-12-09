@@ -54,7 +54,10 @@
       "items": [
         "Paste",
         "Paste Values",
-        "Paste Formulas"
+        "Paste Special..."
+      ],
+      "iconlessItems": [
+        "Paste Special..."
       ]
     },
     {

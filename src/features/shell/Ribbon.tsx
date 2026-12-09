@@ -1,4 +1,5 @@
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { createPortal } from 'react-dom';
 import type { NativeFunction } from '../../calculation/formula-functions';
 import type { CalculationMode } from '../../calculation/native-scheduler';
 import type { EditAction } from '../editing/useWorksheetEditing';
@@ -9,7 +10,7 @@ import {
 import type { CellDocument, CellStyle, TableDesign, WorkbookName } from '../../core/workbook';
 import { ordinalNameKey } from '../../core/workbook-validation';
 import type { NumberFormatChange } from '../../application/number-format-command';
-import { RibbonFlyout, RibbonGlyph } from './RibbonFlyout';
+import { positionRibbonPopup, RibbonFlyout, RibbonGlyph } from './RibbonFlyout';
 import { AlignmentRibbon } from '../formatting/AlignmentRibbon';
 import type { AlignmentAction, MergeMode } from '../../application/alignment-commands';
 import { BorderRibbon, type BorderRibbonProps } from '../formatting/BorderRibbon';
@@ -63,6 +64,8 @@ interface RibbonProps {
   readonly frozen: boolean;
   readonly onFreeze: (mode: 'panes' | 'topRow' | 'firstColumn' | 'none') => void;
   readonly onEdit: (action: EditAction) => void;
+  readonly hasRichClipboard?: boolean;
+  readonly onPasteSpecial?: () => void;
   readonly cell: CellDocument | undefined;
   readonly style?: CellStyle | undefined;
   readonly borders: BorderRibbonProps;
@@ -137,6 +140,193 @@ function EditMenu({ label, choices, onEdit }: {
       name === 'Sum' ? 'AutoSum' : name, select: () => onEdit(action) }))} />;
 }
 
+interface PasteGalleryTile {
+  readonly label: string;
+  readonly icon: string;
+  readonly action: EditAction;
+}
+
+const pasteGallerySections: readonly { readonly heading: string; readonly tiles: readonly PasteGalleryTile[] }[] = [
+  {
+    heading: 'Paste',
+    tiles: [
+      { label: 'Paste', icon: 'paste', action: { kind: 'paste', mode: 'all' } },
+      { label: 'Paste Formulas', icon: 'pasteFormulas', action: { kind: 'paste', mode: 'formulas' } },
+      { label: 'Formulas & Number Formatting', icon: 'pasteFormulasNumberFormats', action: { kind: 'paste', mode: 'formulasAndNumberFormats' } },
+      { label: 'Keep Source Formatting', icon: 'pasteKeepSourceFormatting', action: { kind: 'paste', mode: 'all' } },
+      { label: 'No Borders', icon: 'pasteNoBorders', action: { kind: 'paste', mode: 'allExceptBorders' } },
+      { label: 'Keep Source Column Widths', icon: 'pasteColumnWidths', action: { kind: 'paste', mode: 'columnWidths' } },
+      { label: 'Transpose', icon: 'pasteTranspose', action: { kind: 'paste', mode: 'all', transpose: true } },
+    ],
+  },
+  {
+    heading: 'Paste Values',
+    tiles: [
+      { label: 'Paste Values', icon: 'pasteValues', action: { kind: 'paste', mode: 'values' } },
+      { label: 'Values & Number Formatting', icon: 'pasteValuesNumberFormats', action: { kind: 'paste', mode: 'valuesAndNumberFormats' } },
+      { label: 'Values & Source Formatting', icon: 'pasteValuesSourceFormatting', action: { kind: 'paste', mode: 'valuesAndSourceFormatting' } },
+    ],
+  },
+  {
+    heading: 'Other Paste Options',
+    tiles: [
+      { label: 'Formatting', icon: 'pasteFormats', action: { kind: 'paste', mode: 'formats' } },
+      { label: 'Paste Link', icon: 'pasteLink', action: { kind: 'paste', mode: 'link' } },
+    ],
+  },
+];
+
+const textPasteSections: readonly { readonly heading: string; readonly tiles: readonly PasteGalleryTile[] }[] = [
+  {
+    heading: 'Paste Options',
+    tiles: [
+      { label: 'Paste', icon: 'paste', action: { kind: 'paste', mode: 'all' } },
+      { label: 'Paste Values', icon: 'pasteValues', action: { kind: 'paste', mode: 'values' } },
+    ],
+  },
+];
+
+function PasteGalleryMenu({ hasRichClipboard, onEdit, onPasteSpecial }: {
+  readonly hasRichClipboard: boolean;
+  readonly onEdit: (action: EditAction) => void;
+  readonly onPasteSpecial?: (() => void) | undefined;
+}) {
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const button = trigger.current!;
+    const panel = menu.current!;
+    const position = () => positionRibbonPopup(button, panel);
+    function dismiss(event: PointerEvent | FocusEvent) {
+      const target = event.target as Node;
+      if (!panel.contains(target) && !button.contains(target)) setOpen(false);
+    }
+    function onScroll(event: Event) {
+      if (event.target instanceof Node && panel.contains(event.target)) return;
+      position();
+    }
+    position();
+    panel.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true });
+    window.addEventListener('resize', position);
+    document.addEventListener('scroll', onScroll, true);
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('focusin', dismiss);
+    return () => {
+      window.removeEventListener('resize', position);
+      document.removeEventListener('scroll', onScroll, true);
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('focusin', dismiss);
+    };
+  }, [open]);
+
+  function close() {
+    setOpen(false);
+    trigger.current?.focus();
+  }
+
+  function handleMenuKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      close();
+      return;
+    }
+    if (event.key === 'Tab') {
+      setOpen(false);
+      return;
+    }
+    const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+    const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    const next = event.key === 'Home' ? 0
+      : event.key === 'End' ? buttons.length - 1
+      : (event.key === 'ArrowRight' || event.key === 'ArrowDown') ? (current + 1) % buttons.length
+      : (event.key === 'ArrowLeft' || event.key === 'ArrowUp') ? (current + buttons.length - 1) % buttons.length
+      : undefined;
+    if (next !== undefined) {
+      event.preventDefault();
+      buttons[next]?.focus();
+    }
+  }
+
+  return <>
+    <button
+      type="button"
+      ref={trigger}
+      className="ribbon-command"
+      aria-label="Paste options"
+      aria-haspopup="menu"
+      aria-expanded={open}
+      aria-controls={open ? id : undefined}
+      title="Paste options"
+      onClick={() => setOpen(v => !v)}
+      onKeyDown={event => {
+        if (event.key === 'ArrowDown') { event.preventDefault(); setOpen(true); }
+        if (event.key === 'Escape' && open) { event.preventDefault(); close(); }
+      }}
+    >
+      <span className="ribbon-chevron" aria-hidden="true" />
+    </button>
+    {open && createPortal(
+      <div
+        ref={menu}
+        id={id}
+        role="menu"
+        aria-label="Paste options"
+        className="ribbon-flyout paste-gallery"
+        onKeyDown={handleMenuKeyDown}
+      >
+        {(hasRichClipboard ? pasteGallerySections : textPasteSections).map((section, sectionIdx) => (
+          <div
+            key={section.heading}
+            role="none"
+            className={sectionIdx > 0 ? 'paste-gallery-section ribbon-flyout-divider' : 'paste-gallery-section'}
+          >
+            <div className="ribbon-flyout-heading paste-gallery-heading" aria-hidden="true">{section.heading}</div>
+            <div className="paste-gallery-grid" role="none">
+              {section.tiles.map(tile => (
+                <button
+                  key={tile.label}
+                  type="button"
+                  role="menuitem"
+                  className="paste-gallery-tile"
+                  title={tile.label}
+                  aria-label={tile.label}
+                  onClick={() => {
+                    close();
+                    onEdit(tile.action);
+                  }}
+                >
+                  <span className="ribbon-flyout-glyph" aria-hidden="true">
+                    <RibbonGlyph name={tile.icon} size={26} />
+                  </span>
+                  <span className="sr-only ribbon-flyout-label">{tile.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        ))}
+        <div className="ribbon-flyout-divider paste-gallery-footer" role="none">
+          <button
+            type="button"
+            role="menuitem"
+            className="paste-gallery-special"
+            onClick={() => {
+              close();
+              onPasteSpecial?.();
+            }}
+          >
+            <span className="ribbon-flyout-label">Paste Special...</span>
+          </button>
+        </div>
+      </div>,
+      document.body,
+    )}
+  </>;
+}
+
 function AutoSum({ onEdit }: { onEdit: RibbonProps['onEdit'] }) {
   return <div className="ribbon-split">
     <button className="ribbon-command" type="button" onClick={() => onEdit({ kind: 'autosum', aggregate: 'SUM' })}><RibbonGlyph name="AutoSum" />AutoSum</button>
@@ -148,7 +338,7 @@ function AutoSum({ onEdit }: { onEdit: RibbonProps['onEdit'] }) {
   </div>;
 }
 
-export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBackstage, onFocusGrid, onAlign, onMerge, merged, view, onView, onZoomToSelection, onZoomDialog, frozen, onFreeze, onEdit, onStructure, calculationMode,
+export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBackstage, onFocusGrid, onAlign, onMerge, merged, view, onView, onZoomToSelection, onZoomDialog, frozen, onFreeze, onEdit, hasRichClipboard = false, onPasteSpecial, onStructure, calculationMode,
   onCalculationMode, onCalculate, pythonOpen, onPython, recentFunctions, onInsertFunction, onOpenInsertFunctionDialog, cell, style = cell?.style, onNumberFormat, onAppearance, onAppearanceError, onFormatDialog, painter, onPainter, borders, conditionalFormatting,
   activeTable, onTableRename, onTableResize, onTableChangeDesign, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onRecommendedCharts, onAllCharts, onInsertSparkline, onInsertHyperlink, sparklineRibbon, chartRibbon, pivotRibbon,
   definedNames, activeSheetId, onNameManagerClick, onDefineNameClick, onApplyNamesClick, onUseInFormula, onPasteNamesClick, onCreateFromSelectionClick,
@@ -529,10 +719,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
                 <button type="button" className="ribbon-command ribbon-large" onClick={() => onEdit({ kind: 'paste', mode: 'all' })}>
                   <RibbonGlyph name="paste" size={28} />Paste
                 </button>
-                <EditMenu label="Paste options" onEdit={onEdit} choices={[
-                  ['Paste', { kind: 'paste', mode: 'all' }], ['Paste Values', { kind: 'paste', mode: 'values' }],
-                  ['Paste Formulas', { kind: 'paste', mode: 'formulas' }],
-                ]} />
+                <PasteGalleryMenu hasRichClipboard={hasRichClipboard} onEdit={onEdit} onPasteSpecial={onPasteSpecial} />
               </div>
               <div className="ribbon-stack">
                 <button type="button" className="ribbon-command" onClick={() => onEdit({ kind: 'cut' })}><RibbonGlyph name="cut" />Cut</button>

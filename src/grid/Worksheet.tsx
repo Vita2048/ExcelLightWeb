@@ -68,6 +68,7 @@ interface WorksheetProps {
   readonly onPaint: (area: Area) => void;
   readonly onReferencePick: (modifiers: { readonly shift: boolean; readonly ctrl: boolean }) => ReferenceDrag | undefined;
   readonly referenceArea?: Area | undefined;
+  readonly copyArea?: Area | undefined;
   readonly formulaHighlights?: readonly { readonly area: Area; readonly color: string }[] | undefined;
   readonly previewConditionalFormatRule?: ConditionalFormatRule | undefined;
   readonly onAdjacentSheet: (direction: number) => void;
@@ -273,9 +274,11 @@ export function Worksheet(props: WorksheetProps) {
   const pointerHeld = useRef(false);
   const arrowHoldRef = useRef<'down' | 'right' | null>(null);
   type DrawArgs = Parameters<typeof drawWorksheet>[1];
-  type PaintSceneArgs = Omit<DrawArgs, 'view' | 'rows' | 'columns' | 'selection' | 'areas'>;
+  type PaintSceneArgs = Omit<DrawArgs, 'view' | 'rows' | 'columns' | 'selection' | 'areas' | 'copyDashOffset'>;
   const paintSceneRef = useRef<PaintSceneArgs | null>(null);
   const latestSelectionRef = useRef<{ readonly selection: GridSelection; readonly areas: readonly Area[] }>({ selection, areas: selectionAreas(selection) });
+  const latestViewportRef = useRef<{ readonly view: GridViewport; readonly rows: DrawArgs['rows']; readonly columns: DrawArgs['columns'] } | null>(null);
+  const copyDashOffsetRef = useRef(0);
   const lastPaintedRef = useRef<{ readonly scene: PaintSceneArgs; readonly selection: GridSelection; readonly view: GridViewport } | null>(null);
   const wheelHandlerRef = useRef<(event: globalThis.WheelEvent) => void>(() => {});
   const id = useId();
@@ -950,7 +953,7 @@ export function Worksheet(props: WorksheetProps) {
 
   const paintSceneArgs = useMemo<PaintSceneArgs>(() => ({
     sheet, rowAxis: rows, columnAxis: columns, scale, headings, gridlines,
-    showFormulas, staleCells, calculatingCells, separator, referenceArea: props.referenceArea,
+    showFormulas, staleCells, calculatingCells, separator, referenceArea: props.referenceArea, copyArea: props.copyArea,
     formulaHighlights: props.formulaHighlights, tables: props.tables, conditionalFormats, sparklines, invalidValidationCells,
     borderPreview: props.borderTool && borderPreview && ('area' in borderPreview ? {
       area: { top: borderPreview.area.row, left: borderPreview.area.column,
@@ -959,10 +962,11 @@ export function Worksheet(props: WorksheetProps) {
     frozenRows: rows.frozen, frozenColumns: columns.frozen, frozenHeight: rows.frozenSize, frozenWidth: columns.frozenSize,
     resizePreview, rowHeaderWidth: rowHeader, themeVersion: palette,
   }), [sheet, rows, columns, scale, headings, gridlines, showFormulas, staleCells, calculatingCells,
-    separator, props.referenceArea, props.formulaHighlights, props.tables, conditionalFormats, sparklines, invalidValidationCells,
+    separator, props.referenceArea, props.copyArea, props.formulaHighlights, props.tables, conditionalFormats, sparklines, invalidValidationCells,
     props.borderTool, props.borderPen, borderPreview, resizePreview, rowHeader, palette]);
   paintSceneRef.current = paintSceneArgs;
   latestSelectionRef.current = { selection, areas };
+  latestViewportRef.current = { view, rows: rowTracks, columns: columnTracks };
 
   useLayoutEffect(() => {
     const last = lastPaintedRef.current;
@@ -977,8 +981,48 @@ export function Worksheet(props: WorksheetProps) {
       return;
     }
     lastPaintedRef.current = null;
-    drawWorksheet(canvas.current!, { ...paintSceneArgs, selection, areas, view, rows: rowTracks, columns: columnTracks });
+    drawWorksheet(canvas.current!, {
+      ...paintSceneArgs,
+      selection,
+      areas,
+      view,
+      rows: rowTracks,
+      columns: columnTracks,
+      copyDashOffset: copyDashOffsetRef.current,
+    });
   }, [paintSceneArgs, selection, areas, view, rowTracks, columnTracks]);
+
+  useEffect(() => {
+    if (!props.copyArea) {
+      copyDashOffsetRef.current = 0;
+      return;
+    }
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      return;
+    }
+    let rafId = 0;
+    let lastTick = 0;
+    const tick = (now: number) => {
+      if (now - lastTick >= 70) {
+        lastTick = now;
+        copyDashOffsetRef.current = (copyDashOffsetRef.current + 1) % 8;
+        const targetCanvas = canvas.current;
+        const scene = paintSceneRef.current;
+        const viewport = latestViewportRef.current;
+        if (targetCanvas && scene && viewport) {
+          drawWorksheet(targetCanvas, {
+            ...scene,
+            ...latestSelectionRef.current,
+            ...viewport,
+            copyDashOffset: copyDashOffsetRef.current,
+          });
+        }
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [props.copyArea]);
 
   function alignTo(point: Coordinate) {
     const node = scroll.current!;
@@ -1397,6 +1441,7 @@ export function Worksheet(props: WorksheetProps) {
           view: revealedView,
           rows: rows.projected(revealedView.y, revealedView.height - top),
           columns: columns.projected(revealedView.x, revealedView.width - left),
+          copyDashOffset: copyDashOffsetRef.current,
         });
         lastPaintedRef.current = { scene, selection: nextSelection, view: revealedView };
       }
@@ -1571,11 +1616,15 @@ export function Worksheet(props: WorksheetProps) {
   const activeSpillRange = activeSpill
     ? `${address({ row: activeSpill.top, column: activeSpill.left })}:${address({ row: activeSpill.bottom, column: activeSpill.right })}`
     : undefined;
+  const copyRangeLabel = props.copyArea
+    ? `${address({ row: props.copyArea.top, column: props.copyArea.left })}:${address({ row: props.copyArea.bottom, column: props.copyArea.right })}`
+    : undefined;
 
   return (
     <div className="worksheet">
       <div ref={scroll} className="worksheet-scroll" role="grid" aria-label={sheet.name} data-row-header={left}
         data-spill-range={activeSpillRange}
+        data-copy-range={copyRangeLabel}
         data-paint-active={props.paintActive ? 'true' : undefined}
         data-formula-highlights={props.formulaHighlights?.length || undefined}
         aria-rowcount={worksheetViewport.rows} aria-colcount={worksheetViewport.columns}
