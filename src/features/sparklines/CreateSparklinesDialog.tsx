@@ -1,6 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
-import { DialogActions } from '../dialogs/DialogActions';
-import { DialogTitleBar } from '../dialogs/DialogTitleBar';
+import { DialogActions, ModalDialog } from '../dialogs';
 
 export function CreateSparklinesDialog({
   dataText,
@@ -23,7 +22,6 @@ export function CreateSparklinesDialog({
   readonly onSubmit: () => string | undefined;
   readonly onCancel: () => void;
 }) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const dataInputRef = useRef<HTMLInputElement>(null);
   const locationInputRef = useRef<HTMLInputElement>(null);
   const dataId = useId();
@@ -31,13 +29,7 @@ export function CreateSparklinesDialog({
   const [error, setError] = useState('');
 
   useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (suspended) {
-      if (dialog.open) dialog.close();
-      return;
-    }
-    if (!dialog.open) dialog.showModal();
+    if (suspended) return;
     if (!dataText.trim()) {
       dataInputRef.current?.focus();
     } else {
@@ -46,33 +38,18 @@ export function CreateSparklinesDialog({
   }, [suspended]);
 
   return (
-    <dialog
-      ref={dialogRef}
-      className="paste-dialog create-sparklines-dialog"
-      aria-label="Create Sparklines"
-      onCancel={event => {
+    <ModalDialog
+      title="Create Sparklines"
+      className="create-sparklines-dialog"
+      suspended={suspended}
+      onSubmit={event => {
         event.preventDefault();
-        if (!suspended) onCancel();
+        const err = onSubmit();
+        if (err) setError(err);
       }}
+      onCancel={onCancel}
+      footer={<DialogActions confirmLabel="OK" onCancel={onCancel} />}
     >
-      <form
-        onSubmit={event => {
-          event.preventDefault();
-          const err = onSubmit();
-          if (err) setError(err);
-        }}
-      >
-        <DialogTitleBar>
-          <h2>Create Sparklines</h2>
-          <button
-            type="button"
-            className="format-dialog-close"
-            aria-label="Close Create Sparklines"
-            onClick={onCancel}
-          >
-            ×
-          </button>
-        </DialogTitleBar>
 
         <fieldset className="pivot-dialog-group">
           <legend>Choose the data that you want</legend>
@@ -127,8 +104,6 @@ export function CreateSparklinesDialog({
         </fieldset>
 
         {error && <p className="dialog-error" role="alert">{error}</p>}
-        <DialogActions confirmLabel="OK" onCancel={onCancel} />
-      </form>
-    </dialog>
+    </ModalDialog>
   );
 }

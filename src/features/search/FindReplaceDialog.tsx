@@ -1,8 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import type {
   SearchHistory, SearchLook, SearchMatch, SearchOptions, SearchOrder, SearchResultRow, SearchScope,
 } from '../../application/search-commands';
-import { DialogTitleBar } from '../dialogs/DialogTitleBar';
+import { DialogTabs, ModalDialog } from '../dialogs';
 
 export interface SearchOutcome {
   readonly status: string;
@@ -83,8 +83,6 @@ export function FindReplaceDialog({ replace, history, initialLookIn, onLookIn, o
   const [selected, setSelected] = useState<SearchMatch>();
   const [current, setCurrent] = useState<SearchMatch>();
   const [widths, setWidths] = useState<readonly number[]>(defaultWidths);
-
-  useLayoutEffect(() => { if (!dialog.current!.open) dialog.current!.showModal(); }, []);
 
   // The layout follows SearchDialog's narrow rule: the options become one column when the pane is small.
   const panel = useRef<HTMLDivElement>(null);
@@ -184,17 +182,37 @@ export function FindReplaceDialog({ replace, history, initialLookIn, onLookIn, o
   }
 
   const width = widths.reduce((total, value) => total + value, 0);
-  return <dialog ref={dialog} className="paste-dialog find-dialog" aria-label="Find and Replace"
-    onCancel={event => { event.preventDefault(); onClose(); }}>
-    <DialogTitleBar><h2>Find and Replace</h2>
-      <button type="button" className="format-dialog-close" aria-label="Close Find and Replace" onClick={onClose}>×</button>
-    </DialogTitleBar>
-    <div className="find-tabs" role="tablist" aria-label="Find and Replace tabs">
-      {(['find', 'replace'] as const).map(name => <button key={name} type="button" role="tab" id={'find-tab-' + name}
-        aria-selected={tab === name} aria-controls="find-pane" tabIndex={tab === name ? 0 : -1}
-        onClick={() => switchTab(name)}>{name === 'find' ? 'Find' : 'Replace'}</button>)}
-    </div>
-    <div ref={panel} id="find-pane" role="tabpanel" aria-labelledby={'find-tab-' + tab} className="find-pane">
+  return (
+    <ModalDialog
+      title="Find and Replace"
+      className="find-dialog"
+      size="lg"
+      rawBody
+      onCancel={onClose}
+      subHeader={
+        <DialogTabs
+          ariaLabel="Find and Replace tabs"
+          activeTab={tab}
+          onSelect={switchTab}
+          tabs={[
+            { id: 'find', label: 'Find', tabId: 'find-tab-find', controls: 'find-pane' },
+            { id: 'replace', label: 'Replace', tabId: 'find-tab-replace', controls: 'find-pane' },
+          ]}
+        />
+      }
+      footer={
+        <div className="dialog-actions find-actions">
+          {tab === 'replace' && <div className="dialog-actions-left">
+            <button type="button" onClick={() => runReplace('all')}>Replace All</button>
+            <button type="button" onClick={() => runReplace('one')}>Replace</button>
+          </div>}
+          <button type="button" onClick={findAll}>Find All</button>
+          <button type="button" data-variant="primary" className="find-primary" onClick={findNext}>Find Next</button>
+          <button type="button" onClick={onClose}>Close</button>
+        </div>
+      }
+    >
+      <div ref={panel} id="find-pane" role="tabpanel" aria-labelledby={'find-tab-' + tab} className="el-dialog-tabpane find-pane">
       <HistoryCombo label="Find what" value={query} history={history.find} autoFocus
         onChange={value => setQuery(value)} onEnter={findNext} />
       {tab === 'replace' && <HistoryCombo label="Replace with" value={replacement} history={history.replace}
@@ -256,14 +274,6 @@ export function FindReplaceDialog({ replace, history, initialLookIn, onLookIn, o
         </table>
       </div>}
     </div>
-    <div className="dialog-actions find-actions">
-      {tab === 'replace' && <div className="dialog-actions-left">
-        <button type="button" onClick={() => runReplace('all')}>Replace All</button>
-        <button type="button" onClick={() => runReplace('one')}>Replace</button>
-      </div>}
-      <button type="button" onClick={findAll}>Find All</button>
-      <button type="button" data-variant="primary" className="find-primary" onClick={findNext}>Find Next</button>
-      <button type="button" onClick={onClose}>Close</button>
-    </div>
-  </dialog>;
+  </ModalDialog>
+  );
 }

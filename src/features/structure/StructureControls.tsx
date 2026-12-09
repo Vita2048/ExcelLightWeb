@@ -2,8 +2,7 @@ import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import type { Axis } from '../../core/axis-edit';
 import type { SheetDocument } from '../../core/workbook';
 import { RibbonFlyout, RibbonGlyph, type RibbonItem } from '../shell/RibbonFlyout';
-import { DialogTitleBar } from '../dialogs/DialogTitleBar';
-import { DialogActions } from '../dialogs/DialogActions';
+import { DialogActions, ModalDialog } from '../dialogs';
 
 export type StructureAction = 'insert-cells' | 'delete-cells' | 'insert-row' | 'insert-column' |
   'delete-row' | 'delete-column' | 'insert-sheet' | 'delete-sheet' | 'rename-sheet' | 'place-sheet' | 'hide-sheet' | 'unhide-sheet' |
@@ -58,8 +57,8 @@ export function StructureDialog({ action, target, sheets, initialSize, onSubmit,
   const title = shift ? deleting ? 'Delete' : 'Insert' : structureLabels[action].replace('…', '');
 
   useLayoutEffect(() => {
-    const dialog = ref.current!;
-    if (!dialog.open) dialog.showModal();
+    const dialog = ref.current;
+    if (!dialog) return;
     if (action === 'insert-cells' || action === 'delete-cells') dialog.querySelector<HTMLInputElement>('[name="shift"]')?.focus();
     if (action === 'delete-sheet') dialog.querySelector<HTMLButtonElement>('.dialog-actions button[type="button"]')?.focus();
   }, [action]);
@@ -72,12 +71,17 @@ export function StructureDialog({ action, target, sheets, initialSize, onSubmit,
       before: String(data.get('before') ?? ''), copy: data.has('copy'), size: Number(data.get('size')),
     }) ?? '');
   }
-  return <dialog ref={ref} className={'paste-dialog structure-dialog' + (shift ? ' shift-dialog' : '')} aria-label={title}
-    onCancel={event => { event.preventDefault(); onCancel(); }}>
-    <form onSubmit={submit}>
-      {shift ? <DialogTitleBar><h2>{title}</h2>
-        <button type="button" className="format-dialog-close" aria-label={'Close ' + title} onClick={onCancel}>×</button>
-      </DialogTitleBar> : <DialogTitleBar spaced><h2>{title}</h2></DialogTitleBar>}
+  return (
+    <ModalDialog
+      title={title}
+      size="sm"
+      className={shift ? 'structure-dialog shift-dialog' : 'structure-dialog'}
+      showClose={shift}
+      dialogRef={ref}
+      onSubmit={submit}
+      onCancel={onCancel}
+      footer={<DialogActions confirmLabel={action === 'delete-sheet' ? 'Delete' : 'OK'} onCancel={onCancel} />}
+    >
       {shift && <fieldset className="shift-options" aria-label="Cell movement">
         {[['lane-column', 'Shift cells ' + (deleting ? 'left' : 'right')], ['lane-row', 'Shift cells ' + (deleting ? 'up' : 'down')],
           ['entire-row', 'Entire row'], ['entire-column', 'Entire column']].map(([value, label], index) =>
@@ -97,9 +101,8 @@ export function StructureDialog({ action, target, sheets, initialSize, onSubmit,
       {size && <label>Size in pixels<input name="size" type="number" min="4" max="4096" step="any" required autoFocus defaultValue={initialSize} /></label>}
       {action === 'delete-sheet' && <p>Delete {target.name} and its contents? References to it become #REF!.</p>}
       {error && <p role="alert">{error}</p>}
-      <DialogActions confirmLabel={action === 'delete-sheet' ? 'Delete' : 'OK'} onCancel={onCancel} />
-    </form>
-  </dialog>;
+    </ModalDialog>
+  );
 }
 
 export interface StructureSubmenuAction {

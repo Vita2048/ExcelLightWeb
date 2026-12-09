@@ -1,6 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
-import { DialogActions } from '../dialogs/DialogActions';
-import { DialogTitleBar } from '../dialogs/DialogTitleBar';
+import { DialogActions, ModalDialog } from '../dialogs';
 
 export type PivotPlacement = 'new' | 'existing';
 
@@ -29,7 +28,6 @@ export function CreatePivotTableDialog({
   readonly onSubmit: () => string | undefined;
   readonly onCancel: () => void;
 }) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const sourceInputRef = useRef<HTMLInputElement>(null);
   const sourceId = useId();
   const locationId = useId();
@@ -38,44 +36,22 @@ export function CreatePivotTableDialog({
   const [error, setError] = useState('');
 
   useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (suspended) {
-      if (dialog.open) dialog.close();
-      return;
-    }
-    if (!dialog.open) dialog.showModal();
-    sourceInputRef.current?.focus();
+    if (!suspended) sourceInputRef.current?.focus();
   }, [suspended]);
 
   return (
-    <dialog
-      ref={dialogRef}
-      className="paste-dialog create-pivot-dialog"
-      aria-label="PivotTable from table or range"
-      onCancel={event => {
+    <ModalDialog
+      title="PivotTable from table or range"
+      className="create-pivot-dialog"
+      suspended={suspended}
+      onSubmit={event => {
         event.preventDefault();
-        if (!suspended) onCancel();
+        const err = onSubmit();
+        if (err) setError(err);
       }}
+      onCancel={onCancel}
+      footer={<DialogActions confirmLabel="OK" onCancel={onCancel} />}
     >
-      <form
-        onSubmit={event => {
-          event.preventDefault();
-          const err = onSubmit();
-          if (err) setError(err);
-        }}
-      >
-        <DialogTitleBar>
-          <h2>PivotTable from table or range</h2>
-          <button
-            type="button"
-            className="format-dialog-close"
-            aria-label="Close Create PivotTable"
-            onClick={onCancel}
-          >
-            ×
-          </button>
-        </DialogTitleBar>
 
         <fieldset className="pivot-dialog-group">
           <legend>Select a table or range</legend>
@@ -157,8 +133,6 @@ export function CreatePivotTableDialog({
         </fieldset>
 
         {error && <p className="dialog-error" role="alert">{error}</p>}
-        <DialogActions confirmLabel="OK" onCancel={onCancel} />
-      </form>
-    </dialog>
+    </ModalDialog>
   );
 }

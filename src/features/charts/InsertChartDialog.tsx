@@ -7,8 +7,7 @@ import {
 } from '../../core/chart';
 import type { DocumentId, WorkbookDocument } from '../../core/workbook';
 import { inferChartSeriesFromSource, resolveChartData } from '../../charts/chart-data';
-import { DialogActions } from '../dialogs/DialogActions';
-import { DialogTitleBar } from '../dialogs/DialogTitleBar';
+import { DialogActions, DialogTabs, ModalDialog } from '../dialogs';
 import { ChartCanvas } from './ChartCanvas';
 import {
   ChartCategoryListGlyph,
@@ -166,10 +165,7 @@ export function InsertChartDialog({
   );
 
   useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (!dialog.open) dialog.showModal();
-    dialog.querySelector<HTMLButtonElement>('button[type="submit"]')?.focus();
+    dialogRef.current?.querySelector<HTMLButtonElement>('button[type="submit"]')?.focus();
   }, []);
 
   function buildPreview(orientation: 'columns' | 'rows') {
@@ -242,59 +238,35 @@ export function InsertChartDialog({
   const dialogTitle = isChangeMode ? 'Change Chart Type' : 'Insert Chart';
 
   return (
-    <dialog
-      ref={dialogRef}
-      className="paste-dialog insert-chart-dialog"
-      aria-label={dialogTitle}
-      onCancel={event => {
+    <ModalDialog
+      title={dialogTitle}
+      className="insert-chart-dialog"
+      size="lg"
+      dialogRef={dialogRef}
+      rawBody
+      onSubmit={event => {
         event.preventDefault();
-        onCancel();
+        onSubmit(
+          selectedType,
+          activeSeriesBy,
+          selectedType === 'combo' ? activeComboOverrides : undefined,
+        );
       }}
+      onCancel={onCancel}
+      subHeader={
+        <DialogTabs
+          ariaLabel={`${dialogTitle} Mode`}
+          activeTab={tab}
+          onSelect={setTab}
+          tabs={[
+            { id: 'recommended', label: 'Recommended Charts', controls: 'insert-chart-pane' },
+            { id: 'all', label: 'All Charts', controls: 'insert-chart-pane' },
+          ]}
+        />
+      }
+      footer={<DialogActions disabled={stockTooFewSeries} onCancel={onCancel} />}
     >
-      <form
-        onSubmit={event => {
-          event.preventDefault();
-          onSubmit(
-            selectedType,
-            activeSeriesBy,
-            selectedType === 'combo' ? activeComboOverrides : undefined,
-          );
-        }}
-      >
-        <DialogTitleBar>
-          <h2>{dialogTitle}</h2>
-          <button
-            type="button"
-            className="format-dialog-close"
-            aria-label={`Close ${dialogTitle}`}
-            onClick={onCancel}
-          >
-            ×
-          </button>
-        </DialogTitleBar>
-
-        <div className="insert-chart-tabs" role="tablist" aria-label={`${dialogTitle} Mode`}>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'recommended'}
-            className={tab === 'recommended' ? 'active' : undefined}
-            onClick={() => setTab('recommended')}
-          >
-            Recommended Charts
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'all'}
-            className={tab === 'all' ? 'active' : undefined}
-            onClick={() => setTab('all')}
-          >
-            All Charts
-          </button>
-        </div>
-
-        <div className="insert-chart-body">
+      <div id="insert-chart-pane" role="tabpanel" className="el-dialog-tabpane insert-chart-body">
           {tab === 'recommended' ? (
             <div className="insert-chart-recommended-list" role="listbox" aria-label="Recommended chart types">
               {recommendedCandidates.map(item => (
@@ -471,10 +443,7 @@ export function InsertChartDialog({
               )}
             </div>
           </div>
-        </div>
-
-        <DialogActions disabled={stockTooFewSeries} onCancel={onCancel} />
-      </form>
-    </dialog>
+      </div>
+    </ModalDialog>
   );
 }

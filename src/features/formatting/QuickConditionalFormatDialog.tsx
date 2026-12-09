@@ -5,8 +5,7 @@ import {
   type DateTimePeriod,
 } from '../../core/conditional-format';
 import type { CellExtent, CellStyle } from '../../core/workbook';
-import { DialogActions } from '../dialogs/DialogActions';
-import { DialogTitleBar } from '../dialogs/DialogTitleBar';
+import { DialogActions, ModalDialog } from '../dialogs';
 import {
   CUSTOM_FORMAT_PRESET_ID,
   quickFormatStylePresets,
@@ -180,13 +179,9 @@ export function QuickConditionalFormatDialog({
   const title = dialogTitles[draft.kind];
 
   useLayoutEffect(() => {
-    const dialog = dialogRef.current!;
-    if (suspended) {
-      if (dialog.open) dialog.close();
-      return;
+    if (!suspended) {
+      dialogRef.current?.querySelector<HTMLElement>('input, select')?.focus();
     }
-    if (!dialog.open) dialog.showModal();
-    dialog.querySelector<HTMLElement>('input, select')?.focus();
   }, [title, suspended]);
 
   useEffect(() => {
@@ -257,22 +252,16 @@ export function QuickConditionalFormatDialog({
   );
 
   return (
-    <dialog
-      ref={dialogRef}
-      className="paste-dialog cf-quick-dialog"
-      aria-label={title}
-      onCancel={event => {
-        event.preventDefault();
-        if (!suspended) onCancel();
-      }}
+    <ModalDialog
+      title={title}
+      className="cf-quick-dialog"
+      bodyClassName="cf-quick-fields"
+      dialogRef={dialogRef}
+      suspended={suspended}
+      onSubmit={handleSubmit}
+      onCancel={onCancel}
+      footer={<DialogActions confirmLabel="OK" onCancel={onCancel} />}
     >
-      <form onSubmit={handleSubmit}>
-        <DialogTitleBar>
-          <h2>{title}</h2>
-          <button type="button" className="format-dialog-close" aria-label={'Close ' + title} onClick={onCancel}>×</button>
-        </DialogTitleBar>
-
-        <div className="cf-quick-fields">
           <p className="cf-quick-prompt">{promptLabel}</p>
 
           {needsBetween ? (
@@ -396,10 +385,6 @@ export function QuickConditionalFormatDialog({
           )}
 
           {error && <p className="dialog-error" role="alert">{error}</p>}
-        </div>
-
-        <DialogActions confirmLabel="OK" onCancel={onCancel} />
-      </form>
-    </dialog>
+    </ModalDialog>
   );
 }

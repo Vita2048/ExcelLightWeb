@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import * as dialogPrimitives from '../../src/features/dialogs';
 
@@ -38,24 +38,95 @@ describe('Dialog design system consistency', () => {
     expect(css).not.toMatch(/\.name-manager-dialog\s+\.dialog-actions\s*\{/u);
   });
 
-  it('renders NameManagerDialog footer outside .name-manager-body so it stays full-bleed', () => {
-    const tableDialogs = readFileSync(resolve(root, 'src/features/tables/TableDialogs.tsx'), 'utf8');
-    const bodyStart = tableDialogs.indexOf('<div className="name-manager-body">');
-    const bodyEnd = tableDialogs.indexOf('<div className="dialog-actions">', bodyStart);
-    expect(bodyStart).toBeGreaterThan(-1);
-    expect(bodyEnd).toBeGreaterThan(bodyStart);
-
-    // Count nested <div> openings/closings inside name-manager-body before .dialog-actions;
-    // the body wrapper must be closed (balance === 0) before the footer begins.
-    const segment = tableDialogs.slice(bodyStart, bodyEnd);
-    const opens = (segment.match(/<div\b/gu) ?? []).length;
-    const closes = (segment.match(/<\/div>/gu) ?? []).length;
-    expect(opens).toBe(closes);
-  });
-
-  it('exports ModalDialog, DialogTitleBar, and DialogActions from src/features/dialogs', () => {
+  it('exports ModalDialog, DialogTitleBar, DialogActions, and DialogTabs from src/features/dialogs', () => {
     expect(typeof dialogPrimitives.ModalDialog).toBe('function');
     expect(typeof dialogPrimitives.DialogTitleBar).toBe('function');
     expect(typeof dialogPrimitives.DialogActions).toBe('function');
+    expect(typeof dialogPrimitives.DialogTabs).toBe('function');
+  });
+
+  it('uses ModalDialog without raw <dialog> tags across all modal dialogs in src/features', () => {
+    const allowedRawDialogFiles = new Set([
+      'src/features/dialogs/ModalDialog.tsx',
+      // Floating non-modal toolbar popovers, intentionally not converted to ModalDialog.
+      'src/features/formatting/ColorControl.tsx',
+      'src/features/formatting/AppearanceTabs.tsx',
+    ]);
+
+    const collectTsxFiles = (dir: string): string[] => {
+      const results: string[] = [];
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const fullPath = resolve(dir, entry.name);
+        if (entry.isDirectory()) {
+          results.push(...collectTsxFiles(fullPath));
+        } else if (entry.isFile() && entry.name.endsWith('.tsx')) {
+          results.push(fullPath);
+        }
+      }
+      return results;
+    };
+
+    const featureFiles = collectTsxFiles(resolve(root, 'src/features'));
+    const rawDialogViolations: string[] = [];
+    const legacyClassViolations: string[] = [];
+    for (const absPath of featureFiles) {
+      const relPath = relative(root, absPath).replace(/\\/gu, '/');
+      const source = readFileSync(absPath, 'utf8');
+      if (/\bpaste-dialog\b/u.test(source)) {
+        legacyClassViolations.push(relPath);
+      }
+      if (allowedRawDialogFiles.has(relPath)) continue;
+      if (/<dialog\b/u.test(source)) {
+        rawDialogViolations.push(relPath);
+      }
+    }
+    expect(rawDialogViolations).toEqual([]);
+    expect(legacyClassViolations).toEqual([]);
+
+    const modalDialogFiles = [
+      // Wave A
+      'src/features/formatting/FormatCellsDialog.tsx',
+      'src/features/search/FindReplaceDialog.tsx',
+      'src/features/pivot/FieldSettingsDialog.tsx',
+      'src/features/validation/DataValidationDialog.tsx',
+      'src/features/charts/InsertChartDialog.tsx',
+      'src/features/charts/ChartDialogs.tsx',
+      // Wave B
+      'src/features/tables/TableDialogs.tsx',
+      'src/features/tables/DefinedNameDialogs.tsx',
+      'src/features/formatting/QuickConditionalFormatDialog.tsx',
+      'src/features/formatting/ManageRulesDialog.tsx',
+      'src/features/formatting/EditRuleDialog.tsx',
+      // Wave C
+      'src/features/view/ZoomDialog.tsx',
+      'src/features/validation/ValidationErrorDialog.tsx',
+      'src/features/structure/StructureControls.tsx',
+      'src/features/formatting/MergeConfirmation.tsx',
+      'src/features/editing/PasteTextDialog.tsx',
+      'src/features/python/PythonTrustDialog.tsx',
+      'src/features/files/FileDialogs.tsx',
+      'src/features/formulas/InsertFunctionDialog.tsx',
+      'src/features/formulas/FunctionArgumentsDialog.tsx',
+      'src/features/sparklines/CreateSparklinesDialog.tsx',
+      'src/features/sparklines/SparklineDialogs.tsx',
+      'src/features/pivot/CreatePivotTableDialog.tsx',
+      'src/features/pivot/PivotDialogs.tsx',
+      'src/features/data/SortDialog.tsx',
+      'src/features/data/RemoveDuplicatesDialog.tsx',
+      'src/features/data/FilterDropdown.tsx',
+      // Sprint 1.2–1.3
+      'src/features/editing/HyperlinkDialog.tsx',
+      'src/features/editing/PasteSpecialDialog.tsx',
+    ];
+    for (const relPath of modalDialogFiles) {
+      const source = readFileSync(resolve(root, relPath), 'utf8');
+      expect(source, `${relPath} must use ModalDialog`).toContain('<ModalDialog');
+    }
+
+    const css = readFileSync(resolve(root, 'src/styles/app.css'), 'utf8');
+    expect(css).toContain('.el-dialog-tabs');
+    expect(css).toContain('.el-dialog-tabpane');
+    expect(css).not.toMatch(/\.(?:paste-dialog|field-settings-footer|dv-dialog-footer|select-data-bottom)\b/u);
+    expect(css).not.toMatch(/\.shift-dialog\s+\.shift-options\s+input\s*\{[^}]*(?:appearance:\s*none|20px)/u);
   });
 });

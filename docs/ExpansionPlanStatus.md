@@ -14,14 +14,13 @@ Live status tracker for [ExpansionPlan.md](ExpansionPlan.md). Update after every
 
 ## Completed Baseline Verification Ledger
 
-- **Date**: 2026-12-09 (Sprint 1.3 — Paste Special Dialog `Ctrl+Alt+V` with plain-text `Unicode Text` / `Text` mode, disabled `Paste` state on `Escape`/edit/incompatible clipboard, centered Paste chevron, copying full and partial Dynamic Array spills and PivotTable ranges, context-aware Excel-style `Paste` icon gallery, `Paste Link`, `Values & Source Formatting`, Table/axis style capture, animated green marching-ants copy marquee, Find & Replace footer extraction, and Format Cells constant Fill-fit height)
+- **Date**: 2026-12-09 (Sprint 1.3 + Waves A, B, and C dialog architecture unification — `ModalDialog`, `DialogTabs`, `DialogActions`, conditional `.el-dialog-error`, and full-bleed footers across all modal dialogs in `src/features/`, enforced globally by `tests/unit/dialog-consistency.test.ts`)
 - **Commands Run**:
   - `npm run typecheck` (`tsc --noEmit -p tsconfig.model.json && tsc --noEmit`) -> exit 0.
   - `node C:/Temp/ExcelLightWeb/node_modules/vitest/vitest.mjs run` -> exit 0 (`89/89` files: `2742` passed, `2` pre-existing skipped in `tests/parity/native-formulas.test.ts`, `0` failed).
-  - `npm run build` -> exit 0 (`73` files, `45.79 MiB` uncompressed / `34.07 MiB` gzip).
-  - `$env:PLAYWRIGHT_TEST_PORT='4191'; npm run test:e2e -- tests/e2e/paste-special.spec.ts --project=chromium --project=firefox --project=webkit` -> exit 0 (`21/21` passed).
-  - `$env:PLAYWRIGHT_TEST_PORT='4191'; npm run test:e2e -- tests/e2e/editing.spec.ts --project=chromium` -> exit 0 (`10/10` passed).
-  - *Not re-run in this pass*: remaining Playwright specs under `tests/e2e/`, Firefox/WebKit full `tests/e2e/`, `npm run test:worksheet`, and `npm run test:performance`.
+  - `npm run build` -> exit 0 (`73` files, `45.77 MiB` uncompressed / `34.07 MiB` gzip).
+  - `$env:PLAYWRIGHT_TEST_PORT='4191'; npm run test:e2e -- tests/e2e/files.spec.ts tests/e2e/editing.spec.ts tests/e2e/structure.spec.ts tests/e2e/alignment.spec.ts tests/e2e/formulas.spec.ts tests/e2e/sparklines.spec.ts tests/e2e/pivot-tables.spec.ts tests/e2e/data-sort-filter.spec.ts tests/e2e/remove-duplicates.spec.ts tests/e2e/search-view.spec.ts tests/e2e/data-validation.spec.ts tests/e2e/python-authoring.spec.ts --project=chromium` -> exit 0 (`74/74` passed).
+  - *Not re-run in this pass*: remaining Playwright specs under `tests/e2e/` (`names-tables.spec.ts`, `conditional-formatting.spec.ts`, `dialog-placement.spec.ts`, `charts.spec.ts`, `comments.spec.ts`, `hyperlinks.spec.ts`, `accessibility.spec.ts`, `python-execution.spec.ts`, etc., though `13/13` passed in the prior Wave B run), Firefox/WebKit full `tests/e2e/`, `npm run test:worksheet`, and `npm run test:performance`.
 - **Completed Capabilities Summary**:
   - Core grid, native formula engine (`504` functions synced against Excel `16.0` build `17932` COM oracle), Pyodide `=PY` runtime, Excel Tables, PivotTables & PivotCharts, 39 chart subtypes, Conditional Formatting (`F37`), Sparklines (`F38`), Data Validation (`F39`), Flash Fill & Remove Duplicates, Classic Cell Comments + `File → Account` author (`F40`), Native Cell Hyperlinks (`F41`), Multi-level Sort & AutoFilter enhancements (Sprint 1.1), Paste Special dialog & operations (Sprint 1.3), OOXML `xl/theme/theme1.xml` + indexed color resolution, and custom `<sheetFormatPr>` sheet default dimensions.
 

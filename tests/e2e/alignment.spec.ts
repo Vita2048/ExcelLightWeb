@@ -213,8 +213,13 @@ test('shows desktop ribbon artwork, keyboard flyouts, and the Insert and Delete 
   await expect(format).toBeFocused();
   await choose(page, 'Insert', 'Insert Cells…');
   const insert = page.getByRole('dialog', { name: 'Insert', exact: true });
+  await expect(insert.getByRole('button', { name: 'Close Insert' })).not.toBeFocused();
   await expect(insert.getByRole('radio')).toHaveCount(4);
-  await expect(insert.getByRole('radio', { name: 'Shift cells right' })).toBeChecked();
+  const shiftRadio = insert.getByRole('radio', { name: 'Shift cells right' });
+  await expect(shiftRadio).toBeChecked();
+  const radioBox = await shiftRadio.boundingBox();
+  expect(radioBox).not.toBeNull();
+  expect(radioBox!.height).toBeLessThanOrEqual(16);
   await insert.getByRole('button', { name: 'Close Insert' }).click();
 
   await choose(page, 'Delete', 'Delete Cells…');

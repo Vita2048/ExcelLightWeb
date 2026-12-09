@@ -7,7 +7,7 @@ import {
   type DataValidationRule,
   type DataValidationType,
 } from '../../core/data-validation';
-import { DialogTitleBar } from '../dialogs/DialogTitleBar';
+import { DialogActions, DialogTabs, ModalDialog } from '../dialogs';
 import { ValidationAlertIcon } from './ValidationIcons';
 
 export type DataValidationDialogTab = 'settings' | 'input' | 'error';
@@ -171,36 +171,16 @@ export function DataValidationDialog({
   const errorMsgId = useId();
 
   useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (suspended) {
-      if (dialog.open) dialog.close();
-      return;
-    }
-    if (!dialog.open) dialog.showModal();
-    allowRef.current?.focus();
+    if (!suspended) allowRef.current?.focus();
   }, [suspended]);
 
   const showDataOperator = draft.type !== 'list' && draft.type !== 'custom';
   const labels = formulaFieldLabels(draft.type, draft.operator);
-  const tabs: readonly { readonly id: DataValidationDialogTab; readonly label: string }[] = [
-    { id: 'settings', label: 'Settings' },
-    { id: 'input', label: 'Input Message' },
-    { id: 'error', label: 'Error Alert' },
+  const tabs: readonly { readonly id: DataValidationDialogTab; readonly label: string; readonly tabId: string; readonly controls: string }[] = [
+    { id: 'settings', label: 'Settings', tabId: 'dv-tab-settings', controls: 'dv-pane-settings' },
+    { id: 'input', label: 'Input Message', tabId: 'dv-tab-input', controls: 'dv-pane-input' },
+    { id: 'error', label: 'Error Alert', tabId: 'dv-tab-error', controls: 'dv-pane-error' },
   ];
-
-  function handleTabKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
-    const idx = tabs.findIndex(t => t.id === tab);
-    if (event.key === 'ArrowRight') {
-      event.preventDefault();
-      const next = tabs[(idx + 1) % tabs.length]!;
-      setTab(next.id);
-    } else if (event.key === 'ArrowLeft') {
-      event.preventDefault();
-      const prev = tabs[(idx - 1 + tabs.length) % tabs.length]!;
-      setTab(prev.id);
-    }
-  }
 
   function validateAndSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -221,51 +201,47 @@ export function DataValidationDialog({
   }
 
   return (
-    <dialog
-      ref={dialogRef}
-      className="paste-dialog data-validation-dialog"
-      aria-label="Data Validation"
-      onCancel={event => {
-        event.preventDefault();
-        if (!suspended) onCancel();
-      }}
-    >
-      <form onSubmit={validateAndSubmit}>
-        <DialogTitleBar>
-          <h2>Data Validation</h2>
-          <button
-            type="button"
-            className="format-dialog-close"
-            aria-label="Close Data Validation"
-            onClick={onCancel}
-          >
-            ×
-          </button>
-        </DialogTitleBar>
-
-        <div className="find-tabs dv-tabs" role="tablist" aria-label="Data Validation tabs" onKeyDown={handleTabKeyDown}>
-          {tabs.map(entry => (
+    <ModalDialog
+      title="Data Validation"
+      className="data-validation-dialog"
+      dialogRef={dialogRef}
+      suspended={suspended}
+      rawBody
+      onSubmit={validateAndSubmit}
+      onCancel={onCancel}
+      subHeader={
+        <DialogTabs
+          ariaLabel="Data Validation tabs"
+          activeTab={tab}
+          onSelect={setTab}
+          tabs={tabs}
+        />
+      }
+      footer={
+        <DialogActions
+          confirmLabel="OK"
+          leftSlot={
             <button
-              key={entry.id}
               type="button"
-              role="tab"
-              id={'dv-tab-' + entry.id}
-              aria-selected={tab === entry.id}
-              aria-controls={'dv-pane-' + entry.id}
-              tabIndex={tab === entry.id ? 0 : -1}
-              onClick={() => setTab(entry.id)}
+              className="dv-clear-all-btn"
+              onClick={() => {
+                setError('');
+                onChange(clearDataValidationDraft(draft));
+              }}
             >
-              {entry.label}
+              Clear All
             </button>
-          ))}
-        </div>
-
-        <div
-          id={'dv-pane-' + tab}
-          role="tabpanel"
-          aria-labelledby={'dv-tab-' + tab}
-          className="dv-tabpanel"
-        >
+          }
+          onCancel={onCancel}
+        />
+      }
+    >
+      <div
+        id={'dv-pane-' + tab}
+        role="tabpanel"
+        aria-labelledby={'dv-tab-' + tab}
+        className="el-dialog-tabpane dv-tabpanel"
+      >
           {tab === 'settings' && (
             <div className="dv-settings-pane">
               <div className="dv-section-header">
@@ -499,27 +475,9 @@ export function DataValidationDialog({
               </div>
             </div>
           )}
-        </div>
+      </div>
 
-        {error && <p className="dialog-error" role="alert">{error}</p>}
-
-        <div className="dv-dialog-footer">
-          <button
-            type="button"
-            className="dv-clear-all-btn"
-            onClick={() => {
-              setError('');
-              onChange(clearDataValidationDraft(draft));
-            }}
-          >
-            Clear All
-          </button>
-          <div className="dialog-actions">
-            <button type="submit" className="file-primary">OK</button>
-            <button type="button" onClick={onCancel}>Cancel</button>
-          </div>
-        </div>
-      </form>
-    </dialog>
+      {error && <p className="el-dialog-error" role="alert">{error}</p>}
+    </ModalDialog>
   );
 }

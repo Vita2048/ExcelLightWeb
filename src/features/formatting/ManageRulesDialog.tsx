@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { useId, useState } from 'react';
 import {
   formatAppliesToRanges,
   parseAppliesToRanges,
@@ -11,7 +11,7 @@ import {
 } from '../../core/conditional-format';
 import { cellBorders } from '../../core/formats/borders';
 import type { CellExtent, CellStyle, DocumentId, IdFactory, WorkbookDocument } from '../../core/workbook';
-import { DialogTitleBar } from '../dialogs/DialogTitleBar';
+import { ModalDialog } from '../dialogs';
 import { IconSetStrip } from './ConditionalIconSvg';
 
 function extentsIntersect(a: CellExtent, b: CellExtent): boolean {
@@ -151,7 +151,6 @@ export function ManageRulesDialog({
   readonly onCommit: (updates: ReadonlyMap<DocumentId, readonly ConditionalFormatRule[]>) => void;
   readonly onClose: () => void;
 }) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const [scope, setScope] = useState<string>('selection');
   const [stagedBySheet, setStagedBySheet] = useState<Map<DocumentId, readonly ConditionalFormatRule[]>>(() => {
@@ -168,15 +167,6 @@ export function ManageRulesDialog({
     return initialRules.find(r => ruleIntersectsSelection(r, selectionAreas))?.id ?? initialRules[0]?.id;
   });
   const [error, setError] = useState('');
-
-  useLayoutEffect(() => {
-    const dialog = dialogRef.current!;
-    if (suspended) {
-      if (dialog.open) dialog.close();
-      return;
-    }
-    if (!dialog.open) dialog.showModal();
-  }, [suspended]);
 
   const targetSheetId = scope === 'selection' ? activeSheetId : scope;
   const targetRules = stagedBySheet.get(targetSheetId) ?? [];
@@ -341,22 +331,42 @@ export function ManageRulesDialog({
   }
 
   return (
-    <dialog
-      ref={dialogRef}
-      className="paste-dialog cf-manage-dialog"
-      aria-labelledby={titleId}
-      onCancel={event => {
-        event.preventDefault();
-        if (!suspended) onClose();
-      }}
+    <ModalDialog
+      title="Conditional Formatting Rules Manager"
+      titleId={titleId}
+      size="lg"
+      className="cf-manage-dialog"
+      bodyClassName="cf-manage-content"
+      suspended={suspended}
+      onCancel={onClose}
+      footer={
+        <div className="dialog-actions">
+          <button
+            type="button"
+            className="cf-primary-btn"
+            onClick={() => {
+              if (!isDirty) {
+                onClose();
+                return;
+              }
+              if (commitAllPending()) onClose();
+            }}
+          >
+            OK
+          </button>
+          <button type="button" onClick={onClose}>Cancel</button>
+          <button
+            type="button"
+            disabled={!isDirty}
+            onClick={() => {
+              commitAllPending();
+            }}
+          >
+            Apply
+          </button>
+        </div>
+      }
     >
-      <div className="cf-manage-body">
-        <DialogTitleBar>
-          <h2 id={titleId}>Conditional Formatting Rules Manager</h2>
-          <button type="button" className="format-dialog-close" aria-label="Close Conditional Formatting Rules Manager" onClick={onClose}>×</button>
-        </DialogTitleBar>
-
-        <div className="cf-manage-content">
           <div className="cf-manage-scope-row">
             <label htmlFor={titleId + '-scope'}>Show formatting rules for:</label>
             <select
@@ -516,34 +526,6 @@ export function ManageRulesDialog({
           </div>
 
           {error && <p className="dialog-error" role="alert">{error}</p>}
-        </div>
-
-        <div className="dialog-actions">
-          <button
-            type="button"
-            className="cf-primary-btn"
-            onClick={() => {
-              if (!isDirty) {
-                onClose();
-                return;
-              }
-              if (commitAllPending()) onClose();
-            }}
-          >
-            OK
-          </button>
-          <button type="button" onClick={onClose}>Cancel</button>
-          <button
-            type="button"
-            disabled={!isDirty}
-            onClick={() => {
-              commitAllPending();
-            }}
-          >
-            Apply
-          </button>
-        </div>
-      </div>
-    </dialog>
+    </ModalDialog>
   );
 }

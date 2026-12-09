@@ -1,19 +1,10 @@
-import { useLayoutEffect, useMemo, useRef, useState, type FormEvent, type RefObject } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import type { SheetDocument } from '../../core/workbook';
 import { headerLabel } from '../../application/data-commands';
 import { columnLetters } from '../../core/formula-references';
 import { lastColumn, lastRow } from '../../core/workbook-names';
-import { DialogActions } from '../dialogs/DialogActions';
-import { DialogTitleBar } from '../dialogs/DialogTitleBar';
+import { DialogActions, ModalDialog } from '../dialogs';
 import type { SortExtent } from './SortDialog';
-
-function useModal(): RefObject<HTMLDialogElement | null> {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => {
-    if (!dialog.current!.open) dialog.current!.showModal();
-  }, []);
-  return dialog;
-}
 
 function SelectAllIcon() {
   return (
@@ -67,7 +58,6 @@ export function RemoveDuplicatesDialog({
   onSubmit: (columns: readonly number[], hasHeaders: boolean) => void;
   onCancel: () => void;
 }) {
-  const dialog = useModal();
   const allColumns = useMemo(() => {
     const list: number[] = [];
     for (let col = range.column; col <= lastColumn(range); col++) list.push(col);
@@ -116,28 +106,13 @@ export function RemoveDuplicatesDialog({
   };
 
   return (
-    <dialog
-      ref={dialog}
-      className="paste-dialog remove-duplicates-dialog"
-      aria-label="Remove Duplicates"
-      onCancel={event => {
-        event.preventDefault();
-        onCancel();
-      }}
+    <ModalDialog
+      title="Remove Duplicates"
+      className="remove-duplicates-dialog"
+      onSubmit={handleSubmit}
+      onCancel={onCancel}
+      footer={<DialogActions disabled={selectedColumns.length === 0} onCancel={onCancel} />}
     >
-      <form onSubmit={handleSubmit}>
-        <DialogTitleBar>
-          <h2>Remove Duplicates</h2>
-          <button
-            type="button"
-            className="format-dialog-close"
-            aria-label="Close Remove Duplicates"
-            onClick={onCancel}
-          >
-            ×
-          </button>
-        </DialogTitleBar>
-
         <p className="remove-duplicates-desc">
           To delete duplicate values, select one or more columns that contain duplicates.
         </p>
@@ -185,10 +160,7 @@ export function RemoveDuplicatesDialog({
             ))}
           </div>
         </div>
-
-        <DialogActions disabled={selectedColumns.length === 0} onCancel={onCancel} />
-      </form>
-    </dialog>
+    </ModalDialog>
   );
 }
 
@@ -203,39 +175,22 @@ export function RemoveDuplicatesWarningDialog({
   onChoose: (expand: boolean) => void;
   onCancel: () => void;
 }) {
-  const dialog = useModal();
   const [expand, setExpand] = useState(true);
   const selectionBox = columnLetters(selection.column) + selection.row + ':' +
     columnLetters(lastColumn(selection)) + lastRow(selection);
   const regionBox = columnLetters(region.column) + region.row + ':' +
     columnLetters(lastColumn(region)) + lastRow(region);
   return (
-    <dialog
-      ref={dialog}
-      className="paste-dialog sort-warning-dialog"
-      aria-label="Remove Duplicates Warning"
-      onCancel={event => {
+    <ModalDialog
+      title="Remove Duplicates Warning"
+      className="sort-warning-dialog"
+      onSubmit={event => {
         event.preventDefault();
-        onCancel();
+        onChoose(expand);
       }}
+      onCancel={onCancel}
+      footer={<DialogActions confirmLabel="Remove Duplicates..." onCancel={onCancel} />}
     >
-      <form
-        onSubmit={event => {
-          event.preventDefault();
-          onChoose(expand);
-        }}
-      >
-        <DialogTitleBar>
-          <h2>Remove Duplicates Warning</h2>
-          <button
-            type="button"
-            className="format-dialog-close"
-            aria-label="Close Remove Duplicates Warning"
-            onClick={onCancel}
-          >
-            ×
-          </button>
-        </DialogTitleBar>
         <p>There is data next to {selectionBox}. Choose which data to check for duplicates.</p>
         <label className="sort-check">
           <input
@@ -262,9 +217,7 @@ export function RemoveDuplicatesWarningDialog({
             ? 'Check range: ' + regionBox
             : 'Check range: ' + selectionBox + '. Adjacent columns will stay in place.'}
         </p>
-        <DialogActions confirmLabel="Remove Duplicates..." onCancel={onCancel} />
-      </form>
-    </dialog>
+    </ModalDialog>
   );
 }
 
@@ -277,46 +230,29 @@ export function RemoveDuplicatesResultDialog({
   uniqueCount: number;
   onClose: () => void;
 }) {
-  const dialog = useModal();
   const message = removedCount === 0
     ? 'No duplicate values found.'
     : `${removedCount} duplicate ${removedCount === 1 ? 'value' : 'values'} found and removed; ${uniqueCount} unique ${uniqueCount === 1 ? 'value' : 'values'} remain.`;
 
   return (
-    <dialog
-      ref={dialog}
-      className="paste-dialog remove-duplicates-result-dialog"
-      aria-label="Remove Duplicates"
-      onCancel={event => {
+    <ModalDialog
+      title="Remove Duplicates"
+      className="remove-duplicates-result-dialog"
+      onSubmit={event => {
         event.preventDefault();
         onClose();
       }}
+      onCancel={onClose}
+      footer={
+        <div className="dialog-actions">
+          <button type="submit" autoFocus>OK</button>
+        </div>
+      }
     >
-      <form
-        onSubmit={event => {
-          event.preventDefault();
-          onClose();
-        }}
-      >
-        <DialogTitleBar>
-          <h2>Remove Duplicates</h2>
-          <button
-            type="button"
-            className="format-dialog-close"
-            aria-label="Close Remove Duplicates"
-            onClick={onClose}
-          >
-            ×
-          </button>
-        </DialogTitleBar>
         <div className="remove-duplicates-result-body">
           <ResultInfoIcon />
           <p>{message}</p>
         </div>
-        <div className="dialog-actions">
-          <button type="submit" autoFocus>OK</button>
-        </div>
-      </form>
-    </dialog>
+    </ModalDialog>
   );
 }

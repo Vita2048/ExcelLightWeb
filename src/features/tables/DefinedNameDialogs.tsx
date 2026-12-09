@@ -2,8 +2,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Form
 import type { ApplyNamesOptions } from '../../application/table-commands';
 import type { WorkbookName } from '../../core/workbook';
 import type { CreateFromSelectionOptions, CreateNameCandidate } from '../../core/workbook-names';
-import { DialogActions } from '../dialogs/DialogActions';
-import { DialogTitleBar } from '../dialogs/DialogTitleBar';
+import { DialogActions, ModalDialog } from '../dialogs';
 
 function sortDefinedNames(names: readonly WorkbookName[]): readonly WorkbookName[] {
   return names
@@ -21,7 +20,6 @@ export function ApplyNamesDialog({
   readonly onSubmit: (options: ApplyNamesOptions) => string | undefined;
   readonly onCancel: () => void;
 }) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const listboxId = useId();
   const sortedNames = useMemo(() => sortDefinedNames(names), [names]);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set(sortedNames.map(n => n.id)));
@@ -33,11 +31,6 @@ export function ApplyNamesDialog({
   const [omitRowNameIfSameRow, setOmitRowNameIfSameRow] = useState(true);
   const [nameOrder, setNameOrder] = useState<'rowColumn' | 'columnRow'>('rowColumn');
   const [error, setError] = useState('');
-
-  useLayoutEffect(() => {
-    const dialog = dialogRef.current!;
-    if (!dialog.open) dialog.showModal();
-  }, []);
 
   function toggleId(id: string) {
     setSelectedIds(current => {
@@ -86,19 +79,14 @@ export function ApplyNamesDialog({
   const activeDescendant = sortedNames[focusedIndex] ? `${listboxId}-${focusedIndex}` : undefined;
 
   return (
-    <dialog
-      ref={dialogRef}
-      className="paste-dialog apply-names-dialog"
-      aria-label="Apply Names"
-      onCancel={event => { event.preventDefault(); onCancel(); }}
+    <ModalDialog
+      title="Apply Names"
+      className="apply-names-dialog"
+      bodyClassName="defined-name-dialog-body"
+      onSubmit={handleSubmit}
+      onCancel={onCancel}
+      footer={<DialogActions confirmLabel="OK" disabled={selectedIds.size === 0} onCancel={onCancel} />}
     >
-      <form onSubmit={handleSubmit}>
-        <DialogTitleBar>
-          <h2>Apply Names</h2>
-          <button type="button" className="format-dialog-close" aria-label="Close Apply Names" onClick={onCancel}>×</button>
-        </DialogTitleBar>
-
-        <div className="defined-name-dialog-body">
           <div className="defined-name-field">
             <span id={`${listboxId}-label`} className="defined-name-label">Apply names:</span>
             <div
@@ -204,11 +192,7 @@ export function ApplyNamesDialog({
           )}
 
           {error && <p className="dialog-error" role="alert">{error}</p>}
-        </div>
-
-        <DialogActions confirmLabel="OK" disabled={selectedIds.size === 0} onCancel={onCancel} />
-      </form>
-    </dialog>
+    </ModalDialog>
   );
 }
 
@@ -225,7 +209,6 @@ export function CreateFromSelectionDialog({
   readonly onCommit: (candidates: readonly CreateNameCandidate[]) => string | undefined;
   readonly onCancel: () => void;
 }) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const [options, setOptions] = useState<CreateFromSelectionOptions>(defaults);
   const [error, setError] = useState('');
   const [pendingPlan, setPendingPlan] = useState<{
@@ -239,11 +222,6 @@ export function CreateFromSelectionDialog({
     setPendingPlan(null);
     setError('');
   }, [defaults]);
-
-  useLayoutEffect(() => {
-    const dialog = dialogRef.current!;
-    if (!dialog.open) dialog.showModal();
-  }, []);
 
   function advancePlan(
     candidates: readonly CreateNameCandidate[],
@@ -306,80 +284,71 @@ export function CreateFromSelectionDialog({
   const conflictCandidate = pendingPlan?.candidates[pendingPlan.index];
 
   return (
-    <dialog
-      ref={dialogRef}
-      className={`paste-dialog create-from-selection-dialog${conflictCandidate ? ' has-conflict' : ''}`}
-      aria-label="Create Names from Selection"
-      onCancel={event => { event.preventDefault(); onCancel(); }}
-    >
-      {conflictCandidate ? (
-        <div>
-          <DialogTitleBar>
-            <h2>Create Names from Selection</h2>
-            <button type="button" className="format-dialog-close" aria-label="Close Create Names from Selection" onClick={onCancel}>×</button>
-          </DialogTitleBar>
-          <div className="defined-name-dialog-body">
-            <p className="defined-name-confirm-text">
-              Replace existing definition of &lsquo;{conflictCandidate.name}&rsquo;?
-            </p>
-          </div>
+    <ModalDialog
+      title="Create Names from Selection"
+      size="sm"
+      className={conflictCandidate ? 'create-from-selection-dialog has-conflict' : 'create-from-selection-dialog'}
+      bodyClassName="defined-name-dialog-body"
+      {...(!conflictCandidate && { onSubmit: handleSubmit })}
+      onCancel={onCancel}
+      footer={
+        conflictCandidate ? (
           <div className="dialog-actions">
             <button type="button" data-variant="primary" onClick={handleReplaceOne}>Replace</button>
             <button type="button" onClick={handleReplaceAll}>Replace All</button>
             <button type="button" onClick={handleSkip}>Skip</button>
             <button type="button" onClick={onCancel}>Cancel</button>
           </div>
-        </div>
-      ) : (
-        <form onSubmit={handleSubmit}>
-          <DialogTitleBar>
-            <h2>Create Names from Selection</h2>
-            <button type="button" className="format-dialog-close" aria-label="Close Create Names from Selection" onClick={onCancel}>×</button>
-          </DialogTitleBar>
-
-          <div className="defined-name-dialog-body">
-            <p className="defined-name-section-heading">Create names from values in the:</p>
-            <div className="create-selection-checks">
-              <label className="defined-name-check">
-                <input
-                  type="checkbox"
-                  checked={options.topRow}
-                  onChange={e => setOptions(o => ({ ...o, topRow: e.target.checked }))}
-                />
-                <span>Top row</span>
-              </label>
-              <label className="defined-name-check">
-                <input
-                  type="checkbox"
-                  checked={options.leftColumn}
-                  onChange={e => setOptions(o => ({ ...o, leftColumn: e.target.checked }))}
-                />
-                <span>Left column</span>
-              </label>
-              <label className="defined-name-check">
-                <input
-                  type="checkbox"
-                  checked={options.bottomRow}
-                  onChange={e => setOptions(o => ({ ...o, bottomRow: e.target.checked }))}
-                />
-                <span>Bottom row</span>
-              </label>
-              <label className="defined-name-check">
-                <input
-                  type="checkbox"
-                  checked={options.rightColumn}
-                  onChange={e => setOptions(o => ({ ...o, rightColumn: e.target.checked }))}
-                />
-                <span>Right column</span>
-              </label>
-            </div>
-            {error && <p className="dialog-error" role="alert">{error}</p>}
-          </div>
-
+        ) : (
           <DialogActions confirmLabel="OK" onCancel={onCancel} />
-        </form>
+        )
+      }
+    >
+      {conflictCandidate ? (
+        <p className="defined-name-confirm-text">
+          Replace existing definition of &lsquo;{conflictCandidate.name}&rsquo;?
+        </p>
+      ) : (
+        <>
+          <p className="defined-name-section-heading">Create names from values in the:</p>
+          <div className="create-selection-checks">
+            <label className="defined-name-check">
+              <input
+                type="checkbox"
+                checked={options.topRow}
+                onChange={e => setOptions(o => ({ ...o, topRow: e.target.checked }))}
+              />
+              <span>Top row</span>
+            </label>
+            <label className="defined-name-check">
+              <input
+                type="checkbox"
+                checked={options.leftColumn}
+                onChange={e => setOptions(o => ({ ...o, leftColumn: e.target.checked }))}
+              />
+              <span>Left column</span>
+            </label>
+            <label className="defined-name-check">
+              <input
+                type="checkbox"
+                checked={options.bottomRow}
+                onChange={e => setOptions(o => ({ ...o, bottomRow: e.target.checked }))}
+              />
+              <span>Bottom row</span>
+            </label>
+            <label className="defined-name-check">
+              <input
+                type="checkbox"
+                checked={options.rightColumn}
+                onChange={e => setOptions(o => ({ ...o, rightColumn: e.target.checked }))}
+              />
+              <span>Right column</span>
+            </label>
+          </div>
+          {error && <p className="dialog-error" role="alert">{error}</p>}
+        </>
       )}
-    </dialog>
+    </ModalDialog>
   );
 }
 
@@ -396,7 +365,6 @@ export function PasteNameDialog({
   readonly onPasteList: () => string | undefined;
   readonly onCancel: () => void;
 }) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const listboxRef = useRef<HTMLDivElement>(null);
   const listboxId = useId();
   const sortedNames = useMemo(() => sortDefinedNames(names), [names]);
@@ -404,8 +372,6 @@ export function PasteNameDialog({
   const [error, setError] = useState('');
 
   useLayoutEffect(() => {
-    const dialog = dialogRef.current!;
-    if (!dialog.open) dialog.showModal();
     listboxRef.current?.focus();
   }, []);
 
@@ -443,19 +409,26 @@ export function PasteNameDialog({
   }
 
   return (
-    <dialog
-      ref={dialogRef}
-      className="paste-dialog paste-name-dialog"
-      aria-label="Paste Name"
-      onCancel={event => { event.preventDefault(); onCancel(); }}
+    <ModalDialog
+      title="Paste Name"
+      size="sm"
+      className="paste-name-dialog"
+      bodyClassName="defined-name-dialog-body"
+      onSubmit={handleSubmit}
+      onCancel={onCancel}
+      footer={
+        <DialogActions
+          confirmLabel="OK"
+          disabled={!selectedEntry}
+          leftSlot={
+            <button type="button" disabled={isEditingFormula || sortedNames.length === 0} onClick={handlePasteList}>
+              Paste List
+            </button>
+          }
+          onCancel={onCancel}
+        />
+      }
     >
-      <form onSubmit={handleSubmit}>
-        <DialogTitleBar>
-          <h2>Paste Name</h2>
-          <button type="button" className="format-dialog-close" aria-label="Close Paste Name" onClick={onCancel}>×</button>
-        </DialogTitleBar>
-
-        <div className="defined-name-dialog-body">
           <div className="defined-name-field">
             <span id={`${listboxId}-label`} className="defined-name-label">Paste name</span>
             <div
@@ -483,19 +456,6 @@ export function PasteNameDialog({
             </div>
           </div>
           {error && <p className="dialog-error" role="alert">{error}</p>}
-        </div>
-
-        <DialogActions
-          confirmLabel="OK"
-          disabled={!selectedEntry}
-          leftSlot={
-            <button type="button" disabled={isEditingFormula || sortedNames.length === 0} onClick={handlePasteList}>
-              Paste List
-            </button>
-          }
-          onCancel={onCancel}
-        />
-      </form>
-    </dialog>
+    </ModalDialog>
   );
 }

@@ -1,8 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent } from 'react';
 import { resolvedCellStyle, type CellDocument, type WorkbookDocument, type WorkbookName } from '../../core/workbook';
 import { refersTo } from '../../application/table-commands';
-import { DialogActions } from '../dialogs/DialogActions';
-import { DialogTitleBar } from '../dialogs/DialogTitleBar';
+import { DialogActions, ModalDialog } from '../dialogs';
 import { formatCellValue } from '../../core/formats/cell-format';
 
 export interface DefinitionDraft {
@@ -50,13 +49,9 @@ export function NameDefinitionDialog({
   const title = isTable ? (isEdit ? 'Edit Table' : 'Create Table') : (isEdit ? 'Edit Name' : 'New Name');
 
   useLayoutEffect(() => {
-    const dialog = dialogRef.current!;
-    if (suspended) {
-      if (dialog.open) dialog.close();
-      return;
+    if (!suspended) {
+      dialogRef.current?.querySelector<HTMLInputElement>('[name="name"]')?.focus();
     }
-    if (!dialog.open) dialog.showModal();
-    dialog.querySelector<HTMLInputElement>('[name="name"]')?.focus();
   }, [title, suspended]);
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -72,19 +67,16 @@ export function NameDefinitionDialog({
   }
 
   return (
-    <dialog
-      ref={dialogRef}
-      className="paste-dialog name-definition-dialog"
-      aria-label={title}
-      onCancel={event => { event.preventDefault(); if (!suspended) onCancel(); }}
+    <ModalDialog
+      title={title}
+      className="name-definition-dialog"
+      bodyClassName="name-dialog-fields"
+      dialogRef={dialogRef}
+      suspended={suspended}
+      onSubmit={handleSubmit}
+      onCancel={onCancel}
+      footer={<DialogActions confirmLabel="OK" onCancel={onCancel} />}
     >
-      <form onSubmit={handleSubmit}>
-        <DialogTitleBar>
-          <h2>{title}</h2>
-          <button type="button" className="format-dialog-close" aria-label={'Close ' + title} onClick={onCancel}>×</button>
-        </DialogTitleBar>
-
-        <div className="name-dialog-fields">
           <label className="name-dialog-row">
             <span className="name-dialog-label">Name:</span>
             <input
@@ -173,11 +165,7 @@ export function NameDefinitionDialog({
           )}
 
           {error && <p className="dialog-error" role="alert">{error}</p>}
-        </div>
-
-        <DialogActions confirmLabel="OK" onCancel={onCancel} />
-      </form>
-    </dialog>
+    </ModalDialog>
   );
 }
 
@@ -284,15 +272,6 @@ export function NameManagerDialog({
     setError('');
   }, [document, selectedName]);
 
-  useLayoutEffect(() => {
-    const dialog = dialogRef.current!;
-    if (suspended) {
-      if (dialog.open) dialog.close();
-      return;
-    }
-    if (!dialog.open) dialog.showModal();
-  }, [suspended]);
-
   const extentLocked = !selectedName || selectedName.isTable === true;
 
   function cellDisplayValue(name: WorkbookName): string {
@@ -390,26 +369,27 @@ export function NameManagerDialog({
   }
 
   return (
-    <dialog
-      ref={dialogRef}
-      className="paste-dialog name-manager-dialog"
-      aria-label="Name Manager"
-      onCancel={event => {
-        event.preventDefault();
+    <ModalDialog
+      title="Name Manager"
+      size="lg"
+      className="name-manager-dialog"
+      bodyClassName="name-manager-body"
+      dialogRef={dialogRef}
+      suspended={suspended}
+      onCancel={() => {
         if (filterOpen) {
           setFilterOpen(false);
           filterBtnRef.current?.focus();
           return;
         }
-        if (!suspended) onClose();
+        onClose();
       }}
+      footer={
+        <div className="dialog-actions">
+          <button type="button" onClick={onClose}>Close</button>
+        </div>
+      }
     >
-      <DialogTitleBar>
-        <h2>Name Manager</h2>
-        <button type="button" className="format-dialog-close" aria-label="Close Name Manager" onClick={onClose}>×</button>
-      </DialogTitleBar>
-
-      <div className="name-manager-body">
         <div className="name-manager-toolbar">
           <div className="name-manager-actions">
             <button type="button" className="name-manager-btn" onClick={onNew}>New...</button>
@@ -626,12 +606,7 @@ export function NameManagerDialog({
           </div>
           {error && <p className="dialog-error" role="alert">{error}</p>}
         </div>
-      </div>
-
-      <div className="dialog-actions">
-        <button type="button" onClick={onClose}>Close</button>
-      </div>
-    </dialog>
+    </ModalDialog>
   );
 }
 

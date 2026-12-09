@@ -18,8 +18,7 @@ import {
 } from '../../core/conditional-format';
 import { cellBorders } from '../../core/formats/borders';
 import type { CellExtent, CellStyle } from '../../core/workbook';
-import { DialogActions } from '../dialogs/DialogActions';
-import { DialogTitleBar } from '../dialogs/DialogTitleBar';
+import { DialogActions, ModalDialog } from '../dialogs';
 import { ColorControl } from './ColorControl';
 import { ConditionalIconSvg, IconSetStrip } from './ConditionalIconSvg';
 import { iconSetPresets } from './conditional-format-presets';
@@ -283,7 +282,6 @@ export function EditRuleDialog({
   readonly onSubmit: (input: ConditionalFormatRuleInput) => void;
   readonly onCancel: () => void;
 }) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const title = mode === 'edit' ? 'Edit Formatting Rule' : 'New Formatting Rule';
   const appliesTo = initialRule?.appliesTo ?? areas;
@@ -446,15 +444,6 @@ export function EditRuleDialog({
     initialRule && 'dxf' in initialRule ? normalizeDxfStyle(initialRule.dxf) : {},
   );
   const [error, setError] = useState('');
-
-  useLayoutEffect(() => {
-    const dialog = dialogRef.current!;
-    if (suspended) {
-      if (dialog.open) dialog.close();
-      return;
-    }
-    if (!dialog.open) dialog.showModal();
-  }, [suspended]);
 
   function handleRuleTypeKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     const idx = ruleTypeChoices.findIndex(item => item.id === category);
@@ -698,27 +687,24 @@ export function EditRuleDialog({
     : `linear-gradient(90deg, #${threeStops[0].color}, #${threeStops[1].color} 50%, #${threeStops[2].color})`;
 
   return (
-    <dialog
-      ref={dialogRef}
-      className="paste-dialog cf-edit-rule-dialog"
-      aria-labelledby={titleId}
-      onCancel={event => {
-        event.preventDefault();
+    <ModalDialog
+      title={title}
+      titleId={titleId}
+      size="lg"
+      className="cf-edit-rule-dialog"
+      bodyClassName="cf-edit-rule-body"
+      suspended={suspended}
+      onSubmit={handleSubmit}
+      onCancel={() => {
         if (iconStyleOpen) {
           setIconStyleOpen(false);
           iconStyleBtnRef.current?.focus();
           return;
         }
-        if (!suspended) onCancel();
+        onCancel();
       }}
+      footer={<DialogActions confirmLabel="OK" onCancel={onCancel} />}
     >
-      <form onSubmit={handleSubmit}>
-        <DialogTitleBar>
-          <h2 id={titleId}>{title}</h2>
-          <button type="button" className="format-dialog-close" aria-label={'Close ' + title} onClick={onCancel}>×</button>
-        </DialogTitleBar>
-
-        <div className="cf-edit-rule-body">
           <div className="cf-edit-section-label" id={titleId + '-types'}>Select a Rule Type:</div>
           <div
             role="listbox"
@@ -1453,11 +1439,7 @@ export function EditRuleDialog({
           </fieldset>
 
           {error && <p className="dialog-error" role="alert">{error}</p>}
-        </div>
-
-        <DialogActions confirmLabel="OK" onCancel={onCancel} />
-      </form>
-    </dialog>
+    </ModalDialog>
   );
 }
 

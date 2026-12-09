@@ -12,8 +12,7 @@ import { BorderTab } from './BorderTab';
 import type { BorderEditorState } from '../../application/border-commands';
 import type { BorderDraft } from '../../core/formats/borders';
 import { FillTab, FontTab } from './AppearanceTabs';
-import { DialogTitleBar } from '../dialogs/DialogTitleBar';
-import { DialogActions } from '../dialogs/DialogActions';
+import { DialogActions, DialogTabs, ModalDialog } from '../dialogs';
 
 const numericCategories: ReadonlySet<NumberCategory> = new Set(['Number', 'Currency', 'Accounting', 'Percentage', 'Scientific']);
 const localeCategories: ReadonlySet<NumberCategory> = new Set(['Date', 'Time', 'Special']);
@@ -77,9 +76,9 @@ export function FormatCellsDialog({ cell, style = cell?.style, locale, usedCodes
   const sample = valid ? formatCellValue(cell, code) : undefined;
 
   useLayoutEffect(() => {
-    const dialog = ref.current!;
-    if (!dialog.open) dialog.showModal();
-    if (initialTab !== 'Number') dialog.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')?.focus();
+    if (initialTab !== 'Number') {
+      ref.current?.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')?.focus();
+    }
   }, [initialTab]);
 
   function updateCode(next: string) {
@@ -111,30 +110,39 @@ export function FormatCellsDialog({ cell, style = cell?.style, locale, usedCodes
     updateCode(numericFormat(category, next.decimals, next.grouping, next.currency, next.negative, numericLocale));
   }
 
-  return <dialog ref={ref} className="paste-dialog number-dialog" aria-labelledby={tabId + '-title'}
-    onCancel={event => { if (event.target === event.currentTarget) { event.preventDefault(); onCancel(); } }}>
-    <form noValidate onSubmit={event => { event.preventDefault(); if (valid) setError(onSubmit(patch, touched ? code : undefined, borders, alignment, merge) ?? ''); }}>
-      <DialogTitleBar>
-        <h2 id={tabId + '-title'}>Format Cells</h2>
-        <button type="button" className="format-dialog-close" aria-label="Close Format Cells" onClick={onCancel}>×</button>
-      </DialogTitleBar>
-      <div className="appearance-tabs" role="tablist" aria-label="Format Cells options">
-        {visibleTabs.map(item => available(item) && enabledTabs.includes(item) ? <button type="button" key={item} role="tab" id={tabId + '-' + item}
-          aria-controls={tabId + '-panel-' + item} aria-selected={tab === item} tabIndex={tab === item ? 0 : -1}
-          onClick={() => setTab(item)} onKeyDown={event => {
-            const index = enabledTabs.indexOf(item);
-            const last = enabledTabs.length - 1;
-            const next = event.key === 'ArrowLeft' ? (index + last) % enabledTabs.length :
-              event.key === 'ArrowRight' ? (index + 1) % enabledTabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? last : -1;
-            if (next < 0) return;
-            event.preventDefault();
-            const nextTab = enabledTabs[next]!;
-            setTab(nextTab);
-            document.getElementById(tabId + '-' + nextTab)?.focus();
-          }}>{item}</button> : <button key={item} type="button" role="tab" disabled aria-selected={false}
-            title={item === 'Border' ? 'Select one contiguous area for borders' : 'Alignment formatting is unavailable'}>{item}</button>)}
-      </div>
-      <div className="format-dialog-panes">
+  return (
+    <ModalDialog
+      title="Format Cells"
+      titleId={tabId + '-title'}
+      className="number-dialog"
+      dialogRef={ref}
+      rawBody
+      onSubmit={event => {
+        event.preventDefault();
+        if (valid) setError(onSubmit(patch, touched ? code : undefined, borders, alignment, merge) ?? '');
+      }}
+      onCancel={onCancel}
+      subHeader={
+        <DialogTabs
+          ariaLabel="Format Cells options"
+          activeTab={tab}
+          onSelect={setTab}
+          tabs={visibleTabs.map(item => {
+            const isEnabled = available(item) && enabledTabs.includes(item);
+            return {
+              id: item,
+              label: item,
+              tabId: tabId + '-' + item,
+              controls: tabId + '-panel-' + item,
+              disabled: !isEnabled,
+              ...(!isEnabled && { title: item === 'Border' ? 'Select one contiguous area for borders' : 'Alignment formatting is unavailable' }),
+            };
+          })}
+        />
+      }
+      footer={<DialogActions onCancel={onCancel} disabled={!valid} />}
+    >
+      <div className="el-dialog-tabpane format-dialog-panes">
         <div role="tabpanel" id={tabId + '-panel-Number'} aria-labelledby={tabId + '-Number'} hidden={tab !== 'Number'} className="number-dialog-body">
           <label>Category
             <select size={categories.length} autoFocus={initialTab === 'Number'} value={category} onChange={event => chooseCategory(event.currentTarget.value as NumberCategory)}>
@@ -233,7 +241,6 @@ export function FormatCellsDialog({ cell, style = cell?.style, locale, usedCodes
         {(!valid || error) && <p role="alert">{error || (!validFont ? 'Enter a font name and a size from 6 to 72 points.' :
           isNumeric && !validDecimals ? 'Enter decimal places from 0 to 10.' : 'Enter a valid Excel number format (1–128 characters).')}</p>}
       </div>
-      <DialogActions onCancel={onCancel} disabled={!valid} />
-    </form>
-  </dialog>;
+    </ModalDialog>
+  );
 }

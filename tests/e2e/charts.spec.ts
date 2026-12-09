@@ -508,6 +508,7 @@ test('supports Excel Chart Chrome: Insert launcher parity, contextual Chart Desi
 
   await page.getByRole('button', { name: 'Move Chart' }).click();
   const moveDialog = page.getByRole('dialog', { name: 'Move Chart' });
+  await expect(moveDialog.getByRole('button', { name: 'Close Move Chart' })).not.toBeFocused();
   await moveDialog.getByLabel('Object in:').selectOption({ label: 'Sheet2' });
   await moveDialog.getByRole('button', { name: 'OK', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Sheet2', exact: true })).toHaveAttribute('aria-current', 'true');

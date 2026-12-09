@@ -1,8 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import type { FilterClause, FilterComparisonOp, FilterCondition } from '../../core/workbook';
 import type { FilterValue } from '../../application/data-commands';
-import { DialogActions } from '../dialogs/DialogActions';
-import { DialogTitleBar } from '../dialogs/DialogTitleBar';
+import { DialogActions, ModalDialog } from '../dialogs';
 
 export interface FilterColorOptions {
   readonly fills: readonly string[];
@@ -225,9 +224,6 @@ export function CustomAutoFilterDialog({ header, textColumn, initialCondition, i
   readonly onSubmit: (condition: Extract<FilterCondition, { readonly kind: 'custom' }>) => void;
   readonly onCancel: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => { if (!dialog.current!.open) dialog.current!.showModal(); }, []);
-
   const [firstOp, setFirstOp] = useState<FilterComparisonOp>(initialCondition?.first.op ?? initialFirstOp);
   const [firstVal, setFirstVal] = useState(() =>
     initialCondition ? String(initialCondition.first.value) : '');
@@ -261,12 +257,14 @@ export function CustomAutoFilterDialog({ header, textColumn, initialCondition, i
     });
   };
 
-  return <dialog ref={dialog} className="paste-dialog custom-filter-dialog" aria-label="Custom AutoFilter"
-    onCancel={event => { event.preventDefault(); onCancel(); }}>
-    <form onSubmit={handleSubmit}>
-      <DialogTitleBar><h2>Custom AutoFilter</h2>
-        <button type="button" className="format-dialog-close" aria-label="Close Custom AutoFilter" onClick={onCancel}>×</button>
-      </DialogTitleBar>
+  return (
+    <ModalDialog
+      title="Custom AutoFilter"
+      className="custom-filter-dialog"
+      onSubmit={handleSubmit}
+      onCancel={onCancel}
+      footer={<DialogActions onCancel={onCancel} />}
+    >
       <p className="custom-filter-caption">Show rows where &quot;{header}&quot;:</p>
       <div className="custom-filter-row">
         <select aria-label="First operator" value={firstOp}
@@ -292,9 +290,8 @@ export function CustomAutoFilterDialog({ header, textColumn, initialCondition, i
           onChange={e => setSecondVal(e.currentTarget.value)} />
       </div>
       <p className="custom-filter-hint">Use ? for any single character and * for any series of characters.</p>
-      <DialogActions onCancel={onCancel} />
-    </form>
-  </dialog>;
+    </ModalDialog>
+  );
 }
 
 export function Top10AutoFilterDialog({ initialCondition, onSubmit, onCancel }: {
@@ -302,9 +299,6 @@ export function Top10AutoFilterDialog({ initialCondition, onSubmit, onCancel }: 
   readonly onSubmit: (condition: Extract<FilterCondition, { readonly kind: 'top10' }>) => void;
   readonly onCancel: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => { if (!dialog.current!.open) dialog.current!.showModal(); }, []);
-
   const [top, setTop] = useState(initialCondition?.top ?? true);
   const [count, setCount] = useState(String(initialCondition?.count ?? 10));
   const [percent, setPercent] = useState(initialCondition?.percent ?? false);
@@ -316,12 +310,14 @@ export function Top10AutoFilterDialog({ initialCondition, onSubmit, onCancel }: 
     onSubmit({ kind: 'top10', top, percent, count: parsedCount });
   };
 
-  return <dialog ref={dialog} className="paste-dialog top10-filter-dialog" aria-label="Top 10 AutoFilter"
-    onCancel={event => { event.preventDefault(); onCancel(); }}>
-    <form onSubmit={handleSubmit}>
-      <DialogTitleBar><h2>Top 10 AutoFilter</h2>
-        <button type="button" className="format-dialog-close" aria-label="Close Top 10 AutoFilter" onClick={onCancel}>×</button>
-      </DialogTitleBar>
+  return (
+    <ModalDialog
+      title="Top 10 AutoFilter"
+      className="top10-filter-dialog"
+      onSubmit={handleSubmit}
+      onCancel={onCancel}
+      footer={<DialogActions onCancel={onCancel} />}
+    >
       <div className="top10-filter-row">
         <span>Show</span>
         <select aria-label="Top or Bottom" value={top ? 'top' : 'bottom'}
@@ -337,7 +333,6 @@ export function Top10AutoFilterDialog({ initialCondition, onSubmit, onCancel }: 
           <option value="percent">Percent</option>
         </select>
       </div>
-      <DialogActions onCancel={onCancel} />
-    </form>
-  </dialog>;
+    </ModalDialog>
+  );
 }

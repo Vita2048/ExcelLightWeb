@@ -1,10 +1,9 @@
-import { useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
+import { useState, type FormEvent } from 'react';
 import type { SheetDocument, SortLevel, SortOn, WorkbookDocument } from '../../core/workbook';
 import { builtinCustomSortLists, sortColumnColors, sortColumnIcons, sortKeyFor } from '../../application/data-commands';
 import { columnLetters } from '../../core/formula-references';
 import { lastColumn, lastRow } from '../../core/workbook-names';
-import { DialogTitleBar } from '../dialogs/DialogTitleBar';
-import { DialogActions } from '../dialogs/DialogActions';
+import { DialogActions, ModalDialog } from '../dialogs';
 
 export interface SortDraft {
   readonly levels: readonly SortLevel[];
@@ -16,12 +15,6 @@ export interface SortExtent {
   readonly column: number;
   readonly rows: number;
   readonly columns: number;
-}
-
-function useModal(): RefObject<HTMLDialogElement | null> {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => { if (!dialog.current!.open) dialog.current!.showModal(); }, []);
-  return dialog;
 }
 
 function headerLabel(sheet: SheetDocument, row: number, column: number): string {
@@ -62,7 +55,6 @@ function CustomListsDialog({ currentValues, customLists, onSaveCustomLists, onSe
   readonly onSelect: (values: readonly string[] | undefined) => void;
   readonly onCancel: () => void;
 }) {
-  const dialog = useModal();
   const initialBuiltinIdx = currentValues
     ? builtinCustomSortLists.findIndex(item => sameCustomList(item.values, currentValues))
     : -1;
@@ -141,12 +133,16 @@ function CustomListsDialog({ currentValues, customLists, onSaveCustomLists, onSe
     onCancel();
   };
 
-  return <dialog ref={dialog} className="paste-dialog custom-lists-dialog" aria-label="Custom Lists"
-    onCancel={event => { event.preventDefault(); onCancel(); }}>
-    <form onSubmit={handleSubmit}>
-      <DialogTitleBar><h2>Custom Lists</h2>
-        <button type="button" className="format-dialog-close" aria-label="Close Custom Lists" onClick={onCancel}>×</button>
-      </DialogTitleBar>
+  return (
+    <ModalDialog
+      title="Custom Lists"
+      className="custom-lists-dialog"
+      stopCancelPropagation
+      stopSubmitPropagation
+      onSubmit={handleSubmit}
+      onCancel={onCancel}
+      footer={<DialogActions onCancel={onCancel} />}
+    >
       <div className="custom-lists-body">
         <div className="custom-lists-pane">
           <span className="custom-lists-heading">Custom lists:</span>
@@ -177,9 +173,8 @@ function CustomListsDialog({ currentValues, customLists, onSaveCustomLists, onSe
           <button type="button" disabled={!isUserList} onClick={handleDelete}>Delete</button>
         </div>
       </div>
-      <DialogActions onCancel={onCancel} />
-    </form>
-  </dialog>;
+    </ModalDialog>
+  );
 }
 
 /** The desktop multi-level Sort, Sort Options and Sort Warning dialogs. */
@@ -194,7 +189,6 @@ export function SortDialog({ document, sheet, range, draft, customLists, onSaveC
   onOptions: (draft: SortDraft) => void;
   onCancel: () => void;
 }) {
-  const dialog = useModal();
   const [levels, setLevels] = useState<readonly SortLevel[]>(() => draft.levels);
   const [activeIndex, setActiveIndex] = useState(0);
   const [header, setHeader] = useState(draft.header);
@@ -291,12 +285,14 @@ export function SortDialog({ document, sheet, range, draft, customLists, onSaveC
   };
 
   return <>
-    <dialog ref={dialog} className="paste-dialog sort-dialog" aria-label="Sort"
-      onCancel={event => { event.preventDefault(); onCancel(); }}>
-      <form onSubmit={submit}>
-        <DialogTitleBar><h2>Sort</h2>
-          <button type="button" className="format-dialog-close" aria-label="Close Sort" onClick={onCancel}>×</button>
-        </DialogTitleBar>
+    <ModalDialog
+      title="Sort"
+      size="lg"
+      className="sort-dialog"
+      onSubmit={submit}
+      onCancel={onCancel}
+      footer={<DialogActions onCancel={onCancel} />}
+    >
         <div className="sort-tools">
           <div className="sort-tool-buttons">
             <button type="button" onClick={addLevel}>Add Level</button>
@@ -412,9 +408,7 @@ export function SortDialog({ document, sheet, range, draft, customLists, onSaveC
             </div>;
           })}
         </div>
-        <DialogActions onCancel={onCancel} />
-      </form>
-    </dialog>
+    </ModalDialog>
     {customModalIndex !== undefined && <CustomListsDialog
       currentValues={levels[customModalIndex]?.customList}
       customLists={customLists}
@@ -441,22 +435,25 @@ export function SortOptionsDialog({ caseSensitive, onSubmit, onCancel }: {
   onSubmit: (caseSensitive: boolean) => void;
   onCancel: () => void;
 }) {
-  const dialog = useModal();
   const [sensitive, setSensitive] = useState(caseSensitive);
-  return <dialog ref={dialog} className="paste-dialog sort-options-dialog" aria-label="Sort Options"
-    onCancel={event => { event.preventDefault(); onCancel(); }}>
-    <form onSubmit={event => { event.preventDefault(); onSubmit(sensitive); }}>
-      <DialogTitleBar><h2>Sort Options</h2>
-        <button type="button" className="format-dialog-close" aria-label="Close Sort Options" onClick={onCancel}>×</button>
-      </DialogTitleBar>
+  return (
+    <ModalDialog
+      title="Sort Options"
+      size="sm"
+      className="sort-options-dialog"
+      stopCancelPropagation
+      stopSubmitPropagation
+      onSubmit={event => { event.preventDefault(); onSubmit(sensitive); }}
+      onCancel={onCancel}
+      footer={<DialogActions onCancel={onCancel} />}
+    >
       <label className="sort-check"><input type="checkbox" aria-label="Case sensitive" checked={sensitive}
         onChange={event => setSensitive(event.currentTarget.checked)} /> Case sensitive</label>
       <h3 className="sort-heading">Orientation</h3>
       <label className="sort-check"><input type="radio" name="sort-orientation" aria-label="Sort top to bottom"
         defaultChecked /> Sort top to bottom</label>
-      <DialogActions onCancel={onCancel} />
-    </form>
-  </dialog>;
+    </ModalDialog>
+  );
 }
 
 export function SortWarningDialog({ selection, region, onChoose, onCancel }: {
@@ -465,17 +462,18 @@ export function SortWarningDialog({ selection, region, onChoose, onCancel }: {
   onChoose: (expand: boolean) => void;
   onCancel: () => void;
 }) {
-  const dialog = useModal();
   const [expand, setExpand] = useState(true);
   const selectionBox = columnLetters(selection.column) + selection.row + ':' +
     columnLetters(lastColumn(selection)) + lastRow(selection);
   const regionBox = columnLetters(region.column) + region.row + ':' + columnLetters(lastColumn(region)) + lastRow(region);
-  return <dialog ref={dialog} className="paste-dialog sort-warning-dialog" aria-label="Sort Warning"
-    onCancel={event => { event.preventDefault(); onCancel(); }}>
-    <form onSubmit={event => { event.preventDefault(); onChoose(expand); }}>
-      <DialogTitleBar><h2>Sort Warning</h2>
-        <button type="button" className="format-dialog-close" aria-label="Close Sort Warning" onClick={onCancel}>×</button>
-      </DialogTitleBar>
+  return (
+    <ModalDialog
+      title="Sort Warning"
+      className="sort-warning-dialog"
+      onSubmit={event => { event.preventDefault(); onChoose(expand); }}
+      onCancel={onCancel}
+      footer={<DialogActions confirmLabel="Sort" onCancel={onCancel} />}
+    >
       <p>There is data next to {selectionBox}. Choose which data to sort.</p>
       <label className="sort-check"><input type="radio" name="sort-range" aria-label="Expand the selection"
         checked={expand} onChange={() => setExpand(true)} /> Expand the selection</label>
@@ -483,7 +481,6 @@ export function SortWarningDialog({ selection, region, onChoose, onCancel }: {
         checked={!expand} onChange={() => setExpand(false)} /> Continue with the current selection</label>
       <p className="sort-preview">{expand ? 'Sort range: ' + regionBox :
         'Sort range: ' + selectionBox + '. Adjacent columns will stay in place.'}</p>
-      <DialogActions confirmLabel="Sort" onCancel={onCancel} />
-    </form>
-  </dialog>;
+    </ModalDialog>
+  );
 }

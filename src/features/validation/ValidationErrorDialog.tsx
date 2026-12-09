@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 import type { DataValidationErrorStyle } from '../../core/data-validation';
-import { DialogTitleBar } from '../dialogs/DialogTitleBar';
+import { ModalDialog } from '../dialogs';
 import { ValidationAlertIcon } from './ValidationIcons';
 
 export function ValidationErrorDialog({
@@ -22,9 +22,6 @@ export function ValidationErrorDialog({
   const primaryRef = useRef<HTMLButtonElement>(null);
 
   useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (!dialog.open) dialog.showModal();
     primaryRef.current?.focus();
   }, []);
 
@@ -34,28 +31,37 @@ export function ValidationErrorDialog({
   };
 
   return (
-    <dialog
-      ref={dialogRef}
+    <ModalDialog
+      title={title}
       role="alertdialog"
-      className="paste-dialog validation-alert-dialog"
-      aria-label={title}
-      onCancel={event => {
-        event.preventDefault();
-        closeThen(onCancel)();
-      }}
+      size="sm"
+      className="validation-alert-dialog"
+      dialogRef={dialogRef}
+      onCancel={closeThen(onCancel)}
+      footer={
+        <div className="dialog-actions">
+          {errorStyle === 'stop' && (
+            <>
+              <button ref={primaryRef} type="button" className="file-primary" onClick={closeThen(onRetry)}>Retry</button>
+              <button type="button" onClick={closeThen(onCancel)}>Cancel</button>
+            </>
+          )}
+          {errorStyle === 'warning' && (
+            <>
+              <button type="button" onClick={closeThen(onAccept)}>Yes</button>
+              <button ref={primaryRef} type="button" className="file-primary" onClick={closeThen(onRetry)}>No</button>
+              <button type="button" onClick={closeThen(onCancel)}>Cancel</button>
+            </>
+          )}
+          {errorStyle === 'information' && (
+            <>
+              <button ref={primaryRef} type="button" className="file-primary" onClick={closeThen(onAccept)}>OK</button>
+              <button type="button" onClick={closeThen(onCancel)}>Cancel</button>
+            </>
+          )}
+        </div>
+      }
     >
-      <DialogTitleBar>
-        <h2>{title}</h2>
-        <button
-          type="button"
-          className="format-dialog-close"
-          aria-label={`Close ${title}`}
-          onClick={closeThen(onCancel)}
-        >
-          ×
-        </button>
-      </DialogTitleBar>
-
       <div className="validation-alert-body">
         <ValidationAlertIcon style={errorStyle} size={36} />
         <div className="validation-alert-text">
@@ -63,28 +69,6 @@ export function ValidationErrorDialog({
           {errorStyle === 'warning' && <p className="validation-alert-continue">Continue?</p>}
         </div>
       </div>
-
-      <div className="dialog-actions">
-        {errorStyle === 'stop' && (
-          <>
-            <button ref={primaryRef} type="button" className="file-primary" onClick={closeThen(onRetry)}>Retry</button>
-            <button type="button" onClick={closeThen(onCancel)}>Cancel</button>
-          </>
-        )}
-        {errorStyle === 'warning' && (
-          <>
-            <button type="button" onClick={closeThen(onAccept)}>Yes</button>
-            <button ref={primaryRef} type="button" className="file-primary" onClick={closeThen(onRetry)}>No</button>
-            <button type="button" onClick={closeThen(onCancel)}>Cancel</button>
-          </>
-        )}
-        {errorStyle === 'information' && (
-          <>
-            <button ref={primaryRef} type="button" className="file-primary" onClick={closeThen(onAccept)}>OK</button>
-            <button type="button" onClick={closeThen(onCancel)}>Cancel</button>
-          </>
-        )}
-      </div>
-    </dialog>
+    </ModalDialog>
   );
 }

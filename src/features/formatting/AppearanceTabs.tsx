@@ -182,9 +182,19 @@ function GradientDialog({ style, onChange, onClose }: { style: CellStyle; onChan
   const variants = (kind: FillShading) => kind === 'corner' ? 4 : kind === 'center' ? 1 : 3;
   const [variant, setVariant] = useState(Math.min(style.fillDetails?.variant ?? 0, variants(shading) - 1));
   const preview = (variant: number) => ({ fillRgb: first, fillDetails: { pattern: 'none', gradientRgb: second, shading, variant } });
-  useLayoutEffect(() => { if (!ref.current!.open) ref.current!.showModal(); }, []);
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    if (!dialog.open) {
+      dialog.showModal();
+      const closeButton = dialog.querySelector<HTMLElement>('.format-dialog-close');
+      if (closeButton && document.activeElement === closeButton) {
+        const preferred = dialog.querySelector<HTMLElement>('button:not(.format-dialog-close), input:not([disabled]), select:not([disabled])');
+        (preferred ?? dialog).focus({ preventScroll: true });
+      }
+    }
+  }, []);
   function close() { ref.current?.close(); onClose(); }
-  return createPortal(<dialog ref={ref} aria-labelledby={id} className="paste-dialog gradient-dialog"
+  return createPortal(<dialog ref={ref} tabIndex={-1} aria-labelledby={id} className="el-dialog el-dialog-popover gradient-dialog"
     onCancel={event => { event.preventDefault(); event.stopPropagation(); close(); }}>
     <DialogTitleBar><h2 id={id}>Fill Effects</h2>
       <button type="button" className="format-dialog-close" aria-label="Close Fill Effects" onClick={close}>×</button></DialogTitleBar>

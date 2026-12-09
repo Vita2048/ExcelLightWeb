@@ -1,6 +1,5 @@
-import { useLayoutEffect, useRef, useState } from 'react';
-import { DialogActions } from '../dialogs/DialogActions';
-import { DialogTitleBar } from '../dialogs/DialogTitleBar';
+import { useState } from 'react';
+import { DialogActions, ModalDialog } from '../dialogs';
 
 const presets = [200, 100, 75, 50, 25] as const;
 
@@ -10,11 +9,9 @@ export function ZoomDialog({ current, onApply, onCancel }: {
   onApply: (zoom: number | 'fit') => void;
   onCancel: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const [preset, setPreset] = useState<number | 'fit' | 'custom'>(
     presets.some(value => value === current) ? current : 'custom');
   const [custom, setCustom] = useState(String(current));
-  useLayoutEffect(() => { if (!dialog.current!.open) dialog.current!.showModal(); }, []);
 
   function apply() {
     if (preset === 'fit') { onApply('fit'); return; }
@@ -27,12 +24,15 @@ export function ZoomDialog({ current, onApply, onCancel }: {
     onApply(preset);
   }
 
-  return <dialog ref={dialog} className="paste-dialog zoom-dialog" aria-label="Zoom"
-    onCancel={event => { event.preventDefault(); onCancel(); }}>
-    <form onSubmit={event => { event.preventDefault(); apply(); }}>
-      <DialogTitleBar><h2>Zoom</h2>
-        <button type="button" className="format-dialog-close" aria-label="Close Zoom" onClick={onCancel}>×</button>
-      </DialogTitleBar>
+  return (
+    <ModalDialog
+      title="Zoom"
+      size="sm"
+      className="zoom-dialog"
+      onSubmit={event => { event.preventDefault(); apply(); }}
+      onCancel={onCancel}
+      footer={<DialogActions onCancel={onCancel} />}
+    >
       <h3 className="zoom-heading">Magnification</h3>
       <div className="zoom-presets" role="radiogroup" aria-label="Magnification">
         {presets.map(value => <label key={value} className="zoom-check">
@@ -53,7 +53,6 @@ export function ZoomDialog({ current, onApply, onCancel }: {
           <span aria-hidden="true">%</span>
         </div>
       </div>
-      <DialogActions onCancel={onCancel} />
-    </form>
-  </dialog>;
+    </ModalDialog>
+  );
 }

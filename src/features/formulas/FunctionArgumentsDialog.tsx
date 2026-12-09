@@ -2,8 +2,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef } from 'react';
 import { previewFormula } from '../../calculation/native-calculator';
 import type { NativeFunction } from '../../calculation/formula-functions';
 import type { CellReference, WorkbookDocument } from '../../core/workbook';
-import { DialogActions } from '../dialogs/DialogActions';
-import { DialogTitleBar } from '../dialogs/DialogTitleBar';
+import { DialogActions, ModalDialog } from '../dialogs';
 import { presentFormula } from './formula-presentation';
 import {
   buildFunctionFormula, functionDescription, initialFunctionArguments, nextVariadicArgument,
@@ -39,7 +38,6 @@ export function FunctionArgumentsDialog({
   readonly onConfirm: (localizedFormula: string) => void;
   readonly onCancel: () => void;
 }) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const inputRefs = useRef<(HTMLInputElement | null)[]>([]);
   const baseId = useId();
 
@@ -54,13 +52,7 @@ export function FunctionArgumentsDialog({
   }, [functionName, values.length]);
 
   useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (suspended) {
-      if (dialog.open) dialog.close();
-      return;
-    }
-    if (!dialog.open) dialog.showModal();
+    if (suspended) return;
     const input = inputRefs.current[activeIndex] ?? inputRefs.current[0];
     input?.focus();
     input?.select();
@@ -105,32 +97,17 @@ export function FunctionArgumentsDialog({
   }
 
   return (
-    <dialog
-      ref={dialogRef}
-      className="paste-dialog function-arguments-dialog"
-      aria-label="Function Arguments"
-      onCancel={event => {
+    <ModalDialog
+      title="Function Arguments"
+      className="function-arguments-dialog"
+      suspended={suspended}
+      onSubmit={event => {
         event.preventDefault();
-        if (!suspended) onCancel();
+        onConfirm(formulaText);
       }}
+      onCancel={onCancel}
+      footer={<DialogActions confirmLabel="OK" onCancel={onCancel} />}
     >
-      <form
-        onSubmit={event => {
-          event.preventDefault();
-          onConfirm(formulaText);
-        }}
-      >
-        <DialogTitleBar>
-          <h2>Function Arguments</h2>
-          <button
-            type="button"
-            className="format-dialog-close"
-            aria-label="Close Function Arguments"
-            onClick={onCancel}
-          >
-            ×
-          </button>
-        </DialogTitleBar>
 
         <fieldset className="function-args-fieldset">
           <legend>{functionName}</legend>
@@ -198,9 +175,6 @@ export function FunctionArgumentsDialog({
             {formulaPreview ? formulaPreview.text : ''}
           </strong>
         </div>
-
-        <DialogActions confirmLabel="OK" onCancel={onCancel} />
-      </form>
-    </dialog>
+    </ModalDialog>
   );
 }

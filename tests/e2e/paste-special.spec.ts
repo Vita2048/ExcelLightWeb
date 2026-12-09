@@ -41,32 +41,17 @@ async function copyActiveElement(page: Page) {
   });
 }
 
-test('Home Paste options quick buttons apply Formatting, No Borders, Values & Number Formatting, Transpose, and Column Widths', async ({ page }) => {
+test('Home Paste options and Paste Special show simple-text choices before copy, then apply Values & Number Formatting, Transpose, Values & Source Formatting, and Paste Link', async ({ page, browserName }) => {
+  test.slow(browserName === 'webkit', 'WebKit ribbon and menu roundtrips are slower on CI');
   await page.goto(path);
   const grid = await go(page, 'A1');
   await pasteEvent(page, '10\t20\n30\t=A1*2');
-  // Format A1:B1 with Bold, Currency, and Outside Borders
+  // Format A1:B1 with Bold and Currency
   await go(page, 'A1');
   await grid.press('Shift+ArrowRight');
   await page.getByRole('button', { name: 'Bold', exact: true }).click();
   await page.getByRole('button', { name: /^Number Format/u }).click();
   await page.getByRole('menuitem', { name: /^Currency\b/u }).click();
-  await page.getByRole('button', { name: 'Borders menu', exact: true }).click();
-  await page.getByRole('group', { name: 'Borders actions' }).getByRole('button', { name: 'Outside Borders', exact: true }).click();
-
-  // Set Column A width to 160 via Home -> Cells -> Format -> Column Width…
-  await go(page, 'A1');
-  await page.getByRole('button', { name: 'Format', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Column Width…', exact: true }).click();
-  const widthDialog = page.getByRole('dialog', { name: 'Column Width', exact: true });
-  await widthDialog.getByRole('spinbutton').fill('160');
-  await widthDialog.getByRole('button', { name: 'OK', exact: true }).click();
-  await expect(widthDialog).toHaveCount(0);
-  await expect(grid).toBeFocused();
-
-  // Populate J1 = 75 before copying A1:B2
-  await go(page, 'J1');
-  await pasteEvent(page, '75');
 
   // Before copying workbook cells, Paste options shows simple-text options only (Paste Options: Paste, Paste Values, Paste Special...)
   await go(page, 'C1');
@@ -98,7 +83,7 @@ test('Home Paste options quick buttons apply Formatting, No Borders, Values & Nu
   await page.getByRole('button', { name: 'Copy', exact: true }).click();
   await expect(grid).toHaveAttribute('data-copy-range', 'A1:B2');
 
-  // Verify Excel-style Paste gallery sections
+  // Verify Excel-style Paste gallery sections and apply Values & Number Formatting at D1
   await go(page, 'D1');
   await page.getByRole('button', { name: 'Paste options', exact: true }).click();
   const gallery = page.getByRole('menu', { name: 'Paste options' });
@@ -116,7 +101,7 @@ test('Home Paste options quick buttons apply Formatting, No Borders, Values & Nu
   await grid.press('ArrowRight');
   await expect(page.getByRole('textbox', { name: 'Name box' })).toHaveValue('F2');
 
-  // 2. Transpose at G1 (A1:B2 -> 2x2)
+  // Transpose at G1 (A1:B2 -> 2x2)
   await go(page, 'G1');
   await page.getByRole('button', { name: 'Paste options', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Transpose', exact: true }).click();
@@ -126,31 +111,7 @@ test('Home Paste options quick buttons apply Formatting, No Borders, Values & Nu
   await expect(cell(page, 'G2', '$20.00')).toBeAttached();
   await expect(cell(page, 'H2', '20')).toBeAttached();
 
-  // 3. Formatting at J1 (keeps existing value 75 in J1, applies Currency format)
-  await go(page, 'J1');
-  await page.getByRole('button', { name: 'Paste options', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Formatting', exact: true }).click();
-  await expect(grid).toBeFocused();
-  await expect(cell(page, 'J1', '$75.00')).toBeAttached();
-
-  // 4. Keep Source Column Widths at L1
-  await go(page, 'L1');
-  await page.getByRole('button', { name: 'Paste options', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Keep Source Column Widths', exact: true }).click();
-  await expect(grid).toBeFocused();
-  await page.getByRole('button', { name: 'Format', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Column Width…', exact: true }).click();
-  await expect(widthDialog.getByRole('spinbutton')).toHaveValue('160');
-  await widthDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(grid).toBeFocused();
-
-  // 5. No Borders, Values & Source Formatting, and Paste Link
-  await go(page, 'N1');
-  await page.getByRole('button', { name: 'Paste options', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'No Borders', exact: true }).click();
-  await expect(grid).toBeFocused();
-  await expect(cell(page, 'N1', '$10.00')).toBeAttached();
-
+  // Values & Source Formatting at D5 and Paste Link at A8
   await go(page, 'D5');
   await page.getByRole('button', { name: 'Paste options', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Values & Source Formatting', exact: true }).click();
@@ -168,6 +129,67 @@ test('Home Paste options quick buttons apply Formatting, No Borders, Values & Nu
   await expect(grid).not.toHaveAttribute('data-copy-range');
   await expect(page.getByRole('button', { name: 'Paste', exact: true })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Paste options', exact: true })).toBeDisabled();
+});
+
+test('Home Paste options quick buttons apply Formatting, Keep Source Column Widths, and No Borders', async ({ page, browserName }) => {
+  test.slow(browserName === 'webkit', 'WebKit ribbon and menu roundtrips are slower on CI');
+  await page.goto(path);
+  const grid = await go(page, 'A1');
+  await pasteEvent(page, '10\t20\n30\t=A1*2');
+  // Format A1:B1 with Bold, Currency, and Outside Borders
+  await go(page, 'A1');
+  await grid.press('Shift+ArrowRight');
+  await page.getByRole('button', { name: 'Bold', exact: true }).click();
+  await page.getByRole('button', { name: /^Number Format/u }).click();
+  await page.getByRole('menuitem', { name: /^Currency\b/u }).click();
+  await page.getByRole('button', { name: 'Borders menu', exact: true }).click();
+  await page.getByRole('group', { name: 'Borders actions' }).getByRole('button', { name: 'Outside Borders', exact: true }).click();
+
+  // Set Column A width to 160 via Home -> Cells -> Format -> Column Width…
+  await go(page, 'A1');
+  await page.getByRole('button', { name: 'Format', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Column Width…', exact: true }).click();
+  const widthDialog = page.getByRole('dialog', { name: 'Column Width', exact: true });
+  await widthDialog.getByRole('spinbutton').fill('160');
+  await widthDialog.getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(widthDialog).toHaveCount(0);
+  await expect(grid).toBeFocused();
+
+  // Populate J1 = 75 before copying A1:B2
+  await go(page, 'J1');
+  await pasteEvent(page, '75');
+
+  // Copy A1:B2
+  await go(page, 'A1');
+  await grid.press('Shift+ArrowRight');
+  await grid.press('Shift+ArrowDown');
+  await page.getByRole('button', { name: 'Copy', exact: true }).click();
+  await expect(grid).toHaveAttribute('data-copy-range', 'A1:B2');
+
+  // 1. Formatting at J1 (keeps existing value 75 in J1, applies Currency format)
+  await go(page, 'J1');
+  await page.getByRole('button', { name: 'Paste options', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Formatting', exact: true }).click();
+  await expect(grid).toBeFocused();
+  await expect(cell(page, 'J1', '$75.00')).toBeAttached();
+
+  // 2. Keep Source Column Widths at L1
+  await go(page, 'L1');
+  await page.getByRole('button', { name: 'Paste options', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Keep Source Column Widths', exact: true }).click();
+  await expect(grid).toBeFocused();
+  await page.getByRole('button', { name: 'Format', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Column Width…', exact: true }).click();
+  await expect(widthDialog.getByRole('spinbutton')).toHaveValue('160');
+  await widthDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(grid).toBeFocused();
+
+  // 3. No Borders at N1
+  await go(page, 'N1');
+  await page.getByRole('button', { name: 'Paste options', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'No Borders', exact: true }).click();
+  await expect(grid).toBeFocused();
+  await expect(cell(page, 'N1', '$10.00')).toBeAttached();
 });
 
 test('Ctrl+Alt+V Paste Special dialog performs Values + Add + Skip blanks + Transpose and restores grid focus', async ({ page }) => {

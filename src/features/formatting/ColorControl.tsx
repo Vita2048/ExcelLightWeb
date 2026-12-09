@@ -103,7 +103,7 @@ export function ColorPickerDialog({ label, value, automatic, ribbon, recentColor
   useLayoutEffect(() => { if (!ref.current!.open) ref.current!.showModal(); }, []);
   function close() { ref.current?.close(); onClose(); }
   function choose(color?: string, custom = false) { close(); onChange(color, custom); }
-  return createPortal(<dialog ref={ref} className="paste-dialog appearance-popover" aria-labelledby={title}
+  return createPortal(<dialog ref={ref} tabIndex={-1} className="el-dialog el-dialog-popover appearance-popover" aria-labelledby={title}
     onCancel={event => { event.preventDefault(); event.stopPropagation(); close(); }}>
     <DialogTitleBar spaced><h2 id={title}>{label}</h2></DialogTitleBar>
     {!customOnly && <><button type="button" onClick={() => choose()}>{automatic ? 'Automatic' : ribbon ? 'No Fill' : 'No Color'}</button>

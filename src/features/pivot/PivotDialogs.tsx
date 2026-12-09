@@ -1,7 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { PivotTableDocument } from '../../core/pivot';
-import { DialogActions } from '../dialogs/DialogActions';
-import { DialogTitleBar } from '../dialogs/DialogTitleBar';
+import { DialogActions, ModalDialog } from '../dialogs';
 import type { PivotPlacement } from './CreatePivotTableDialog';
 
 export function PivotOptionsDialog({
@@ -13,7 +12,6 @@ export function PivotOptionsDialog({
   readonly onSave: (patch: Partial<Omit<PivotTableDocument, 'id' | 'extent'>>) => void;
   readonly onCancel: () => void;
 }) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const emptyInputId = useId();
   const [emptyCellText, setEmptyCellText] = useState(pivot.emptyCellText ?? '');
   const [autoFitColumns, setAutoFitColumns] = useState(pivot.autoFitColumns !== false);
@@ -23,40 +21,25 @@ export function PivotOptionsDialog({
   const [grandTotalCols, setGrandTotalCols] = useState(pivot.grandTotals.columns);
   const [repeatLabels, setRepeatLabels] = useState(Boolean(pivot.repeatLabels));
 
-  useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog && !dialog.open) dialog.showModal();
-  }, []);
-
   return (
-    <dialog
-      ref={dialogRef}
-      className="paste-dialog pivot-options-dialog"
-      aria-label="PivotTable Options"
-      onCancel={event => {
+    <ModalDialog
+      title={`PivotTable Options — ${pivot.name}`}
+      ariaLabel="PivotTable Options"
+      className="pivot-options-dialog"
+      onSubmit={event => {
         event.preventDefault();
-        onCancel();
+        onSave({
+          emptyCellText,
+          autoFitColumns,
+          showButtons,
+          showFieldHeaders,
+          grandTotals: { rows: grandTotalRows, columns: grandTotalCols },
+          repeatLabels,
+        });
       }}
+      onCancel={onCancel}
+      footer={<DialogActions confirmLabel="OK" onCancel={onCancel} />}
     >
-      <form
-        onSubmit={event => {
-          event.preventDefault();
-          onSave({
-            emptyCellText,
-            autoFitColumns,
-            showButtons,
-            showFieldHeaders,
-            grandTotals: { rows: grandTotalRows, columns: grandTotalCols },
-            repeatLabels,
-          });
-        }}
-      >
-        <DialogTitleBar>
-          <h2>PivotTable Options — {pivot.name}</h2>
-          <button type="button" className="format-dialog-close" aria-label="Close PivotTable Options" onClick={onCancel}>
-            ×
-          </button>
-        </DialogTitleBar>
 
         <fieldset className="pivot-dialog-group">
           <legend>Layout &amp; Format</legend>
@@ -99,10 +82,7 @@ export function PivotOptionsDialog({
             <span>Show grand totals for columns</span>
           </label>
         </fieldset>
-
-        <DialogActions confirmLabel="OK" onCancel={onCancel} />
-      </form>
-    </dialog>
+    </ModalDialog>
   );
 }
 
@@ -121,45 +101,27 @@ export function ChangePivotSourceDialog({
   readonly onSubmit: () => string | undefined;
   readonly onCancel: () => void;
 }) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const sourceId = useId();
   const [error, setError] = useState('');
 
   useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (suspended) {
-      if (dialog.open) dialog.close();
-      return;
-    }
-    if (!dialog.open) dialog.showModal();
-    inputRef.current?.focus();
+    if (!suspended) inputRef.current?.focus();
   }, [suspended]);
 
   return (
-    <dialog
-      ref={dialogRef}
-      className="paste-dialog create-pivot-dialog"
-      aria-label="Change PivotTable Data Source"
-      onCancel={event => {
+    <ModalDialog
+      title="Change PivotTable Data Source"
+      className="create-pivot-dialog"
+      suspended={suspended}
+      onSubmit={event => {
         event.preventDefault();
-        if (!suspended) onCancel();
+        const err = onSubmit();
+        if (err) setError(err);
       }}
+      onCancel={onCancel}
+      footer={<DialogActions confirmLabel="OK" onCancel={onCancel} />}
     >
-      <form
-        onSubmit={event => {
-          event.preventDefault();
-          const err = onSubmit();
-          if (err) setError(err);
-        }}
-      >
-        <DialogTitleBar>
-          <h2>Change PivotTable Data Source</h2>
-          <button type="button" className="format-dialog-close" aria-label="Close Change Data Source" onClick={onCancel}>
-            ×
-          </button>
-        </DialogTitleBar>
 
         <fieldset className="pivot-dialog-group">
           <legend>Select a table or range</legend>
@@ -188,9 +150,7 @@ export function ChangePivotSourceDialog({
         </fieldset>
 
         {error && <p className="dialog-error" role="alert">{error}</p>}
-        <DialogActions confirmLabel="OK" onCancel={onCancel} />
-      </form>
-    </dialog>
+    </ModalDialog>
   );
 }
 
@@ -213,45 +173,24 @@ export function MovePivotTableDialog({
   readonly onSubmit: () => string | undefined;
   readonly onCancel: () => void;
 }) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const locationId = useId();
   const newSheetId = useId();
   const existingSheetId = useId();
   const [error, setError] = useState('');
 
-  useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (suspended) {
-      if (dialog.open) dialog.close();
-      return;
-    }
-    if (!dialog.open) dialog.showModal();
-  }, [suspended]);
-
   return (
-    <dialog
-      ref={dialogRef}
-      className="paste-dialog create-pivot-dialog"
-      aria-label="Move PivotTable"
-      onCancel={event => {
+    <ModalDialog
+      title="Move PivotTable"
+      className="create-pivot-dialog"
+      suspended={suspended}
+      onSubmit={event => {
         event.preventDefault();
-        if (!suspended) onCancel();
+        const err = onSubmit();
+        if (err) setError(err);
       }}
+      onCancel={onCancel}
+      footer={<DialogActions confirmLabel="OK" onCancel={onCancel} />}
     >
-      <form
-        onSubmit={event => {
-          event.preventDefault();
-          const err = onSubmit();
-          if (err) setError(err);
-        }}
-      >
-        <DialogTitleBar>
-          <h2>Move PivotTable</h2>
-          <button type="button" className="format-dialog-close" aria-label="Close Move PivotTable" onClick={onCancel}>
-            ×
-          </button>
-        </DialogTitleBar>
 
         <fieldset className="pivot-dialog-group">
           <legend>Choose where you want the PivotTable to be placed</legend>
@@ -307,8 +246,6 @@ export function MovePivotTableDialog({
         </fieldset>
 
         {error && <p className="dialog-error" role="alert">{error}</p>}
-        <DialogActions confirmLabel="OK" onCancel={onCancel} />
-      </form>
-    </dialog>
+    </ModalDialog>
   );
 }

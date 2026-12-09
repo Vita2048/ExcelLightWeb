@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { extractPivotRecords, formatPivotItemLabel } from '../../calculation/pivot-engine';
 import {
   defaultPivotValueLabel,
@@ -10,8 +10,7 @@ import {
   type PivotValueField,
 } from '../../core/pivot';
 import type { CellDocument, WorkbookDocument } from '../../core/workbook';
-import { DialogActions } from '../dialogs/DialogActions';
-import { DialogTitleBar } from '../dialogs/DialogTitleBar';
+import { DialogActions, DialogTabs, ModalDialog } from '../dialogs';
 import { FormatCellsDialog } from '../formatting/FormatCellsDialog';
 
 const aggregationChoices: readonly { readonly id: PivotAggregation; readonly label: string }[] = [
@@ -155,11 +154,6 @@ export function FieldSettingsDialog({
     return ['(previous)', '(next)', ...items];
   }, [records, baseField]);
 
-  useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog && !dialog.open) dialog.showModal();
-  }, []);
-
   const title = request.mode === 'value' ? 'Value Field Settings' : 'Field Settings';
   const needsBaseField = showValuesAs === 'differenceFrom' || showValuesAs === 'percentDifferenceFrom'
     || showValuesAs === 'runningTotalIn' || showValuesAs === 'percentOfParentRowTotal'
@@ -200,74 +194,67 @@ export function FieldSettingsDialog({
 
   return (
     <>
-      <dialog
-        ref={dialogRef}
-        className="paste-dialog field-settings-dialog"
-        aria-label={title}
-        onCancel={event => {
+      <ModalDialog
+        title={title}
+        className="field-settings-dialog"
+        bodyClassName="field-settings-body"
+        dialogRef={dialogRef}
+        onSubmit={event => {
           event.preventDefault();
-          onCancel();
+          handleConfirm();
         }}
+        onCancel={onCancel}
+        footer={
+          <DialogActions
+            confirmLabel="OK"
+            leftSlot={showNumberFormatButton ? (
+              <button
+                ref={numberBtnRef}
+                type="button"
+                className="field-settings-number-btn"
+                onClick={() => setNumberFormatOpen(true)}
+              >
+                Number Format
+              </button>
+            ) : undefined}
+            onCancel={onCancel}
+          />
+        }
       >
-        <form
-          onSubmit={event => {
-            event.preventDefault();
-            handleConfirm();
-          }}
-        >
-          <DialogTitleBar>
-            <h2>{title}</h2>
-            <button
-              type="button"
-              className="format-dialog-close"
-              aria-label={`Close ${title}`}
-              onClick={onCancel}
-            >
-              ×
-            </button>
-          </DialogTitleBar>
+        <div className="field-settings-meta">
+          <span>Source Name:</span>
+          <strong>{request.field.fieldName}</strong>
+        </div>
 
-          <div className="field-settings-meta">
-            <span>Source Name:</span>
-            <strong>{request.field.fieldName}</strong>
-          </div>
+        {request.mode === 'value' ? (
+          <>
+            <div className="field-settings-row">
+              <label htmlFor={customNameId}>Custom Name:</label>
+              <input
+                id={customNameId}
+                type="text"
+                value={customName}
+                onChange={event => {
+                  setCustomEdited(true);
+                  setCustomName(event.currentTarget.value);
+                }}
+              />
+            </div>
 
-          {request.mode === 'value' ? (
-            <>
-              <div className="field-settings-row">
-                <label htmlFor={customNameId}>Custom Name:</label>
-                <input
-                  id={customNameId}
-                  type="text"
-                  value={customName}
-                  onChange={event => {
-                    setCustomEdited(true);
-                    setCustomName(event.currentTarget.value);
-                  }}
-                />
-              </div>
-
-              <div className="find-tabs" role="tablist" aria-label="Value Field Options">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={tab === 'summarize'}
-                  onClick={() => setTab('summarize')}
-                >
-                  Summarize Values By
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={tab === 'showAs'}
-                  onClick={() => setTab('showAs')}
-                >
-                  Show Values As
-                </button>
-              </div>
+            <div className="field-settings-inline-tabs">
+              <DialogTabs
+                inline
+                ariaLabel="Value Field Options"
+                activeTab={tab}
+                onSelect={setTab}
+                tabs={[
+                  { id: 'summarize', label: 'Summarize Values By' },
+                  { id: 'showAs', label: 'Show Values As' },
+                ]}
+              />
 
               {tab === 'summarize' ? (
-                <div className="field-settings-panel">
+                <div className="el-dialog-tabpane-inline field-settings-panel">
                   <span className="field-settings-label">Summarize value field by:</span>
                   <div role="listbox" aria-label="Summarize value field by" className="field-settings-listbox">
                     {aggregationChoices.map(choice => {
@@ -298,7 +285,7 @@ export function FieldSettingsDialog({
                   </div>
                 </div>
               ) : (
-                <div className="field-settings-panel">
+                <div className="el-dialog-tabpane-inline field-settings-panel">
                   <div className="field-settings-row">
                     <label htmlFor={showAsId}>Show values as:</label>
                     <select
@@ -341,8 +328,9 @@ export function FieldSettingsDialog({
                   )}
                 </div>
               )}
-            </>
-          ) : (
+            </div>
+          </>
+        ) : (
             <div className="field-settings-panel">
               <fieldset className="pivot-dialog-group">
                 <legend>Subtotals</legend>
@@ -404,24 +392,7 @@ export function FieldSettingsDialog({
               </fieldset>
             </div>
           )}
-
-          <div className="field-settings-footer">
-            {showNumberFormatButton ? (
-              <button
-                ref={numberBtnRef}
-                type="button"
-                className="field-settings-number-btn"
-                onClick={() => setNumberFormatOpen(true)}
-              >
-                Number Format
-              </button>
-            ) : (
-              <span />
-            )}
-            <DialogActions confirmLabel="OK" onCancel={onCancel} />
-          </div>
-        </form>
-      </dialog>
+      </ModalDialog>
       {numberFormatOpen && (
         <FormatCellsDialog
           cell={sampleCell}

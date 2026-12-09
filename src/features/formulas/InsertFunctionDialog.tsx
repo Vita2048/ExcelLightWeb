@@ -1,7 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { NativeFunction } from '../../calculation/formula-functions';
-import { DialogActions } from '../dialogs/DialogActions';
-import { DialogTitleBar } from '../dialogs/DialogTitleBar';
+import { DialogActions, ModalDialog } from '../dialogs';
 import {
   dialogCategoryOptions, functionCategory, functionDescription, functionSignatureText, searchFunctions,
   type InsertFunctionFilter,
@@ -20,7 +19,6 @@ export function InsertFunctionDialog({
   readonly onInsert: (name: NativeFunction) => void;
   readonly onCancel: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const listbox = useRef<HTMLDivElement>(null);
   const searchId = useId();
@@ -39,7 +37,6 @@ export function InsertFunctionDialog({
   const lastQuery = useRef(query);
 
   useLayoutEffect(() => {
-    if (!dialog.current?.open) dialog.current?.showModal();
     searchInput.current?.focus();
     searchInput.current?.select();
   }, []);
@@ -76,29 +73,17 @@ export function InsertFunctionDialog({
   }
 
   return (
-    <dialog
-      ref={dialog}
-      className="paste-dialog insert-function-dialog"
-      aria-label="Insert Function"
-      onCancel={event => {
+    <ModalDialog
+      title="Insert Function"
+      className="insert-function-dialog"
+      bodyClassName="insert-function-body"
+      onSubmit={event => {
         event.preventDefault();
-        onCancel();
+        if (selected) onInsert(selected);
       }}
+      onCancel={onCancel}
+      footer={<DialogActions confirmLabel="OK" disabled={!selected} onCancel={onCancel} />}
     >
-      <form
-        onSubmit={event => {
-          event.preventDefault();
-          if (selected) onInsert(selected);
-        }}
-      >
-        <DialogTitleBar>
-          <h2>Insert Function</h2>
-          <button type="button" className="format-dialog-close" aria-label="Close Insert Function" onClick={onCancel}>
-            ×
-          </button>
-        </DialogTitleBar>
-
-        <div className="insert-function-body">
           <div className="insert-function-field">
             <label htmlFor={searchId}>Search for a function:</label>
             <div className="insert-function-search">
@@ -172,10 +157,6 @@ export function InsertFunctionDialog({
               <p className="insert-function-desc">Select a category or try another search term.</p>
             )}
           </div>
-        </div>
-
-        <DialogActions confirmLabel="OK" disabled={!selected} onCancel={onCancel} />
-      </form>
-    </dialog>
+    </ModalDialog>
   );
 }

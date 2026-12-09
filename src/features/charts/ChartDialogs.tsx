@@ -15,8 +15,7 @@ import {
   resolveFormulaAreas,
   transposeChartSeries,
 } from '../../charts/chart-data';
-import { DialogActions } from '../dialogs/DialogActions';
-import { DialogTitleBar } from '../dialogs/DialogTitleBar';
+import { DialogActions, ModalDialog } from '../dialogs';
 
 export type SelectDataPickTarget =
   | 'chartRange'
@@ -124,28 +123,10 @@ function EditSeriesDialog({
   readonly onSubmit: () => void;
   readonly onCancel: () => void;
 }) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const nameId = useId();
   const valuesId = useId();
   const xId = useId();
   const sizeId = useId();
-
-  useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (suspended) {
-      if (dialog.open) dialog.close();
-      return;
-    }
-    if (!dialog.open) {
-      // Schedule via microtask so SelectDataDialog's parent showModal() runs first on resume.
-      queueMicrotask(() => {
-        if (dialogRef.current && !dialogRef.current.open) {
-          dialogRef.current.showModal();
-        }
-      });
-    }
-  }, [suspended]);
 
   const namePreview = describeSeriesNamePreview(document, sheetId, nameDraft);
   const valuesPreview = describeSeriesValuesPreview(document, sheetId, valuesDraft);
@@ -153,29 +134,21 @@ function EditSeriesDialog({
   const sizePreview = describeSeriesValuesPreview(document, sheetId, sizeDraft);
 
   return (
-    <dialog
-      ref={dialogRef}
-      className="paste-dialog edit-series-dialog"
-      aria-label="Edit Series"
-      onCancel={event => {
+    <ModalDialog
+      title="Edit Series"
+      className="edit-series-dialog"
+      suspended={suspended}
+      deferShowModal
+      stopCancelPropagation
+      stopSubmitPropagation
+      onSubmit={event => {
         event.preventDefault();
-        event.stopPropagation();
-        onCancel();
+        onSubmit();
       }}
+      onCancel={onCancel}
+      footer={<DialogActions onCancel={onCancel} />}
     >
-      <form
-        onSubmit={event => {
-          event.preventDefault();
-          event.stopPropagation();
-          onSubmit();
-        }}
-      >
-        <DialogTitleBar>
-          <h2>Edit Series</h2>
-          <button type="button" className="format-dialog-close" aria-label="Close Edit Series" onClick={onCancel}>×</button>
-        </DialogTitleBar>
-
-        <div className="edit-series-fields">
+      <div className="edit-series-fields">
           <div className="edit-series-field">
             <label htmlFor={nameId}>Series name:</label>
             <div className="edit-series-input-row">
@@ -284,10 +257,7 @@ function EditSeriesDialog({
             </div>
           )}
         </div>
-
-        <DialogActions onCancel={onCancel} />
-      </form>
-    </dialog>
+    </ModalDialog>
   );
 }
 
@@ -356,14 +326,10 @@ export function SelectDataDialog({
   const lastInferredRangeRef = useRef(initialRange.trim());
 
   useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
     if (suspended || hiddenCellsOpen) {
       if (hiddenCellsOpen) wasHiddenCellsOpen.current = true;
-      if (dialog.open) dialog.close();
       return;
     }
-    if (!dialog.open) dialog.showModal();
     if (wasHiddenCellsOpen.current) {
       wasHiddenCellsOpen.current = false;
       hiddenCellsBtnRef.current?.focus();
@@ -503,36 +469,40 @@ export function SelectDataDialog({
 
   return (
     <>
-      <dialog
-        ref={dialogRef}
-        className="paste-dialog select-data-dialog"
-        aria-label="Select Data Source"
-        onCancel={event => {
+      <ModalDialog
+        title="Select Data Source"
+        className="select-data-dialog"
+        bodyClassName="select-data-body"
+        size="lg"
+        dialogRef={dialogRef}
+        suspended={suspended || hiddenCellsOpen}
+        onSubmit={event => {
           event.preventDefault();
-          onCancel();
+          const clean = rangeText.trim();
+          const sortedHidden = [...hiddenCats].sort((a, b) => a - b);
+          onSubmit({
+            ...(chart.source.kind === 'range' && clean && {
+              source: { kind: 'range', formula: clean.startsWith('=') ? clean : `=${clean}` },
+            }),
+            seriesBy,
+            series,
+            hiddenCategories: sortedHidden.length > 0 ? sortedHidden : undefined,
+            hiddenEmptyMode,
+            showHiddenCells,
+          });
         }}
+        onCancel={onCancel}
+        footer={
+          <DialogActions
+            leftSlot={
+              <button ref={hiddenCellsBtnRef} type="button" onClick={() => setHiddenCellsOpen(true)}>
+                Hidden and Empty Cells
+              </button>
+            }
+            onCancel={onCancel}
+          />
+        }
       >
-        <form
-          onSubmit={event => {
-            event.preventDefault();
-            const clean = rangeText.trim();
-            const sortedHidden = [...hiddenCats].sort((a, b) => a - b);
-            onSubmit({
-              ...(chart.source.kind === 'range' && clean && {
-                source: { kind: 'range', formula: clean.startsWith('=') ? clean : `=${clean}` },
-              }),
-              seriesBy,
-              series,
-              hiddenCategories: sortedHidden.length > 0 ? sortedHidden : undefined,
-              hiddenEmptyMode,
-              showHiddenCells,
-            });
-          }}
-        >
-        <DialogTitleBar>
-          <h2>Select Data Source</h2>
-          <button type="button" className="format-dialog-close" aria-label="Close Select Data Source" onClick={onCancel}>×</button>
-        </DialogTitleBar>
 
         {chart.source.kind === 'range' && (
           <div className="pivot-dialog-range-row">
@@ -721,15 +691,7 @@ export function SelectDataDialog({
             </div>
           </div>
         </div>
-
-          <div className="select-data-bottom">
-            <button ref={hiddenCellsBtnRef} type="button" onClick={() => setHiddenCellsOpen(true)}>
-              Hidden and Empty Cells
-            </button>
-            <DialogActions onCancel={onCancel} />
-          </div>
-        </form>
-      </dialog>
+      </ModalDialog>
 
       {hiddenCellsOpen && (
         <ChartHiddenEmptyCellsDialog
@@ -779,7 +741,6 @@ function ChartHiddenEmptyCellsDialog({
   readonly onSubmit: (mode: ChartHiddenEmptyMode, showHidden: boolean) => void;
   readonly onCancel: () => void;
 }) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const gapRef = useRef<HTMLInputElement>(null);
   const gapId = useId();
   const zeroId = useId();
@@ -789,39 +750,21 @@ function ChartHiddenEmptyCellsDialog({
   const [draftShowHidden, setDraftShowHidden] = useState(showHidden);
 
   useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (!dialog.open) dialog.showModal();
     gapRef.current?.focus();
   }, []);
 
   return (
-    <dialog
-      ref={dialogRef}
-      className="paste-dialog create-sparklines-dialog"
-      aria-label="Hidden and Empty Cell Settings"
-      onCancel={event => {
+    <ModalDialog
+      title="Hidden and Empty Cell Settings"
+      className="create-sparklines-dialog"
+      size="sm"
+      onSubmit={event => {
         event.preventDefault();
-        onCancel();
+        onSubmit(draftMode, draftShowHidden);
       }}
+      onCancel={onCancel}
+      footer={<DialogActions confirmLabel="OK" onCancel={onCancel} />}
     >
-      <form
-        onSubmit={event => {
-          event.preventDefault();
-          onSubmit(draftMode, draftShowHidden);
-        }}
-      >
-        <DialogTitleBar>
-          <h2>Hidden and Empty Cell Settings</h2>
-          <button
-            type="button"
-            className="format-dialog-close"
-            aria-label="Close Hidden and Empty Cell Settings"
-            onClick={onCancel}
-          >
-            ×
-          </button>
-        </DialogTitleBar>
 
         <fieldset className="pivot-dialog-group">
           <legend>Show empty cells as:</legend>
@@ -867,10 +810,7 @@ function ChartHiddenEmptyCellsDialog({
           />
           <label htmlFor={hiddenId}>Show data in hidden rows and columns</label>
         </div>
-
-        <DialogActions confirmLabel="OK" onCancel={onCancel} />
-      </form>
-    </dialog>
+    </ModalDialog>
   );
 }
 
@@ -885,37 +825,22 @@ export function MoveChartDialog({
   readonly onSubmit: (targetSheetId: DocumentId) => void;
   readonly onCancel: () => void;
 }) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const selectId = useId();
   const [targetSheetId, setTargetSheetId] = useState<DocumentId>(chart.placement.sheetId);
 
-  useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (!dialog.open) dialog.showModal();
-  }, []);
-
   return (
-    <dialog
-      ref={dialogRef}
-      className="paste-dialog move-chart-dialog"
-      aria-label="Move Chart"
-      onCancel={event => {
+    <ModalDialog
+      title="Move Chart"
+      className="move-chart-dialog"
+      size="sm"
+      bodyClassName="move-chart-body"
+      onSubmit={event => {
         event.preventDefault();
-        onCancel();
+        onSubmit(targetSheetId);
       }}
+      onCancel={onCancel}
+      footer={<DialogActions onCancel={onCancel} />}
     >
-      <form
-        onSubmit={event => {
-          event.preventDefault();
-          onSubmit(targetSheetId);
-        }}
-      >
-        <DialogTitleBar>
-          <h2>Move Chart</h2>
-          <button type="button" className="format-dialog-close" aria-label="Close Move Chart" onClick={onCancel}>×</button>
-        </DialogTitleBar>
-
         <p className="move-chart-prompt">Choose where you want the chart to be placed:</p>
         <div className="move-chart-row">
           <label htmlFor={selectId}>Object in:</label>
@@ -929,9 +854,6 @@ export function MoveChartDialog({
             ))}
           </select>
         </div>
-
-        <DialogActions onCancel={onCancel} />
-      </form>
-    </dialog>
+    </ModalDialog>
   );
 }
