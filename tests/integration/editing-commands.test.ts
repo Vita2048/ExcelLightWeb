@@ -693,4 +693,65 @@ describe('Sprint 1.3 Paste Special', () => {
     const cut = captureClipboard(s.capture(), range(1, 1), true);
     expect(() => pasteBlock(s.capture(), range(5, 1), cut, 'link', makeId)).toThrow(/not All/);
   });
+
+  it('copies full and partial Dynamic Array spills and PivotTable ranges while guarding partial cuts', () => {
+    const { session: s, range, at, find, set, calculate, makeId } = workbook();
+    const sheetId = s.active.sheets[0]!.id;
+    set(
+      { target: at(1, 1), content: formula('=SEQUENCE(2,2,1,1)'), style: { bold: true } },
+      // Pivot source at D1:E3
+      { target: at(1, 4), content: text('Category') },
+      { target: at(1, 5), content: text('Amount') },
+      { target: at(2, 4), content: text('A') },
+      { target: at(2, 5), content: number(100) },
+      { target: at(3, 4), content: text('B') },
+      { target: at(3, 5), content: number(200) },
+    );
+    calculate();
+    s.execute(createPivotTable(s.capture(), {
+      source: { kind: 'range', area: { sheetId, row: 1, column: 4, rows: 3, columns: 2 } },
+      target: { sheetId, row: 5, column: 4 },
+      rows: [{ fieldName: 'Category' }],
+      values: [{ id: makeId(), fieldName: 'Amount', aggregation: 'sum' }],
+    }, makeId));
+
+    // Copying full Dynamic Array spill A1:B2 serializes all values and pastes both Values and live Formulas cleanly
+    const fullSpillClip = captureClipboard(s.capture(), range(1, 1, 2, 2), false);
+    expect(clipboardText(fullSpillClip)).toBe('=SEQUENCE(2,2,1,1)\t2\r\n3\t4');
+
+    s.execute(pasteBlock(s.capture(), range(10, 1), fullSpillClip, 'values', makeId));
+    expect(find(10, 1)?.content).toEqual(number(1));
+    expect(find(10, 2)?.content).toEqual(number(2));
+    expect(find(11, 1)?.content).toEqual(number(3));
+    expect(find(11, 2)?.content).toEqual(number(4));
+
+    s.execute(pasteBlock(s.capture(), range(15, 1), fullSpillClip, 'all', makeId));
+    calculate();
+    expect(find(15, 1)).toMatchObject({ content: formula('=SEQUENCE(2,2,1,1)'), cache: number(1) });
+    expect(find(15, 2)).toMatchObject({ spillKind: 'formula', content: number(2) });
+    expect(find(16, 1)).toMatchObject({ spillKind: 'formula', content: number(3) });
+    expect(find(16, 2)).toMatchObject({ spillKind: 'formula', content: number(4) });
+
+    // Copying partial spill subset B1:B2 (without anchor A1) pastes spilled scalar values
+    const partialSpillClip = captureClipboard(s.capture(), range(1, 2, 2, 1), false);
+    expect(clipboardText(partialSpillClip)).toBe('2\r\n4');
+    s.execute(pasteBlock(s.capture(), range(10, 4), partialSpillClip, 'all', makeId));
+    expect(find(10, 4)?.content).toEqual(number(2));
+    expect(find(11, 4)?.content).toEqual(number(4));
+
+    // Partial spill cut is rejected; full spill cut moves anchor cleanly without editing spill children directly
+    expect(() => captureClipboard(s.capture(), range(1, 2, 2, 1), true)).toThrow('Cannot cut part of a spilled range.');
+    const fullSpillCut = captureClipboard(s.capture(), range(1, 1, 2, 2), true);
+    s.execute(pasteBlock(s.capture(), range(20, 1), fullSpillCut, 'all', makeId));
+    calculate();
+    expect(find(1, 1)).toBeUndefined();
+    expect(find(20, 1)).toMatchObject({ content: formula('=SEQUENCE(2,2,1,1)'), cache: number(1) });
+    expect(find(21, 2)).toMatchObject({ spillKind: 'formula', content: number(4) });
+
+    // Copying PivotTable cells succeeds while cutting them is rejected
+    const pivotCopy = captureClipboard(s.capture(), range(5, 4, 4, 2), false);
+    s.execute(pasteBlock(s.capture(), range(25, 1), pivotCopy, 'values', makeId));
+    expect(find(25, 1)?.content).toEqual(text('Row Labels'));
+    expect(() => captureClipboard(s.capture(), range(5, 4, 4, 2), true)).toThrow('Cannot cut part of a PivotTable.');
+  });
 });

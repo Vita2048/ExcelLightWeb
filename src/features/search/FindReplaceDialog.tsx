@@ -255,19 +255,15 @@ export function FindReplaceDialog({ replace, history, initialLookIn, onLookIn, o
           </tr>)}</tbody>
         </table>
       </div>}
-      <div className="find-actions">
-        <div className="find-actions-group">
-          {tab === 'replace' && <>
-            <button type="button" onClick={() => runReplace('all')}>Replace All</button>
-            <button type="button" onClick={() => runReplace('one')}>Replace</button>
-          </>}
-        </div>
-        <div className="find-actions-group">
-          <button type="button" onClick={findAll}>Find All</button>
-          <button type="button" className="find-primary" onClick={findNext}>Find Next</button>
-          <button type="button" onClick={onClose}>Close</button>
-        </div>
-      </div>
+    </div>
+    <div className="dialog-actions find-actions">
+      {tab === 'replace' && <div className="dialog-actions-left">
+        <button type="button" onClick={() => runReplace('all')}>Replace All</button>
+        <button type="button" onClick={() => runReplace('one')}>Replace</button>
+      </div>}
+      <button type="button" onClick={findAll}>Find All</button>
+      <button type="button" data-variant="primary" className="find-primary" onClick={findNext}>Find Next</button>
+      <button type="button" onClick={onClose}>Close</button>
     </div>
   </dialog>;
 }

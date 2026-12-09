@@ -23,6 +23,24 @@ async function pasteEvent(page: Page, text: string) {
   }, text);
 }
 
+async function copyEvent(page: Page) {
+  await page.getByRole('grid').evaluate(node => {
+    const transfer = new DataTransfer();
+    const event = new ClipboardEvent('copy', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'clipboardData', { value: transfer });
+    node.dispatchEvent(event);
+  });
+}
+
+async function copyActiveElement(page: Page) {
+  await page.evaluate(() => {
+    const transfer = new DataTransfer();
+    const event = new ClipboardEvent('copy', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'clipboardData', { value: transfer });
+    (document.activeElement ?? document.body).dispatchEvent(event);
+  });
+}
+
 test('Home Paste options quick buttons apply Formatting, No Borders, Values & Number Formatting, Transpose, and Column Widths', async ({ page }) => {
   await page.goto(path);
   const grid = await go(page, 'A1');
@@ -145,12 +163,11 @@ test('Home Paste options quick buttons apply Formatting, No Borders, Values & Nu
   await expect(cell(page, 'A8', '10')).toBeAttached();
   await expect(page.getByRole('textbox', { name: 'Formula bar' })).toHaveValue('=A1');
 
-  // Escape clears green copy marquee and reverts Paste options to simple-text mode
+  // Escape clears green copy marquee and disables Paste & Paste options
   await grid.press('Escape');
   await expect(grid).not.toHaveAttribute('data-copy-range');
-  await page.getByRole('button', { name: 'Paste options', exact: true }).click();
-  await expect(page.getByRole('menu', { name: 'Paste options' }).locator('.paste-gallery-heading')).toHaveText(['Paste Options']);
-  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'Paste', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Paste options', exact: true })).toBeDisabled();
 });
 
 test('Ctrl+Alt+V Paste Special dialog performs Values + Add + Skip blanks + Transpose and restores grid focus', async ({ page }) => {
@@ -290,18 +307,22 @@ test('entering F2 edit mode or copying text clears green copy marquee and switch
   await pasteEvent(page, 'hello\tworld');
   await go(page, 'A1');
   await grid.press('Shift+ArrowRight');
-  await grid.press('Control+c');
+  await copyEvent(page);
   await expect(grid).toHaveAttribute('data-copy-range', 'A1:B1');
 
-  // Pressing F2 clears the green copy marquee immediately
+  // Pressing F2 clears the green copy marquee immediately and disables Paste until text is copied
   await grid.press('F2');
   await expect(grid).not.toHaveAttribute('data-copy-range', /.+/);
+  await expect(page.getByRole('button', { name: 'Paste', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Paste options', exact: true })).toBeDisabled();
 
-  // Copying inside the inline editor leaves the marquee cleared and switches Paste menus to text-only
-  await page.keyboard.press('Control+c');
+  // Copying inside the inline editor re-enables Paste with text-only options and keeps the marquee cleared
+  await copyActiveElement(page);
   await page.keyboard.press('Escape');
   await expect(grid).toBeFocused();
   await expect(grid).not.toHaveAttribute('data-copy-range', /.+/);
+  await expect(page.getByRole('button', { name: 'Paste', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Paste options', exact: true })).toBeEnabled();
 
   await page.getByRole('button', { name: 'Paste options', exact: true }).click();
   const simpleGallery = page.getByRole('menu', { name: 'Paste options' });
@@ -320,11 +341,102 @@ test('entering F2 edit mode or copying text clears green copy marquee and switch
 
   // Copying text in the Name box after copying a cell also clears the green copy marquee
   await go(page, 'A1');
-  await grid.press('Control+c');
+  await copyEvent(page);
   await expect(grid).toHaveAttribute('data-copy-range', 'A1:A1');
   const nameBox = page.getByRole('textbox', { name: 'Name box' });
   await nameBox.click();
   await nameBox.selectText();
-  await page.keyboard.press('Control+c');
+  await copyActiveElement(page);
   await expect(grid).not.toHaveAttribute('data-copy-range', /.+/);
+});
+
+test('Escape or direct typing clears clipboard and disables Paste, image-only clipboard disables Paste, and chevron is centered', async ({ page }) => {
+  await page.goto(path);
+  const grid = await go(page, 'A1');
+
+  // Verify Paste options chevron is horizontally centered under the Paste icon
+  const pasteBtnBox = (await page.getByRole('button', { name: 'Paste', exact: true }).boundingBox())!;
+  const pasteOptsChevronBox = (await page.getByRole('button', { name: 'Paste options', exact: true }).locator('.ribbon-chevron').boundingBox())!;
+  const btnCenter = pasteBtnBox.x + pasteBtnBox.width / 2;
+  const chevronCenter = pasteOptsChevronBox.x + pasteOptsChevronBox.width / 2;
+  expect(Math.abs(btnCenter - chevronCenter)).toBeLessThanOrEqual(2);
+
+  await pasteEvent(page, 'alpha');
+  await go(page, 'A1');
+  await copyEvent(page);
+  await expect(grid).toHaveAttribute('data-copy-range', 'A1:A1');
+  await expect(page.getByRole('button', { name: 'Paste', exact: true })).toBeEnabled();
+
+  // Escape cancels copy and disables Paste & Paste options
+  await grid.press('Escape');
+  await expect(grid).not.toHaveAttribute('data-copy-range', /.+/);
+  await expect(page.getByRole('button', { name: 'Paste', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Paste options', exact: true })).toBeDisabled();
+
+  // Copy again then start typing -> disables Paste & clears marquee
+  await copyEvent(page);
+  await expect(page.getByRole('button', { name: 'Paste', exact: true })).toBeEnabled();
+  await go(page, 'B1');
+  await grid.press('x');
+  await expect(grid).not.toHaveAttribute('data-copy-range', /.+/);
+  await expect(page.getByRole('button', { name: 'Paste', exact: true })).toBeDisabled();
+  await page.keyboard.press('Escape');
+
+  // Image-only clipboard disables Paste and Paste options when permission is granted
+  const imagePage = await page.context().newPage();
+  await imagePage.addInitScript(() => {
+    Object.defineProperty(navigator, 'permissions', {
+      value: { query: async () => ({ state: 'granted' }) },
+    });
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        read: async () => [{ types: ['image/png'], getType: async () => new Blob() }],
+        readText: async () => '',
+        writeText: async () => {},
+      },
+    });
+  });
+  await imagePage.goto(path);
+  await expect(imagePage.getByRole('button', { name: 'Paste', exact: true })).toBeDisabled();
+  await expect(imagePage.getByRole('button', { name: 'Paste options', exact: true })).toBeDisabled();
+  await imagePage.close();
+});
+
+test('selects and copies full and partial Dynamic Array spill ranges without errors', async ({ page }) => {
+  await page.goto(path);
+  const grid = await go(page, 'A1');
+  const formulaBar = page.getByRole('textbox', { name: 'Formula bar' });
+  await formulaBar.fill('=SEQUENCE(2,2)');
+  await formulaBar.press('Enter');
+  await expect(cell(page, 'A1', '1')).toBeAttached();
+  await expect(cell(page, 'B1', '2')).toBeAttached();
+  await expect(cell(page, 'A2', '3')).toBeAttached();
+  await expect(cell(page, 'B2', '4')).toBeAttached();
+
+  // Select full spill A1:B2 and copy -> green copy marquee appears, Paste Values copies scalar values to D1:E2
+  await go(page, 'A1');
+  await grid.press('Shift+ArrowRight');
+  await grid.press('Shift+ArrowDown');
+  await copyEvent(page);
+  await expect(grid).toHaveAttribute('data-copy-range', 'A1:B2');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+
+  await go(page, 'D1');
+  await page.getByRole('button', { name: 'Paste options', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Paste Values', exact: true }).click();
+  await expect(cell(page, 'D1', '1')).toBeAttached();
+  await expect(cell(page, 'E1', '2')).toBeAttached();
+  await expect(cell(page, 'D2', '3')).toBeAttached();
+  await expect(cell(page, 'E2', '4')).toBeAttached();
+
+  // Select partial spill B1:B2 (excluding anchor A1), copy, and Paste copies spilled scalar values to G1:G2
+  await go(page, 'B1');
+  await grid.press('Shift+ArrowDown');
+  await copyEvent(page);
+  await expect(grid).toHaveAttribute('data-copy-range', 'B1:B2');
+
+  await go(page, 'G1');
+  await page.getByRole('button', { name: 'Paste', exact: true }).click();
+  await expect(cell(page, 'G1', '2')).toBeAttached();
+  await expect(cell(page, 'G2', '4')).toBeAttached();
 });

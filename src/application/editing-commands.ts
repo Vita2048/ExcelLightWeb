@@ -177,12 +177,22 @@ export function captureClipboard(basis: WorkbookSnapshot, selection: EditRange, 
   for (let row = range.row; row < range.row + range.rows; row++) {
     for (let column = range.column; column < range.column + range.columns; column++) {
       const cell = findCell(sheet, { row, column });
-      requireDocument(!cell?.spillOwner && !(cell?.content.kind === 'python' && cell.content.block?.spillActive),
-        'Copy or move the complete Python spill.');
+      const isPythonSpill = (Boolean(cell?.spillOwner) && cell?.spillKind !== 'formula' && cell?.spillKind !== 'pivot')
+        || (cell?.content.kind === 'python' && Boolean(cell.content.block?.spillActive));
+      requireDocument(!isPythonSpill, 'Copy or move the complete Python spill.');
       cells.push(cell ?? null);
       const resolved = resolvedCellStyle(sheet, { row, column }, cell);
       const effective = effectiveCellStyle(resolved, { row, column }, sheetTables);
       styles.push(effective ?? null);
+    }
+  }
+  if (cut) {
+    const capturedIds = new Set(cells.filter((c): c is CellDocument => c !== null).map(c => c.id));
+    for (const cell of cells) {
+      if (!cell) continue;
+      requireDocument(cell.spillKind !== 'pivot', 'Cannot cut part of a PivotTable.');
+      requireDocument(!(cell.spillKind === 'formula' && (!cell.spillOwner || !capturedIds.has(cell.spillOwner))),
+        'Cannot cut part of a spilled range.');
     }
   }
   const comments = sheet.comments?.filter(comment => extentContainsCoord(range, comment)) ?? [];
@@ -205,6 +215,11 @@ export function clipboardText(block: ClipboardBlock): string {
   let length = 0;
   for (let row = 0; row < block.range.rows; row++) {
     const fields = block.cells.slice(row * block.range.columns, (row + 1) * block.range.columns).map(cell => {
+      if (cell?.spillKind === 'formula' && cell.content.kind === 'blank' && cell.cache) {
+        const cached = cell.cache;
+        const text = String(cached.value);
+        return cached.kind === 'text' || /[\t\r\n"]/u.test(text) ? '"' + text.replaceAll('"', '""') + '"' : text;
+      }
       const text = entryText(cell ?? undefined);
       return cell?.content.kind === 'text' || /[\t\r\n"]/u.test(text) ? '"' + text.replaceAll('"', '""') + '"' : text;
     });
@@ -421,6 +436,12 @@ function valueOf(cell: CellDocument | null): CellContent {
     if (value.kind === 'boolean') return { kind: 'boolean', value: value.value };
     return { kind: 'text', value: value.value };
   }
+  if (cell?.spillKind === 'formula' && cell.spillOwner) {
+    if (cell.content.kind !== 'blank') return cell.content;
+    if (!cell.cache) return blank;
+    requireDocument(cell.cache.kind !== 'error', 'Paste Values requires a valid scalar formula result.');
+    return cell.cache;
+  }
   if (cell?.content.kind !== 'formula') return cell?.content ?? blank;
   requireDocument(cell.cache && cell.cache.kind !== 'error', 'Paste Values requires a valid scalar formula result.');
   return cell.cache;
@@ -471,6 +492,7 @@ function pasteContentForCell(
   mode: PasteMode,
   operation: PasteOperation,
   transfer: Transfer,
+  spillAnchorCaptured: boolean,
 ): { readonly content: CellContent; readonly style?: CellStyle; readonly preserveStyle: boolean; readonly resetCache: boolean } | undefined {
   if (mode === 'formats') {
     const reconciled = reconcileClearedStyle(sourceStyle, destInheritedStyle);
@@ -482,7 +504,10 @@ function pasteContentForCell(
     };
   }
   const valuesOnly = mode === 'values' || mode === 'valuesAndNumberFormats' || mode === 'valuesAndSourceFormatting';
-  let content: CellContent = valuesOnly ? valueOf(original) : original?.content ?? blank;
+  const spillChild = original?.spillKind === 'formula' && Boolean(original.spillOwner);
+  let content: CellContent = spillChild
+    ? (valuesOnly || !spillAnchorCaptured ? valueOf(original) : blank)
+    : (valuesOnly ? valueOf(original) : original?.content ?? blank);
   if (content.kind === 'formula') content = { kind: 'formula', source: transfer.rewrite(content.source) };
   if (content.kind === 'python') {
     const block = transfer.rewritePython(content.block ?? { id: content.blockId, source: content.source, bindings: [] });
@@ -571,12 +596,13 @@ export function pasteBlock(basis: WorkbookSnapshot, target: EditRange, block: Cl
     },
   });
 
+  const capturedIds = new Set(block.cells.filter((c): c is CellDocument => c !== null).map(c => c.id));
   const edits = new Map<string, CellEdit>();
   const add = (edit: CellEdit) => edits.set(edit.target.sheetId + ':' + cellKey(edit.target), edit);
   const skippedBlankCoords = skipBlanks ? new Set<number>() : undefined;
 
   if (block.cut) {
-    for (const original of block.cells) if (original) {
+    for (const original of block.cells) if (original && !original.spillOwner) {
       add({ target: point(sourceSheet.id, original.row, original.column), content: blank, preserveStyle: false });
     }
   }
@@ -588,7 +614,7 @@ export function pasteBlock(basis: WorkbookSnapshot, target: EditRange, block: Cl
         const srcC = index % block.range.columns;
         const destRow = range.row + tr * effRows + (transpose ? srcC : srcR);
         const destCol = range.column + tc * effColumns + (transpose ? srcR : srcC);
-        const isBlankSource = !original || original.content.kind === 'blank';
+        const isBlankSource = !original || (original.content.kind === 'blank' && !(original.spillKind === 'formula' && original.cache));
         if (skipBlanks && isBlankSource) {
           skippedBlankCoords?.add(cellKey({ row: destRow, column: destCol }));
           return;
@@ -604,6 +630,7 @@ export function pasteBlock(basis: WorkbookSnapshot, target: EditRange, block: Cl
         const transfer = transferFor(cellDr, cellDc);
         const sourceStyle = block.styles ? (block.styles[index] ?? undefined) : original?.style;
         const destInherited = findRowStyle(sheet, destRow) ?? findColumnStyle(sheet, destCol);
+        const spillAnchorCaptured = Boolean(original?.spillKind === 'formula' && original.spillOwner && capturedIds.has(original.spillOwner));
         const prepared = mode === 'link'
           ? {
               content: {
@@ -614,7 +641,7 @@ export function pasteBlock(basis: WorkbookSnapshot, target: EditRange, block: Cl
               preserveStyle: true,
               resetCache: true,
             }
-          : pasteContentForCell(original, sourceStyle, existing, destInherited, mode, operation, transfer);
+          : pasteContentForCell(original, sourceStyle, existing, destInherited, mode, operation, transfer, spillAnchorCaptured);
         if (!prepared) return;
         add({
           target: at,
@@ -745,7 +772,7 @@ export function fill(basis: WorkbookSnapshot, range: EditRange, direction: FillD
         rewrite: source => copyReferences(source, dr, dc),
         rewritePython: prior => ({ ...transformPythonBlock(prior, reference => copyReferences(reference, dr, dc)),
           id: makeId(), status: 'never', placements: [] }),
-      })!;
+      }, false)!;
       edits.push({
         target: at,
         content: prepared.content,

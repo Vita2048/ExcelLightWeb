@@ -41,6 +41,11 @@ test('finds sheet and workbook cells in values and formulas with case, whole-cel
   await expect(find.getByRole('tab', { name: 'Find', exact: true })).toHaveAttribute('aria-selected', 'true');
   await expect(find.getByRole('button', { name: 'Replace All' })).toHaveCount(0);
   await expect(find.getByRole('button', { name: 'Find Next' })).toHaveClass(/find-primary/);
+  const tabPanel = find.getByRole('tabpanel');
+  for (const label of ['Find All', 'Find Next', 'Close']) {
+    await expect(tabPanel.getByRole('button', { name: label, exact: true })).toHaveCount(0);
+    await expect(find.locator('.dialog-actions').getByRole('button', { name: label, exact: true })).toBeVisible();
+  }
   const query = find.getByRole('textbox', { name: 'Find what' });
   await find.getByRole('button', { name: 'Options >>' }).click();
   await expect(find.getByLabel('Look in')).toHaveValue('values');

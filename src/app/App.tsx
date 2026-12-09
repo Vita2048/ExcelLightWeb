@@ -4303,7 +4303,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   }
 
   function openPasteSpecialDialog(targetRanges: readonly EditRange[] = ranges()) {
-    if (!python.barrier() || !editing.commit()) return;
+    if (!python.barrier() || !editing.canPaste || !editing.commit()) return;
     setBrush(undefined);
     setBorderTool(undefined);
     setPasteSpecialError('');
@@ -5415,7 +5415,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         cell={activeCell} style={activeStyle} onNumberFormat={ribbonHandlers.onNumberFormat} onAppearance={ribbonHandlers.onAppearance}
         onAppearanceError={ribbonHandlers.onAppearanceError} onFormatDialog={ribbonHandlers.onFormatDialog}
         painter={painterMode} onPainter={ribbonHandlers.onPainter} view={view} onView={ribbonHandlers.onView}
-        onEdit={ribbonHandlers.onEdit} hasRichClipboard={editing.clipboardRange !== null} onPasteSpecial={ribbonHandlers.onPasteSpecial} onStructure={ribbonHandlers.onStructure}
+        onEdit={ribbonHandlers.onEdit} hasRichClipboard={editing.clipboardRange !== null} canPaste={editing.canPaste} onPasteSpecial={ribbonHandlers.onPasteSpecial} onStructure={ribbonHandlers.onStructure}
         calculationMode={calculation.mode} onCalculationMode={ribbonHandlers.onCalculationMode} pythonOpen={pythonOpen}
         onPython={ribbonHandlers.onPython} onCalculate={ribbonHandlers.onCalculate}
         recentFunctions={recentFunctions} onInsertFunction={ribbonHandlers.onInsertFunction}

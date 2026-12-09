@@ -115,7 +115,7 @@ export function PasteSpecialDialog({ hasRichClipboard = true, error, onSubmit, o
             </div>
           </fieldset>
 
-          <p role="status" className="paste-special-error">{error ?? ''}</p>
+          {error && <p role="status" className="paste-special-error">{error}</p>}
         </div>
       </ModalDialog>
     );
@@ -232,7 +232,7 @@ export function PasteSpecialDialog({ hasRichClipboard = true, error, onSubmit, o
           </label>
         </div>
 
-        <p role="status" className="paste-special-error">{error ?? ''}</p>
+        {error && <p role="status" className="paste-special-error">{error}</p>}
       </div>
     </ModalDialog>
   );

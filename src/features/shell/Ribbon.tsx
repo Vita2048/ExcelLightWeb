@@ -65,6 +65,7 @@ interface RibbonProps {
   readonly onFreeze: (mode: 'panes' | 'topRow' | 'firstColumn' | 'none') => void;
   readonly onEdit: (action: EditAction) => void;
   readonly hasRichClipboard?: boolean;
+  readonly canPaste?: boolean;
   readonly onPasteSpecial?: () => void;
   readonly cell: CellDocument | undefined;
   readonly style?: CellStyle | undefined;
@@ -186,8 +187,9 @@ const textPasteSections: readonly { readonly heading: string; readonly tiles: re
   },
 ];
 
-function PasteGalleryMenu({ hasRichClipboard, onEdit, onPasteSpecial }: {
+function PasteGalleryMenu({ hasRichClipboard, canPaste = true, onEdit, onPasteSpecial }: {
   readonly hasRichClipboard: boolean;
+  readonly canPaste?: boolean;
   readonly onEdit: (action: EditAction) => void;
   readonly onPasteSpecial?: (() => void) | undefined;
 }) {
@@ -195,6 +197,10 @@ function PasteGalleryMenu({ hasRichClipboard, onEdit, onPasteSpecial }: {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!canPaste && open) setOpen(false);
+  }, [canPaste, open]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -261,6 +267,7 @@ function PasteGalleryMenu({ hasRichClipboard, onEdit, onPasteSpecial }: {
       aria-expanded={open}
       aria-controls={open ? id : undefined}
       title="Paste options"
+      disabled={!canPaste}
       onClick={() => setOpen(v => !v)}
       onKeyDown={event => {
         if (event.key === 'ArrowDown') { event.preventDefault(); setOpen(true); }
@@ -338,7 +345,7 @@ function AutoSum({ onEdit }: { onEdit: RibbonProps['onEdit'] }) {
   </div>;
 }
 
-export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBackstage, onFocusGrid, onAlign, onMerge, merged, view, onView, onZoomToSelection, onZoomDialog, frozen, onFreeze, onEdit, hasRichClipboard = false, onPasteSpecial, onStructure, calculationMode,
+export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBackstage, onFocusGrid, onAlign, onMerge, merged, view, onView, onZoomToSelection, onZoomDialog, frozen, onFreeze, onEdit, hasRichClipboard = false, canPaste = true, onPasteSpecial, onStructure, calculationMode,
   onCalculationMode, onCalculate, pythonOpen, onPython, recentFunctions, onInsertFunction, onOpenInsertFunctionDialog, cell, style = cell?.style, onNumberFormat, onAppearance, onAppearanceError, onFormatDialog, painter, onPainter, borders, conditionalFormatting,
   activeTable, onTableRename, onTableResize, onTableChangeDesign, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onRecommendedCharts, onAllCharts, onInsertSparkline, onInsertHyperlink, sparklineRibbon, chartRibbon, pivotRibbon,
   definedNames, activeSheetId, onNameManagerClick, onDefineNameClick, onApplyNamesClick, onUseInFormula, onPasteNamesClick, onCreateFromSelectionClick,
@@ -716,10 +723,10 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
             <fieldset className="clipboard-ribbon">
               <legend>Clipboard</legend>
               <div className="ribbon-stack">
-                <button type="button" className="ribbon-command ribbon-large" onClick={() => onEdit({ kind: 'paste', mode: 'all' })}>
+                <button type="button" className="ribbon-command ribbon-large" disabled={!canPaste} onClick={() => onEdit({ kind: 'paste', mode: 'all' })}>
                   <RibbonGlyph name="paste" size={28} />Paste
                 </button>
-                <PasteGalleryMenu hasRichClipboard={hasRichClipboard} onEdit={onEdit} onPasteSpecial={onPasteSpecial} />
+                <PasteGalleryMenu hasRichClipboard={hasRichClipboard} canPaste={canPaste} onEdit={onEdit} onPasteSpecial={onPasteSpecial} />
               </div>
               <div className="ribbon-stack">
                 <button type="button" className="ribbon-command" onClick={() => onEdit({ kind: 'cut' })}><RibbonGlyph name="cut" />Cut</button>

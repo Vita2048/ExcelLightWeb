@@ -340,3 +340,28 @@ test('styles whole columns and whole rows via header selection, renders far down
   await expect(toolbar(page).getByRole('button', { name: 'Bold', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(() => fillAt(page, 2, 3)).toEqual([255, 255, 0, 255]);
 });
+
+test('Format Cells keeps constant height across tabs and fits Fill without vertical overflow', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(path);
+  const grid = page.getByRole('grid');
+  await grid.press('Control+1');
+  const dialog = page.getByRole('dialog', { name: 'Format Cells' });
+  await expect(dialog).toBeVisible();
+  const initialBox = (await dialog.boundingBox())!;
+
+  const tabs = dialog.getByRole('tablist');
+  for (const tabName of ['Alignment', 'Font', 'Border', 'Fill']) {
+    await tabs.getByRole('tab', { name: tabName, exact: true }).click();
+    const box = (await dialog.boundingBox())!;
+    expect(Math.abs(box.height - initialBox.height)).toBeLessThanOrEqual(1);
+  }
+
+  const panes = dialog.locator('.format-dialog-panes');
+  const fillOverflow = await panes.evaluate(node => ({
+    scrollHeight: node.scrollHeight,
+    clientHeight: node.clientHeight,
+  }));
+  expect(fillOverflow.scrollHeight).toBeLessThanOrEqual(fillOverflow.clientHeight + 1);
+  await dialog.getByRole('button', { name: 'Close Format Cells' }).click();
+});
