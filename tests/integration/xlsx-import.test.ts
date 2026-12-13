@@ -375,7 +375,7 @@ it('imports Excel Tables and worksheet/table-backed PivotTables cleanly and calc
     ),
     'xl/worksheets/sheet2.xml': worksheetXml(
       '<row r="1"><c r="A1" t="inlineStr"><is><t>Region</t></is></c><c r="B1" t="inlineStr"><is><t>Category</t></is></c><c r="C1" t="inlineStr"><is><t>Units</t></is></c><c r="D1" t="inlineStr"><is><t>Unit Price</t></is></c><c r="E1" t="inlineStr"><is><t>Revenue</t></is></c></row>' +
-      '<row r="2"><c r="A2" t="inlineStr"><is><t>North</t></is></c><c r="B2" t="inlineStr"><is><t>Furniture</t></is></c><c r="C2"><v>2</v></c><c r="D2"><v>50</v></c><c r="E2"><f>Orders[[#This Row],[Units]]*Orders[[#This Row],[Unit Price]]</f><v>100</v></c></row>' +
+      '<row r="2"><c r="A2" t="inlineStr"><is><t>North</t></is></c><c r="B2" t="inlineStr"><is><t>Furniture</t></is></c><c r="C2"><v>2</v></c><c r="D2"><v>50</v></c><c r="E2"><f>Orders[[#This Row],[Units]]*Orders[[#This Row],[Unit Price]]</f><v>100</v></c><c r="F2"><f>Orders[[#This Row],[Units]]</f><v>2</v></c></row>' +
       '<row r="3"><c r="A3" t="inlineStr"><is><t>South</t></is></c><c r="B3" t="inlineStr"><is><t>Accessories</t></is></c><c r="C3"><v>4</v></c><c r="D3"><v>50</v></c><c r="E3"><f>Orders[[#This Row],[Units]]*Orders[[#This Row],[Unit Price]]</f><v>200</v></c></row>',
     ).replace('</worksheet>', '<tableParts count="1"><tablePart xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rId1"/></tableParts></worksheet>'),
     'xl/worksheets/_rels/sheet2.xml.rels': '<?xml version="1.0" encoding="UTF-8"?>' +
@@ -431,6 +431,9 @@ it('imports Excel Tables and worksheet/table-backed PivotTables cleanly and calc
   expect(ordersTable?.area).toEqual({ sheetId: document.sheets[1]!.id, row: 1, column: 1, rows: 3, columns: 5 });
   expect(cell(document.sheets[0]!, 9, 2)?.requiresExternalCalculation).toBeUndefined();
   expect(cell(document.sheets[1]!, 2, 5)?.requiresExternalCalculation).toBeUndefined();
+  expect(cell(document.sheets[1]!, 2, 5)?.content).toEqual({ kind: 'formula', source: '=[@Units]*[@[Unit Price]]' });
+  expect(cell(document.sheets[1]!, 3, 5)?.content).toEqual({ kind: 'formula', source: '=[@Units]*[@[Unit Price]]' });
+  expect(cell(document.sheets[1]!, 2, 6)?.content).toEqual({ kind: 'formula', source: '=Orders[@Units]' });
 
   // Native workbook recalculation computes structured refs & row 13 total without #NAME?.
   const recalc = runNativeGeneration(document, 'workbook');

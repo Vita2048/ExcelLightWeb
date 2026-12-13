@@ -66,7 +66,7 @@ import { downloadNativePackage, downloadXlsxFile, fileVersion, hasNativeSavePick
 import { importXlsx, inspectXlsxExport, writeXlsx, type ExchangeIssue } from '../persistence/xlsx';
 import { FileBackstage, type FileAction } from '../features/files/FileBackstage';
 import { FileMessageDialog, OptionsDialog, RecoveryDialog, RemoveWorkspaceDialog, SaveAsDialog, UnsavedChangesDialog,
-  XlsxReportDialog, type ReplacementChoice, type ReportChoice } from '../features/files/FileDialogs';
+  XlsxReportDialog, type OptionsApplyPayload, type ReplacementChoice, type ReportChoice } from '../features/files/FileDialogs';
 import {
   applyNames, changeTableDesign, createNamesFromSelection, createTable, defineName, deleteNames, deleteTableSelection,
   nextTableName, parseNameExtent, pasteNameList, refersTo, renameTable, resizeTable, selectionHasHeaders,
@@ -189,7 +189,24 @@ import type { NativeFunction } from '../calculation/formula-functions';
 import { NativeScheduler, type CalculationMode, type CalculationStatus } from '../calculation/native-scheduler';
 import { documentLimits, findCell, findReferencedCell, newWorkbook, resolvedCellStyle, worksheetViewport, type CellBorder, type CellExtent, type CellReference, type CellStyle, type Coordinate, type DocumentId, type WorkbookDocument } from '../core/workbook';
 import { requireDocument } from '../core/workbook-validation';
-import { Ribbon, type SheetView } from '../features/shell/Ribbon';
+import {
+  findCircularReferences,
+  formatAuditAreaLabel,
+  removeArrows,
+  traceDependentsStep,
+  traceErrorArrows,
+  tracePrecedentsStep,
+  type AuditArea,
+  type AuditArrow,
+  type CircularReferenceEntry,
+  type CrossSheetLink,
+  type WatchEntry,
+} from '../calculation/formula-auditing';
+import { ErrorCheckingDialog } from '../features/formulas/ErrorCheckingDialog';
+import { EvaluateFormulaDialog } from '../features/formulas/EvaluateFormulaDialog';
+import { AddWatchDialog, AuditJumpDialog } from '../features/formulas/FormulaAuditingDialogs';
+import { WatchWindowPane } from '../features/formulas/WatchWindowPane';
+import { Ribbon, type FormulaAuditingRibbonProps, type SheetView } from '../features/shell/Ribbon';
 import { CellEditor, type CellEditorProps } from '../features/editing/CellEditor';
 import { PasteTextDialog } from '../features/editing/PasteTextDialog';
 import { PasteSpecialDialog } from '../features/editing/PasteSpecialDialog';
@@ -380,7 +397,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const [replacementPrompt, setReplacementPrompt] = useState(false);
   const replacementResolver = useRef<((choice: ReplacementChoice) => void) | undefined>(undefined);
   const [optionsOpen, setOptionsOpen] = useState(false);
-  const optionsResolver = useRef<((options: { readonly nativeCalculation: CalculationMode; readonly pythonCalculation: CalculationMode } | null) => void) | undefined>(undefined);
+  const optionsResolver = useRef<((options: OptionsApplyPayload | null) => void) | undefined>(undefined);
   const [saveAsOpen, setSaveAsOpen] = useState(false);
   const [saveNamePurpose, setSaveNamePurpose] = useState<'browser-save' | 'local-save-as'>('local-save-as');
   const saveAsResolver = useRef<((name: string | null) => void) | undefined>(undefined);
@@ -655,6 +672,15 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const [editingComment, setEditingComment] = useState<EditingCommentState | undefined>(undefined);
   const [previewedComment, setPreviewedComment] = useState<{ readonly sheetId: DocumentId; readonly row: number; readonly column: number } | undefined>(undefined);
   const [showAllComments, setShowAllComments] = useState(false);
+  const [auditArrows, setAuditArrows] = useState<readonly AuditArrow[]>([]);
+  const [watchWindowOpen, setWatchWindowOpen] = useState(false);
+  const [watchEntries, setWatchEntries] = useState<readonly WatchEntry[]>([]);
+  const [evaluateFormulaTarget, setEvaluateFormulaTarget] = useState<CellReference>();
+  const [errorCheckingOpen, setErrorCheckingOpen] = useState(false);
+  const [addWatchOpen, setAddWatchOpen] = useState(false);
+  const [auditJumpTargets, setAuditJumpTargets] = useState<readonly CrossSheetLink[]>();
+  const [ignoredErrors, setIgnoredErrors] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const circularReferences = useMemo(() => findCircularReferences(snapshot.document), [snapshot.document]);
   const [hyperlinkDialog, setHyperlinkDialog] = useState<{
     readonly sheetId: DocumentId;
     readonly anchor: Coordinate;
@@ -900,14 +926,14 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     resolve?.(name);
   }
 
-  function askOptions(): Promise<{ readonly nativeCalculation: CalculationMode; readonly pythonCalculation: CalculationMode } | null> {
+  function askOptions(): Promise<OptionsApplyPayload | null> {
     return new Promise(resolve => {
       optionsResolver.current = resolve;
       setOptionsOpen(true);
     });
   }
 
-  function finishOptions(options: { readonly nativeCalculation: CalculationMode; readonly pythonCalculation: CalculationMode } | null) {
+  function finishOptions(options: OptionsApplyPayload | null) {
     const resolve = optionsResolver.current;
     optionsResolver.current = undefined;
     setOptionsOpen(false);
@@ -962,6 +988,13 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     setValidationCircleSheets(new Set());
     setValidationDialogDraft(undefined);
     setValidationViolation(undefined);
+    setAuditArrows([]);
+    setWatchEntries([]);
+    setEvaluateFormulaTarget(undefined);
+    setErrorCheckingOpen(false);
+    setAddWatchOpen(false);
+    setAuditJumpTargets(undefined);
+    setIgnoredErrors(new Map());
     editing.selectionChanged();
     editing.clearCut();
     editing.clearStatus();
@@ -5222,6 +5255,193 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onToggleCommentVisible: () => handleToggleCommentVisible(),
     onToggleShowAllComments: () => handleToggleShowAllComments(),
   };
+  useEffect(() => {
+    const validIds = new Set(snapshot.document.sheets.map(item => item.id));
+    setWatchEntries(current =>
+      current.some(entry => !validIds.has(entry.sheetId))
+        ? current.filter(entry => validIds.has(entry.sheetId))
+        : current,
+    );
+    setAuditArrows(current =>
+      current.some(arrow => !validIds.has(arrow.from.sheetId) || !validIds.has(arrow.to.sheetId))
+        ? current.filter(arrow => validIds.has(arrow.from.sheetId) && validIds.has(arrow.to.sheetId))
+        : current,
+    );
+  }, [snapshot.document.sheets]);
+
+  function handleIgnoreError(target: CellReference, formulaSource: string) {
+    const key = `${target.sheetId}:${target.row}:${target.column}`;
+    setIgnoredErrors(current => {
+      const next = new Map(current);
+      next.set(key, formulaSource);
+      return next;
+    });
+    scheduleFocusGrid();
+  }
+
+  function handleResetIgnoredErrors() {
+    setIgnoredErrors(new Map());
+  }
+
+  function handleOpenOptionsDialog() {
+    setErrorCheckingOpen(false);
+    requestAnimationFrame(() => {
+      void runFileAction('options');
+    });
+  }
+
+  function handleEditCellInFormulaBar(target: CellReference) {
+    setErrorCheckingOpen(false);
+    navigateToAuditRange({
+      sheetId: target.sheetId,
+      top: target.row,
+      left: target.column,
+      bottom: target.row,
+      right: target.column,
+    }, false);
+    const cellDoc = findReferencedCell(session.capture().document, target);
+    const text = editing.editorText(cellDoc);
+    requestAnimationFrame(() => {
+      editing.begin(target, 'formula', undefined, false, { start: text.length, end: text.length });
+    });
+  }
+
+  function navigateToAuditRange(
+    area: { readonly sheetId: DocumentId; readonly top: number; readonly left: number; readonly bottom: number; readonly right: number },
+    focus = true,
+  ) {
+    const targetSheet = snapshot.document.sheets.find(item => item.id === area.sheetId && !item.hidden);
+    if (!targetSheet) return;
+    const next: GridSelection = {
+      anchor: { row: area.top, column: area.left },
+      end: { row: area.bottom, column: area.right },
+      kind: 'cells',
+      additional: [],
+    };
+    setSelections(current => new Map(current).set(targetSheet.id, next));
+    if (targetSheet.id !== sheet.id) {
+      requestedFocus.current = focus;
+      setActiveSheetId(targetSheet.id);
+    }
+    requestAnimationFrame(() => {
+      worksheet.current?.reveal(next.anchor);
+      if (focus) worksheet.current?.focus();
+    });
+  }
+
+  function handleTracePrecedents() {
+    if (!editing.commit()) return;
+    setAuditArrows(current => tracePrecedentsStep(snapshot.document, activeTarget, current));
+    scheduleFocusGrid();
+  }
+
+  function handleTraceDependents() {
+    if (!editing.commit()) return;
+    setAuditArrows(current => traceDependentsStep(snapshot.document, activeTarget, current));
+    scheduleFocusGrid();
+  }
+
+  function handleRemoveArrows(scope: 'all' | 'precedents' | 'dependents') {
+    setAuditArrows(current => removeArrows(current, scope));
+    scheduleFocusGrid();
+  }
+
+  function handleTraceError(target?: CellReference) {
+    if (!editing.commit()) return;
+    const resolvedTarget = target ?? activeTarget;
+    const traced = traceErrorArrows(snapshot.document, resolvedTarget);
+    if (traced.length > 0) {
+      setAuditArrows(current => {
+        const seen = new Set(current.map(item => item.id));
+        const additions = traced.filter(item => !seen.has(item.id));
+        return additions.length ? [...current, ...additions] : current;
+      });
+    }
+    scheduleFocusGrid();
+  }
+
+  function handleErrorChecking() {
+    if (!editing.commit()) return;
+    setErrorCheckingOpen(true);
+  }
+
+  function handleEvaluateFormula(target?: CellReference) {
+    if (!editing.commit()) return;
+    setEvaluateFormulaTarget(target ?? activeTarget);
+  }
+
+  function handleJumpCircular(entry: CircularReferenceEntry) {
+    if (!editing.commit()) return;
+    navigateToAuditRange({
+      sheetId: entry.target.sheetId,
+      top: entry.target.row,
+      left: entry.target.column,
+      bottom: entry.target.row,
+      right: entry.target.column,
+    }, true);
+  }
+
+  function handleAddWatchConfirm(area: AuditArea) {
+    setWatchEntries(current => {
+      const existingKeys = new Set(current.map(item => `${item.sheetId}:${item.row}:${item.column}`));
+      const additions: WatchEntry[] = [];
+      for (let row = area.top; row <= area.bottom; row++) {
+        for (let column = area.left; column <= area.right; column++) {
+          const key = `${area.sheetId}:${row}:${column}`;
+          if (existingKeys.has(key)) continue;
+          existingKeys.add(key);
+          additions.push({ id: makeId(), sheetId: area.sheetId, row, column });
+        }
+      }
+      return additions.length ? [...current, ...additions] : current;
+    });
+    setAddWatchOpen(false);
+    setWatchWindowOpen(true);
+    scheduleFocusGrid();
+  }
+
+  function handleAuditJump(links: readonly CrossSheetLink[]) {
+    if (links.length === 1) {
+      navigateToAuditRange(links[0]!, true);
+    } else if (links.length > 1) {
+      setAuditJumpTargets(links);
+    }
+  }
+
+  const auditingCallbacksRef = useRef({
+    onTracePrecedents: () => handleTracePrecedents(),
+    onTraceDependents: () => handleTraceDependents(),
+    onRemoveArrows: (scope: 'all' | 'precedents' | 'dependents') => handleRemoveArrows(scope),
+    onErrorChecking: () => handleErrorChecking(),
+    onTraceError: () => handleTraceError(),
+    onJumpCircular: (entry: CircularReferenceEntry) => handleJumpCircular(entry),
+    onEvaluateFormula: () => handleEvaluateFormula(),
+    onToggleWatchWindow: () => { setWatchWindowOpen(open => !open); scheduleFocusGrid(); },
+  });
+  auditingCallbacksRef.current = {
+    onTracePrecedents: () => handleTracePrecedents(),
+    onTraceDependents: () => handleTraceDependents(),
+    onRemoveArrows: scope => handleRemoveArrows(scope),
+    onErrorChecking: () => handleErrorChecking(),
+    onTraceError: () => handleTraceError(),
+    onJumpCircular: entry => handleJumpCircular(entry),
+    onEvaluateFormula: () => handleEvaluateFormula(),
+    onToggleWatchWindow: () => { setWatchWindowOpen(open => !open); scheduleFocusGrid(); },
+  };
+  const auditingRibbonProps = useMemo<FormulaAuditingRibbonProps>(() => ({
+    hasArrows: auditArrows.length > 0,
+    circularReferences,
+    watchWindowOpen,
+    onTracePrecedents: () => auditingCallbacksRef.current.onTracePrecedents(),
+    onTraceDependents: () => auditingCallbacksRef.current.onTraceDependents(),
+    onRemoveArrows: scope => auditingCallbacksRef.current.onRemoveArrows(scope),
+    onErrorChecking: () => auditingCallbacksRef.current.onErrorChecking(),
+    onTraceError: () => auditingCallbacksRef.current.onTraceError(),
+    onJumpCircular: entry => auditingCallbacksRef.current.onJumpCircular(entry),
+    onEvaluateFormula: () => auditingCallbacksRef.current.onEvaluateFormula(),
+    onToggleWatchWindow: () => auditingCallbacksRef.current.onToggleWatchWindow(),
+  }), [auditArrows.length, circularReferences, watchWindowOpen]);
+
   const commentsRibbonProps = useMemo<ReviewCommentsRibbonProps>(() => {
     const anchor = resolveCommentAnchor(sheet, selection.anchor);
     const activeComment = findCommentAt(sheet, anchor);
@@ -5455,6 +5675,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           onClearCircles: handleClearValidationCircles,
         }}
         comments={commentsRibbonProps}
+        auditing={auditingRibbonProps}
       />
 
       <main className="workbook" aria-label="Workbook" inert={backstageOpen || !!workspaceConflict}>
@@ -5575,6 +5796,15 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             onCancelNewComment={handleCancelNewComment}
             onMoveResizeComment={handleMoveResizeComment}
             onActivateHyperlink={handleActivateHyperlink}
+            auditArrows={auditArrows}
+            onAuditJump={handleAuditJump}
+            backgroundErrorChecking={preferences.backgroundErrorChecking ?? true}
+            errorIndicatorColor={preferences.errorIndicatorColor ?? '00B050'}
+            ignoredErrors={ignoredErrors}
+            onIgnoreError={handleIgnoreError}
+            onEvaluateErrorCell={target => handleEvaluateFormula(target)}
+            onEditErrorInFormulaBar={handleEditCellInFormulaBar}
+            onOpenErrorOptions={handleOpenOptionsDialog}
           />
           {pythonOpen && <>
             <div className="python-divider" role="separator" aria-label="Resize Python workspace"
@@ -5626,6 +5856,26 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             />
           </>}
         </div>
+        {watchWindowOpen && (
+          <WatchWindowPane
+            workbookName={activeFile.name}
+            document={snapshot.document}
+            entries={watchEntries}
+            onAddWatch={() => setAddWatchOpen(true)}
+            onDeleteWatches={ids => {
+              const remove = new Set(ids);
+              setWatchEntries(current => current.filter(item => !remove.has(item.id)));
+            }}
+            onNavigate={target => navigateToAuditRange({
+              sheetId: target.sheetId,
+              top: target.row,
+              left: target.column,
+              bottom: target.row,
+              right: target.column,
+            }, true)}
+            onClose={() => { setWatchWindowOpen(false); scheduleFocusGrid(); }}
+          />
+        )}
         <nav className="sheet-strip" aria-label="Worksheets">
           <div className="sheet-navigation">
             <button type="button" className="icon-button" aria-label="Previous sheet" disabled={sheetIndex === 0}
@@ -5789,7 +6039,13 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         {...(storageError ? { storageError } : {})} />
       {pendingRecovery && <RecoveryDialog recovery={pendingRecovery} onChoice={choice => { void chooseRecovery(choice); }} />}
       {replacementPrompt && <UnsavedChangesDialog name={activeFile.name} onChoice={chooseReplacement} />}
-      {optionsOpen && <OptionsDialog preferences={preferences} onApply={finishOptions} onCancel={() => finishOptions(null)} />}
+      {optionsOpen && <OptionsDialog
+        preferences={preferences}
+        ignoredErrorCount={ignoredErrors.size}
+        onResetIgnoredErrors={handleResetIgnoredErrors}
+        onApply={finishOptions}
+        onCancel={() => finishOptions(null)}
+      />}
       {saveAsOpen && <SaveAsDialog initialName={activeFile.name} purpose={saveNamePurpose}
         onSave={finishSaveAsName} onCancel={() => finishSaveAsName(null)} />}
       {workspaceToRemove && <RemoveWorkspaceDialog name={workspaceToRemove.name}
@@ -6331,6 +6587,62 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         onPickRange={handlePickRangeFromFunctionArgs}
         onConfirm={handleConfirmFunctionArgs}
         onCancel={() => { setFunctionArgsDialog(undefined); scheduleFocusGrid(); }}
+      />}
+      {evaluateFormulaTarget && <EvaluateFormulaDialog
+        document={snapshot.document}
+        target={evaluateFormulaTarget}
+        separator={separator}
+        locale={locale}
+        onClose={() => { setEvaluateFormulaTarget(undefined); scheduleFocusGrid(); }}
+      />}
+      {errorCheckingOpen && <ErrorCheckingDialog
+        document={snapshot.document}
+        activeSheetId={sheet.id}
+        ignoredErrors={ignoredErrors}
+        onNavigate={target => navigateToAuditRange({
+          sheetId: target.sheetId,
+          top: target.row,
+          left: target.column,
+          bottom: target.row,
+          right: target.column,
+        }, false)}
+        onTraceError={target => {
+          setErrorCheckingOpen(false);
+          navigateToAuditRange({
+            sheetId: target.sheetId,
+            top: target.row,
+            left: target.column,
+            bottom: target.row,
+            right: target.column,
+          }, false);
+          handleTraceError(target);
+        }}
+        onEvaluateFormula={target => {
+          setErrorCheckingOpen(false);
+          setEvaluateFormulaTarget(target);
+        }}
+        onIgnoreError={handleIgnoreError}
+        onEditInFormulaBar={handleEditCellInFormulaBar}
+        onOpenOptions={handleOpenOptionsDialog}
+        onClose={() => { setErrorCheckingOpen(false); scheduleFocusGrid(); }}
+      />}
+      {addWatchOpen && <AddWatchDialog
+        document={snapshot.document}
+        activeSheetId={sheet.id}
+        initialReference={(() => {
+          const area = primaryArea(selection);
+          return formatAuditAreaLabel({ sheetId: sheet.id, ...area }, sheet.name, false);
+        })()}
+        onConfirm={handleAddWatchConfirm}
+        onCancel={() => { setAddWatchOpen(false); scheduleFocusGrid(); }}
+      />}
+      {auditJumpTargets && <AuditJumpDialog
+        links={auditJumpTargets}
+        onSelect={link => {
+          setAuditJumpTargets(undefined);
+          navigateToAuditRange(link, true);
+        }}
+        onCancel={() => { setAuditJumpTargets(undefined); scheduleFocusGrid(); }}
       />}
       {filterMenu && <FilterDropdown anchor={filterMenu.anchor} header={filterMenu.header}
         textColumn={filterMenu.textColumn} values={filterMenu.values} colors={filterMenu.colors}

@@ -1,4 +1,7 @@
-import { parseFormula, type FormulaExpression } from '../../core/formula-references';
+import { escapeStructuredColumn, parseFormula, type FormulaExpression } from '../../core/formula-references';
+import type { WorkbookName } from '../../core/workbook';
+import { lastColumn, lastRow } from '../../core/workbook-names';
+import { ordinalNameKey } from '../../core/workbook-validation';
 
 const xlwsFunctions = new Set(['FILTER', 'SORT']);
 
@@ -138,4 +141,70 @@ export function isDynamicArrayFormula(source: string): boolean {
   } catch {
     return false;
   }
+}
+
+const simpleStructuredColumnPattern = /^[\p{L}_][\p{L}\p{N}_.]*$/u;
+
+/**
+ * Normalizes legacy OOXML `Table[[#This Row],[Col]]` structured references into Excel's
+ * modern `[@Col]` / `[@[Col]]` shorthand (omitting the table prefix inside the same table).
+ */
+export function normalizeStructuredReferencesForImport(
+  source: string,
+  tables: readonly WorkbookName[],
+  sheetId: string,
+  row: number,
+  column: number,
+): string {
+  if (!source.includes('#')) return source;
+  let parsed: ReturnType<typeof parseFormula>;
+  try {
+    parsed = parseFormula(source);
+  } catch {
+    return source;
+  }
+  if (parsed.structuredReferences.length === 0) return source;
+
+  const enclosingTable = tables.find(
+    entry =>
+      entry.isTable &&
+      !entry.area.invalid &&
+      entry.area.sheetId === sheetId &&
+      row >= entry.area.row &&
+      row <= lastRow(entry.area) &&
+      column >= entry.area.column &&
+      column <= lastColumn(entry.area),
+  );
+
+  const edits: { readonly start: number; readonly end: number; readonly text: string }[] = [];
+  for (const ref of parsed.structuredReferences) {
+    if (ref.specifiers.length !== 1 || ref.specifiers[0] !== '#This Row') continue;
+    const sameTable =
+      enclosingTable !== undefined &&
+      (ref.table === undefined || ordinalNameKey(ref.table) === ordinalNameKey(enclosingTable.name));
+    const tablePrefix = sameTable ? '' : (ref.table ?? '');
+
+    let replacement: string;
+    if (ref.startColumn !== undefined && ref.endColumn === undefined) {
+      const escaped = escapeStructuredColumn(ref.startColumn);
+      replacement = simpleStructuredColumnPattern.test(ref.startColumn)
+        ? `${tablePrefix}[@${escaped}]`
+        : `${tablePrefix}[@[${escaped}]]`;
+    } else if (ref.startColumn !== undefined && ref.endColumn !== undefined) {
+      const startEsc = escapeStructuredColumn(ref.startColumn);
+      const endEsc = escapeStructuredColumn(ref.endColumn);
+      replacement = `${tablePrefix}[@[${startEsc}]:[${endEsc}]]`;
+    } else {
+      replacement = `${tablePrefix}[@]`;
+    }
+    edits.push({ start: ref.start, end: ref.end, text: replacement });
+  }
+  if (edits.length === 0) return source;
+
+  edits.sort((a, b) => b.start - a.start);
+  let out = source;
+  for (const edit of edits) {
+    out = out.slice(0, edit.start) + edit.text + out.slice(edit.end);
+  }
+  return out;
 }

@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
+import type { CircularReferenceEntry } from '../../calculation/formula-auditing';
 import type { NativeFunction } from '../../calculation/formula-functions';
 import type { CalculationMode } from '../../calculation/native-scheduler';
 import type { EditAction } from '../editing/useWorksheetEditing';
@@ -127,6 +128,21 @@ interface RibbonProps {
     readonly onClearCircles: () => void;
   };
   readonly comments?: ReviewCommentsRibbonProps;
+  readonly auditing?: FormulaAuditingRibbonProps;
+}
+
+export interface FormulaAuditingRibbonProps {
+  readonly hasArrows: boolean;
+  readonly circularReferences: readonly CircularReferenceEntry[];
+  readonly watchWindowOpen: boolean;
+  readonly onTracePrecedents: () => void;
+  readonly onTraceDependents: () => void;
+  readonly onRemoveArrows: (scope: 'all' | 'precedents' | 'dependents') => void;
+  readonly onErrorChecking: () => void;
+  readonly onTraceError: () => void;
+  readonly onJumpCircular: (entry: CircularReferenceEntry) => void;
+  readonly onEvaluateFormula: () => void;
+  readonly onToggleWatchWindow: () => void;
 }
 
 function EditMenu({ label, choices, onEdit }: {
@@ -349,7 +365,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
   onCalculationMode, onCalculate, pythonOpen, onPython, recentFunctions, onInsertFunction, onOpenInsertFunctionDialog, cell, style = cell?.style, onNumberFormat, onAppearance, onAppearanceError, onFormatDialog, painter, onPainter, borders, conditionalFormatting,
   activeTable, onTableRename, onTableResize, onTableChangeDesign, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onRecommendedCharts, onAllCharts, onInsertSparkline, onInsertHyperlink, sparklineRibbon, chartRibbon, pivotRibbon,
   definedNames, activeSheetId, onNameManagerClick, onDefineNameClick, onApplyNamesClick, onUseInFormula, onPasteNamesClick, onCreateFromSelectionClick,
-  filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter, onFlashFill, onRemoveDuplicates, onFind, onReplace, dataValidation, comments }: RibbonProps) {
+  filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter, onFlashFill, onRemoveDuplicates, onFind, onReplace, dataValidation, comments, auditing }: RibbonProps) {
   const [active, setActive] = useState<string>('Home');
   const [trackedTableId, setTrackedTableId] = useState<string | undefined>(undefined);
   const [knownTables, setKnownTables] = useState<ReadonlySet<string>>(() => new Set());
@@ -814,11 +830,6 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
               />
             </fieldset>
             <fieldset>
-              <legend>Formula Auditing</legend>
-              <button type="button" className="ribbon-command" aria-pressed={view.showFormulas}
-                onClick={() => onView({ showFormulas: !view.showFormulas })}><RibbonGlyph name="Insert Function" />Show Formulas</button>
-            </fieldset>
-            <fieldset>
               <legend>Defined Names</legend>
               <button type="button" className="ribbon-command ribbon-large" onClick={onNameManagerClick}>
                 <RibbonGlyph name="Name Manager" size={32} />Name<br />Manager
@@ -854,6 +865,84 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
                   <RibbonGlyph name="Create from Selection" />Create from Selection
                 </button>
               </div>
+            </fieldset>
+            <fieldset>
+              <legend>Formula Auditing</legend>
+              <div className="ribbon-stack formula-auditing-stack">
+                <button type="button" className="ribbon-command" onClick={auditing?.onTracePrecedents}>
+                  <RibbonGlyph name="Trace Precedents" />Trace Precedents
+                </button>
+                <button type="button" className="ribbon-command" onClick={auditing?.onTraceDependents}>
+                  <RibbonGlyph name="Trace Dependents" />Trace Dependents
+                </button>
+                <div className="ribbon-split">
+                  <button
+                    type="button"
+                    className="ribbon-command"
+                    onClick={() => auditing?.onRemoveArrows('all')}
+                  >
+                    <RibbonGlyph name="Remove Arrows" />Remove Arrows
+                  </button>
+                  <RibbonFlyout
+                    label="Remove Arrows options"
+                    caption=""
+                    preserveFocus
+                    items={[
+                      { label: 'Remove Arrows', icon: 'Remove Arrows', select: () => { auditing?.onRemoveArrows('all'); onFocusGrid?.(); } },
+                      { label: 'Remove Precedent Arrows', icon: 'Remove Precedent Arrows', divider: true, disabled: !auditing?.hasArrows, select: () => { auditing?.onRemoveArrows('precedents'); onFocusGrid?.(); } },
+                      { label: 'Remove Dependent Arrows', icon: 'Remove Dependent Arrows', disabled: !auditing?.hasArrows, select: () => { auditing?.onRemoveArrows('dependents'); onFocusGrid?.(); } },
+                    ]}
+                  />
+                </div>
+              </div>
+              <div className="ribbon-stack formula-auditing-stack">
+                <button
+                  type="button"
+                  className="ribbon-command"
+                  aria-pressed={view.showFormulas}
+                  onClick={() => onView({ showFormulas: !view.showFormulas })}
+                >
+                  <RibbonGlyph name="Show Formulas" />Show Formulas
+                </button>
+                <div className="ribbon-split">
+                  <button
+                    type="button"
+                    className="ribbon-command"
+                    onClick={auditing?.onErrorChecking}
+                  >
+                    <RibbonGlyph name="Error Checking" />Error Checking
+                  </button>
+                  <RibbonFlyout
+                    label="Error Checking options"
+                    caption=""
+                    items={[
+                      { label: 'Error Checking...', icon: 'Error Checking', select: () => auditing?.onErrorChecking() },
+                      { label: 'Trace Error', icon: 'Trace Error', select: () => { auditing?.onTraceError(); onFocusGrid?.(); } },
+                      {
+                        label: 'Circular References',
+                        icon: 'Circular References',
+                        disabled: !auditing?.circularReferences.length,
+                        children: (auditing?.circularReferences ?? []).map(entry => ({
+                          label: entry.address,
+                          select: () => { auditing?.onJumpCircular(entry); onFocusGrid?.(); },
+                        })),
+                      },
+                    ]}
+                  />
+                </div>
+                <button type="button" className="ribbon-command" onClick={auditing?.onEvaluateFormula}>
+                  <RibbonGlyph name="Evaluate Formula" />Evaluate Formula
+                </button>
+              </div>
+              <button
+                type="button"
+                className="ribbon-command ribbon-large"
+                aria-pressed={auditing?.watchWindowOpen ?? false}
+                onClick={auditing?.onToggleWatchWindow}
+              >
+                <RibbonGlyph name="Watch Window" size={30} />
+                Watch<br />Window
+              </button>
             </fieldset>
             <fieldset>
               <legend>Calculation</legend>

@@ -210,11 +210,13 @@ test('uses the desktop File backstage and persists the Formulas calculation choi
   await page.getByRole('button', { name: 'Options', exact: true }).click();
   const options = page.getByRole('dialog', { name: 'Excel-Lite Options' });
   await expect(options).toBeVisible();
-  expect((await options.boundingBox())?.width).toBe(520);
+  expect((await options.boundingBox())?.width).toBe(680);
   await expect(options.locator('.options-categories')).toHaveCount(0);
+  await expect(options.getByRole('listbox', { name: 'Options categories' }).getByRole('option')).toHaveText(['Formulas']);
   await expect(options.getByRole('tab', { name: 'General' })).toHaveCount(0);
   await expect(options.getByLabel('Office Theme')).toHaveCount(0);
   await expect(options.getByRole('heading', { name: 'Calculation options' })).toBeVisible();
+  await expect(options.getByRole('heading', { name: 'Error Checking' })).toBeVisible();
   await expect(options.locator('.python-option-group input[name="python-calculation"]').first()).toBeEnabled();
   await expect(options.getByText(/Automatic runs Python cells when a workbook opens/u)).toBeVisible();
   await expect(options.locator('input[name="native-calculation"][value="automatic"]')).toBeChecked();

@@ -42,7 +42,7 @@ import {
 } from './xlsx-xml';
 import { exchangeCodes, XlsxReport } from './xlsx-report';
 import { importCharts } from './xlsx-charts';
-import { stripXlfnPrefixes } from './xlsx-formulas';
+import { normalizeStructuredReferencesForImport, stripXlfnPrefixes } from './xlsx-formulas';
 
 const cfbSignature = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 const worksheetPart = /^xl\/worksheets\/[^/]+\.xml$/iu;
@@ -540,7 +540,7 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
     const isDynamicArray = record.formula?.kind === 'array' && record.cm !== undefined && dynamicArrayCm.has(record.cm);
     if (!isDynamicArray || !record.formula?.ref || !record.formula.text) continue;
     const normalized = stripXlfnPrefixes(record.formula.text.startsWith('=') ? record.formula.text.slice(1) : record.formula.text);
-    const source = '=' + normalized;
+    const source = normalizeStructuredReferencesForImport('=' + normalized, tables, sheetId, record.row, record.column);
     if (source.length > documentLimits.formulaLength) continue;
     if (formulaNeedsExternalCalculation(source, tables, sheetId, record.row, record.column)) continue;
     const area = parseArea(record.formula.ref);
@@ -610,7 +610,7 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
         throw new PackageException(`Formula text at ${sheetName}!${record.address} was empty. It was not replaced with zero.`);
       }
       const normalized = stripXlfnPrefixes(text.startsWith('=') ? text.slice(1) : text);
-      const source = '=' + normalized;
+      const source = normalizeStructuredReferencesForImport('=' + normalized, tables, sheetId, record.row, record.column);
       if (source.length > documentLimits.formulaLength) {
         throw new PackageException(`Formula at ${sheetName}!${record.address} exceeds ${documentLimits.formulaLength} characters. No document was adopted.`);
       }

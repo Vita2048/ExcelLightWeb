@@ -2,6 +2,13 @@ import {
   memo, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
   type ClipboardEvent, type KeyboardEvent, type PointerEvent, type ReactNode, type Ref,
 } from 'react';
+import {
+  describeFormulaError,
+  resolveCrossSheetLinksForArrow,
+  type AuditArrow,
+  type CrossSheetLink,
+} from '../calculation/formula-auditing';
+import { CellErrorMenu } from '../features/formulas/CellErrorMenu';
 import { evaluateSheetConditionalFormats, type SheetConditionalFormatResult } from '../calculation/conditional-format';
 import { evaluateSheetInvalidValidationCells } from '../calculation/data-validation';
 import { evaluateSheetSparklines, type SheetSparklineResult } from '../calculation/sparkline';
@@ -25,7 +32,7 @@ import { TotalRowDropdown } from '../features/tables/TotalRowDropdown';
 import type { Axis } from '../core/axis-edit';
 import { RowMask } from '../core/row-mask';
 import type { AfterEditKey } from '../features/editing/useWorksheetEditing';
-import { drawWorksheet, type GridViewport } from './draw-worksheet';
+import { computeCrossSheetBadges, drawWorksheet, type GridViewport } from './draw-worksheet';
 import type { ChartDocument, ChartPlacement } from '../core/chart';
 import type { ChartReorderAction, ChartUpdatePatch } from '../application/chart-commands';
 import type { ChartSelectedElement } from '../features/charts/chart-chrome';
@@ -134,6 +141,15 @@ interface WorksheetProps {
   readonly onCancelNewComment?: () => void;
   readonly onMoveResizeComment?: (coord: Coordinate, geometry: Partial<CommentGeometry>) => void;
   readonly onActivateHyperlink?: (coord: Coordinate) => void;
+  readonly auditArrows?: readonly AuditArrow[];
+  readonly onAuditJump?: (links: readonly CrossSheetLink[]) => void;
+  readonly backgroundErrorChecking?: boolean;
+  readonly errorIndicatorColor?: string;
+  readonly ignoredErrors?: ReadonlyMap<string, string>;
+  readonly onIgnoreError?: (target: CellReference, formulaSource: string) => void;
+  readonly onEvaluateErrorCell?: (target: CellReference) => void;
+  readonly onEditErrorInFormulaBar?: (target: CellReference) => void;
+  readonly onOpenErrorOptions?: () => void;
   readonly ref: Ref<WorksheetHandle>;
 }
 
@@ -951,10 +967,24 @@ export function Worksheet(props: WorksheetProps) {
     return evaluateSheetInvalidValidationCells(baseDoc, sheet.id);
   }, [props.showValidationCircles, props.document, sheet]);
 
+  const errorIndicatorCells = useMemo(() => {
+    if (props.backgroundErrorChecking === false) return undefined;
+    const set = new Set<number>();
+    for (const cell of sheet.cells) {
+      if (cell.content.kind !== 'formula' || cell.cache?.kind !== 'error') continue;
+      const key = `${sheet.id}:${cell.row}:${cell.column}`;
+      if (props.ignoredErrors?.get(key) === cell.content.source) continue;
+      set.add(cellKey(cell));
+    }
+    return set.size ? set : undefined;
+  }, [props.backgroundErrorChecking, props.ignoredErrors, sheet.id, sheet.cells]);
+
   const paintSceneArgs = useMemo<PaintSceneArgs>(() => ({
     sheet, rowAxis: rows, columnAxis: columns, scale, headings, gridlines,
     showFormulas, staleCells, calculatingCells, separator, referenceArea: props.referenceArea, copyArea: props.copyArea,
     formulaHighlights: props.formulaHighlights, tables: props.tables, conditionalFormats, sparklines, invalidValidationCells,
+    errorIndicatorCells, errorIndicatorColor: props.errorIndicatorColor,
+    auditArrows: props.auditArrows,
     borderPreview: props.borderTool && borderPreview && ('area' in borderPreview ? {
       area: { top: borderPreview.area.row, left: borderPreview.area.column,
         bottom: borderPreview.area.row + borderPreview.area.rows - 1, right: borderPreview.area.column + borderPreview.area.columns - 1 },
@@ -963,7 +993,7 @@ export function Worksheet(props: WorksheetProps) {
     resizePreview, rowHeaderWidth: rowHeader, themeVersion: palette,
   }), [sheet, rows, columns, scale, headings, gridlines, showFormulas, staleCells, calculatingCells,
     separator, props.referenceArea, props.copyArea, props.formulaHighlights, props.tables, conditionalFormats, sparklines, invalidValidationCells,
-    props.borderTool, props.borderPen, borderPreview, resizePreview, rowHeader, palette]);
+    errorIndicatorCells, props.errorIndicatorColor, props.auditArrows, props.borderTool, props.borderPen, borderPreview, resizePreview, rowHeader, palette]);
   paintSceneRef.current = paintSceneArgs;
   latestSelectionRef.current = { selection, areas };
   latestViewportRef.current = { view, rows: rowTracks, columns: columnTracks };
@@ -1660,6 +1690,39 @@ export function Worksheet(props: WorksheetProps) {
             return;
           }
           if (!props.referenceArea && !props.borderTool && x >= left && y >= top && x < node.clientWidth && y < node.clientHeight) {
+            if (props.auditArrows?.length && props.onAuditJump && props.document) {
+              const badges = computeCrossSheetBadges({
+                sheetId: sheet.id,
+                arrows: props.auditArrows,
+                rowAxis: rows,
+                columnAxis: columns,
+                view,
+                scale,
+                left,
+                top,
+              });
+              const hit = badges.find(badge =>
+                x >= badge.x - 4 && x <= badge.x + badge.width + 4 &&
+                y >= badge.y - 4 && y <= badge.y + badge.height + 4,
+              );
+              if (hit) {
+                const links: CrossSheetLink[] = [];
+                const seen = new Set<string>();
+                for (const arrow of hit.arrows) {
+                  for (const link of resolveCrossSheetLinksForArrow(props.document, arrow)) {
+                    const key = `${link.sheetId}:${link.top}:${link.left}:${link.bottom}:${link.right}`;
+                    if (!seen.has(key)) {
+                      seen.add(key);
+                      links.push(link);
+                    }
+                  }
+                }
+                if (links.length > 0) {
+                  props.onAuditJump(links);
+                  return;
+                }
+              }
+            }
             const point = pointAt(x, y, 'cells');
             if (point) {
               if (props.onPivotDrillDown?.({ sheetId: sheet.id, row: point.row, column: point.column })) return;
@@ -2021,6 +2084,30 @@ export function Worksheet(props: WorksheetProps) {
             openSignal={validationOpenSignal}
             onSelectValue={value => props.onCommitValidationValue?.(selection.anchor, value)}
             onReturnFocus={() => scroll.current?.focus()}
+          />
+        );
+      })()}
+      {!props.rangePicking && !props.editor && props.backgroundErrorChecking !== false && (() => {
+        const activeCellDoc = findCell(sheet, selection.anchor);
+        if (!activeCellDoc || activeCellDoc.content.kind !== 'formula' || activeCellDoc.cache?.kind !== 'error') {
+          return null;
+        }
+        const errKey = `${sheet.id}:${selection.anchor.row}:${selection.anchor.column}`;
+        if (props.ignoredErrors?.get(errKey) === activeCellDoc.content.source) return null;
+        const bounds = cellBounds(selection.anchor.row, selection.anchor.column);
+        if (!bounds) return null;
+        const meta = describeFormulaError(activeCellDoc.cache.value);
+        return (
+          <CellErrorMenu
+            target={{ sheetId: sheet.id, row: selection.anchor.row, column: selection.anchor.column }}
+            formulaSource={activeCellDoc.content.source}
+            errorTitle={meta.title}
+            anchorBounds={bounds}
+            viewport={{ left, top, width: view.width, height: view.height }}
+            onShowCalculationSteps={target => props.onEvaluateErrorCell?.(target)}
+            onIgnoreError={(target, source) => props.onIgnoreError?.(target, source)}
+            onEditInFormulaBar={target => props.onEditErrorInFormulaBar?.(target)}
+            onOpenOptions={() => props.onOpenErrorOptions?.()}
           />
         );
       })()}

@@ -30,6 +30,8 @@ export interface LocalWorkspacePreferences {
   readonly recentFunctions?: readonly string[];
   readonly userName?: string;
   readonly customSortLists?: readonly (readonly string[])[];
+  readonly backgroundErrorChecking?: boolean;
+  readonly errorIndicatorColor?: string;
 }
 
 export interface WorkspaceFileHandle {
@@ -170,7 +172,13 @@ export function migrateLegacyPreferences(value: unknown): LocalWorkspacePreferen
     ...(value.recentFunctions !== undefined && { recentFunctions: value.recentFunctions }),
     ...(value.userName !== undefined && { userName: value.userName }),
     ...(value.customSortLists !== undefined && { customSortLists: value.customSortLists }),
+    ...(value.backgroundErrorChecking !== undefined && { backgroundErrorChecking: value.backgroundErrorChecking }),
+    ...(value.errorIndicatorColor !== undefined && { errorIndicatorColor: value.errorIndicatorColor }),
   });
+}
+
+function validErrorIndicatorColor(value: unknown): value is string | undefined {
+  return value === undefined || (typeof value === 'string' && /^[0-9A-Fa-f]{6}$/u.test(value));
 }
 
 function validatePreferences(value: unknown): LocalWorkspacePreferences {
@@ -183,7 +191,9 @@ function validatePreferences(value: unknown): LocalWorkspacePreferences {
       typeof value.view.formulaBar !== 'boolean' || typeof value.view.showFormulas !== 'boolean' ||
       !isRecord(value.searchHistory) || !validHistory(value.searchHistory.find) || !validHistory(value.searchHistory.replace) ||
       !validRecentFunctions(value.recentFunctions) || !validUserName(value.userName) ||
-      !validCustomSortLists(value.customSortLists)) {
+      !validCustomSortLists(value.customSortLists) ||
+      (value.backgroundErrorChecking !== undefined && typeof value.backgroundErrorChecking !== 'boolean') ||
+      !validErrorIndicatorColor(value.errorIndicatorColor)) {
     throw new LocalWorkspaceError('Local settings are invalid; existing workspace data was kept.');
   }
   return value as unknown as LocalWorkspacePreferences;

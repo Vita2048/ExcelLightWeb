@@ -1,4 +1,5 @@
 import type { EvaluatedCellConditionalFormat, SheetConditionalFormatResult } from '../calculation/conditional-format';
+import type { AuditArrow } from '../calculation/formula-auditing';
 import type { EvaluatedSparkline, SheetSparklineResult } from '../calculation/sparkline';
 import { findSparklineAt } from '../core/sparkline';
 import { defaultHyperlinkTextRgb } from '../core/hyperlink';
@@ -53,6 +54,9 @@ interface GridFrame {
   readonly conditionalFormats?: SheetConditionalFormatResult | undefined;
   readonly sparklines?: SheetSparklineResult | undefined;
   readonly invalidValidationCells?: ReadonlySet<number> | undefined;
+  readonly errorIndicatorCells?: ReadonlySet<number> | undefined;
+  readonly errorIndicatorColor?: string | undefined;
+  readonly auditArrows?: readonly AuditArrow[] | undefined;
   readonly frozenRows: number;
   readonly frozenColumns: number;
   readonly frozenHeight: number;
@@ -220,6 +224,7 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
     const sparklineEntries: { sparkline: EvaluatedSparkline; rect: { x: number; y: number; width: number; height: number } }[] = [];
     const invalidValidationRects: { x: number; y: number; width: number; height: number }[] = [];
     const commentIndicatorRects: { x: number; y: number; width: number; height: number }[] = [];
+    const errorIndicatorRects: { x: number; y: number; width: number; height: number }[] = [];
     const singleArea = areas.length === 1 ? areas[0] : undefined;
     for (const row of rows) {
       const rowStyle = findRowStyle(frame.sheet, row.index);
@@ -258,6 +263,9 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
         }
         if (commentKeys?.has(cellKey(cellPoint))) {
           commentIndicatorRects.push(rect);
+        }
+        if (frame.errorIndicatorCells?.has(cellKey(cellPoint))) {
+          errorIndicatorRects.push(rect);
         }
         if (!cell) continue;
         if (!merge && cellStyle?.alignment === 'centerContinuous') {
@@ -481,6 +489,24 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
         add(borders.diagonalDown, a, b, c, d);
       }
       for (const segment of painted.values()) drawBorder(target, segment.pen, segment.x, segment.y, segment.x2, segment.y2, scale, textColor, forced);
+    }
+
+    if (errorIndicatorRects.length) {
+      const size = Math.max(5, 6.5 * scale);
+      target.save();
+      target.fillStyle = forced ? 'Highlight' : `#${frame.errorIndicatorColor ?? '00B050'}`;
+      for (const rect of errorIndicatorRects) {
+        if (rect.width < 4 || rect.height < 4) continue;
+        const rx = rect.x;
+        const ry = rect.y;
+        target.beginPath();
+        target.moveTo(rx, ry);
+        target.lineTo(rx + size, ry);
+        target.lineTo(rx, ry + size);
+        target.closePath();
+        target.fill();
+      }
+      target.restore();
     }
 
     if (commentIndicatorRects.length) {
@@ -734,6 +760,260 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
   context.lineTo(topRight.x, topRight.y);
   context.fill();
   drawFrozenDividers();
+  drawAuditArrows(context, frame, theme, left, top, width, height);
+}
+
+export interface CrossSheetBadge {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly localPoint: { readonly x: number; readonly y: number };
+  readonly direction: 'incoming' | 'outgoing';
+  readonly isError: boolean;
+  readonly arrows: readonly AuditArrow[];
+}
+
+function projectAuditCellRect(
+  rowAxis: GridAxis,
+  columnAxis: GridAxis,
+  view: GridViewport,
+  left: number,
+  top: number,
+  row: number,
+  column: number,
+): { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | undefined {
+  const rTrack = rowAxis.track(row) ?? rowAxis.trackAtOrAfter(row);
+  const cTrack = columnAxis.track(column) ?? columnAxis.trackAtOrAfter(column);
+  if (!rTrack || !cTrack) return undefined;
+  const cx = left + (cTrack.index <= columnAxis.frozen ? cTrack.start : cTrack.start - view.x);
+  const cy = top + (rTrack.index <= rowAxis.frozen ? rTrack.start : rTrack.start - view.y);
+  return {
+    x: cx,
+    y: cy,
+    width: cTrack.index === column ? cTrack.size : 0,
+    height: rTrack.index === row ? rTrack.size : 0,
+  };
+}
+
+/** Computes screen-space hit boxes and anchor points for cross-sheet Formula Auditing badges. */
+export function computeCrossSheetBadges(params: {
+  readonly sheetId: string;
+  readonly arrows: readonly AuditArrow[];
+  readonly rowAxis: GridAxis;
+  readonly columnAxis: GridAxis;
+  readonly view: GridViewport;
+  readonly scale: number;
+  readonly left: number;
+  readonly top: number;
+}): readonly CrossSheetBadge[] {
+  const { sheetId, arrows, rowAxis, columnAxis, view, scale, left, top } = params;
+  const groups = new Map<string, {
+    readonly row: number;
+    readonly column: number;
+    readonly direction: 'incoming' | 'outgoing';
+    isError: boolean;
+    readonly arrows: AuditArrow[];
+  }>();
+
+  for (const arrow of arrows) {
+    if (!arrow.crossSheet) continue;
+    let row: number;
+    let column: number;
+    let direction: 'incoming' | 'outgoing';
+    if (arrow.to.sheetId === sheetId) {
+      row = arrow.to.row;
+      column = arrow.to.column;
+      direction = 'incoming';
+    } else if (arrow.from.sheetId === sheetId) {
+      row = arrow.from.top;
+      column = arrow.from.left;
+      direction = 'outgoing';
+    } else {
+      continue;
+    }
+    const key = `${direction}:${row}:${column}`;
+    const existing = groups.get(key);
+    if (existing) {
+      existing.arrows.push(arrow);
+      if (arrow.isError) existing.isError = true;
+    } else {
+      groups.set(key, { row, column, direction, isError: arrow.isError, arrows: [arrow] });
+    }
+  }
+
+  const badgeSize = Math.max(10, Math.round(14 * scale));
+  const badges: CrossSheetBadge[] = [];
+  for (const group of groups.values()) {
+    const rect = projectAuditCellRect(rowAxis, columnAxis, view, left, top, group.row, group.column);
+    if (!rect) continue;
+    const localPoint = {
+      x: rect.x + Math.min(Math.max(rect.width * 0.5, 10 * scale), 26 * scale),
+      y: rect.y + Math.max(rect.height * 0.55, 8 * scale),
+    };
+    const bx = group.direction === 'incoming'
+      ? Math.max(left + 2 * scale, rect.x - badgeSize - 6 * scale)
+      : Math.min(Math.max(left + 2 * scale, view.width - badgeSize - 4 * scale), rect.x + rect.width + 6 * scale);
+    const by = Math.max(top + 2 * scale, rect.y - Math.round(badgeSize * 0.35));
+    badges.push({
+      x: bx,
+      y: by,
+      width: badgeSize,
+      height: badgeSize,
+      localPoint,
+      direction: group.direction,
+      isError: group.isError,
+      arrows: group.arrows,
+    });
+  }
+  return badges;
+}
+
+function drawArrowHead(
+  context: CanvasRenderingContext2D,
+  fromX: number,
+  fromY: number,
+  tipX: number,
+  tipY: number,
+  size: number,
+): void {
+  const angle = Math.atan2(tipY - fromY, tipX - fromX);
+  context.beginPath();
+  context.moveTo(tipX, tipY);
+  context.lineTo(tipX - size * Math.cos(angle - Math.PI / 6), tipY - size * Math.sin(angle - Math.PI / 6));
+  context.lineTo(tipX - size * Math.cos(angle + Math.PI / 6), tipY - size * Math.sin(angle + Math.PI / 6));
+  context.closePath();
+  context.fill();
+}
+
+function drawAuditArrows(
+  context: CanvasRenderingContext2D,
+  frame: GridFrame,
+  theme: CachedTheme,
+  left: number,
+  top: number,
+  width: number,
+  height: number,
+): void {
+  const arrows = frame.auditArrows;
+  if (!arrows?.length || width <= left || height <= top) return;
+  const { scale, rowAxis, columnAxis, view, sheet } = frame;
+  const normalColor = theme.forced ? 'Highlight' : '#4a9eff';
+  const errorColor = theme.forced ? 'Highlight' : '#e03e3e';
+  const dotRadius = Math.max(2.5, 3.2 * scale);
+  const headSize = Math.max(6, 7.5 * scale);
+
+  context.save();
+  context.beginPath();
+  context.rect(left, top, width - left, height - top);
+  context.clip();
+
+  for (const arrow of arrows) {
+    if (arrow.crossSheet || arrow.from.sheetId !== sheet.id || arrow.to.sheetId !== sheet.id) continue;
+    const tlRect = projectAuditCellRect(rowAxis, columnAxis, view, left, top, arrow.from.top, arrow.from.left);
+    const toRect = projectAuditCellRect(rowAxis, columnAxis, view, left, top, arrow.to.row, arrow.to.column);
+    if (!tlRect || !toRect) continue;
+
+    const color = arrow.isError ? errorColor : normalColor;
+    context.strokeStyle = color;
+    context.fillStyle = color;
+    context.lineWidth = Math.max(1.2, 1.5 * scale);
+    context.setLineDash([]);
+
+    const isRange = arrow.from.top !== arrow.from.bottom || arrow.from.left !== arrow.from.right;
+    if (isRange) {
+      const brRect = projectAuditCellRect(rowAxis, columnAxis, view, left, top, arrow.from.bottom, arrow.from.right);
+      if (brRect) {
+        const rx = tlRect.x + 1;
+        const ry = tlRect.y + 1;
+        const rw = Math.max(0, brRect.x + brRect.width - tlRect.x - 2);
+        const rh = Math.max(0, brRect.y + brRect.height - tlRect.y - 2);
+        context.strokeRect(rx, ry, rw, rh);
+      }
+    }
+
+    const fromX = tlRect.x + Math.min(Math.max(tlRect.width * 0.25, 8 * scale), 16 * scale);
+    const fromY = tlRect.y + Math.max(tlRect.height * 0.5, 6 * scale);
+    const toX = toRect.x + Math.min(Math.max(toRect.width * 0.25, 8 * scale), 16 * scale);
+    const toY = toRect.y + Math.max(toRect.height * 0.5, 6 * scale);
+
+    context.beginPath();
+    context.arc(fromX, fromY, dotRadius, 0, Math.PI * 2);
+    context.fill();
+
+    if (Math.hypot(toX - fromX, toY - fromY) < 2) {
+      // Self-referencing circular arrow loop
+      const r = 7 * scale;
+      context.beginPath();
+      context.arc(fromX + r, fromY - r * 0.4, r, 0, Math.PI * 1.6);
+      context.stroke();
+      drawArrowHead(context, fromX + r, fromY - r * 1.4, toX + 2, toY - 1, headSize * 0.85);
+    } else {
+      context.beginPath();
+      context.moveTo(fromX, fromY);
+      context.lineTo(toX, toY);
+      context.stroke();
+      drawArrowHead(context, fromX, fromY, toX, toY, headSize);
+    }
+  }
+
+  const badges = computeCrossSheetBadges({
+    sheetId: sheet.id,
+    arrows,
+    rowAxis,
+    columnAxis,
+    view,
+    scale,
+    left,
+    top,
+  });
+
+  for (const badge of badges) {
+    const color = badge.isError ? errorColor : normalColor;
+    const bxCenter = badge.x + badge.width / 2;
+    const byCenter = badge.y + badge.height / 2;
+
+    context.strokeStyle = color;
+    context.fillStyle = color;
+    context.lineWidth = Math.max(1.2, 1.5 * scale);
+    context.setLineDash([4 * scale, 3 * scale]);
+
+    context.beginPath();
+    if (badge.direction === 'incoming') {
+      context.moveTo(bxCenter, byCenter);
+      context.lineTo(badge.localPoint.x, badge.localPoint.y);
+      context.stroke();
+      context.setLineDash([]);
+      drawArrowHead(context, bxCenter, byCenter, badge.localPoint.x, badge.localPoint.y, headSize);
+    } else {
+      context.moveTo(badge.localPoint.x, badge.localPoint.y);
+      context.lineTo(bxCenter, byCenter);
+      context.stroke();
+      context.setLineDash([]);
+      context.beginPath();
+      context.arc(badge.localPoint.x, badge.localPoint.y, dotRadius, 0, Math.PI * 2);
+      context.fill();
+      drawArrowHead(context, badge.localPoint.x, badge.localPoint.y, bxCenter, byCenter, headSize);
+    }
+
+    // Small worksheet grid icon badge
+    context.setLineDash([]);
+    context.fillStyle = theme.forced ? 'Canvas' : '#1f2328';
+    context.fillRect(badge.x, badge.y, badge.width, badge.height);
+    context.strokeStyle = color;
+    context.lineWidth = Math.max(1, 1.25 * scale);
+    context.strokeRect(badge.x, badge.y, badge.width, badge.height);
+    const midX = badge.x + badge.width / 2;
+    const midY = badge.y + badge.height / 2;
+    context.beginPath();
+    context.moveTo(badge.x, midY);
+    context.lineTo(badge.x + badge.width, midY);
+    context.moveTo(midX, badge.y);
+    context.lineTo(midX, badge.y + badge.height);
+    context.stroke();
+  }
+
+  context.restore();
 }
 
 function lastTrack(tracks: readonly Track[], index: number): Track | undefined {

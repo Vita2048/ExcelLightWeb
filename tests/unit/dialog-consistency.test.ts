@@ -114,9 +114,12 @@ describe('Dialog design system consistency', () => {
       'src/features/data/SortDialog.tsx',
       'src/features/data/RemoveDuplicatesDialog.tsx',
       'src/features/data/FilterDropdown.tsx',
-      // Sprint 1.2–1.3
+      // Sprint 1.2–1.4
       'src/features/editing/HyperlinkDialog.tsx',
       'src/features/editing/PasteSpecialDialog.tsx',
+      'src/features/formulas/EvaluateFormulaDialog.tsx',
+      'src/features/formulas/ErrorCheckingDialog.tsx',
+      'src/features/formulas/FormulaAuditingDialogs.tsx',
     ];
     for (const relPath of modalDialogFiles) {
       const source = readFileSync(resolve(root, relPath), 'utf8');

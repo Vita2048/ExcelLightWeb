@@ -3,6 +3,15 @@ import type { CalculationMode } from '../../calculation/native-scheduler';
 import type { LocalWorkspacePreferences, RecoveryRecord } from '../../persistence/local';
 import type { ExchangeIssue } from '../../persistence/xlsx';
 import { DialogActions, ModalDialog } from '../dialogs';
+import { ColorControl } from '../formatting/ColorControl';
+import { RibbonGlyph } from '../shell/RibbonFlyout';
+
+export interface OptionsApplyPayload {
+  readonly nativeCalculation: CalculationMode;
+  readonly pythonCalculation: CalculationMode;
+  readonly backgroundErrorChecking: boolean;
+  readonly errorIndicatorColor: string;
+}
 
 export type ReplacementChoice = 'save' | 'discard' | 'cancel';
 export type ReportChoice = 'continue' | 'cancel';
@@ -56,41 +65,108 @@ export function RecoveryDialog({ recovery, onChoice }: {
   );
 }
 
-export function OptionsDialog({ preferences, onApply, onCancel }: {
+export function OptionsDialog({
+  preferences,
+  ignoredErrorCount = 0,
+  onResetIgnoredErrors,
+  onApply,
+  onCancel,
+}: {
   readonly preferences: LocalWorkspacePreferences;
-  readonly onApply: (options: { readonly nativeCalculation: CalculationMode; readonly pythonCalculation: CalculationMode }) => void;
+  readonly ignoredErrorCount?: number;
+  readonly onResetIgnoredErrors?: () => void;
+  readonly onApply: (options: OptionsApplyPayload) => void;
   readonly onCancel: () => void;
 }) {
   const [mode, setMode] = useState<CalculationMode>(preferences.nativeCalculation);
   const [pythonMode, setPythonMode] = useState<CalculationMode>(preferences.pythonCalculation);
+  const [bgErrorChecking, setBgErrorChecking] = useState<boolean>(preferences.backgroundErrorChecking ?? true);
+  const [errorColor, setErrorColor] = useState<string>(preferences.errorIndicatorColor ?? '00B050');
   return (
     <ModalDialog
       title="Excel-Lite Options"
       titleId="options-title"
       className="file-modal options-dialog"
       bodyClassName="options-body"
-      onSubmit={event => { event.preventDefault(); onApply({ nativeCalculation: mode, pythonCalculation: pythonMode }); }}
+      onSubmit={event => {
+        event.preventDefault();
+        onApply({
+          nativeCalculation: mode,
+          pythonCalculation: pythonMode,
+          backgroundErrorChecking: bgErrorChecking,
+          errorIndicatorColor: errorColor,
+        });
+      }}
       onCancel={onCancel}
       footer={<DialogActions onCancel={onCancel} />}
     >
-        <section className="options-pane" aria-label="Calculation options">
-          <h3>Calculation options</h3>
-          <fieldset className="option-group">
-            <legend>Workbook Calculation</legend>
-            <label><input type="radio" name="native-calculation" value="automatic"
-              checked={mode === 'automatic'} onChange={() => setMode('automatic')} /> Automatic</label>
-            <label><input type="radio" name="native-calculation" value="manual"
-              checked={mode === 'manual'} onChange={() => setMode('manual')} /> Manual</label>
-          </fieldset>
-          <fieldset className="option-group python-option-group">
-            <legend>Python Calculation</legend>
-            <label><input type="radio" value="automatic" checked={pythonMode === 'automatic'} name="python-calculation"
-              onChange={() => setPythonMode('automatic')} /> Automatic</label>
-            <label><input type="radio" value="manual" checked={pythonMode === 'manual'} name="python-calculation"
-              onChange={() => setPythonMode('manual')} /> Manual</label>
-          </fieldset>
-          <p>Automatic runs Python cells when a workbook opens and after relevant edits. Python code runs locally and can access the network if it requests it. Choose Manual to run code only when you select Run.</p>
-        </section>
+      <div className="options-layout">
+        <div className="options-sidebar" role="listbox" aria-label="Options categories">
+          <button
+            type="button"
+            role="option"
+            aria-selected="true"
+            className="options-sidebar-item active"
+          >
+            Formulas
+          </button>
+        </div>
+        <div className="options-content">
+          <div className="options-pane-banner">
+            <RibbonGlyph name="Formulas Options" size={26} />
+            <span>Change options related to formula calculation and error handling.</span>
+          </div>
+          <section className="options-pane" aria-label="Calculation options">
+            <h3 className="options-section-heading">Calculation options</h3>
+            <div className="options-calc-grid">
+              <fieldset className="option-group">
+                <legend>Workbook Calculation</legend>
+                <label><input type="radio" name="native-calculation" value="automatic"
+                  checked={mode === 'automatic'} onChange={() => setMode('automatic')} /> Automatic</label>
+                <label><input type="radio" name="native-calculation" value="manual"
+                  checked={mode === 'manual'} onChange={() => setMode('manual')} /> Manual</label>
+              </fieldset>
+              <fieldset className="option-group python-option-group">
+                <legend>Python Calculation</legend>
+                <label><input type="radio" value="automatic" checked={pythonMode === 'automatic'} name="python-calculation"
+                  onChange={() => setPythonMode('automatic')} /> Automatic</label>
+                <label><input type="radio" value="manual" checked={pythonMode === 'manual'} name="python-calculation"
+                  onChange={() => setPythonMode('manual')} /> Manual</label>
+              </fieldset>
+            </div>
+            <p className="options-python-note">Automatic runs Python cells when a workbook opens and after relevant edits. Python code runs locally and can access the network if it requests it. Choose Manual to run code only when you select Run.</p>
+          </section>
+          <section className="options-pane" aria-label="Error Checking">
+            <h3 className="options-section-heading">Error Checking</h3>
+            <label className="options-check">
+              <input
+                type="checkbox"
+                checked={bgErrorChecking}
+                onChange={event => setBgErrorChecking(event.currentTarget.checked)}
+              />
+              <span>Enable background error checking</span>
+            </label>
+            <div className="options-error-row">
+              <span className="options-error-color-label">Indicate errors using this color:</span>
+              <ColorControl
+                label="Indicate errors using this color"
+                value={errorColor}
+                display="bar"
+                disabled={!bgErrorChecking}
+                onChange={next => { if (next) setErrorColor(next); }}
+              />
+              <button
+                type="button"
+                className="options-reset-btn"
+                disabled={ignoredErrorCount === 0}
+                onClick={() => onResetIgnoredErrors?.()}
+              >
+                Reset Ignored Errors
+              </button>
+            </div>
+          </section>
+        </div>
+      </div>
     </ModalDialog>
   );
 }
