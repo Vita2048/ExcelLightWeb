@@ -53,7 +53,18 @@ import {
 import {
   RemoveDuplicatesDialog, RemoveDuplicatesResultDialog, RemoveDuplicatesWarningDialog,
 } from '../features/data/RemoveDuplicatesDialog';
-import { SortDialog, SortOptionsDialog, SortWarningDialog, type SortDraft, type SortExtent } from '../features/data/SortDialog';
+import { GroupAxisDialog, OutlineSettingsDialog, SubtotalDialog } from '../features/data/OutlineDialogs';
+import {
+  SortDialog, SortOptionsDialog, SortWarningDialog, SubtotalSortWarningDialog,
+  type SortDraft, type SortExtent,
+} from '../features/data/SortDialog';
+import { effectiveOutlineSettings, type OutlineGroup } from '../core/outline';
+import {
+  applySubtotals, autoOutline, clearOutline, collapseOutlineToLevel, detectSubtotalRange, groupAxis,
+  inspectSubtotalsInRange, removeSubtotals, removeSubtotalsAndSort, setOutlineSettings,
+  showHideDetailAtSelection, sortCollapsedSubtotalGroups, toggleOutlineGroup, ungroupAxis,
+  type SubtotalRequest,
+} from '../application/outline-commands';
 import type { WorkbookSnapshot } from '../application/workbook-protocol';
 import { loadNativePackage, saveNativePackage } from '../persistence/native';
 import {
@@ -472,6 +483,9 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const [sortWarning, setSortWarning] = useState<{
     selection: SortExtent; region: SortExtent; resume: (expand: boolean | null) => void;
   }>();
+  const [subtotalSortWarning, setSubtotalSortWarning] = useState<{
+    basis: WorkbookSnapshot; range: SortExtent; draft: SortDraft;
+  }>();
   const [removeDuplicatesDialog, setRemoveDuplicatesDialog] = useState<{
     basis: WorkbookSnapshot; range: SortExtent; hasHeaders: boolean;
   }>();
@@ -481,6 +495,9 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const [removeDuplicatesResult, setRemoveDuplicatesResult] = useState<{
     removedCount: number; uniqueCount: number;
   }>();
+  const [groupAxisDialog, setGroupAxisDialog] = useState<'group' | 'ungroup'>();
+  const [outlineSettingsDialog, setOutlineSettingsDialog] = useState(false);
+  const [subtotalDialog, setSubtotalDialog] = useState<{ basis: WorkbookSnapshot; range: CellExtent }>();
   const [filterMenu, setFilterMenu] = useState<{
     basis: WorkbookSnapshot; column: number; header: string; textColumn: boolean; values: readonly FilterValue[];
     colors: FilterColorOptions; selected: readonly string[]; activeCondition?: FilterCondition;
@@ -3458,21 +3475,38 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     }
   }
 
-  function runSort(range: SortExtent, draft: SortDraft) {
+  function runSort(range: SortExtent, draft: SortDraft, confirmRemoveSubtotals = false) {
     const basis = session.capture();
-    const outcome = session.execute(sortDataMulti(basis, { sheetId: sheet.id, ...range }, draft.levels,
-      draft.header, draft.caseSensitive, textOrder));
+    const basisSheet = basis.document.sheets.find(item => item.id === sheet.id)!;
+    const subInfo = inspectSubtotalsInRange(basisSheet, range, draft.header);
+    if (subInfo.hasSubtotals && subInfo.hasVisibleDetailRows && !confirmRemoveSubtotals) {
+      setSubtotalSortWarning({ basis, range, draft });
+      return;
+    }
+    const cmd = subInfo.hasSubtotals && subInfo.hasVisibleDetailRows && confirmRemoveSubtotals
+      ? removeSubtotalsAndSort(basis, sheet.id, range, draft.levels, draft.header, draft.caseSensitive, textOrder)
+      : subInfo.hasSubtotals && !subInfo.hasVisibleDetailRows
+        ? sortCollapsedSubtotalGroups(basis, sheet.id, range, draft.levels, draft.header, draft.caseSensitive, textOrder)
+        : sortDataMulti(basis, { sheetId: sheet.id, ...range }, draft.levels,
+            draft.header, draft.caseSensitive, textOrder);
+    const outcome = session.execute(cmd);
     if (outcome.changed) {
       editing.selectionChanged();
       editing.clearCut();
       workbookChanged(true);
     }
     const primary = draft.levels[0]!;
-    editing.report(draft.levels.length === 1 && primary.on === 'values'
-      ? 'Sorted ' + rangeLabel(range) + ' by column ' + columnLetters(primary.column) + ', ' +
-        (primary.ascending ? 'smallest to largest' : 'largest to smallest') + '. Records moved together.'
-      : 'Sorted ' + rangeLabel(range) + ' by ' + draft.levels.length + ' ' +
-        (draft.levels.length === 1 ? 'level' : 'levels') + '. Records moved together.');
+    editing.report(
+      subInfo.hasSubtotals && subInfo.hasVisibleDetailRows
+        ? 'Removed subtotals and sorted ' + rangeLabel(range) + '.'
+        : subInfo.hasSubtotals && !subInfo.hasVisibleDetailRows
+          ? 'Sorted subtotaled groups in ' + rangeLabel(range) + '.'
+          : draft.levels.length === 1 && primary.on === 'values'
+            ? 'Sorted ' + rangeLabel(range) + ' by column ' + columnLetters(primary.column) + ', ' +
+              (primary.ascending ? 'smallest to largest' : 'largest to smallest') + '. Records moved together.'
+            : 'Sorted ' + rangeLabel(range) + ' by ' + draft.levels.length + ' ' +
+              (draft.levels.length === 1 ? 'level' : 'levels') + '. Records moved together.',
+    );
     scheduleFocusGrid();
   }
 
@@ -3684,6 +3718,141 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         rangeLabel(result.range) + '.',
       );
       scheduleFocusGrid();
+    } catch (error) { editing.reject(error); }
+  }
+
+  function executeOutlineAxis(mode: 'group' | 'ungroup', axis: 'row' | 'column') {
+    try {
+      const basis = session.capture();
+      const areas = selectionAreas(selection);
+      const axisRanges = areas.map(a => axis === 'row' ? { start: a.top, end: a.bottom } : { start: a.left, end: a.right });
+      const cmd = mode === 'group'
+        ? groupAxis(basis, sheet.id, axis, axisRanges)
+        : ungroupAxis(basis, sheet.id, axis, axisRanges);
+      if (cmd) applyStructure(basis, cmd);
+      else scheduleFocusGrid();
+    } catch (error) { editing.reject(error); }
+  }
+
+  function requestOutlineGroup(mode: 'group' | 'ungroup') {
+    if (!editing.commit()) return;
+    if (selection.kind === 'rows') {
+      executeOutlineAxis(mode, 'row');
+      return;
+    }
+    if (selection.kind === 'columns') {
+      executeOutlineAxis(mode, 'column');
+      return;
+    }
+    setGroupAxisDialog(mode);
+  }
+
+  function handleAutoOutline() {
+    if (!editing.commit()) return;
+    try {
+      const basis = session.capture();
+      const cmd = autoOutline(basis, sheet.id);
+      if (cmd) applyStructure(basis, cmd);
+      else {
+        editing.report('Cannot create an outline.');
+        scheduleFocusGrid();
+      }
+    } catch (error) { editing.reject(error); }
+  }
+
+  function handleClearOutline() {
+    if (!editing.commit()) return;
+    try {
+      const basis = session.capture();
+      const cmd = clearOutline(basis, sheet.id);
+      if (cmd) applyStructure(basis, cmd);
+      else scheduleFocusGrid();
+    } catch (error) { editing.reject(error); }
+  }
+
+  function handleShowHideDetail(show: boolean) {
+    if (!editing.commit()) return;
+    try {
+      const basis = session.capture();
+      const cmd = showHideDetailAtSelection(basis, sheet.id, selection.anchor, show);
+      if (cmd) applyStructure(basis, cmd);
+      else {
+        editing.report(show ? 'No collapsed outline group at the active cell.' : 'No expanded outline group at the active cell.');
+        scheduleFocusGrid();
+      }
+    } catch (error) { editing.reject(error); }
+  }
+
+  function handleToggleOutlineGroup(axis: 'row' | 'column', group: OutlineGroup) {
+    if (!editing.commit()) return;
+    try {
+      const basis = session.capture();
+      const cmd = toggleOutlineGroup(basis, sheet.id, axis, group);
+      if (cmd) applyStructure(basis, cmd);
+    } catch (error) { editing.reject(error); }
+  }
+
+  function handleOutlineLevel(axis: 'row' | 'column', level: number) {
+    if (!editing.commit()) return;
+    try {
+      const basis = session.capture();
+      const cmd = collapseOutlineToLevel(basis, sheet.id, axis, level);
+      if (cmd) applyStructure(basis, cmd);
+      else scheduleFocusGrid();
+    } catch (error) { editing.reject(error); }
+  }
+
+  function handleOpenOutlineSettings() {
+    if (!editing.commit()) return;
+    setOutlineSettingsDialog(true);
+  }
+
+  function submitOutlineSettings(settings: { summaryBelow: boolean; summaryRight: boolean }) {
+    setOutlineSettingsDialog(false);
+    try {
+      const basis = session.capture();
+      const cmd = setOutlineSettings(basis, sheet.id, settings);
+      if (cmd) applyStructure(basis, cmd);
+      else scheduleFocusGrid();
+    } catch (error) { editing.reject(error); }
+  }
+
+  function requestSubtotal() {
+    if (!editing.commit()) return;
+    try {
+      const chosen = ranges();
+      requireDocument(chosen.length === 1, 'Select a single contiguous range for subtotals.');
+      const basis = session.capture();
+      const current = basis.document.sheets.find(item => item.id === sheet.id)!;
+      const sel = chosen[0]!;
+      const range = sel.rows === 1 && sel.columns === 1
+        ? detectSubtotalRange(current, { row: sel.row, column: sel.column })
+        : { row: sel.row, column: sel.column, rows: sel.rows, columns: sel.columns };
+      requireDocument(range && range.rows >= 2, 'Select a data range with a header row and at least one data row.');
+      setSubtotalDialog({ basis, range });
+    } catch (error) { editing.reject(error); }
+  }
+
+  function submitSubtotal(request: SubtotalRequest) {
+    const open = subtotalDialog;
+    if (!open) return;
+    setSubtotalDialog(undefined);
+    try {
+      requireDocument(session.isCurrentAuthored(open.basis), 'The workbook changed. Open Subtotal again.');
+      const cmd = applySubtotals(open.basis, sheet.id, request, makeId);
+      applyStructure(open.basis, cmd);
+    } catch (error) { editing.reject(error); }
+  }
+
+  function handleRemoveAllSubtotals() {
+    const open = subtotalDialog;
+    if (!open) return;
+    setSubtotalDialog(undefined);
+    try {
+      requireDocument(session.isCurrentAuthored(open.basis), 'The workbook changed. Open Subtotal again.');
+      const cmd = removeSubtotals(open.basis, sheet.id, open.range);
+      if (cmd) applyStructure(open.basis, cmd);
+      else scheduleFocusGrid();
     } catch (error) { editing.reject(error); }
   }
 
@@ -4739,6 +4908,12 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       openPasteSpecialDialog();
       return true;
     }
+    if (!control && event.altKey && event.shiftKey && !event.getModifierState('AltGraph') &&
+        (key === 'arrowright' || key === 'arrowleft')) {
+      event.preventDefault();
+      requestOutlineGroup(key === 'arrowright' ? 'group' : 'ungroup');
+      return true;
+    }
     if (event.altKey && key !== '=' && !event.getModifierState('AltGraph')) return false;
     let handle: (() => void) | undefined;
     if (painter && key === 'enter' && !control && !selection.additional.length) {
@@ -5017,6 +5192,14 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onReapplyFilter: reapplyFilter,
     onFlashFill: () => runFlashFill(),
     onRemoveDuplicates: () => requestRemoveDuplicates(),
+    onOutlineGroup: () => requestOutlineGroup('group'),
+    onAutoOutline: () => handleAutoOutline(),
+    onOutlineUngroup: () => requestOutlineGroup('ungroup'),
+    onClearOutline: () => handleClearOutline(),
+    onSubtotal: () => requestSubtotal(),
+    onShowDetail: () => handleShowHideDetail(true),
+    onHideDetail: () => handleShowHideDetail(false),
+    onOpenOutlineSettings: () => handleOpenOutlineSettings(),
     onFocusGrid: () => {},
   });
   ribbonLatest.current = {
@@ -5094,6 +5277,14 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onReapplyFilter: reapplyFilter,
     onFlashFill: () => runFlashFill(),
     onRemoveDuplicates: () => requestRemoveDuplicates(),
+    onOutlineGroup: () => requestOutlineGroup('group'),
+    onAutoOutline: () => handleAutoOutline(),
+    onOutlineUngroup: () => requestOutlineGroup('ungroup'),
+    onClearOutline: () => handleClearOutline(),
+    onSubtotal: () => requestSubtotal(),
+    onShowDetail: () => handleShowHideDetail(true),
+    onHideDetail: () => handleShowHideDetail(false),
+    onOpenOutlineSettings: () => handleOpenOutlineSettings(),
     onFocusGrid: focusGrid,
   };
   const ribbonHandlers = useMemo(() => ({
@@ -5146,8 +5337,27 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onReapplyFilter: () => ribbonLatest.current.onReapplyFilter(),
     onFlashFill: () => ribbonLatest.current.onFlashFill(),
     onRemoveDuplicates: () => ribbonLatest.current.onRemoveDuplicates(),
+    onOutlineGroup: () => ribbonLatest.current.onOutlineGroup(),
+    onAutoOutline: () => ribbonLatest.current.onAutoOutline(),
+    onOutlineUngroup: () => ribbonLatest.current.onOutlineUngroup(),
+    onClearOutline: () => ribbonLatest.current.onClearOutline(),
+    onSubtotal: () => ribbonLatest.current.onSubtotal(),
+    onShowDetail: () => ribbonLatest.current.onShowDetail(),
+    onHideDetail: () => ribbonLatest.current.onHideDetail(),
+    onOpenOutlineSettings: () => ribbonLatest.current.onOpenOutlineSettings(),
     onFocusGrid: () => ribbonLatest.current.onFocusGrid(),
   }), []);
+  const outlineRibbonProps = useMemo(() => ({
+    subtotalDisabled: activeTable !== undefined,
+    onGroup: ribbonHandlers.onOutlineGroup,
+    onAutoOutline: ribbonHandlers.onAutoOutline,
+    onUngroup: ribbonHandlers.onOutlineUngroup,
+    onClearOutline: ribbonHandlers.onClearOutline,
+    onSubtotal: ribbonHandlers.onSubtotal,
+    onShowDetail: ribbonHandlers.onShowDetail,
+    onHideDetail: ribbonHandlers.onHideDetail,
+    onOpenSettings: ribbonHandlers.onOpenOutlineSettings,
+  }), [activeTable, ribbonHandlers]);
   const ribbonBorders = useMemo(() => ({
     action: borderAction, style: lineStyle, color: lineColor, mode: borderTool?.mode,
     onAction: ribbonHandlers.onBorderAction, onStyle: ribbonHandlers.onBorderStyle,
@@ -5667,6 +5877,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         onClearFilter={ribbonHandlers.onClearFilter} onReapplyFilter={ribbonHandlers.onReapplyFilter}
         onFlashFill={ribbonHandlers.onFlashFill}
         onRemoveDuplicates={ribbonHandlers.onRemoveDuplicates}
+        outline={outlineRibbonProps}
         conditionalFormatting={conditionalFormattingRibbon}
         dataValidation={{
           circlesVisible: validationCircleSheets.has(sheet.id),
@@ -5805,6 +6016,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             onEvaluateErrorCell={target => handleEvaluateFormula(target)}
             onEditErrorInFormulaBar={handleEditCellInFormulaBar}
             onOpenErrorOptions={handleOpenOptionsDialog}
+            onToggleOutlineGroup={handleToggleOutlineGroup}
+            onOutlineLevel={handleOutlineLevel}
           />
           {pythonOpen && <>
             <div className="python-divider" role="separator" aria-label="Resize Python workspace"
@@ -6539,6 +6752,17 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         onSubmit={finishSortOptions} onCancel={cancelSortOptions} />}
       {sortWarning && <SortWarningDialog selection={sortWarning.selection} region={sortWarning.region}
         onChoose={expand => sortWarning.resume(expand)} onCancel={() => sortWarning.resume(null)} />}
+      {subtotalSortWarning && <SubtotalSortWarningDialog
+        onConfirm={() => {
+          const pending = subtotalSortWarning;
+          setSubtotalSortWarning(undefined);
+          try {
+            requireDocument(session.isCurrentAuthored(pending.basis), 'The workbook changed. Open Sort again.');
+            runSort(pending.range, pending.draft, true);
+          } catch (error) { editing.reject(error); }
+        }}
+        onCancel={() => { setSubtotalSortWarning(undefined); scheduleFocusGrid(); }}
+      />}
       {removeDuplicatesDialog && <RemoveDuplicatesDialog
         sheet={removeDuplicatesDialog.basis.document.sheets.find(item => item.id === sheet.id)!}
         range={removeDuplicatesDialog.range}
@@ -6556,6 +6780,34 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         removedCount={removeDuplicatesResult.removedCount}
         uniqueCount={removeDuplicatesResult.uniqueCount}
         onClose={() => { setRemoveDuplicatesResult(undefined); scheduleFocusGrid(); }}
+      />}
+      {groupAxisDialog && <GroupAxisDialog
+        mode={groupAxisDialog}
+        onConfirm={axis => {
+          const mode = groupAxisDialog;
+          setGroupAxisDialog(undefined);
+          executeOutlineAxis(mode, axis);
+        }}
+        onCancel={() => { setGroupAxisDialog(undefined); scheduleFocusGrid(); }}
+      />}
+      {outlineSettingsDialog && (() => {
+        const currentSettings = effectiveOutlineSettings(sheet);
+        return (
+          <OutlineSettingsDialog
+            summaryBelow={currentSettings.summaryBelow}
+            summaryRight={currentSettings.summaryRight}
+            onConfirm={submitOutlineSettings}
+            onCancel={() => { setOutlineSettingsDialog(false); scheduleFocusGrid(); }}
+          />
+        );
+      })()}
+      {subtotalDialog && <SubtotalDialog
+        sheet={subtotalDialog.basis.document.sheets.find(item => item.id === sheet.id)!}
+        range={subtotalDialog.range}
+        initialSummaryBelow={effectiveOutlineSettings(subtotalDialog.basis.document.sheets.find(item => item.id === sheet.id)!).summaryBelow}
+        onApply={submitSubtotal}
+        onRemoveAll={handleRemoveAllSubtotals}
+        onCancel={() => { setSubtotalDialog(undefined); scheduleFocusGrid(); }}
       />}
       {searchDialog && <FindReplaceDialog replace={searchDialog.replace} history={searchHistory}
         initialLookIn={searchLook} onLookIn={setSearchLook}

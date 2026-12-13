@@ -10,19 +10,19 @@ Live status tracker for [ExpansionPlan.md](ExpansionPlan.md). Update after every
 | **1.2** | Native Cell Hyperlinks (`Ctrl+K`, `<hyperlinks>`) | Done | `typecheck` exit 0; `vitest run` (`89/89` files, `2734` passed, `2` skipped, `0` failed); `npm run build` exit 0; Chromium E2E `hyperlinks`+`xlsx-files` (`5/5` passed) | 2026-12-08 |
 | **1.3** | Paste Special Dialog & Operations | Done | `typecheck` exit 0; `vitest run` (`89/89` files, `2742` passed, `2` skipped, `0` failed); `npm run build` exit 0; cross-browser E2E `paste-special` (`21/21` passed across Chromium/Firefox/WebKit); Chromium E2E `editing` (`10/10` passed) | 2026-12-09 |
 | **1.4** | Formula Auditing (`Trace Precedents`/`Dependents`, `Evaluate Formula`, `Watch Window`) | Done | `typecheck` exit 0; `vitest run` (`90/90` files, `2748` passed, `2` skipped, `0` failed); `npm run build` exit 0; Chromium E2E `formula-auditing`+`formulas`+`ribbon-parity` (`15/15` passed) | 2026-12-09 |
-| **1.5** | Row/Column Grouping & Outlining + Tier 1 Gate | Not started | — | — |
+| **1.5** | Row/Column Grouping & Outlining + Tier 1 Gate | Done | `typecheck` exit 0; `vitest run` (`93/93` files, `2764` passed, `2` skipped, `0` failed); `npm run build` exit 0; Chromium E2E `outline`+`data-sort-filter` (`10/10` passed on current build) | 2026-12-13 |
 
 ## Completed Baseline Verification Ledger
 
-- **Date**: 2026-12-09 (Sprint 1.4 — Formula Auditing: `Trace Precedents`/`Dependents`, `Remove Arrows`, `Error Checking`, `Evaluate Formula`, and `Watch Window`)
+- **Date**: 2026-12-13 (Sprint 1.5 — Row/Column Grouping, Outlining & `Subtotal...` + Tier 1 Completion Gate)
 - **Commands Run**:
   - `npm run typecheck` (`tsc --noEmit -p tsconfig.model.json && tsc --noEmit`) -> exit 0.
-  - `node C:/Temp/ExcelLightWeb/node_modules/vitest/vitest.mjs run` -> exit 0 (`90/90` files: `2748` passed, `2` pre-existing skipped in `tests/parity/native-formulas.test.ts`, `0` failed).
-  - `npm run build` -> exit 0 (`73` files, `45.82 MiB` uncompressed / `34.08 MiB` gzip).
-  - `$env:PLAYWRIGHT_TEST_PORT='4192'; npm run test:e2e -- tests/e2e/formula-auditing.spec.ts tests/e2e/formulas.spec.ts tests/e2e/ribbon-parity.spec.ts --project=chromium` -> exit 0 (`15/15` passed).
-  - *Not re-run in this pass*: remaining Playwright specs under `tests/e2e/`, Firefox/WebKit `tests/e2e/`, `npm run test:worksheet`, and `npm run test:performance`.
+  - `node C:/Temp/ExcelLightWeb/node_modules/vitest/vitest.mjs run` -> exit 0 (`93/93` files: `2764` passed, `2` pre-existing skipped in `tests/parity/native-formulas.test.ts`, `0` failed).
+  - `npm run build` -> exit 0 (`73` files, `45.88 MiB` uncompressed / `34.10 MiB` gzip).
+  - `$env:PLAYWRIGHT_TEST_PORT='4198'; npm run test:e2e -- tests/e2e/outline.spec.ts tests/e2e/data-sort-filter.spec.ts --project=chromium` -> exit 0 (`10/10` passed).
+  - *Earlier in the same session (prior to the subtotal-aware Sort warning & group sort patch)*: Chromium E2E `ribbon-parity` (`6/6`), `vitest.performance.config.ts` (`8/8`), `test:worksheet` Chromium+WebKit (`8/8`), and Chromium E2E `names-tables`, `editing` (`16/16`) passed; *not re-run in this pass*: Firefox Playwright suites (local Firefox fails to launch on this Windows machine per [Known-Issues.md](Known-Issues.md)), WebKit E2E suites outside `test:worksheet`, and remaining `tests/e2e/*.spec.ts` files.
 - **Completed Capabilities Summary**:
-  - Core grid, native formula engine (`504` functions synced against Excel `16.0` build `17932` COM oracle), Pyodide `=PY` runtime, Excel Tables, PivotTables & PivotCharts, 39 chart subtypes, Conditional Formatting (`F37`), Sparklines (`F38`), Data Validation (`F39`), Flash Fill & Remove Duplicates, Classic Cell Comments + `File → Account` author (`F40`), Native Cell Hyperlinks (`F41`), Formula Auditing (`F42`), Multi-level Sort & AutoFilter enhancements (Sprint 1.1), Paste Special dialog & operations (Sprint 1.3), OOXML `xl/theme/theme1.xml` + indexed color resolution, and custom `<sheetFormatPr>` sheet default dimensions.
+  - Core grid, native formula engine (`504` functions synced against Excel `16.0` build `17932` COM oracle), Pyodide `=PY` runtime, Excel Tables, PivotTables & PivotCharts, 39 chart subtypes, Conditional Formatting (`F37`), Sparklines (`F38`), Data Validation (`F39`), Flash Fill & Remove Duplicates, Classic Cell Comments + `File → Account` author (`F40`), Native Cell Hyperlinks (`F41`), Formula Auditing (`F42`), Row/Column Grouping, Outlining & `Subtotal...` (`F43`), Multi-level Sort & AutoFilter enhancements (Sprint 1.1), Paste Special dialog & operations (Sprint 1.3), OOXML `xl/theme/theme1.xml` + indexed color resolution, and custom `<sheetFormatPr>` sheet default dimensions.
 
 ## Open Risks
 

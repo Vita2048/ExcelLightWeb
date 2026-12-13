@@ -49,5 +49,14 @@ export function fitDimensions(sheet: SheetDocument, axis: Axis, indexes: readonl
     sizes.set(index, Math.max(previous, needed));
   }
   const fallbackSize = axis === 'row' ? defaultRowSize : defaultColSize;
-  return [...sizes].map(([index, size]) => ({ index, size: clamp(Math.ceil(size || fallbackSize), axis === 'row' ? 16 : 12, 4096) }));
+  const existingMap = axis === 'row' ? rows : columns;
+  return [...sizes].map(([index, size]) => {
+    const existing = existingMap.get(index);
+    return {
+      index,
+      size: clamp(Math.ceil(size || fallbackSize), axis === 'row' ? 16 : 12, 4096),
+      ...(existing?.outlineLevel !== undefined && { outlineLevel: existing.outlineLevel }),
+      ...(existing?.collapsed && { collapsed: true }),
+    };
+  });
 }

@@ -170,7 +170,7 @@ export function resolveStructuredReference(
   let row: number;
   let rows: number;
   if (hasThisRow) {
-    if (!formulaLocation || formulaLocation.sheetId !== table.area.sheetId ||
+    if (!formulaLocation || (!ref.table && formulaLocation.sheetId !== table.area.sheetId) ||
         formulaLocation.row < dataTop || formulaLocation.row > dataBottom) {
       return undefined;
     }

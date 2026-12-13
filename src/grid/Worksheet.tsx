@@ -49,7 +49,9 @@ import eraseBorderCursor from './cursors/erase-border.svg';
 import formatPainterCursor from './cursors/format-painter.svg';
 import selectColumnCursor from './cursors/select-column.svg';
 import selectRowCursor from './cursors/select-row.svg';
+import type { OutlineGroup } from '../core/outline';
 import { address, capFromScrollport, clamp, contentOffset, GridAxis, gridMetrics, placeScroll, rowHeaderWidth, scrollCap, scrollSpacer, scrollTopFor, sheetUsedBounds, smartAxisExtent, smartScrollDefaults, type UsedBox } from './grid-geometry';
+import { OutlineColumnGutter, OutlineCorner, OutlineRowGutter, useOutlineAxisMeta } from './OutlineGutter';
 import {
   cellDisplay, formulaSpillArea, includes, mergeSelection, navigate, primaryArea, select, selectionAreas, singleSelection,
   type Area, type AreaKind, type GridSelection,
@@ -150,6 +152,8 @@ interface WorksheetProps {
   readonly onEvaluateErrorCell?: (target: CellReference) => void;
   readonly onEditErrorInFormulaBar?: (target: CellReference) => void;
   readonly onOpenErrorOptions?: () => void;
+  readonly onToggleOutlineGroup?: (axis: 'row' | 'column', group: OutlineGroup) => void;
+  readonly onOutlineLevel?: (axis: 'row' | 'column', level: number) => void;
   readonly ref: Ref<WorksheetHandle>;
 }
 
@@ -1650,8 +1654,24 @@ export function Worksheet(props: WorksheetProps) {
     ? `${address({ row: props.copyArea.top, column: props.copyArea.left })}:${address({ row: props.copyArea.bottom, column: props.copyArea.right })}`
     : undefined;
 
-  return (
-    <div className="worksheet">
+  const outlineMeta = useOutlineAxisMeta(sheet);
+  const handleToggleOutline = (axis: 'row' | 'column', group: OutlineGroup) => {
+    props.onToggleOutlineGroup?.(axis, group);
+    scroll.current?.focus({ preventScroll: true });
+  };
+  const handleOutlineLevel = (axis: 'row' | 'column', level: number) => {
+    props.onOutlineLevel?.(axis, level);
+    scroll.current?.focus({ preventScroll: true });
+  };
+
+  const worksheetNode = (
+    <div
+      className="worksheet"
+      style={outlineMeta.hasOutline ? {
+        gridColumn: outlineMeta.row.maxLevel > 0 ? 2 : 1,
+        gridRow: outlineMeta.column.maxLevel > 0 ? 2 : 1,
+      } : undefined}
+    >
       <div ref={scroll} className="worksheet-scroll" role="grid" aria-label={sheet.name} data-row-header={left}
         data-spill-range={activeSpillRange}
         data-copy-range={copyRangeLabel}
@@ -2111,6 +2131,63 @@ export function Worksheet(props: WorksheetProps) {
           />
         );
       })()}
+    </div>
+  );
+
+  if (!outlineMeta.hasOutline) return worksheetNode;
+
+  return (
+    <div
+      className="worksheet-outline-frame"
+      style={{
+        gridTemplateColumns: outlineMeta.row.maxLevel > 0
+          ? `${outlineMeta.rowGutterWidth}px minmax(0, 1fr)`
+          : 'minmax(0, 1fr)',
+        gridTemplateRows: outlineMeta.column.maxLevel > 0
+          ? `${outlineMeta.colGutterHeight}px minmax(0, 1fr)`
+          : 'minmax(0, 1fr)',
+      }}
+    >
+      {outlineMeta.row.maxLevel > 0 && outlineMeta.column.maxLevel > 0 && (
+        <OutlineCorner
+          rowMaxLevel={outlineMeta.row.maxLevel}
+          colMaxLevel={outlineMeta.column.maxLevel}
+          rowGutterWidth={outlineMeta.rowGutterWidth}
+          colGutterHeight={outlineMeta.colGutterHeight}
+          onCollapseToLevel={handleOutlineLevel}
+        />
+      )}
+      {outlineMeta.column.maxLevel > 0 && (
+        <div style={{ gridColumn: outlineMeta.row.maxLevel > 0 ? 2 : 1, gridRow: 1, minWidth: 0 }}>
+          <OutlineColumnGutter
+            meta={outlineMeta.column}
+            columnAxis={columns}
+            columnTracks={columnTracks}
+            left={left}
+            bodyWidth={bodyWidth}
+            height={outlineMeta.colGutterHeight}
+            showLevelButtons={outlineMeta.row.maxLevel === 0}
+            onToggleGroup={handleToggleOutline}
+            onCollapseToLevel={handleOutlineLevel}
+          />
+        </div>
+      )}
+      {outlineMeta.row.maxLevel > 0 && (
+        <div style={{ gridColumn: 1, gridRow: outlineMeta.column.maxLevel > 0 ? 2 : 1, minHeight: 0 }}>
+          <OutlineRowGutter
+            meta={outlineMeta.row}
+            rowAxis={rows}
+            rowTracks={rowTracks}
+            top={top}
+            bodyHeight={bodyHeight}
+            width={outlineMeta.rowGutterWidth}
+            showLevelButtons={outlineMeta.column.maxLevel === 0}
+            onToggleGroup={handleToggleOutline}
+            onCollapseToLevel={handleOutlineLevel}
+          />
+        </div>
+      )}
+      {worksheetNode}
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { isDimensionEmpty } from '../core/outline';
 import { cellKey, documentLimits, findCell, findColumnStyle, findRowStyle, ownDto, resolvedCellStyle,
   type AxisDimension, type CellDocument, type CellStyle, type SheetDocument,
 } from '../core/workbook';
@@ -101,9 +102,11 @@ export function changeStyles(basis: WorkbookSnapshot, ranges: readonly EditRange
         index,
         ...(prior?.size !== undefined && { size: prior.size }),
         ...(prior?.hidden && { hidden: true }),
+        ...(prior?.outlineLevel !== undefined && { outlineLevel: prior.outlineLevel }),
+        ...(prior?.collapsed && { collapsed: true }),
         ...(normalized !== undefined && { style: normalized }),
       };
-      if (next.size === undefined && !next.hidden && !next.style) map.delete(index);
+      if (isDimensionEmpty(next)) map.delete(index);
       else map.set(index, next);
     }
 

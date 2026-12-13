@@ -980,4 +980,20 @@ describe('Sprint 1.1 multi-level sort and conditional/color AutoFilter', () => {
     const roundTripped = await loadNativePackage(await saveNativePackage(rangeSession.active));
     expect(roundTripped.sheets[0]!.sortState).toEqual(rangeSession.active.sheets[0]!.sortState);
   });
+
+  it('currentRegion resolves dense multi-row/column regions in linear time from a single cell', () => {
+    const denseCells: CellDocument[] = [];
+    for (let r = 1; r <= 40; r++) {
+      for (let c = 1; c <= 15; c++) {
+        denseCells.push(cell(r, c, { kind: 'number', value: r * 100 + c }));
+      }
+    }
+    const { session, sheetId } = book(denseCells);
+    const start = performance.now();
+    const detected = currentRegion(session.active, { sheetId, row: 20, column: 7, rows: 1, columns: 1 });
+    const elapsedMs = performance.now() - start;
+
+    expect(detected).toEqual({ sheetId, row: 1, column: 1, rows: 40, columns: 15 });
+    expect(elapsedMs).toBeLessThan(100);
+  });
 });

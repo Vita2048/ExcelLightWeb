@@ -869,27 +869,37 @@ export function currentRegion(document: WorkbookDocument, seed: CellExtent & { r
   validateExtent(seed);
   const sheet = sheetById(document, seed.sheetId);
   requireDocument(sheet, 'The worksheet no longer exists.');
-  const populated = sheet.cells.filter(isPopulated);
-  const filled = new Set(populated.map(cell => cellKey(cell)));
+  const filled = new Set<number>();
+  for (const cell of sheet.cells) {
+    if (isPopulated(cell)) filled.add(cellKey(cell));
+  }
   const seedBottom = lastRow(seed);
   const seedRight = lastColumn(seed);
+  const seen = new Set<number>();
   const queue: { row: number; column: number }[] = [];
-  for (const cell of populated) {
+  for (const cell of sheet.cells) {
+    if (!isPopulated(cell)) continue;
     if (cell.row >= seed.row && cell.row <= seedBottom && cell.column >= seed.column && cell.column <= seedRight) {
-      queue.push({ row: cell.row, column: cell.column });
+      const key = cellKey(cell);
+      if (!seen.has(key)) {
+        seen.add(key);
+        queue.push({ row: cell.row, column: cell.column });
+      }
     }
   }
   if (!queue.length) return seed;
-  const seen = new Set<number>();
-  const sameSheet = (row: number, column: number) => filled.has(cellKey({ row, column })) && !seen.has(cellKey({ row, column }));
   let top = Number.MAX_SAFE_INTEGER, left = Number.MAX_SAFE_INTEGER, bottom = 0, right = 0;
-  while (queue.length) {
-    const { row, column } = queue.shift()!;
-    if (!seen.add(cellKey({ row, column }))) continue;
+  for (let head = 0; head < queue.length; head++) {
+    const { row, column } = queue[head]!;
     top = Math.min(top, row); left = Math.min(left, column);
     bottom = Math.max(bottom, row); right = Math.max(right, column);
     for (const [nr, nc] of [[row - 1, column], [row + 1, column], [row, column - 1], [row, column + 1]] as const) {
-      if (nr >= 1 && nc >= 1 && nr <= maxRow && nc <= maxColumn && sameSheet(nr, nc)) queue.push({ row: nr, column: nc });
+      if (nr < 1 || nc < 1 || nr > maxRow || nc > maxColumn) continue;
+      const key = cellKey({ row: nr, column: nc });
+      if (filled.has(key) && !seen.has(key)) {
+        seen.add(key);
+        queue.push({ row: nr, column: nc });
+      }
     }
   }
   return { sheetId: seed.sheetId, row: top, column: left, rows: bottom - top + 1, columns: right - left + 1 };

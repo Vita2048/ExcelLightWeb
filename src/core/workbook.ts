@@ -32,6 +32,12 @@ export interface AxisDimension {
   readonly size?: number;
   readonly hidden?: boolean;
   readonly style?: CellStyle;
+  readonly outlineLevel?: number;
+  readonly collapsed?: boolean;
+}
+export interface OutlineSettings {
+  readonly summaryBelow?: boolean;
+  readonly summaryRight?: boolean;
 }
 export interface FrozenPanes {
   readonly rows: number;
@@ -256,6 +262,7 @@ export interface SheetDocument {
   readonly columns: readonly AxisDimension[];
   readonly merges: readonly CellExtent[];
   readonly frozenPanes: FrozenPanes;
+  readonly outline?: OutlineSettings;
   readonly filter?: SheetFilter;
   readonly sortState?: SheetSortState;
   readonly conditionalFormats?: readonly ConditionalFormatRule[];

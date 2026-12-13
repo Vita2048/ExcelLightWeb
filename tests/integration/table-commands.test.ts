@@ -5,6 +5,7 @@ import { clear, pasteText } from '../../src/application/editing-commands';
 import { changeSheet } from '../../src/application/structure-commands';
 import {
   changeTableDesign, createTable, defineName, deleteName, deleteTableSelection, nextTableName, renameTable, resizeTable,
+  setTotalFunction,
 } from '../../src/application/table-commands';
 import { WorkbookSession } from '../../src/application/workbook-session';
 import { calculateNative } from '../../src/calculation/native-calculator';
@@ -331,6 +332,52 @@ describe('workbook names and tables', () => {
     // Atomic undo restores previous extents
     expect(session.undo() && session.undo()).toBe(true);
     expect(session.active).toEqual(beforeResize.document);
+  });
+
+  it('inherits column data numberFormat on Total Row enable and setTotalFunction', () => {
+    const makeId = ids();
+    const sheetId = makeId();
+    const doc: WorkbookDocument = {
+      id: makeId(),
+      formatVersion: 1,
+      dateSystem: '1900',
+      sheets: [{
+        id: sheetId,
+        name: 'Sheet1',
+        cells: [
+          { id: makeId(), row: 1, column: 1, content: { kind: 'text', value: 'Item' } },
+          { id: makeId(), row: 1, column: 2, content: { kind: 'text', value: 'Qty' } },
+          { id: makeId(), row: 1, column: 3, content: { kind: 'text', value: 'Amount' } },
+          { id: makeId(), row: 2, column: 1, content: { kind: 'text', value: 'Widget' } },
+          { id: makeId(), row: 2, column: 2, content: { kind: 'number', value: 3 }, style: { numberFormat: '#,##0' } },
+          { id: makeId(), row: 2, column: 3, content: { kind: 'number', value: 49.5 }, style: { numberFormat: '$#,##0.00' } },
+        ],
+        rows: [],
+        columns: [],
+        merges: [],
+        frozenPanes: { rows: 0, columns: 0 },
+      }],
+      names: [],
+    };
+    const session = new WorkbookSession(doc, { makeId });
+    session.execute(createTable(session.capture(), {
+      id: makeId(),
+      name: 'Orders',
+      area: { sheetId, row: 1, column: 1, rows: 2, columns: 3 },
+      isTable: true,
+    }, true, makeId));
+
+    const tableId = session.active.names[0]!.id;
+    session.execute(changeTableDesign(session.capture(), tableId, { totalRow: true }, makeId));
+    const sheet = session.active.sheets[0]!;
+    expect(findCell(sheet, { row: 3, column: 3 })?.style?.numberFormat).toBe('$#,##0.00');
+
+    session.execute(setTotalFunction(session.capture(), tableId, 2, 109, makeId));
+    expect(findCell(session.active.sheets[0]!, { row: 3, column: 2 })?.style?.numberFormat).toBe('#,##0');
+
+    // Count (103) on a new column should not force currency format.
+    session.execute(setTotalFunction(session.capture(), tableId, 1, 103, makeId));
+    expect(findCell(session.active.sheets[0]!, { row: 3, column: 1 })?.style?.numberFormat).toBeUndefined();
   });
 
 });

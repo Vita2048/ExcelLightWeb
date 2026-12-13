@@ -1,5 +1,6 @@
 import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
 import type { CellCache, CellDocument, CellStyle, SheetDocument, WorkbookDocument } from '../../core/workbook';
+import { maxOutlineLevel } from '../../core/outline';
 import { columnLetters } from '../../core/formula-references';
 import { validateWorkbook } from '../../core/workbook-validation';
 import { PackageException } from '../native';
@@ -227,6 +228,10 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
       attributes.push(`ht="${Math.min(maxRowPoints, dimension.size * .75)}"`, 'customHeight="1"');
     }
     if (dimension?.hidden) attributes.push('hidden="1"');
+    if (dimension?.outlineLevel !== undefined && dimension.outlineLevel >= 1) {
+      attributes.push(`outlineLevel="${dimension.outlineLevel}"`);
+    }
+    if (dimension?.collapsed) attributes.push('collapsed="1"');
     if (dimension?.style !== undefined) {
       attributes.push(`s="${styleIndexes(dimension.style)}"`, 'customFormat="1"');
     }
@@ -236,14 +241,20 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
     return `<row ${attributes.join(' ')}>${rowCells}</row>`;
   }).join('');
 
-  const colGroups: { min: number; max: number; width?: number; hidden: boolean; styleIndex?: number }[] = [];
+  const colGroups: {
+    min: number; max: number; width?: number; hidden: boolean;
+    styleIndex?: number; outlineLevel?: number; collapsed: boolean;
+  }[] = [];
   for (const column of [...dimensionColumns.values()].sort((left, right) => left.index - right.index)) {
     const width = column.size === undefined ? undefined :
       Math.min(maxColumnWidth, column.size < 12 ? column.size / 12 : (column.size - 5) / 7);
     const hidden = !!column.hidden;
     const styleIndex = column.style !== undefined ? styleIndexes(column.style) : undefined;
+    const outlineLevel = column.outlineLevel;
+    const collapsed = !!column.collapsed;
     const prev = colGroups.at(-1);
-    if (prev && column.index === prev.max + 1 && prev.width === width && prev.hidden === hidden && prev.styleIndex === styleIndex) {
+    if (prev && column.index === prev.max + 1 && prev.width === width && prev.hidden === hidden &&
+      prev.styleIndex === styleIndex && prev.outlineLevel === outlineLevel && prev.collapsed === collapsed) {
       prev.max = column.index;
     } else {
       colGroups.push({
@@ -252,6 +263,8 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
         ...(width !== undefined ? { width } : {}),
         hidden,
         ...(styleIndex !== undefined ? { styleIndex } : {}),
+        ...(outlineLevel !== undefined ? { outlineLevel } : {}),
+        collapsed,
       });
     }
   }
@@ -259,7 +272,9 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
     `<col min="${group.min}" max="${group.max}"` +
     (group.width !== undefined ? ` width="${group.width}" customWidth="1"` : '') +
     (group.hidden ? ' hidden="1"' : '') +
-    (group.styleIndex !== undefined ? ` style="${group.styleIndex}"` : '') + '/>',
+    (group.styleIndex !== undefined ? ` style="${group.styleIndex}"` : '') +
+    (group.outlineLevel !== undefined && group.outlineLevel >= 1 ? ` outlineLevel="${group.outlineLevel}"` : '') +
+    (group.collapsed ? ' collapsed="1"' : '') + '/>',
   ).join('');
 
   for (const row of sheet.rows) if (row.index > maxRow) maxRow = row.index;
@@ -305,14 +320,27 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
     hasComments ? 3 : 1,
   );
 
+  const maxRowLevel = maxOutlineLevel(sheet.rows);
+  const maxColLevel = maxOutlineLevel(sheet.columns);
+  const hasOutlinePr = sheet.outline?.summaryBelow === false || sheet.outline?.summaryRight === false;
+  const sheetPrXml = hasOutlinePr
+    ? `<sheetPr><outlinePr` +
+      (sheet.outline?.summaryBelow === false ? ' summaryBelow="0"' : '') +
+      (sheet.outline?.summaryRight === false ? ' summaryRight="0"' : '') +
+      '/></sheetPr>'
+    : '';
+
   const defaultRowPoints = sheet.defaultRowHeight === undefined ? 15 : Math.min(maxRowPoints, sheet.defaultRowHeight * .75);
   const defaultColChars = sheet.defaultColumnWidth === undefined ? undefined :
     Math.min(maxColumnWidth, sheet.defaultColumnWidth < 12 ? sheet.defaultColumnWidth / 12 : (sheet.defaultColumnWidth - 5) / 7);
   const sheetFormatPrXml = `<sheetFormatPr defaultRowHeight="${defaultRowPoints}"` +
     (sheet.defaultRowHeight !== undefined ? ' customHeight="1"' : '') +
-    (defaultColChars !== undefined ? ` defaultColWidth="${defaultColChars}"` : '') + '/>';
+    (defaultColChars !== undefined ? ` defaultColWidth="${defaultColChars}"` : '') +
+    (maxRowLevel > 0 ? ` outlineLevelRow="${maxRowLevel}"` : '') +
+    (maxColLevel > 0 ? ` outlineLevelCol="${maxColLevel}"` : '') + '/>';
   const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     `<worksheet xmlns="${spreadsheetNamespace}" xmlns:r="${relationshipNamespace}">` +
+    sheetPrXml +
     `<dimension ref="A1:${address(maxRow, maxColumn)}"/>` +
     `<sheetViews>${paneXml(sheet)}</sheetViews>` +
     sheetFormatPrXml +

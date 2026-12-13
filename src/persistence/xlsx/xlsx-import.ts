@@ -722,12 +722,21 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
   const sparklineGroups = readSheetSparklines(raw, makeId, report, themeColors);
   const hyperlinks = readSheetHyperlinks(raw, externalRels, report);
 
+  const sheetPr = firstChild(raw, 'sheetPr');
+  const outlinePr = firstChild(sheetPr, 'outlinePr');
+  const summaryBelowAttr = attr(outlinePr, 'summaryBelow');
+  const summaryRightAttr = attr(outlinePr, 'summaryRight');
+  const summaryBelow = !outlinePr || summaryBelowAttr === undefined ? true : isTruthyAttribute(outlinePr, 'summaryBelow');
+  const summaryRight = !outlinePr || summaryRightAttr === undefined ? true : isTruthyAttribute(outlinePr, 'summaryRight');
+  const outlineSettings = !summaryBelow || !summaryRight ? { summaryBelow, summaryRight } : undefined;
+
   return {
     id: sheetId,
     name: sheetName,
     cells: kept,
     rows: dimensions.rows,
     columns: dimensions.columns,
+    ...(outlineSettings ? { outline: outlineSettings } : {}),
     ...(dimensions.defaultRowHeight !== undefined ? { defaultRowHeight: dimensions.defaultRowHeight } : {}),
     ...(dimensions.defaultColumnWidth !== undefined ? { defaultColumnWidth: dimensions.defaultColumnWidth } : {}),
     merges,
@@ -758,7 +767,7 @@ function readDimensions(raw: Element, usedMaxRow: number, usedMaxColumn: number,
   rowStyleByIndex: ReadonlyMap<number, number>;
   colStyleByIndex: ReadonlyMap<number, number>;
 } {
-  const rows: { index: number; size?: number; hidden?: boolean; style?: CellStyle }[] = [];
+  const rows: { index: number; size?: number; hidden?: boolean; style?: CellStyle; outlineLevel?: number; collapsed?: boolean }[] = [];
   const rowStyleByIndex = new Map<number, number>();
   const colStyleByIndex = new Map<number, number>();
   const sheetFormatPr = firstChild(raw, 'sheetFormatPr');
@@ -801,7 +810,12 @@ function readDimensions(raw: Element, usedMaxRow: number, usedMaxColumn: number,
     }
     const style = styles.cellStyle(rowStyleIndex);
     if (style !== undefined && rowStyleIndex !== undefined) rowStyleByIndex.set(index, rowStyleIndex);
-    if (style === undefined && index > usedMaxRow) continue;
+    const outlineRaw = attr(row, 'outlineLevel');
+    const parsedOutline = outlineRaw === undefined ? undefined : Number(outlineRaw);
+    const outlineLevel = parsedOutline !== undefined && Number.isInteger(parsedOutline) && parsedOutline >= 1 && parsedOutline <= 7
+      ? parsedOutline : undefined;
+    const collapsed = isTruthyAttribute(row, 'collapsed');
+    if (style === undefined && outlineLevel === undefined && !collapsed && index > usedMaxRow) continue;
     const hidden = isTruthyAttribute(row, 'hidden');
     const heightText = attr(row, 'ht');
     let size: number | undefined;
@@ -814,11 +828,18 @@ function readDimensions(raw: Element, usedMaxRow: number, usedMaxColumn: number,
         size = Math.min(4096, Math.max(4, height / .75));
       }
     }
-    if (size === undefined && !hidden && style === undefined) continue;
-    rows.push({ index, ...(size !== undefined ? { size } : {}), hidden, ...(style !== undefined ? { style } : {}) });
+    if (size === undefined && !hidden && style === undefined && outlineLevel === undefined && !collapsed) continue;
+    rows.push({
+      index,
+      ...(size !== undefined ? { size } : {}),
+      hidden,
+      ...(style !== undefined ? { style } : {}),
+      ...(outlineLevel !== undefined ? { outlineLevel } : {}),
+      ...(collapsed ? { collapsed: true } : {}),
+    });
   }
 
-  const columns = new Map<number, { index: number; size?: number; hidden?: boolean; style?: CellStyle }>();
+  const columns = new Map<number, { index: number; size?: number; hidden?: boolean; style?: CellStyle; outlineLevel?: number; collapsed?: boolean }>();
   for (const column of childElements(firstChild(raw, 'cols'), 'col')) {
     const min = Number(attr(column, 'min'));
     const declaredMax = Number(attr(column, 'max') ?? attr(column, 'min'));
@@ -831,9 +852,18 @@ function readDimensions(raw: Element, usedMaxRow: number, usedMaxColumn: number,
       throw new PackageException('XLSX style index is invalid. No document was adopted.');
     }
     const style = styles.cellStyle(colStyleIndex);
+    const outlineRaw = attr(column, 'outlineLevel');
+    const parsedOutline = outlineRaw === undefined ? undefined : Number(outlineRaw);
+    const outlineLevel = parsedOutline !== undefined && Number.isInteger(parsedOutline) && parsedOutline >= 1 && parsedOutline <= 7
+      ? parsedOutline : undefined;
+    const collapsed = isTruthyAttribute(column, 'collapsed');
     // Whole-sheet ranges such as min=1 max=16384 record a default width. ClosedXML exposes only
-    // columns of the used range, so keep the intersection with used/supported columns unless styled.
-    const max = Math.min(declaredMax, documentLimits.columns, style !== undefined ? documentLimits.columns : usedMaxColumn);
+    // columns of the used range, so keep the intersection with used/supported columns unless styled or outlined.
+    const max = Math.min(
+      declaredMax,
+      documentLimits.columns,
+      style !== undefined || outlineLevel !== undefined || collapsed ? documentLimits.columns : usedMaxColumn,
+    );
     if (min > max) continue;
     const hidden = isTruthyAttribute(column, 'hidden');
     const widthText = attr(column, 'width');
@@ -847,8 +877,15 @@ function readDimensions(raw: Element, usedMaxRow: number, usedMaxColumn: number,
     const size = differs ? Math.min(4096, Math.max(4, pixels!)) : undefined;
     for (let index = min; index <= max; index++) {
       if (style !== undefined && colStyleIndex !== undefined) colStyleByIndex.set(index, colStyleIndex);
-      if (size === undefined && !hidden && style === undefined) continue;
-      columns.set(index, { index, ...(size !== undefined ? { size } : {}), hidden, ...(style !== undefined ? { style } : {}) });
+      if (size === undefined && !hidden && style === undefined && outlineLevel === undefined && !collapsed) continue;
+      columns.set(index, {
+        index,
+        ...(size !== undefined ? { size } : {}),
+        hidden,
+        ...(style !== undefined ? { style } : {}),
+        ...(outlineLevel !== undefined ? { outlineLevel } : {}),
+        ...(collapsed ? { collapsed: true } : {}),
+      });
     }
   }
   return {

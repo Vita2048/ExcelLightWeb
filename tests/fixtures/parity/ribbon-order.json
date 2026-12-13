@@ -36,7 +36,8 @@
     ],
     "Data": [
       "Sort & Filter",
-      "Data Tools"
+      "Data Tools",
+      "Outline"
     ],
     "Review": [
       "Comments"
@@ -726,6 +727,28 @@
         "Data Validation...",
         "Circle Invalid Data",
         "Clear Validation Circles"
+      ]
+    },
+    {
+      "tab": "Data",
+      "trigger": "Group options",
+      "iconlessItems": [
+        "Auto Outline"
+      ],
+      "items": [
+        "Group...",
+        "Auto Outline"
+      ]
+    },
+    {
+      "tab": "Data",
+      "trigger": "Ungroup options",
+      "iconlessItems": [
+        "Clear Outline"
+      ],
+      "items": [
+        "Ungroup...",
+        "Clear Outline"
       ]
     },
     {

@@ -4,7 +4,7 @@ import { rewriteDataValidationRuleFormulas, withDataValidations } from '../core/
 import { rewriteSparklineGroupFormulas, withSparklineGroups } from '../core/sparkline';
 import { columnLetters, parseFormula, quoteSheet, referenceBox, renameTableReferences, shiftEnclosedRows } from '../core/formula-references';
 import { formatCellValue } from '../core/formats/cell-format';
-import { cellKey, documentLimits, findCell, type CellContent, type CellDocument, type CellExtent, type Coordinate, type IdFactory, type SheetDocument,
+import { cellKey, documentLimits, findCell, resolvedCellStyle, type CellContent, type CellDocument, type CellExtent, type Coordinate, type IdFactory, type SheetDocument,
   type TableDesign, type WorkbookDocument, type WorkbookName } from '../core/workbook';
 import { lastColumn, lastRow, ownsTableFilter, tableDesign, tableInputExtent, visibleDefinedNames } from '../core/workbook-names';
 import { ordinalNameKey, overlaps, requireDocument, validateExtent } from '../core/workbook-validation';
@@ -127,7 +127,8 @@ function rowCells(document: WorkbookDocument, area: Extent, row: number) {
 }
 
 function writeRow(document: WorkbookDocument, area: Extent, row: number,
-  contents: readonly (CellContent | undefined)[], makeId: IdFactory, offset = 0): WorkbookDocument {
+  contents: readonly (CellContent | undefined)[], makeId: IdFactory, offset = 0,
+  numberFormats?: readonly (string | undefined)[]): WorkbookDocument {
   const sheet = tableSheet(document, area);
   const cells = new Map(sheet.cells.map(cell => [cellKey(cell), cell]));
   contents.forEach((content, index) => {
@@ -135,12 +136,35 @@ function writeRow(document: WorkbookDocument, area: Extent, row: number,
     const point = { row, column: area.column + offset + index };
     const key = cellKey(point);
     const old = cells.get(key);
-    if (content.kind === 'text' && old?.content.kind === 'text' && old.content.value === content.value) return;
+    const inheritedFormat = numberFormats?.[index];
+    const nextStyle = inheritedFormat && !old?.style?.numberFormat
+      ? { ...old?.style, numberFormat: inheritedFormat }
+      : old?.style;
+    if (content.kind === 'text' && old?.content.kind === 'text' && old.content.value === content.value &&
+        nextStyle === old.style) return;
     requireDocument(old?.content.kind !== 'python', 'A table header or total cannot replace a Python cell.');
-    if (content.kind === 'blank' && !old?.style) cells.delete(key);
-    else cells.set(key, { ...point, id: old?.id ?? makeId(), content, ...(old?.style && { style: old.style }) });
+    if (content.kind === 'blank' && !nextStyle) cells.delete(key);
+    else cells.set(key, { ...point, id: old?.id ?? makeId(), content, ...(nextStyle && { style: nextStyle }) });
   });
   return replaceSheet(document, { ...sheet, cells: [...cells.values()] });
+}
+
+function columnDataNumberFormat(document: WorkbookDocument, table: WorkbookName, column: number): string | undefined {
+  const sheet = tableSheet(document, table.area);
+  const input = tableInputExtent(table);
+  const first = input.row + Number(input.headerRow);
+  const last = lastRow(input);
+  for (let row = last; row >= first; row--) {
+    const cell = findCell(sheet, { row, column });
+    const fmt = resolvedCellStyle(sheet, { row, column }, cell)?.numberFormat;
+    if (fmt && fmt.toLowerCase() !== 'general') return fmt;
+  }
+  return undefined;
+}
+
+function totalNumberFormatFor(document: WorkbookDocument, table: WorkbookName, column: number, code: number): string | undefined {
+  if (!code || code === 102 || code === 103) return undefined;
+  return columnDataNumberFormat(document, table, column);
 }
 
 const blank = { kind: 'blank' } as const;
@@ -313,8 +337,9 @@ export function setTotalFunction(basis: WorkbookSnapshot, id: string, column: nu
   requireDocument(Number.isInteger(column) && column >= table.area.column && column <= lastColumn(table.area) &&
     tableDesign(table).totalRow && totalFunctions.some(([, option]) => option === code),
   'Select a total-row cell and a supported function.');
+  const fmt = totalNumberFormatFor(basis.document, table, column, code);
   const document = writeRow(basis.document, table.area, lastRow(table.area),
-    [totalContent(table, column, code)], makeId, column - table.area.column);
+    [totalContent(table, column, code)], makeId, column - table.area.column, [fmt]);
   return { kind: 'structure', label: 'Table total function', document };
 }
 
@@ -345,10 +370,13 @@ export function changeTableDesign(basis: WorkbookSnapshot, id: string, patch: Pa
   }
   if (!old.totalRow && design.totalRow) {
     area = { ...area, rows: area.rows + 1 };
-    ensureTotalSpace(document, { ...table, area });
+    const nextTable = { ...table, area };
+    ensureTotalSpace(document, nextTable);
     const totals = Array.from({ length: area.columns }, (_, i) => i === area.columns - 1
-      ? totalContent({ ...table, area }, area.column + i, 109) : i === 0 ? labelContent('Total') : undefined);
-    document = writeRow(document, area, lastRow(area), totals, makeId);
+      ? totalContent(nextTable, area.column + i, 109) : i === 0 ? labelContent('Total') : undefined);
+    const formats = Array.from({ length: area.columns }, (_, i) => i === area.columns - 1
+      ? totalNumberFormatFor(document, nextTable, area.column + i, 109) : undefined);
+    document = writeRow(document, area, lastRow(area), totals, makeId, 0, formats);
   } else if (old.totalRow && !design.totalRow) {
     requireDocument(area.rows > 1, 'Add a data row before removing totals.');
     document = writeRow(document, area, lastRow(area), Array.from({ length: area.columns }, () => blank), makeId);
@@ -481,7 +509,11 @@ export function resizeTable(basis: WorkbookSnapshot, entry: WorkbookName, makeId
       if (i === 0 && area.columns > 1 && functions[0] === 0) return labelContent('Total');
       return blank;
     });
-    document = writeRow(document, area, lastRow(area), totals, makeId);
+    const formats = Array.from({ length: area.columns }, (_, i) => {
+      const code = functions[i] ?? 0;
+      return code ? totalNumberFormatFor(document, table, area.column + i, code) : undefined;
+    });
+    document = writeRow(document, area, lastRow(area), totals, makeId, 0, formats);
   }
   document = syncTableColumnRules(put(normalizeHeaders(document, table, makeId), table), prior, table);
   return { kind: 'structure', label: 'Resize table', document: syncFilter(document, table, prior) };

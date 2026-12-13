@@ -18,6 +18,7 @@ import {
   shiftSparklineGroups, withSparklineGroups,
 } from '../core/sparkline';
 import { intersection, rewriteSheetReferences, sameSheet, shiftReferences, type ReferenceBox } from '../core/formula-references';
+import { isDimensionEmpty } from '../core/outline';
 import { documentLimits, emptySheet, type AxisDimension, type CellDocument, type CellExtent,
   type IdFactory, type SheetDocument, type WorkbookName } from '../core/workbook';
 import { ordinalNameKey, requireDocument } from '../core/workbook-validation';
@@ -423,7 +424,7 @@ export function changeDimensions(basis: WorkbookSnapshot, id: string, axis: Axis
   for (const patch of changes) {
     requireDocument(Number.isInteger(patch.index) && patch.index >= 1 && patch.index <= axisLimit(axis), 'Invalid dimension.');
     const next = { ...dimensions.get(patch.index), ...patch };
-    if (next.size === undefined && !next.hidden && !next.style) dimensions.delete(patch.index);
+    if (isDimensionEmpty(next)) dimensions.delete(patch.index);
     else dimensions.set(patch.index, next);
   }
   const sheets = basis.document.sheets.map(sheet => sheet.id === id

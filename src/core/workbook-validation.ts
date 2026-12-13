@@ -255,7 +255,9 @@ function validateDimensions(dimensions: readonly AxisDimension[], max: number): 
   for (const dimension of dimensions) {
     requireDocument(dimension && inRange(dimension.index, 1, max) && !indexes.has(dimension.index) &&
       (dimension.size === undefined || Number.isFinite(dimension.size) && dimension.size >= 4 && dimension.size <= 4096) &&
-      (dimension.hidden === undefined || typeof dimension.hidden === 'boolean'), 'Invalid or duplicate dimension.');
+      (dimension.hidden === undefined || typeof dimension.hidden === 'boolean') &&
+      (dimension.outlineLevel === undefined || inRange(dimension.outlineLevel, 1, 7)) &&
+      (dimension.collapsed === undefined || typeof dimension.collapsed === 'boolean'), 'Invalid or duplicate dimension.');
     if (dimension.style !== undefined) validateStyle(dimension.style);
     indexes.add(dimension.index);
   }
@@ -702,6 +704,13 @@ function validateSheets(document: WorkbookDocument, addId: (id: DocumentId) => v
     }
     requireDocument(sheet.frozenPanes && inRange(sheet.frozenPanes.rows, 0, limits.rows - 1) &&
       inRange(sheet.frozenPanes.columns, 0, limits.columns - 1), 'Invalid frozen panes.');
+    if (sheet.outline !== undefined) {
+      requireDocument(typeof sheet.outline === 'object' && sheet.outline !== null && !Array.isArray(sheet.outline), 'Invalid outline settings.');
+      const keys = Object.keys(sheet.outline);
+      requireDocument(keys.every(k => k === 'summaryBelow' || k === 'summaryRight'), 'Invalid outline settings.');
+      requireDocument((sheet.outline.summaryBelow === undefined || typeof sheet.outline.summaryBelow === 'boolean') &&
+        (sheet.outline.summaryRight === undefined || typeof sheet.outline.summaryRight === 'boolean'), 'Invalid outline settings.');
+    }
     requireDocument(Array.isArray(sheet.cells) && Array.isArray(sheet.merges), 'Sheet cells or merges are missing.');
     cells += sheet.cells.length;
     requireDocument(cells <= limits.cells, 'A workbook may contain at most 200,000 populated cells.');

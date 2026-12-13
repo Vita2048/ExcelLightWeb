@@ -1,5 +1,6 @@
 import { cellBorders, draftEdges, setBorder, withBorders, type BorderDraft, type BorderEdge,
   type BorderPreset, type BorderSegment, type CellBorders, type DraftEdge } from '../core/formats/borders';
+import { isDimensionEmpty } from '../core/outline';
 import { cellKey, documentLimits as limits, findCell, findColumnStyle, findRowStyle, inRange, resolvedCellStyle,
   type AxisDimension, type CellBorder, type CellDocument, type CellExtent, type CellStyle, type SheetDocument } from '../core/workbook';
 import { equalDto } from '../core/workbook-delta';
@@ -329,15 +330,29 @@ export function applyAxisBorderChanges(
   for (const [row, changes] of rowOps) {
     const dim = rowDims.get(row);
     const nextStyle = applyEdgeChanges(dim?.style, changes);
-    const nextDim: AxisDimension = { index: row, ...(dim?.size !== undefined && { size: dim.size }), ...(dim?.hidden && { hidden: true }), ...(nextStyle && { style: nextStyle }) };
-    if (nextDim.size === undefined && !nextDim.hidden && !nextDim.style) rowDims.delete(row);
+    const nextDim: AxisDimension = {
+      index: row,
+      ...(dim?.size !== undefined && { size: dim.size }),
+      ...(dim?.hidden && { hidden: true }),
+      ...(dim?.outlineLevel !== undefined && { outlineLevel: dim.outlineLevel }),
+      ...(dim?.collapsed && { collapsed: true }),
+      ...(nextStyle && { style: nextStyle }),
+    };
+    if (isDimensionEmpty(nextDim)) rowDims.delete(row);
     else rowDims.set(row, nextDim);
   }
   for (const [col, changes] of colOps) {
     const dim = colDims.get(col);
     const nextStyle = applyEdgeChanges(dim?.style, changes);
-    const nextDim: AxisDimension = { index: col, ...(dim?.size !== undefined && { size: dim.size }), ...(dim?.hidden && { hidden: true }), ...(nextStyle && { style: nextStyle }) };
-    if (nextDim.size === undefined && !nextDim.hidden && !nextDim.style) colDims.delete(col);
+    const nextDim: AxisDimension = {
+      index: col,
+      ...(dim?.size !== undefined && { size: dim.size }),
+      ...(dim?.hidden && { hidden: true }),
+      ...(dim?.outlineLevel !== undefined && { outlineLevel: dim.outlineLevel }),
+      ...(dim?.collapsed && { collapsed: true }),
+      ...(nextStyle && { style: nextStyle }),
+    };
+    if (isDimensionEmpty(nextDim)) colDims.delete(col);
     else colDims.set(col, nextDim);
   }
 

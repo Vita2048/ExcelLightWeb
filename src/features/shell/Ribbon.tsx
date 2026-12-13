@@ -37,6 +37,7 @@ import { PivotAnalyzeRibbon, type PivotAnalyzeRibbonProps } from '../pivot/Pivot
 import { PivotDesignRibbon } from '../pivot/PivotDesignRibbon';
 import type { PivotTableDocument } from '../../core/pivot';
 import { DataSortFilterRibbon, SortFilterHomeMenu, type FilterCommands } from '../data/DataRibbon';
+import { OutlineRibbon, type OutlineRibbonProps } from '../data/OutlineRibbon';
 import { ReviewCommentsRibbon, type ReviewCommentsRibbonProps } from '../comments/ReviewCommentsRibbon';
 
 const families = ['File', 'Home', 'Insert', 'Formulas', 'Data', 'Review', 'View'] as const;
@@ -118,6 +119,7 @@ interface RibbonProps {
   readonly onReapplyFilter: () => void;
   readonly onFlashFill?: () => void;
   readonly onRemoveDuplicates?: () => void;
+  readonly outline?: OutlineRibbonProps;
   readonly onFind: () => void;
   readonly onReplace: () => void;
   readonly conditionalFormatting?: ConditionalFormattingRibbonProps;
@@ -365,7 +367,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
   onCalculationMode, onCalculate, pythonOpen, onPython, recentFunctions, onInsertFunction, onOpenInsertFunctionDialog, cell, style = cell?.style, onNumberFormat, onAppearance, onAppearanceError, onFormatDialog, painter, onPainter, borders, conditionalFormatting,
   activeTable, onTableRename, onTableResize, onTableChangeDesign, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onRecommendedCharts, onAllCharts, onInsertSparkline, onInsertHyperlink, sparklineRibbon, chartRibbon, pivotRibbon,
   definedNames, activeSheetId, onNameManagerClick, onDefineNameClick, onApplyNamesClick, onUseInFormula, onPasteNamesClick, onCreateFromSelectionClick,
-  filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter, onFlashFill, onRemoveDuplicates, onFind, onReplace, dataValidation, comments, auditing }: RibbonProps) {
+  filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter, onFlashFill, onRemoveDuplicates, outline, onFind, onReplace, dataValidation, comments, auditing }: RibbonProps) {
   const [active, setActive] = useState<string>('Home');
   const [trackedTableId, setTrackedTableId] = useState<string | undefined>(undefined);
   const [knownTables, setKnownTables] = useState<ReadonlySet<string>>(() => new Set());
@@ -982,6 +984,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
                 ]}
               />
             </fieldset>
+            {outline && <OutlineRibbon {...outline} onFocusGrid={onFocusGrid} />}
           </> : name === 'Review' ? <>
             {comments && <ReviewCommentsRibbon {...comments} />}
           </> : null}

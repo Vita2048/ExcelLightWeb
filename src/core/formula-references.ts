@@ -554,6 +554,23 @@ export function copyReferences(source: string, dr: number, dc: number): string {
   });
 }
 
+/** Qualifies unqualified structured table references (e.g. `[@Col]` -> `TableName[@Col]`). */
+export function qualifyStructuredReferences(source: string, tableName: string): string {
+  try {
+    const { structuredReferences } = parseFormula(source);
+    const unqualified = structuredReferences.filter(ref => ref.table === undefined);
+    if (unqualified.length === 0) return source;
+    let out = source;
+    for (let i = unqualified.length - 1; i >= 0; i--) {
+      const ref = unqualified[i]!;
+      out = out.slice(0, ref.start) + tableName + out.slice(ref.start);
+    }
+    return out;
+  } catch {
+    return source;
+  }
+}
+
 export interface ReferenceMove {
   readonly sourceSheet: string;
   readonly destinationSheet: string;

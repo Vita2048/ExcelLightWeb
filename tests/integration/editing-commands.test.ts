@@ -14,7 +14,7 @@ import { calculateNative } from '../../src/calculation/native-calculator';
 import { findCommentAt } from '../../src/core/comment';
 import { findHyperlinkAt } from '../../src/core/hyperlink';
 import { copyReferences } from '../../src/core/formula-references';
-import { documentLimits, emptySheet, findReferencedCell, type WorkbookDocument } from '../../src/core/workbook';
+import { documentLimits, emptySheet, findCell, findReferencedCell, type WorkbookDocument } from '../../src/core/workbook';
 
 function workbook(document?: WorkbookDocument) {
   let n = 0;
@@ -753,5 +753,36 @@ describe('Sprint 1.3 Paste Special', () => {
     s.execute(pasteBlock(s.capture(), range(25, 1), pivotCopy, 'values', makeId));
     expect(find(25, 1)?.content).toEqual(text('Row Labels'));
     expect(() => captureClipboard(s.capture(), range(5, 4, 4, 2), true)).toThrow('Cannot cut part of a PivotTable.');
+  });
+
+  it('qualifies unqualified structured table references when copied outside the table or onto another sheet', () => {
+    const { session: s, at, set, calculate, makeId } = workbook();
+    const sheet1Id = s.active.sheets[0]!.id;
+    const sheet2Id = s.active.sheets[1]!.id;
+
+    set(
+      { target: at(1, 1), content: text('Units') },
+      { target: at(1, 2), content: text('Unit Price') },
+      { target: at(1, 3), content: text('Discount') },
+      { target: at(1, 4), content: text('Total') },
+      { target: at(2, 1), content: number(4) },
+      { target: at(2, 2), content: number(25) },
+      { target: at(2, 3), content: number(0.1) },
+      { target: at(2, 4), content: formula('=[@Units]*[@[Unit Price]]*(1-[@Discount])') },
+    );
+    s.execute(createTable(s.capture(), {
+      id: makeId(),
+      name: 'Orders',
+      area: { sheetId: sheet1Id, row: 1, column: 1, rows: 2, columns: 4 },
+      isTable: true,
+    }, true, makeId));
+
+    const clip = captureClipboard(s.capture(), { sheetId: sheet1Id, row: 2, column: 4, rows: 1, columns: 1 }, false);
+    s.execute(pasteBlock(s.capture(), { sheetId: sheet2Id, row: 2, column: 1, rows: 1, columns: 1 }, clip, 'all', makeId));
+    calculate();
+
+    const pasted = findCell(s.active.sheets[1]!, { row: 2, column: 1 });
+    expect(pasted?.content).toEqual(formula('=Orders[@Units]*Orders[@[Unit Price]]*(1-Orders[@Discount])'));
+    expect(pasted?.cache).toEqual(number(90));
   });
 });

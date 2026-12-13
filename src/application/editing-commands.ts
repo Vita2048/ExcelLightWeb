@@ -1,3 +1,4 @@
+import { isDimensionEmpty } from '../core/outline';
 import {
   extentContainsCoord,
   sortComments,
@@ -29,9 +30,12 @@ import { cellKey, defaultPythonSource, documentLimits as limits, findCell, findC
 import { equalDto } from '../core/workbook-delta';
 import { parseTemporalEntry, temporalEntry } from '../core/formats/temporal';
 import { requireDocument } from '../core/workbook-validation';
-import { copyReferences, formulaAddress, intersection, moveReferences, quoteSheet, type ReferenceBox, type ReferenceMove } from '../core/formula-references';
+import {
+  copyReferences, formulaAddress, intersection, moveReferences, qualifyStructuredReferences, quoteSheet,
+  type ReferenceBox, type ReferenceMove,
+} from '../core/formula-references';
 import { effectiveCellStyle } from '../core/table-style';
-import { tablesOnSheet } from '../core/workbook-names';
+import { tableAt, tablesOnSheet } from '../core/workbook-names';
 import { transformPythonBlock } from '../python/references';
 import type { WorkbookSnapshot } from './workbook-protocol';
 import type { CellEdit, SetCellsCommand, WorkbookCommand } from './workbook-session';
@@ -583,10 +587,15 @@ export function pasteBlock(basis: WorkbookSnapshot, target: EditRange, block: Cl
     requireDocument(!isPivotOccupied(basis, sheet.id, into), 'Cannot paste over a PivotTable.');
   }
 
+  const sourceTables = tablesOnSheet(basis.document, sourceSheet.id);
+  const destTables = tablesOnSheet(basis.document, sheet.id);
   const move: ReferenceMove = { sourceSheet: sourceSheet.name, destinationSheet: sheet.name, from, dr, dc };
-  const transferFor = (cellDr: number, cellDc: number): Transfer => ({
+  const transferFor = (cellDr: number, cellDc: number, qualifyTableName?: string): Transfer => ({
     cut: block.cut,
-    rewrite: source => block.cut ? moveReferences(source, sourceSheet.name, sheet.name, move) : copyReferences(source, cellDr, cellDc),
+    rewrite: source => {
+      const shifted = block.cut ? moveReferences(source, sourceSheet.name, sheet.name, move) : copyReferences(source, cellDr, cellDc);
+      return qualifyTableName ? qualifyStructuredReferences(shifted, qualifyTableName) : shifted;
+    },
     rewritePython: prior => {
       if (block.cut) return transformPythonBlock(prior, reference =>
         moveReferences(reference, sourceSheet.name, sheet.name, move));
@@ -627,7 +636,10 @@ export function pasteBlock(basis: WorkbookSnapshot, target: EditRange, block: Cl
         }
         const cellDr = destRow - (block.range.row + srcR);
         const cellDc = destCol - (block.range.column + srcC);
-        const transfer = transferFor(cellDr, cellDc);
+        const srcTable = tableAt(sourceTables, { row: block.range.row + srcR, column: block.range.column + srcC });
+        const destTable = tableAt(destTables, { row: destRow, column: destCol });
+        const qualifyTableName = srcTable && destTable?.id !== srcTable.id ? srcTable.name : undefined;
+        const transfer = transferFor(cellDr, cellDc, qualifyTableName);
         const sourceStyle = block.styles ? (block.styles[index] ?? undefined) : original?.style;
         const destInherited = findRowStyle(sheet, destRow) ?? findColumnStyle(sheet, destCol);
         const spillAnchorCaptured = Boolean(original?.spillKind === 'formula' && original.spillOwner && capturedIds.has(original.spillOwner));
@@ -1024,13 +1036,13 @@ export function clear(basis: WorkbookSnapshot, selections: readonly EditRange[],
         for (const [idx, dim] of rowDims) {
           if (dim.style === undefined) continue;
           const { style: _removed, ...rest } = dim;
-          if (rest.size === undefined && !rest.hidden) rowDims.delete(idx);
+          if (isDimensionEmpty(rest)) rowDims.delete(idx);
           else rowDims.set(idx, rest);
         }
         for (const [idx, dim] of colDims) {
           if (dim.style === undefined) continue;
           const { style: _removed, ...rest } = dim;
-          if (rest.size === undefined && !rest.hidden) colDims.delete(idx);
+          if (isDimensionEmpty(rest)) colDims.delete(idx);
           else colDims.set(idx, rest);
         }
       } else if (span === 'columns') {
@@ -1038,7 +1050,7 @@ export function clear(basis: WorkbookSnapshot, selections: readonly EditRange[],
           const dim = colDims.get(c);
           if (dim?.style !== undefined) {
             const { style: _removed, ...rest } = dim;
-            if (rest.size === undefined && !rest.hidden) colDims.delete(c);
+            if (isDimensionEmpty(rest)) colDims.delete(c);
             else colDims.set(c, rest);
           }
         }
@@ -1058,7 +1070,7 @@ export function clear(basis: WorkbookSnapshot, selections: readonly EditRange[],
             const stripped = stripBorderSides(prevDim.style, ['right']);
             const { style: _old, ...rest } = prevDim;
             const nextDim: AxisDimension = { ...rest, ...(stripped && { style: stripped }) };
-            if (nextDim.size === undefined && !nextDim.hidden && !nextDim.style) colDims.delete(prevDim.index);
+            if (isDimensionEmpty(nextDim)) colDims.delete(prevDim.index);
             else colDims.set(prevDim.index, nextDim);
           }
         }
@@ -1068,7 +1080,7 @@ export function clear(basis: WorkbookSnapshot, selections: readonly EditRange[],
             const stripped = stripBorderSides(nextAxis.style, ['left']);
             const { style: _old, ...rest } = nextAxis;
             const nextDim: AxisDimension = { ...rest, ...(stripped && { style: stripped }) };
-            if (nextDim.size === undefined && !nextDim.hidden && !nextDim.style) colDims.delete(nextAxis.index);
+            if (isDimensionEmpty(nextDim)) colDims.delete(nextAxis.index);
             else colDims.set(nextAxis.index, nextDim);
           }
         }
@@ -1077,7 +1089,7 @@ export function clear(basis: WorkbookSnapshot, selections: readonly EditRange[],
           const dim = rowDims.get(r);
           if (dim?.style !== undefined) {
             const { style: _removed, ...rest } = dim;
-            if (rest.size === undefined && !rest.hidden) rowDims.delete(r);
+            if (isDimensionEmpty(rest)) rowDims.delete(r);
             else rowDims.set(r, rest);
           }
         }
@@ -1097,7 +1109,7 @@ export function clear(basis: WorkbookSnapshot, selections: readonly EditRange[],
             const stripped = stripBorderSides(prevDim.style, ['bottom']);
             const { style: _old, ...rest } = prevDim;
             const nextDim: AxisDimension = { ...rest, ...(stripped && { style: stripped }) };
-            if (nextDim.size === undefined && !nextDim.hidden && !nextDim.style) rowDims.delete(prevDim.index);
+            if (isDimensionEmpty(nextDim)) rowDims.delete(prevDim.index);
             else rowDims.set(prevDim.index, nextDim);
           }
         }
@@ -1107,7 +1119,7 @@ export function clear(basis: WorkbookSnapshot, selections: readonly EditRange[],
             const stripped = stripBorderSides(nextAxis.style, ['top']);
             const { style: _old, ...rest } = nextAxis;
             const nextDim: AxisDimension = { ...rest, ...(stripped && { style: stripped }) };
-            if (nextDim.size === undefined && !nextDim.hidden && !nextDim.style) rowDims.delete(nextAxis.index);
+            if (isDimensionEmpty(nextDim)) rowDims.delete(nextAxis.index);
             else rowDims.set(nextAxis.index, nextDim);
           }
         }

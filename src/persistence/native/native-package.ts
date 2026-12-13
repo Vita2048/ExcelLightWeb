@@ -888,7 +888,7 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
   const rootObj = requireObject(parseStrictJson(readEntryText(bytes)), expectedId);
   rejectUnknown(
     rootObj,
-    'sheetId', 'name', 'cells', 'rows', 'columns', 'filter', 'sortState', 'freeze', 'merges',
+    'sheetId', 'name', 'cells', 'rows', 'columns', 'outline', 'filter', 'sortState', 'freeze', 'merges',
     'conditionalFormats', 'sparklineGroups', 'dataValidations', 'comments', 'hyperlinks', 'defaultRowHeight', 'defaultColumnWidth', 'hidden',
   );
 
@@ -923,6 +923,19 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
   const defaultRowHeight = Object.hasOwn(rootObj, 'defaultRowHeight') ? requireFinite(rootObj.defaultRowHeight, 'defaultRowHeight') : undefined;
   const defaultColumnWidth = Object.hasOwn(rootObj, 'defaultColumnWidth') ? requireFinite(rootObj.defaultColumnWidth, 'defaultColumnWidth') : undefined;
   const hidden = Object.hasOwn(rootObj, 'hidden') ? requireBool(rootObj.hidden, 'hidden') : false;
+  let outline: SheetDocument['outline'];
+  if (Object.hasOwn(rootObj, 'outline') && rootObj.outline !== null) {
+    const oObj = requireObject(rootObj.outline, 'outline');
+    rejectUnknown(oObj, 'summaryBelow', 'summaryRight');
+    const summaryBelow = Object.hasOwn(oObj, 'summaryBelow') ? requireBool(oObj.summaryBelow, 'outline.summaryBelow') : undefined;
+    const summaryRight = Object.hasOwn(oObj, 'summaryRight') ? requireBool(oObj.summaryRight, 'outline.summaryRight') : undefined;
+    if (summaryBelow !== undefined || summaryRight !== undefined) {
+      outline = {
+        ...(summaryBelow !== undefined ? { summaryBelow } : {}),
+        ...(summaryRight !== undefined ? { summaryRight } : {}),
+      };
+    }
+  }
 
   return {
     id,
@@ -932,6 +945,7 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
     columns,
     merges,
     frozenPanes,
+    ...(outline !== undefined ? { outline } : {}),
     ...(hidden ? { hidden: true } : {}),
     ...(defaultRowHeight !== undefined ? { defaultRowHeight } : {}),
     ...(defaultColumnWidth !== undefined ? { defaultColumnWidth } : {}),
@@ -971,14 +985,18 @@ function readDimensions(root: Record<string, unknown>, key: string): readonly Ax
   }
   return val.map(item => {
     const obj = requireObject(item, key);
-    rejectUnknown(obj, 'index', 'size', 'hidden', 'style');
+    rejectUnknown(obj, 'index', 'size', 'hidden', 'style', 'outlineLevel', 'collapsed');
     const size = Object.hasOwn(obj, 'size') ? requireFinite(obj.size, 'size') : undefined;
     const style = Object.hasOwn(obj, 'style') && obj.style !== null ? readStyle(requireObject(obj.style, 'style')) : undefined;
+    const outlineLevel = Object.hasOwn(obj, 'outlineLevel') ? requireInt(obj.outlineLevel, 'outlineLevel') : undefined;
+    const collapsed = Object.hasOwn(obj, 'collapsed') ? requireBool(obj.collapsed, 'collapsed') : false;
     return {
       index: requireInt(requireProperty(obj, 'index'), 'index'),
       ...(size !== undefined ? { size } : {}),
       hidden: Object.hasOwn(obj, 'hidden') ? requireBool(obj.hidden, 'hidden') : false,
       ...(style !== undefined ? { style } : {}),
+      ...(outlineLevel !== undefined ? { outlineLevel } : {}),
+      ...(collapsed ? { collapsed: true } : {}),
     };
   });
 }
@@ -1683,6 +1701,8 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
           ...(r.size !== undefined ? { size: r.size } : {}),
           hidden: r.hidden ?? false,
           ...(r.style !== undefined ? { style: serializeStyle(r.style) } : {}),
+          ...(r.outlineLevel !== undefined ? { outlineLevel: r.outlineLevel } : {}),
+          ...(r.collapsed ? { collapsed: true } : {}),
         }));
       }
 
@@ -1692,7 +1712,16 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
           ...(c.size !== undefined ? { size: c.size } : {}),
           hidden: c.hidden ?? false,
           ...(c.style !== undefined ? { style: serializeStyle(c.style) } : {}),
+          ...(c.outlineLevel !== undefined ? { outlineLevel: c.outlineLevel } : {}),
+          ...(c.collapsed ? { collapsed: true } : {}),
         }));
+      }
+
+      if (sheet.outline) {
+        sheetObj.outline = {
+          ...(sheet.outline.summaryBelow !== undefined ? { summaryBelow: sheet.outline.summaryBelow } : {}),
+          ...(sheet.outline.summaryRight !== undefined ? { summaryRight: sheet.outline.summaryRight } : {}),
+        };
       }
 
       if (sheet.frozenPanes.rows === 1 && sheet.frozenPanes.columns === 0) {

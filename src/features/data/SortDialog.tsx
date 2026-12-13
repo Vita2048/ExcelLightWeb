@@ -484,3 +484,33 @@ export function SortWarningDialog({ selection, region, onChoose, onCancel }: {
     </ModalDialog>
   );
 }
+
+export function SubtotalSortWarningDialog({
+  onConfirm,
+  onCancel,
+}: {
+  readonly onConfirm: () => void;
+  readonly onCancel: () => void;
+}) {
+  return (
+    <ModalDialog
+      title="Sort"
+      size="sm"
+      className="subtotal-sort-warning-dialog"
+      onSubmit={event => { event.preventDefault(); onConfirm(); }}
+      onCancel={onCancel}
+      footer={<DialogActions confirmLabel="OK" onCancel={onCancel} />}
+    >
+      <div className="subtotal-sort-warning-body">
+        <svg className="subtotal-sort-warning-icon" width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
+          <path d="M14 2.5 26 24.5H2L14 2.5Z" fill="#f0b429" stroke="#996800" strokeWidth="1.2" strokeLinejoin="round" />
+          <path d="M14 10v6.5" stroke="#181818" strokeWidth="2.2" strokeLinecap="round" />
+          <circle cx="14" cy="20.5" r="1.4" fill="#181818" />
+        </svg>
+        <p className="subtotal-sort-warning-text">
+          This removes the subtotals and sorts again. If you want to sort the subtotaled groups, choose the Cancel button; then collapse the outline and try again.
+        </p>
+      </div>
+    </ModalDialog>
+  );
+}

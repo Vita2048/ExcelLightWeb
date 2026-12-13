@@ -75,6 +75,8 @@ button:disabled { cursor: default; opacity: .5; }
 
 .worksheet-row { flex: 1; min-height: 0; display: flex; }
 .worksheet-row > .worksheet { flex: 1; min-width: 0; }
+.worksheet-row > .worksheet-outline-frame { flex: 1; min-width: 0; min-height: 0; display: grid; }
+.worksheet-outline-frame > .worksheet { min-width: 0; min-height: 0; height: 100%; }
 .python-divider { flex: none; width: 5px; cursor: col-resize; background: var(--border); }
 .python-divider:hover, .python-divider:focus-visible { background: var(--accent); outline: none; }
 .python-panel {
@@ -993,6 +995,9 @@ button:disabled { cursor: default; opacity: .5; }
 .sort-options-dialog { width: min(280px, calc(100vw - 24px)); }
 .sort-heading { font-size: 13px; font-weight: 600; margin: 12px 0 2px; }
 .sort-warning-dialog { width: min(440px, calc(100vw - 24px)); }
+.subtotal-sort-warning-body { display: flex; align-items: flex-start; gap: 12px; }
+.subtotal-sort-warning-icon { flex: none; margin-top: 2px; }
+.subtotal-sort-warning-text { margin: 0; font-size: 13px; line-height: 1.45; }
 .sort-preview { font-size: 13px; }
 .filter-button {
   position: absolute; left: 0; top: 0; z-index: 1; display: grid; place-items: center; padding: 0; border: 0;
@@ -3507,5 +3512,225 @@ button:disabled { cursor: default; opacity: .5; }
   .options-sidebar-item.active {
     background: Highlight;
     color: HighlightText;
+  }
+}
+
+/* Data -> Outline ribbon group, dialogs, and worksheet outline gutter */
+.outline-ribbon { padding-inline-end: 20px; }
+.ribbon-panel .ribbon-stack.outline-split-stack {
+  display: grid;
+  gap: 0;
+  align-self: flex-start;
+  justify-items: stretch;
+  border-radius: 4px;
+}
+.ribbon-panel .ribbon-stack.outline-split-stack > .ribbon-command.outline-split-primary {
+  min-height: 36px;
+  padding: 3px 8px 1px;
+  justify-content: center;
+  align-items: center;
+  border-radius: 4px 4px 0 0;
+}
+.ribbon-panel .ribbon-stack.outline-split-stack > .ribbon-command:not(.outline-split-primary) {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 2px 6px 4px;
+  gap: 4px;
+  line-height: 1.1;
+  border-radius: 0 0 4px 4px;
+}
+.ribbon-panel .ribbon-stack.outline-split-stack > .ribbon-command:not(.outline-split-primary) > .ribbon-chevron {
+  transform: rotate(45deg);
+}
+.outline-detail-stack { gap: 2px; }
+.outline-detail-stack > .ribbon-command { justify-content: flex-start; min-height: 28px; }
+
+.outline-dialog-fieldset {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--dialog-divider);
+  border-radius: 4px;
+  display: grid;
+  gap: 8px;
+}
+.el-dialog .outline-radio-row,
+.el-dialog .outline-check-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+}
+.el-dialog .outline-radio-row input,
+.el-dialog .outline-check-row input {
+  width: auto;
+  margin: 0;
+  flex: none;
+}
+
+.subtotal-dialog .el-dialog-body {
+  display: grid;
+  gap: 10px;
+}
+.subtotal-field {
+  display: grid;
+  gap: 4px;
+}
+.subtotal-field > label,
+.subtotal-list-label {
+  font-size: 12px;
+  color: var(--text);
+}
+.subtotal-field select {
+  width: 100%;
+  min-height: 28px;
+  padding: 2px 6px;
+  background: var(--top-field);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  color: var(--text);
+}
+.subtotal-columns-list {
+  display: grid;
+  gap: 4px;
+  max-height: 140px;
+  overflow: auto;
+  padding: 6px 8px;
+  background: var(--top-field);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+}
+.subtotal-options {
+  display: grid;
+  gap: 6px;
+}
+
+.outline-corner,
+.outline-gutter-row,
+.outline-gutter-column {
+  background: var(--panel);
+  border-color: var(--border);
+  box-sizing: border-box;
+  user-select: none;
+  position: relative;
+}
+.outline-corner {
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: flex-end;
+  gap: 2px;
+  padding: 2px;
+}
+.outline-gutter-row {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border);
+  overflow: hidden;
+}
+.outline-gutter-column {
+  width: 100%;
+  display: flex;
+  flex-direction: row;
+  border-bottom: 1px solid var(--border);
+  overflow: hidden;
+}
+.outline-gutter-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-color: var(--border);
+}
+.outline-gutter-row .outline-gutter-header {
+  border-bottom: 1px solid var(--border);
+}
+.outline-gutter-column .outline-gutter-header {
+  border-right: 1px solid var(--border);
+}
+.outline-gutter-body {
+  position: relative;
+  flex: none;
+  overflow: hidden;
+}
+.outline-gutter-svg {
+  display: block;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.outline-gutter-svg line {
+  stroke: var(--muted);
+  stroke-width: 1.2;
+}
+.outline-level-strip {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+  justify-content: center;
+}
+.outline-level-strip-col {
+  flex-direction: column;
+}
+.outline-level-btn,
+.outline-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  font-size: 10px;
+  line-height: 1;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--top-field);
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  cursor: pointer;
+}
+.outline-level-btn {
+  width: 13px;
+  height: 13px;
+  min-height: 13px;
+}
+.outline-toggle-btn {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  min-height: 12px;
+  z-index: 1;
+}
+.outline-level-btn:hover,
+.outline-toggle-btn:hover {
+  background: var(--raised);
+  border-color: var(--accent);
+}
+
+@media (forced-colors: active) {
+  .outline-corner,
+  .outline-gutter-row,
+  .outline-gutter-column,
+  .outline-level-btn,
+  .outline-toggle-btn,
+  .subtotal-columns-list {
+    background: Canvas;
+    color: CanvasText;
+    border-color: CanvasText;
+  }
+  .outline-gutter-svg line {
+    stroke: CanvasText;
+  }
+  .outline-level-btn:hover,
+  .outline-toggle-btn:hover {
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
   }
 }
