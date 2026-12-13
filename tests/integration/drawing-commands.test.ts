@@ -1,0 +1,362 @@
+import { describe, expect, it } from 'vitest';
+import { createChart } from '../../src/application/chart-commands';
+import {
+  compressPictures,
+  deleteDrawing,
+  deleteDrawings,
+  duplicateDrawing,
+  groupDrawings,
+  insertPicture,
+  reorderDrawing,
+  replacePictureMedia,
+  resetPicture,
+  setPictureInCell,
+  ungroupDrawings,
+  updateDrawingPlacement,
+  updateDrawingsPlacement,
+  updatePictureStyle,
+} from '../../src/application/drawing-commands';
+import { changeSheet, editAxis } from '../../src/application/structure-commands';
+import { WorkbookSession } from '../../src/application/workbook-session';
+import { encodeBase64Bytes } from '../../src/core/drawing';
+import { newWorkbook, type CellDocument, type WorkbookDocument } from '../../src/core/workbook';
+import { sameAuthoredWorkbook } from '../../src/core/workbook-delta';
+import { loadNativePackage, saveNativePackage } from '../../src/persistence/native/native-package';
+import { inspectXlsxExport } from '../../src/persistence/xlsx/xlsx-export';
+import { exchangeCodes } from '../../src/persistence/xlsx/xlsx-report';
+import { makeTestJpegBytes, makeTestPngBytes, makeTestWebpLosslessBytes } from '../unit/drawings.test';
+
+function makeGuidFactory() {
+  let n = 0;
+  return () => `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`;
+}
+
+function buildWorkbook(): { doc: WorkbookDocument; makeId: () => string } {
+  const makeId = makeGuidFactory();
+  const base = newWorkbook(makeId);
+  const sheet = base.sheets[0]!;
+  const cells: CellDocument[] = [
+    { id: makeId(), row: 1, column: 1, content: { kind: 'text', value: 'Item' } },
+    { id: makeId(), row: 1, column: 2, content: { kind: 'text', value: 'Value' } },
+    { id: makeId(), row: 2, column: 1, content: { kind: 'text', value: 'Alpha' } },
+    { id: makeId(), row: 2, column: 2, content: { kind: 'number', value: 42 } },
+  ];
+  return {
+    doc: { ...base, sheets: [{ ...sheet, cells }] },
+    makeId,
+  };
+}
+
+describe('drawing commands, structural edits, native .exlt media persistence, and XLSX report', () => {
+  it('supports insert, move/resize, style, reset, duplicate, z-order with charts, delete with media GC, and undo/redo', () => {
+    const { doc, makeId } = buildWorkbook();
+    const sheetId = doc.sheets[0]!.id;
+    const session = new WorkbookSession(doc, { makeId });
+
+    // Insert a chart first (zIndex = 1)
+    session.execute(createChart(session.capture(), {
+      chartType: 'clusteredColumn',
+      source: { kind: 'range', formula: '=Sheet1!$A$1:$B$2' },
+      placement: { sheetId, row: 1, column: 4, width: 300, height: 200 },
+    }, makeId));
+
+    // Insert PNG picture (zIndex = 2)
+    const pngBase64 = encodeBase64Bytes(makeTestPngBytes(160, 80));
+    session.execute(insertPicture(session.capture(), {
+      media: { mimeType: 'image/png', dataBase64: pngBase64, fileName: 'logo.png' },
+      placement: { sheetId, row: 2, column: 2 },
+    }, makeId));
+
+    expect(session.active.drawings).toHaveLength(1);
+    expect(session.active.media).toHaveLength(1);
+    const pic = session.active.drawings![0]!;
+    expect(pic.name).toBe('Picture 1');
+    expect(pic.placement.width).toBe(160);
+    expect(pic.placement.height).toBe(80);
+    expect(pic.placement.zIndex).toBe(2);
+
+    // Update placement & style
+    session.execute(updateDrawingPlacement(session.capture(), pic.id, { width: 240, height: 120, mode: 'moveOnly' }));
+    session.execute(updatePictureStyle(session.capture(), pic.id, {
+      crop: { top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 },
+      border: { colorRgb: '4EA1FF', width: 2, dash: 'dash' },
+      opacity: 0.75,
+      altText: 'Company Logo',
+    }));
+
+    const styled = session.active.drawings![0]!;
+    expect(styled.placement.width).toBe(240);
+    expect(styled.placement.mode).toBe('moveOnly');
+    expect(styled.opacity).toBe(0.75);
+    expect(styled.border?.colorRgb).toBe('4EA1FF');
+    expect(styled.altText).toBe('Company Logo');
+
+    // Reset picture & size
+    session.execute(resetPicture(session.capture(), pic.id, true));
+    const reset = session.active.drawings![0]!;
+    expect(reset.crop).toBeUndefined();
+    expect(reset.border).toBeUndefined();
+    expect(reset.opacity).toBeUndefined();
+    expect(reset.placement.width).toBe(160);
+    expect(reset.placement.height).toBe(80);
+
+    // Duplicate reuses same mediaId
+    session.execute(duplicateDrawing(session.capture(), pic.id, makeId));
+    expect(session.active.drawings).toHaveLength(2);
+    expect(session.active.media).toHaveLength(1);
+    const pic2 = session.active.drawings![1]!;
+    expect(pic2.name).toBe('Picture 2');
+    expect(pic2.mediaId).toBe(pic.mediaId);
+    expect(pic2.placement.zIndex).toBe(3);
+
+    // Send pic2 to back (behind chart)
+    session.execute(reorderDrawing(session.capture(), pic2.id, 'sendToBack'));
+    expect(session.active.drawings![1]!.placement.zIndex).toBe(1);
+    expect(session.active.charts![0]!.placement.zIndex).toBe(2);
+    expect(session.active.drawings![0]!.placement.zIndex).toBe(3);
+
+    // Delete pic1 -> media stays because pic2 references it
+    session.execute(deleteDrawing(session.capture(), pic.id));
+    expect(session.active.drawings).toHaveLength(1);
+    expect(session.active.media).toHaveLength(1);
+
+    // Delete pic2 -> unreferenced media is pruned
+    session.execute(deleteDrawing(session.capture(), pic2.id));
+    expect(session.active.drawings).toBeUndefined();
+    expect(session.active.media).toBeUndefined();
+
+    // Undo restores pic2 and its media
+    expect(session.undo()).toBe(true);
+    expect(session.active.drawings).toHaveLength(1);
+    expect(session.active.media).toHaveLength(1);
+    expect(session.redo()).toBe(true);
+    expect(session.active.drawings).toBeUndefined();
+  });
+
+  it('adjusts drawings on axis edits, clones on sheet copy, and prunes media on sheet delete', () => {
+    const { doc, makeId } = buildWorkbook();
+    const sheet1 = doc.sheets[0]!.id;
+    const session = new WorkbookSession(doc, { makeId });
+
+    const pngBase64 = encodeBase64Bytes(makeTestPngBytes(100, 100));
+    session.execute(insertPicture(session.capture(), {
+      media: { mimeType: 'image/png', dataBase64: pngBase64 },
+      placement: { sheetId: sheet1, row: 4, column: 3 },
+    }, makeId));
+
+    // Insert 2 rows above row 4 -> shifts to row 6
+    session.execute(editAxis(session.capture(), sheet1, { axis: 'row', start: 2, count: 2, delete: false }));
+    expect(session.active.drawings![0]!.placement.row).toBe(6);
+
+    // Copy Sheet1 -> clones drawing reusing mediaId
+    const copyResult = changeSheet(session.capture(), sheet1, { kind: 'place', before: '', copy: true }, makeId);
+    session.execute(copyResult.command);
+    expect(session.active.drawings).toHaveLength(2);
+    expect(session.active.media).toHaveLength(1);
+    expect(session.active.drawings![1]!.placement.sheetId).toBe(copyResult.active);
+
+    // Delete copied sheet -> removes cloned drawing, retains original & media
+    const delCopy = changeSheet(session.capture(), copyResult.active, { kind: 'delete' }, makeId);
+    session.execute(delCopy.command);
+    expect(session.active.drawings).toHaveLength(1);
+    expect(session.active.media).toHaveLength(1);
+  });
+
+  it('round-trips PNG, JPEG, WebP, and sanitized SVG pictures losslessly in .exlt v1 and flags XLSX export', async () => {
+    const { doc, makeId } = buildWorkbook();
+    const sheet1 = doc.sheets[0]!.id;
+    const session = new WorkbookSession(doc, { makeId });
+
+    const dirtySvg = encodeBase64Bytes(new TextEncoder().encode(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="90" height="60"><script>alert(1)</script><rect width="90" height="60" fill="#4ea1ff"/></svg>',
+    ));
+    session.execute(insertPicture(session.capture(), {
+      media: { mimeType: 'image/png', dataBase64: encodeBase64Bytes(makeTestPngBytes(80, 40)), fileName: 'a.png' },
+      placement: { sheetId: sheet1, row: 1, column: 1 },
+    }, makeId));
+    session.execute(insertPicture(session.capture(), {
+      media: { mimeType: 'image/jpeg', dataBase64: encodeBase64Bytes(makeTestJpegBytes(90, 50)), fileName: 'b.jpg' },
+      placement: { sheetId: sheet1, row: 2, column: 2 },
+    }, makeId));
+    session.execute(insertPicture(session.capture(), {
+      media: { mimeType: 'image/webp', dataBase64: encodeBase64Bytes(makeTestWebpLosslessBytes(70, 35)), fileName: 'c.webp' },
+      placement: { sheetId: sheet1, row: 3, column: 3 },
+    }, makeId));
+    session.execute(insertPicture(session.capture(), {
+      media: { mimeType: 'image/svg+xml', dataBase64: dirtySvg, fileName: 'd.svg' },
+      placement: { sheetId: sheet1, row: 4, column: 4 },
+      altText: 'Vector badge',
+    }, makeId));
+
+    // Verify stored SVG was sanitized
+    const svgAsset = session.active.media!.find(m => m.mimeType === 'image/svg+xml')!;
+    const svgText = new TextDecoder().decode(Uint8Array.from(atob(svgAsset.dataBase64), c => c.charCodeAt(0)));
+    expect(svgText).not.toContain('<script');
+
+    // Save & reload .exlt v1
+    const saved = await saveNativePackage(session.active);
+    const loaded = await loadNativePackage(saved);
+    expect(sameAuthoredWorkbook(loaded, session.active)).toBe(true);
+    expect(loaded.media).toHaveLength(4);
+    expect(loaded.drawings).toHaveLength(4);
+
+    // XLSX export report includes pictures loss notice
+    const report = inspectXlsxExport(session.active);
+    expect(report.has(exchangeCodes.pictures)).toBe(true);
+  });
+
+  it('supports Place in Cell insertion, cell replacement, Place over Cells toggling, row-delete GC, and .exlt persistence', async () => {
+    const { doc, makeId } = buildWorkbook();
+    const sheet1 = doc.sheets[0]!.id;
+    const session = new WorkbookSession(doc, { makeId });
+
+    const png1 = encodeBase64Bytes(makeTestPngBytes(60, 40));
+    const png2 = encodeBase64Bytes(makeTestPngBytes(80, 80));
+
+    // Insert first picture in cell B3
+    session.execute(insertPicture(session.capture(), {
+      media: { mimeType: 'image/png', dataBase64: png1 },
+      placement: { sheetId: sheet1, row: 3, column: 2 },
+      inCell: true,
+    }, makeId));
+
+    expect(session.active.drawings).toHaveLength(1);
+    const first = session.active.drawings![0]!;
+    expect(first.inCell).toBe(true);
+    expect(first.placement.offsetX).toBe(0);
+    expect(first.placement.offsetY).toBe(0);
+
+    // Inserting another in-cell picture in the same cell replaces the previous one & prunes unused media
+    session.execute(insertPicture(session.capture(), {
+      media: { mimeType: 'image/png', dataBase64: png2 },
+      placement: { sheetId: sheet1, row: 3, column: 2 },
+      inCell: true,
+    }, makeId));
+
+    expect(session.active.drawings).toHaveLength(1);
+    expect(session.active.media).toHaveLength(1);
+    const replaced = session.active.drawings![0]!;
+    expect(replaced.id).not.toBe(first.id);
+    expect(replaced.inCell).toBe(true);
+
+    // Pop out to Place over Cells, then place back in cell D4
+    session.execute(setPictureInCell(session.capture(), replaced.id, false));
+    expect(session.active.drawings![0]!.inCell).toBeUndefined();
+
+    session.execute(setPictureInCell(session.capture(), replaced.id, true, { row: 4, column: 4 }));
+    expect(session.active.drawings![0]!.inCell).toBe(true);
+    expect(session.active.drawings![0]!.placement.row).toBe(4);
+    expect(session.active.drawings![0]!.placement.column).toBe(4);
+
+    // Round-trip in .exlt v1 preserves inCell
+    const saved = await saveNativePackage(session.active);
+    const loaded = await loadNativePackage(saved);
+    expect(sameAuthoredWorkbook(loaded, session.active)).toBe(true);
+    expect(loaded.drawings![0]!.inCell).toBe(true);
+
+    // Deleting row 4 removes the in-cell picture and prunes media
+    session.execute(editAxis(session.capture(), sheet1, { axis: 'row', start: 4, count: 1, delete: true }));
+    expect(session.active.drawings).toBeUndefined();
+    expect(session.active.media).toBeUndefined();
+  });
+
+  it('persists adjustments/effects/decorative in .exlt v1 and executes replacePictureMedia and compressPictures atomically', async () => {
+    const { doc, makeId } = buildWorkbook();
+    const sheet1 = doc.sheets[0]!.id;
+    const session = new WorkbookSession(doc, { makeId });
+
+    const png1 = encodeBase64Bytes(makeTestPngBytes(160, 80));
+    const png2 = encodeBase64Bytes(makeTestPngBytes(120, 60));
+
+    session.execute(insertPicture(session.capture(), {
+      media: { mimeType: 'image/png', dataBase64: png1, fileName: 'orig.png' },
+      placement: { sheetId: sheet1, row: 2, column: 2 },
+    }, makeId));
+    const picId = session.active.drawings![0]!.id;
+
+    session.execute(updatePictureStyle(session.capture(), picId, {
+      decorative: true,
+      crop: { top: 0.1, right: 0.1, bottom: 0.1, left: 0.1 },
+      adjustments: { sharpness: 25, brightness: 20, saturation: 200, artisticEffect: 'marker' },
+      effects: { shadow: 'outer-br', glow: { colorRgb: '4EA1FF', size: 8 }, bevel: 'circle' },
+    }));
+
+    const saved = await saveNativePackage(session.active);
+    const loaded = await loadNativePackage(saved);
+    expect(sameAuthoredWorkbook(loaded, session.active)).toBe(true);
+    expect(loaded.drawings![0]!.decorative).toBe(true);
+    expect(loaded.drawings![0]!.adjustments?.artisticEffect).toBe('marker');
+    expect(loaded.drawings![0]!.effects?.glow?.colorRgb).toBe('4EA1FF');
+
+    // Compress pictures replaces media and clears crop
+    session.execute(compressPictures(session.capture(), [{
+      drawingId: picId,
+      media: { mimeType: 'image/png', dataBase64: png2 },
+      clearCrop: true,
+    }], makeId));
+    expect(session.active.drawings![0]!.crop).toBeUndefined();
+    expect(session.active.media).toHaveLength(1);
+    expect(session.active.media![0]!.width).toBe(120);
+
+    // Change Picture replaces media and prunes old asset
+    const jpg = encodeBase64Bytes(makeTestJpegBytes(200, 100));
+    session.execute(replacePictureMedia(session.capture(), picId, {
+      mimeType: 'image/jpeg',
+      dataBase64: jpg,
+      fileName: 'replaced.jpg',
+    }, makeId));
+    expect(session.active.media).toHaveLength(1);
+    expect(session.active.media![0]!.mimeType).toBe('image/jpeg');
+    expect(session.active.drawings![0]!.decorative).toBe(true);
+
+    // Reset Picture clears adjustments and effects
+    session.execute(resetPicture(session.capture(), picId, false));
+    expect(session.active.drawings![0]!.adjustments).toBeUndefined();
+    expect(session.active.drawings![0]!.effects).toBeUndefined();
+  });
+
+  it('supports multi-picture placement updates, grouping/ungrouping with .exlt persistence, and batch delete', async () => {
+    const { doc, makeId } = buildWorkbook();
+    const sheet1 = doc.sheets[0]!.id;
+    const session = new WorkbookSession(doc, { makeId });
+    const png = encodeBase64Bytes(makeTestPngBytes(120, 60));
+
+    session.execute(insertPicture(session.capture(), {
+      media: { mimeType: 'image/png', dataBase64: png },
+      placement: { sheetId: sheet1, row: 2, column: 2 },
+    }, makeId));
+    session.execute(insertPicture(session.capture(), {
+      media: { mimeType: 'image/png', dataBase64: png },
+      placement: { sheetId: sheet1, row: 5, column: 6 },
+    }, makeId));
+
+    const id1 = session.active.drawings![0]!.id;
+    const id2 = session.active.drawings![1]!.id;
+
+    session.execute(groupDrawings(session.capture(), [id1, id2], makeId));
+    const gid = session.active.drawings![0]!.groupId;
+    expect(gid).toBeTruthy();
+    expect(session.active.drawings![1]!.groupId).toBe(gid);
+
+    const saved = await saveNativePackage(session.active);
+    const loaded = await loadNativePackage(saved);
+    expect(sameAuthoredWorkbook(loaded, session.active)).toBe(true);
+    expect(loaded.drawings![0]!.groupId).toBe(gid);
+    expect(loaded.drawings![1]!.groupId).toBe(gid);
+
+    session.execute(updateDrawingsPlacement(session.capture(), [
+      { id: id1, patch: { column: 1, offsetX: 0 } },
+      { id: id2, patch: { column: 1, offsetX: 0 } },
+    ], 'Align Pictures'));
+    expect(session.active.drawings![0]!.placement.column).toBe(1);
+    expect(session.active.drawings![1]!.placement.column).toBe(1);
+
+    session.execute(ungroupDrawings(session.capture(), [gid!]));
+    expect(session.active.drawings![0]!.groupId).toBeUndefined();
+    expect(session.active.drawings![1]!.groupId).toBeUndefined();
+
+    session.execute(deleteDrawings(session.capture(), [id1, id2]));
+    expect(session.active.drawings).toBeUndefined();
+    expect(session.active.media).toBeUndefined();
+  });
+});

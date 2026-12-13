@@ -70,6 +70,10 @@ export function inspectXlsxExport(document: WorkbookDocument): XlsxReport {
     report.add(exchangeCodes.charts,
       'Charts are omitted from XLSX export. Native .exlt retains live charts.');
   }
+  if ((document.drawings?.length ?? 0) > 0) {
+    report.add(exchangeCodes.pictures,
+      'Embedded pictures and drawings are omitted from XLSX export in this version. Native .exlt retains embedded media and drawings.');
+  }
   if (document.sheets.some(sheet => sheet.cells.some(cell => cell.requiresExternalCalculation))) {
     report.add(exchangeCodes.unsupportedFormulas,
       'Unsupported/legacy array formula sources and caches are retained without evaluation; native .exlt retains external-calculation metadata.');

@@ -1,4 +1,4 @@
-import { BlobReader, BlobWriter, TextReader, TextWriter, ZipReader, ZipWriter } from '@zip.js/zip.js';
+import { BlobReader, BlobWriter, TextReader, TextWriter, Uint8ArrayReader, ZipReader, ZipWriter } from '@zip.js/zip.js';
 import type {
   AxisDimension, CellBorder, CellCache, CellDocument, CellExtent, CellFill, CellStyle,
   Coordinate, DocumentId, FigurePlacement, FilterClause, FilterComparisonOp, FilterCondition, FilterCriterion, FrozenPanes,
@@ -13,6 +13,12 @@ import type {
   ChartTickMark, ChartTitleConfig, ChartTrendline, ChartType,
 } from '../../core/chart';
 import type { CellComment } from '../../core/comment';
+import {
+  decodeBase64Bytes, encodeBase64Bytes, extensionForMime, inspectMediaBytes, mediaLimits,
+  type DrawingBorderStyle, type DrawingLineDash, type DrawingObject, type DrawingPlacement,
+  type DrawingPlacementMode, type MediaAsset, type MediaMimeType, type PictureAdjustments,
+  type PictureCrop, type PictureEffects, type PictureGlowEffect,
+} from '../../core/drawing';
 import { isValidHyperlinkTarget, type CellHyperlink } from '../../core/hyperlink';
 import type {
   CellIsOperator, CfvoThreshold, CfvoType, ColorScaleStop, ConditionalFormatRule,
@@ -43,6 +49,7 @@ import { validateNativeFigurePayloads } from './png-validation';
 
 const guidRegex = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const sheetEntryRegex = /^sheets\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.json$/;
+const mediaEntryRegex = /^media\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.(png|jpg|jpeg|webp|svg)$/i;
 
 function requireGuid(val: unknown, name: string): DocumentId {
   if (typeof val !== 'string' || !guidRegex.test(val) || val === '00000000-0000-0000-0000-000000000000') {
@@ -145,6 +152,7 @@ export async function loadNativePackage(blob: Blob, limits?: PackageLimits): Pro
   let manifestBytes: Uint8Array | undefined;
   let workbookBytes: Uint8Array | undefined;
   const sheetBytesMap = new Map<string, Uint8Array>();
+  const mediaBytesMap = new Map<string, Uint8Array>();
 
   let reader: ZipReader<Blob>;
   try {
@@ -186,7 +194,7 @@ export async function loadNativePackage(blob: Blob, limits?: PackageLimits): Pro
         throw new PackageException('Executable metadata is not accepted in package version 1.');
       }
 
-      if (name !== 'manifest.json' && name !== 'workbook.json' && !sheetEntryRegex.test(name)) {
+      if (name !== 'manifest.json' && name !== 'workbook.json' && !sheetEntryRegex.test(name) && !mediaEntryRegex.test(name)) {
         throw new PackageException(`Unexpected package entry '${name}'.`);
       }
 
@@ -221,6 +229,8 @@ export async function loadNativePackage(blob: Blob, limits?: PackageLimits): Pro
         manifestBytes = merged;
       } else if (name === 'workbook.json') {
         workbookBytes = merged;
+      } else if (mediaEntryRegex.test(name)) {
+        mediaBytesMap.set(lowerName, merged);
       } else {
         sheetBytesMap.set(lowerName, merged);
       }
@@ -242,7 +252,7 @@ export async function loadNativePackage(blob: Blob, limits?: PackageLimits): Pro
     throw new PackageException('Package manifest or workbook entry is missing.');
   }
 
-  const document = readDocument(manifestBytes, workbookBytes, sheetBytesMap);
+  const document = readDocument(manifestBytes, workbookBytes, sheetBytesMap, mediaBytesMap);
   try {
     validateWorkbook(document);
     await validateNativeFigurePayloads(document);
@@ -255,7 +265,12 @@ export async function loadNativePackage(blob: Blob, limits?: PackageLimits): Pro
   return document;
 }
 
-function readDocument(manifestBytes: Uint8Array, workbookBytes: Uint8Array, sheetBytes: Map<string, Uint8Array>): WorkbookDocument {
+function readDocument(
+  manifestBytes: Uint8Array,
+  workbookBytes: Uint8Array,
+  sheetBytes: Map<string, Uint8Array>,
+  mediaBytes: Map<string, Uint8Array>,
+): WorkbookDocument {
   const manifest = parseStrictJson(readEntryText(manifestBytes));
   const workbook = parseStrictJson(readEntryText(workbookBytes));
 
@@ -277,7 +292,7 @@ function readDocument(manifestBytes: Uint8Array, workbookBytes: Uint8Array, shee
   }
 
   const workbookRoot = requireObject(workbook, 'workbook.json');
-  rejectUnknown(workbookRoot, 'workbookId', 'sheets', 'names', 'pivots', 'charts');
+  rejectUnknown(workbookRoot, 'workbookId', 'sheets', 'names', 'pivots', 'charts', 'media', 'drawings');
 
   if (requireGuid(requireProperty(workbookRoot, 'workbookId'), 'workbookId') !== workbookId) {
     throw new PackageException('Workbook id does not match the manifest.');
@@ -354,6 +369,43 @@ function readDocument(manifestBytes: Uint8Array, workbookBytes: Uint8Array, shee
     }
   }
 
+  let media: MediaAsset[] | undefined;
+  if (Object.hasOwn(workbookRoot, 'media')) {
+    const mediaVal = workbookRoot.media;
+    if (!Array.isArray(mediaVal)) {
+      throw new PackageException('Invalid workbook media: media must be an array.');
+    }
+    try {
+      const seenPaths = new Set<string>();
+      media = mediaVal.map(item => {
+        const asset = readMediaAsset(item, mediaBytes, seenPaths);
+        return asset;
+      });
+      if (seenPaths.size !== mediaBytes.size) {
+        throw new PackageException('Media files do not match the workbook media list.');
+      }
+    } catch (ex) {
+      if (ex instanceof PackageException) throw ex;
+      throw new PackageException('Invalid workbook media: ' + (ex instanceof Error ? ex.message : String(ex)));
+    }
+  } else if (mediaBytes.size > 0) {
+    throw new PackageException('Media files do not match the workbook media list.');
+  }
+
+  let drawings: DrawingObject[] | undefined;
+  if (Object.hasOwn(workbookRoot, 'drawings')) {
+    const drawingsVal = workbookRoot.drawings;
+    if (!Array.isArray(drawingsVal)) {
+      throw new PackageException('Invalid workbook drawings: drawings must be an array.');
+    }
+    try {
+      drawings = drawingsVal.map(readDrawingObject);
+    } catch (ex) {
+      if (ex instanceof PackageException) throw ex;
+      throw new PackageException('Invalid workbook drawings: ' + (ex instanceof Error ? ex.message : String(ex)));
+    }
+  }
+
   const doc: WorkbookDocument = {
     id: workbookId,
     formatVersion: 1,
@@ -362,6 +414,8 @@ function readDocument(manifestBytes: Uint8Array, workbookBytes: Uint8Array, shee
     names,
     ...(pivots && pivots.length > 0 ? { pivots } : {}),
     ...(charts && charts.length > 0 ? { charts } : {}),
+    ...(media && media.length > 0 ? { media } : {}),
+    ...(drawings && drawings.length > 0 ? { drawings } : {}),
   };
 
   return migrateDetachedHeaders(doc);
@@ -881,6 +935,157 @@ function readChartDocument(raw: unknown): ChartDocument {
     paletteId: requireString(requireProperty(obj, 'paletteId'), 'paletteId'),
     ...(Object.hasOwn(obj, 'chartAreaStyle') ? { chartAreaStyle: readChartShapeStyle(obj.chartAreaStyle, 'chartAreaStyle') } : {}),
     ...(Object.hasOwn(obj, 'plotAreaStyle') ? { plotAreaStyle: readChartShapeStyle(obj.plotAreaStyle, 'plotAreaStyle') } : {}),
+  };
+}
+
+function readMediaAsset(
+  raw: unknown,
+  mediaBytes: Map<string, Uint8Array>,
+  seenPaths: Set<string>,
+): MediaAsset {
+  const obj = requireObject(raw, 'media');
+  rejectUnknown(obj, 'id', 'mimeType', 'width', 'height', 'fileName', 'path');
+  const id = requireGuid(requireProperty(obj, 'id'), 'media.id');
+  const mimeType = requireString(requireProperty(obj, 'mimeType'), 'media.mimeType') as MediaMimeType;
+  const width = requireInt(requireProperty(obj, 'width'), 'media.width');
+  const height = requireInt(requireProperty(obj, 'height'), 'media.height');
+  const path = requireString(requireProperty(obj, 'path'), 'media.path').replaceAll('\\', '/');
+  const lowerPath = path.toLowerCase();
+  if (!mediaEntryRegex.test(path) || seenPaths.has(lowerPath)) {
+    throw new PackageException(`Invalid or duplicate media path '${path}'.`);
+  }
+  const bytes = mediaBytes.get(lowerPath);
+  if (!bytes) {
+    throw new PackageException(`Media file ${path} is missing.`);
+  }
+  seenPaths.add(lowerPath);
+  const maxBytes = mimeType === 'image/svg+xml' ? mediaLimits.maxSvgBytes : mediaLimits.maxBytes;
+  if (bytes.length > maxBytes) {
+    throw new PackageException(`Media file ${path} exceeds size limit.`);
+  }
+  const inspected = inspectMediaBytes(mimeType, bytes);
+  const finalBytes = inspected.sanitizedBytes ?? bytes;
+  const dataBase64 = encodeBase64Bytes(finalBytes);
+  return {
+    id,
+    mimeType,
+    dataBase64,
+    width: inspected.width || width,
+    height: inspected.height || height,
+    ...(Object.hasOwn(obj, 'fileName') ? { fileName: requireString(obj.fileName, 'media.fileName') } : {}),
+  };
+}
+
+function readDrawingObject(raw: unknown): DrawingObject {
+  const obj = requireObject(raw, 'drawing');
+  const kind = requireString(requireProperty(obj, 'kind'), 'drawing.kind');
+  if (kind !== 'picture') {
+    throw new PackageException(`Unsupported drawing kind '${kind}'.`);
+  }
+  rejectUnknown(
+    obj,
+    'kind', 'id', 'name', 'mediaId', 'placement', 'inCell', 'lockAspectRatio', 'crop', 'border', 'opacity', 'altText', 'decorative', 'adjustments', 'effects', 'groupId', 'hidden',
+  );
+  const pObj = requireObject(requireProperty(obj, 'placement'), 'drawing.placement');
+  rejectUnknown(
+    pObj,
+    'sheetId', 'row', 'column', 'offsetX', 'offsetY', 'width', 'height', 'mode', 'zIndex', 'rotation', 'flipH', 'flipV',
+  );
+  const placement: DrawingPlacement = {
+    sheetId: requireGuid(requireProperty(pObj, 'sheetId'), 'placement.sheetId'),
+    row: requireInt(requireProperty(pObj, 'row'), 'placement.row'),
+    column: requireInt(requireProperty(pObj, 'column'), 'placement.column'),
+    offsetX: requireFinite(requireProperty(pObj, 'offsetX'), 'placement.offsetX'),
+    offsetY: requireFinite(requireProperty(pObj, 'offsetY'), 'placement.offsetY'),
+    width: requireFinite(requireProperty(pObj, 'width'), 'placement.width'),
+    height: requireFinite(requireProperty(pObj, 'height'), 'placement.height'),
+    ...(Object.hasOwn(pObj, 'mode') ? { mode: requireString(pObj.mode, 'placement.mode') as DrawingPlacementMode } : {}),
+    ...(Object.hasOwn(pObj, 'zIndex') ? { zIndex: requireInt(pObj.zIndex, 'placement.zIndex') } : {}),
+    ...(Object.hasOwn(pObj, 'rotation') ? { rotation: requireFinite(pObj.rotation, 'placement.rotation') } : {}),
+    ...(Object.hasOwn(pObj, 'flipH') ? { flipH: requireBool(pObj.flipH, 'placement.flipH') } : {}),
+    ...(Object.hasOwn(pObj, 'flipV') ? { flipV: requireBool(pObj.flipV, 'placement.flipV') } : {}),
+  };
+
+  let crop: PictureCrop | undefined;
+  if (Object.hasOwn(obj, 'crop')) {
+    const cObj = requireObject(obj.crop, 'drawing.crop');
+    rejectUnknown(cObj, 'top', 'right', 'bottom', 'left');
+    crop = {
+      top: requireFinite(requireProperty(cObj, 'top'), 'crop.top'),
+      right: requireFinite(requireProperty(cObj, 'right'), 'crop.right'),
+      bottom: requireFinite(requireProperty(cObj, 'bottom'), 'crop.bottom'),
+      left: requireFinite(requireProperty(cObj, 'left'), 'crop.left'),
+    };
+  }
+
+  let border: DrawingBorderStyle | undefined;
+  if (Object.hasOwn(obj, 'border')) {
+    const bObj = requireObject(obj.border, 'drawing.border');
+    rejectUnknown(bObj, 'colorRgb', 'width', 'dash');
+    border = {
+      ...(Object.hasOwn(bObj, 'colorRgb') ? { colorRgb: requireString(bObj.colorRgb, 'border.colorRgb') } : {}),
+      ...(Object.hasOwn(bObj, 'width') ? { width: requireFinite(bObj.width, 'border.width') } : {}),
+      ...(Object.hasOwn(bObj, 'dash') ? { dash: requireString(bObj.dash, 'border.dash') as DrawingLineDash } : {}),
+    };
+  }
+
+  let adjustments: PictureAdjustments | undefined;
+  if (Object.hasOwn(obj, 'adjustments')) {
+    const aObj = requireObject(obj.adjustments, 'drawing.adjustments');
+    rejectUnknown(aObj, 'sharpness', 'brightness', 'contrast', 'saturation', 'temperature', 'recolor', 'artisticEffect');
+    adjustments = {
+      ...(Object.hasOwn(aObj, 'sharpness') ? { sharpness: requireFinite(aObj.sharpness, 'adjustments.sharpness') } : {}),
+      ...(Object.hasOwn(aObj, 'brightness') ? { brightness: requireFinite(aObj.brightness, 'adjustments.brightness') } : {}),
+      ...(Object.hasOwn(aObj, 'contrast') ? { contrast: requireFinite(aObj.contrast, 'adjustments.contrast') } : {}),
+      ...(Object.hasOwn(aObj, 'saturation') ? { saturation: requireFinite(aObj.saturation, 'adjustments.saturation') } : {}),
+      ...(Object.hasOwn(aObj, 'temperature') ? { temperature: requireFinite(aObj.temperature, 'adjustments.temperature') } : {}),
+      ...(Object.hasOwn(aObj, 'recolor') ? { recolor: requireString(aObj.recolor, 'adjustments.recolor') } : {}),
+      ...(Object.hasOwn(aObj, 'artisticEffect') ? { artisticEffect: requireString(aObj.artisticEffect, 'adjustments.artisticEffect') } : {}),
+    };
+  }
+
+  let effects: PictureEffects | undefined;
+  if (Object.hasOwn(obj, 'effects')) {
+    const eObj = requireObject(obj.effects, 'drawing.effects');
+    rejectUnknown(eObj, 'preset', 'shadow', 'reflection', 'glow', 'softEdges', 'bevel', 'rotation3d', 'borderRadius');
+    let glow: PictureGlowEffect | undefined;
+    if (Object.hasOwn(eObj, 'glow')) {
+      const gObj = requireObject(eObj.glow, 'effects.glow');
+      rejectUnknown(gObj, 'colorRgb', 'size');
+      glow = {
+        colorRgb: requireString(requireProperty(gObj, 'colorRgb'), 'glow.colorRgb'),
+        size: requireFinite(requireProperty(gObj, 'size'), 'glow.size'),
+      };
+    }
+    effects = {
+      ...(Object.hasOwn(eObj, 'preset') ? { preset: requireString(eObj.preset, 'effects.preset') } : {}),
+      ...(Object.hasOwn(eObj, 'shadow') ? { shadow: requireString(eObj.shadow, 'effects.shadow') } : {}),
+      ...(Object.hasOwn(eObj, 'reflection') ? { reflection: requireString(eObj.reflection, 'effects.reflection') } : {}),
+      ...(glow !== undefined ? { glow } : {}),
+      ...(Object.hasOwn(eObj, 'softEdges') ? { softEdges: requireFinite(eObj.softEdges, 'effects.softEdges') } : {}),
+      ...(Object.hasOwn(eObj, 'bevel') ? { bevel: requireString(eObj.bevel, 'effects.bevel') } : {}),
+      ...(Object.hasOwn(eObj, 'rotation3d') ? { rotation3d: requireString(eObj.rotation3d, 'effects.rotation3d') } : {}),
+      ...(Object.hasOwn(eObj, 'borderRadius') ? { borderRadius: requireString(eObj.borderRadius, 'effects.borderRadius') } : {}),
+    };
+  }
+
+  return {
+    kind: 'picture',
+    id: requireGuid(requireProperty(obj, 'id'), 'drawing.id'),
+    name: requireString(requireProperty(obj, 'name'), 'drawing.name'),
+    mediaId: requireGuid(requireProperty(obj, 'mediaId'), 'drawing.mediaId'),
+    placement,
+    ...(Object.hasOwn(obj, 'inCell') ? { inCell: requireBool(obj.inCell, 'inCell') } : {}),
+    ...(Object.hasOwn(obj, 'lockAspectRatio') ? { lockAspectRatio: requireBool(obj.lockAspectRatio, 'lockAspectRatio') } : {}),
+    ...(crop !== undefined ? { crop } : {}),
+    ...(border !== undefined ? { border } : {}),
+    ...(Object.hasOwn(obj, 'opacity') ? { opacity: requireFinite(obj.opacity, 'opacity') } : {}),
+    ...(Object.hasOwn(obj, 'altText') ? { altText: requireString(obj.altText, 'altText') } : {}),
+    ...(Object.hasOwn(obj, 'decorative') ? { decorative: requireBool(obj.decorative, 'decorative') } : {}),
+    ...(adjustments !== undefined ? { adjustments } : {}),
+    ...(effects !== undefined ? { effects } : {}),
+    ...(Object.hasOwn(obj, 'groupId') ? { groupId: requireGuid(obj.groupId, 'groupId') } : {}),
+    ...(Object.hasOwn(obj, 'hidden') ? { hidden: requireBool(obj.hidden, 'hidden') } : {}),
   };
 }
 
@@ -1670,6 +1875,30 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
     }
     if (owned.charts && owned.charts.length > 0) {
       workbookObj.charts = owned.charts;
+    }
+    if (owned.media && owned.media.length > 0) {
+      const mediaMetadata: Record<string, unknown>[] = [];
+      for (const asset of owned.media) {
+        const ext = extensionForMime(asset.mimeType);
+        const path = `media/${asset.id}.${ext}`;
+        const bytes = decodeBase64Bytes(
+          asset.dataBase64,
+          asset.mimeType === 'image/svg+xml' ? mediaLimits.maxSvgBytes : mediaLimits.maxBytes,
+        );
+        await writer.add(path, new Uint8ArrayReader(bytes));
+        mediaMetadata.push({
+          id: asset.id,
+          mimeType: asset.mimeType,
+          width: asset.width,
+          height: asset.height,
+          ...(asset.fileName !== undefined ? { fileName: asset.fileName } : {}),
+          path,
+        });
+      }
+      workbookObj.media = mediaMetadata;
+    }
+    if (owned.drawings && owned.drawings.length > 0) {
+      workbookObj.drawings = owned.drawings;
     }
     workbookObj.sheets = owned.sheets.map(sheet => ({
       id: sheet.id,

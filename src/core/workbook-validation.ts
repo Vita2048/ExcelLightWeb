@@ -14,6 +14,9 @@ import {
   type DataValidationRule,
 } from './data-validation';
 import {
+  isValidDrawingLineDash, isValidMediaMimeType, mediaLimits,
+} from './drawing';
+import {
   hyperlinkLimits,
   isValidHyperlinkTarget,
   type CellHyperlink,
@@ -1217,6 +1220,174 @@ function validateCharts(document: WorkbookDocument, addId: (id: DocumentId) => v
   }
 }
 
+function validateMediaAndDrawings(document: WorkbookDocument, addId: (id: DocumentId) => void): void {
+  const mediaIds = new Set<DocumentId>();
+  if (document.media !== undefined) {
+    requireDocument(Array.isArray(document.media) && document.media.length <= mediaLimits.maxMediaAssets,
+      `A workbook may contain at most ${mediaLimits.maxMediaAssets} media assets.`);
+    for (const asset of document.media) {
+      requireDocument(asset && typeof asset === 'object', 'Invalid media asset entry.');
+      addId(asset.id);
+      mediaIds.add(asset.id);
+      requireDocument(isValidMediaMimeType(asset.mimeType), 'Unsupported media MIME type.');
+      requireDocument(typeof asset.dataBase64 === 'string' && asset.dataBase64.length > 0 &&
+        asset.dataBase64.length <= 22_369_624, 'Invalid or oversized media payload.');
+      requireDocument(Number.isInteger(asset.width) && asset.width >= 1 && asset.width <= mediaLimits.maxDimension &&
+        Number.isInteger(asset.height) && asset.height >= 1 && asset.height <= mediaLimits.maxDimension &&
+        asset.width * asset.height <= mediaLimits.maxPixels, 'Invalid media asset dimensions.');
+      if (asset.fileName !== undefined) {
+        requireDocument(typeof asset.fileName === 'string' && validText(asset.fileName, 255), 'Invalid media file name.');
+      }
+    }
+  }
+
+  if (document.drawings === undefined) return;
+  requireDocument(Array.isArray(document.drawings) && document.drawings.length <= mediaLimits.maxDrawingsPerWorkbook,
+    `A workbook may contain at most ${mediaLimits.maxDrawingsPerWorkbook} drawings.`);
+  const sheetIds = new Set(document.sheets.map(sheet => sheet.id));
+  const drawingNames = new Set<string>();
+
+  for (const drawing of document.drawings) {
+    requireDocument(drawing && typeof drawing === 'object', 'Invalid drawing entry.');
+    addId(drawing.id);
+    requireDocument(typeof drawing.name === 'string' && drawing.name.trim().length > 0 && validText(drawing.name, 255),
+      'Drawing requires a valid name.');
+    const nameKey = ordinalNameKey(drawing.name.trim());
+    requireDocument(!drawingNames.has(nameKey), 'Duplicate drawing name.');
+    drawingNames.add(nameKey);
+
+    const p = drawing.placement;
+    requireDocument(p && typeof p === 'object' && sheetIds.has(p.sheetId), 'Drawing placement refers to a missing sheet.');
+    requireDocument(isCoordinate({ row: p.row, column: p.column }), 'Drawing anchor coordinate is outside grid.');
+    requireDocument(Number.isFinite(p.offsetX) && Number.isFinite(p.offsetY) &&
+      p.offsetX >= -4096 && p.offsetX <= 4096 && p.offsetY >= -4096 && p.offsetY <= 4096,
+    'Invalid drawing placement offset.');
+    requireDocument(Number.isFinite(p.width) && p.width >= 16 && p.width <= 4096 &&
+      Number.isFinite(p.height) && p.height >= 16 && p.height <= 4096,
+    'Invalid drawing dimensions.');
+    if (p.mode !== undefined) {
+      requireDocument(p.mode === 'moveAndSize' || p.mode === 'moveOnly' || p.mode === 'freeFloating',
+        'Invalid drawing placement mode.');
+    }
+    if (p.zIndex !== undefined) {
+      requireDocument(Number.isInteger(p.zIndex), 'Invalid drawing zIndex.');
+    }
+    if (p.rotation !== undefined) {
+      requireDocument(Number.isFinite(p.rotation) && p.rotation >= -3600 && p.rotation <= 3600,
+        'Invalid drawing rotation.');
+    }
+    if (p.flipH !== undefined) {
+      requireDocument(typeof p.flipH === 'boolean', 'Invalid drawing flipH flag.');
+    }
+    if (p.flipV !== undefined) {
+      requireDocument(typeof p.flipV === 'boolean', 'Invalid drawing flipV flag.');
+    }
+
+    if (drawing.kind === 'picture') {
+      requireDocument(mediaIds.has(drawing.mediaId), 'Picture references a missing media asset.');
+      if (drawing.inCell !== undefined) {
+        requireDocument(typeof drawing.inCell === 'boolean', 'Invalid picture inCell flag.');
+      }
+      if (drawing.lockAspectRatio !== undefined) {
+        requireDocument(typeof drawing.lockAspectRatio === 'boolean', 'Invalid picture lockAspectRatio flag.');
+      }
+      if (drawing.opacity !== undefined) {
+        requireDocument(Number.isFinite(drawing.opacity) && drawing.opacity >= 0 && drawing.opacity <= 1,
+          'Picture opacity must be between 0 and 1.');
+      }
+      if (drawing.altText !== undefined) {
+        requireDocument(typeof drawing.altText === 'string' && validText(drawing.altText, 2000),
+          'Invalid picture alt text.');
+      }
+      if (drawing.decorative !== undefined) {
+        requireDocument(typeof drawing.decorative === 'boolean', 'Invalid picture decorative flag.');
+      }
+      if (drawing.groupId !== undefined) {
+        requireDocument(typeof drawing.groupId === 'string' && drawing.groupId.length > 0 && validText(drawing.groupId, 128),
+          'Invalid picture group identifier.');
+      }
+      if (drawing.adjustments !== undefined) {
+        const adj = drawing.adjustments;
+        requireDocument(adj && typeof adj === 'object' && !Array.isArray(adj), 'Invalid picture adjustments.');
+        if (adj.sharpness !== undefined) {
+          requireDocument(Number.isFinite(adj.sharpness) && adj.sharpness >= -50 && adj.sharpness <= 50,
+            'Invalid picture sharpness.');
+        }
+        if (adj.brightness !== undefined) {
+          requireDocument(Number.isFinite(adj.brightness) && adj.brightness >= -100 && adj.brightness <= 100,
+            'Invalid picture brightness.');
+        }
+        if (adj.contrast !== undefined) {
+          requireDocument(Number.isFinite(adj.contrast) && adj.contrast >= -100 && adj.contrast <= 100,
+            'Invalid picture contrast.');
+        }
+        if (adj.saturation !== undefined) {
+          requireDocument(Number.isFinite(adj.saturation) && adj.saturation >= 0 && adj.saturation <= 400,
+            'Invalid picture saturation.');
+        }
+        if (adj.temperature !== undefined) {
+          requireDocument(Number.isFinite(adj.temperature) && adj.temperature >= 1500 && adj.temperature <= 15000,
+            'Invalid picture color temperature.');
+        }
+        if (adj.recolor !== undefined) {
+          requireDocument(typeof adj.recolor === 'string' && validText(adj.recolor, 64), 'Invalid picture recolor preset.');
+        }
+        if (adj.artisticEffect !== undefined) {
+          requireDocument(typeof adj.artisticEffect === 'string' && validText(adj.artisticEffect, 64), 'Invalid picture artistic effect.');
+        }
+      }
+      if (drawing.effects !== undefined) {
+        const fx = drawing.effects;
+        requireDocument(fx && typeof fx === 'object' && !Array.isArray(fx), 'Invalid picture effects.');
+        for (const key of ['preset', 'shadow', 'reflection', 'bevel', 'rotation3d', 'borderRadius'] as const) {
+          const val = fx[key];
+          if (val !== undefined) {
+            requireDocument(typeof val === 'string' && validText(val, 64), `Invalid picture ${key} effect.`);
+          }
+        }
+        if (fx.softEdges !== undefined) {
+          requireDocument(Number.isFinite(fx.softEdges) && fx.softEdges >= 0 && fx.softEdges <= 100,
+            'Invalid picture soft edges radius.');
+        }
+        if (fx.glow !== undefined) {
+          requireDocument(fx.glow && typeof fx.glow === 'object' && !Array.isArray(fx.glow), 'Invalid picture glow effect.');
+          requireDocument(typeof fx.glow.colorRgb === 'string' && /^[0-9A-F]{6}$/u.test(fx.glow.colorRgb),
+            'Picture glow color must be 6 uppercase hex digits.');
+          requireDocument(Number.isFinite(fx.glow.size) && fx.glow.size >= 0 && fx.glow.size <= 150,
+            'Invalid picture glow size.');
+        }
+      }
+      if (drawing.hidden !== undefined) {
+        requireDocument(typeof drawing.hidden === 'boolean', 'Invalid picture hidden flag.');
+      }
+      if (drawing.crop !== undefined) {
+        const { top, right, bottom, left } = drawing.crop;
+        requireDocument(
+          Number.isFinite(top) && top >= 0 && top <= 0.9 &&
+          Number.isFinite(right) && right >= 0 && right <= 0.9 &&
+          Number.isFinite(bottom) && bottom >= 0 && bottom <= 0.9 &&
+          Number.isFinite(left) && left >= 0 && left <= 0.9 &&
+          top + bottom <= 0.95 && left + right <= 0.95,
+          'Invalid picture crop margins.',
+        );
+      }
+      if (drawing.border !== undefined) {
+        requireDocument(drawing.border && typeof drawing.border === 'object', 'Invalid picture border.');
+        requireDocument(validColor(drawing.border.colorRgb), 'Picture border color must be 6 uppercase hex digits.');
+        if (drawing.border.width !== undefined) {
+          requireDocument(Number.isFinite(drawing.border.width) && drawing.border.width >= 0 && drawing.border.width <= 24,
+            'Invalid picture border width.');
+        }
+        if (drawing.border.dash !== undefined) {
+          requireDocument(isValidDrawingLineDash(drawing.border.dash), 'Invalid picture border dash style.');
+        }
+      }
+    } else {
+      throw new DocumentError('Unsupported drawing kind.');
+    }
+  }
+}
+
 export function validateWorkbook(document: WorkbookDocument): void {
   requireDocument(document?.formatVersion === 1 && document.dateSystem === '1900', 'Unsupported document version or date system.');
   requireDocument(Array.isArray(document.sheets) && inRange(document.sheets.length, 1, limits.sheets),
@@ -1233,6 +1404,7 @@ export function validateWorkbook(document: WorkbookDocument): void {
   validateNames(document, addId);
   validatePivots(document, addId);
   validateCharts(document, addId);
+  validateMediaAndDrawings(document, addId);
   validateSpills(document);
   validateFigures(document);
 }

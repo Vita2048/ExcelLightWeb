@@ -27,6 +27,8 @@ import { StructureRibbon, type StructureAction } from '../structure/StructureCon
 import type { ChartType } from '../../core/chart';
 import type { SparklineType } from '../../core/sparkline';
 import { InsertChartsRibbon } from '../charts/InsertChartsRibbon';
+import { InsertIllustrationsRibbon, type PictureInsertMode } from '../drawings/InsertIllustrationsRibbon';
+import { PictureFormatRibbon, type PictureFormatRibbonProps } from '../drawings/PictureFormatRibbon';
 import { InsertSparklinesRibbon } from '../sparklines/InsertSparklinesRibbon';
 import { SparklineRibbon, type SparklineRibbonProps } from '../sparklines/SparklineRibbon';
 import { ChartDesignRibbon, type ChartDesignRibbonProps } from '../charts/ChartDesignRibbon';
@@ -95,12 +97,14 @@ interface RibbonProps {
   readonly onPivotTableClick?: () => void;
   readonly onInsertPivotChart?: () => void;
   readonly onInsertChart?: (chartType: ChartType, comboPreset?: ComboPresetId) => void;
+  readonly onInsertPictureFile?: (file: File, mode: PictureInsertMode) => void;
   readonly onRecommendedCharts?: () => void;
   readonly onAllCharts?: (category?: ChartDialogCategory) => void;
   readonly onInsertSparkline?: (type: SparklineType) => void;
   readonly onInsertHyperlink?: () => void;
   readonly sparklineRibbon?: SparklineRibbonProps;
   readonly chartRibbon?: Omit<ChartDesignRibbonProps, never> & Omit<ChartFormatRibbonProps, never>;
+  readonly pictureRibbon?: PictureFormatRibbonProps;
   readonly pivotRibbon?: PivotAnalyzeRibbonProps & {
     readonly onUpdateLayout: (patch: Partial<Omit<PivotTableDocument, 'id' | 'extent'>>) => void;
   };
@@ -365,7 +369,7 @@ function AutoSum({ onEdit }: { onEdit: RibbonProps['onEdit'] }) {
 
 export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBackstage, onFocusGrid, onAlign, onMerge, merged, view, onView, onZoomToSelection, onZoomDialog, frozen, onFreeze, onEdit, hasRichClipboard = false, canPaste = true, onPasteSpecial, onStructure, calculationMode,
   onCalculationMode, onCalculate, pythonOpen, onPython, recentFunctions, onInsertFunction, onOpenInsertFunctionDialog, cell, style = cell?.style, onNumberFormat, onAppearance, onAppearanceError, onFormatDialog, painter, onPainter, borders, conditionalFormatting,
-  activeTable, onTableRename, onTableResize, onTableChangeDesign, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onRecommendedCharts, onAllCharts, onInsertSparkline, onInsertHyperlink, sparklineRibbon, chartRibbon, pivotRibbon,
+  activeTable, onTableRename, onTableResize, onTableChangeDesign, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onInsertPictureFile, onRecommendedCharts, onAllCharts, onInsertSparkline, onInsertHyperlink, sparklineRibbon, chartRibbon, pictureRibbon, pivotRibbon,
   definedNames, activeSheetId, onNameManagerClick, onDefineNameClick, onApplyNamesClick, onUseInFormula, onPasteNamesClick, onCreateFromSelectionClick,
   filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter, onFlashFill, onRemoveDuplicates, outline, onFind, onReplace, dataValidation, comments, auditing }: RibbonProps) {
   const [active, setActive] = useState<string>('Home');
@@ -377,11 +381,14 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
   const [knownCharts, setKnownCharts] = useState<ReadonlySet<string>>(() => new Set());
   const [trackedSparklineId, setTrackedSparklineId] = useState<string | undefined>(undefined);
   const [knownSparklines, setKnownSparklines] = useState<ReadonlySet<string>>(() => new Set());
+  const [trackedPictureId, setTrackedPictureId] = useState<string | undefined>(undefined);
+  const [knownPictures, setKnownPictures] = useState<ReadonlySet<string>>(() => new Set());
   const lastNonContextualTab = useRef<string>('Home');
   const tableTabWasActive = useRef<Map<string, boolean>>(new Map());
   const pivotTabWasActive = useRef<Map<string, 'PivotTable Analyze' | 'Design' | undefined>>(new Map());
   const chartTabWasActive = useRef<Map<string, 'Chart Design' | 'Format' | undefined>>(new Map());
   const sparklineTabWasActive = useRef<Map<string, boolean>>(new Map());
+  const pictureTabWasActive = useRef<Map<string, boolean>>(new Map());
   const id = useId();
   const tabs = useRef(new Map<string, HTMLButtonElement>());
   const onFontDialog = useCallback(() => onFormatDialog('Font'), [onFormatDialog]);
@@ -402,6 +409,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
   const currentPivotId = pivotRibbon?.pivot.id;
   const currentChartId = chartRibbon?.chart.id;
   const currentSparklineId = sparklineRibbon?.group.id;
+  const currentPictureId = pictureRibbon?.picture.id;
   // Switch contextual tabs during render so the panel never paints one frame hidden and shifts the grid.
   let nextActive = active;
   if (currentId !== trackedTableId) {
@@ -484,6 +492,24 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
     }
     setTrackedSparklineId(currentSparklineId);
   }
+  if (currentPictureId !== trackedPictureId) {
+    const priorPictureId = trackedPictureId;
+    if (priorPictureId !== undefined) {
+      pictureTabWasActive.current.set(priorPictureId, active === 'Picture Format');
+    }
+    if (currentPictureId !== undefined) {
+      const isNew = !knownPictures.has(currentPictureId);
+      if (isNew) {
+        const nextKnown = new Set(knownPictures);
+        nextKnown.add(currentPictureId);
+        setKnownPictures(nextKnown);
+      }
+      if (isNew || pictureTabWasActive.current.get(currentPictureId)) nextActive = 'Picture Format';
+    } else if (active === 'Picture Format') {
+      nextActive = lastNonContextualTab.current;
+    }
+    setTrackedPictureId(currentPictureId);
+  }
   if (nextActive !== active) setActive(nextActive);
 
   const tabList: readonly string[] = [
@@ -491,6 +517,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
     ...(activeTable ? ['Table Design'] : []),
     ...(pivotRibbon ? ['PivotTable Analyze', 'Design'] : []),
     ...(chartRibbon ? ['Chart Design', 'Format'] : []),
+    ...(pictureRibbon ? ['Picture Format'] : []),
     ...(sparklineRibbon ? ['Sparkline'] : []),
   ];
 
@@ -510,6 +537,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
       name !== 'Design' &&
       name !== 'Chart Design' &&
       name !== 'Format' &&
+      name !== 'Picture Format' &&
       name !== 'Sparkline'
     ) {
       lastNonContextualTab.current = name;
@@ -528,6 +556,9 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
         chartRibbon.chart.id,
         name === 'Chart Design' || name === 'Format' ? name : undefined,
       );
+    }
+    if (pictureRibbon) {
+      pictureTabWasActive.current.set(pictureRibbon.picture.id, name === 'Picture Format');
     }
     if (sparklineRibbon) {
       sparklineTabWasActive.current.set(sparklineRibbon.group.id, name === 'Sparkline');
@@ -562,6 +593,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
                 name === 'Design' ||
                 name === 'Chart Design' ||
                 name === 'Format' ||
+                name === 'Picture Format' ||
                 name === 'Sparkline'
                   ? 'ribbon-tab-contextual'
                   : undefined
@@ -677,6 +709,8 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
               onOpenFormatPane={chartRibbon.onOpenFormatPane}
               onResetToStyle={chartRibbon.onResetToStyle}
             />
+          ) : name === 'Picture Format' && pictureRibbon ? (
+            <PictureFormatRibbon {...pictureRibbon} />
           ) : name === 'Sparkline' && sparklineRibbon ? (
             <SparklineRibbon {...sparklineRibbon} />
           ) : name === 'Insert' ? (
@@ -693,6 +727,10 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
                   <RibbonGlyph name="Table" size={32} />Table
                 </button>
               </fieldset>
+              <InsertIllustrationsRibbon
+                onSelectPictureFile={onInsertPictureFile ?? (() => {})}
+                {...(onFocusGrid && { onFocusGrid })}
+              />
               <InsertChartsRibbon
                 onRecommendedCharts={onRecommendedCharts ?? (() => {})}
                 onAllCharts={onAllCharts ?? (() => {})}

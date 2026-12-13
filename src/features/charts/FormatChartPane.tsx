@@ -36,12 +36,14 @@ const dashTypeOptions: readonly { readonly id: ChartLineDash; readonly label: st
   { id: 'longDashDotDot', label: 'Long Dash Dot Dot' },
 ];
 
-function DashTypePicker({
+export function DashTypePicker({
   value,
   onChange,
+  ariaLabel = 'Dash type',
 }: {
   readonly value: ChartLineDash;
   readonly onChange: (dash: ChartLineDash) => void;
+  readonly ariaLabel?: string;
 }) {
   const [open, setOpen] = useState(false);
   const pickerRef = useRef<HTMLDivElement>(null);
@@ -83,7 +85,7 @@ function DashTypePicker({
         ref={triggerRef}
         type="button"
         className="format-dash-trigger"
-        aria-label="Dash type"
+        aria-label={ariaLabel}
         aria-haspopup="listbox"
         aria-expanded={open}
         title={active.label}
@@ -118,7 +120,7 @@ function DashTypePicker({
           ref={menuRef}
           className="format-dash-menu"
           role="listbox"
-          aria-label="Dash type"
+          aria-label={ariaLabel === 'Dash type' ? 'Dash type' : `${ariaLabel} options`}
         >
           {dashTypeOptions.map((opt, idx) => (
             <button

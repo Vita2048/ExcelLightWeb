@@ -36,7 +36,10 @@ export function sameAuthoredWorkbook(left: WorkbookDocument, right: WorkbookDocu
   if (left === right) return true;
   if (left.id !== right.id || left.formatVersion !== right.formatVersion || left.dateSystem !== right.dateSystem ||
       !equalDto(left.names, right.names) || !equalDto(left.pivots ?? [], right.pivots ?? []) ||
-      !equalDto(left.charts ?? [], right.charts ?? []) || left.sheets.length !== right.sheets.length) return false;
+      !equalDto(left.charts ?? [], right.charts ?? []) ||
+      !equalDto(left.media ?? [], right.media ?? []) ||
+      !equalDto(left.drawings ?? [], right.drawings ?? []) ||
+      left.sheets.length !== right.sheets.length) return false;
   return left.sheets.every((sheet, index) => {
     const other = right.sheets[index]!;
     if (sheet === other) return true;
@@ -257,12 +260,18 @@ export function invertDelta(delta: WorkbookDelta): WorkbookDelta {
 export function diffWorkbook(before: WorkbookDocument, after: WorkbookDocument): WorkbookDelta {
   if (before.id !== after.id || before.dateSystem !== after.dateSystem || before.formatVersion !== after.formatVersion ||
       !equalDto(before.names, after.names) || !equalDto(before.pivots ?? [], after.pivots ?? []) ||
-      !equalDto(before.charts ?? [], after.charts ?? []) || before.sheets.length !== after.sheets.length ||
+      !equalDto(before.charts ?? [], after.charts ?? []) ||
+      !equalDto(before.media ?? [], after.media ?? []) ||
+      !equalDto(before.drawings ?? [], after.drawings ?? []) ||
+      before.sheets.length !== after.sheets.length ||
       before.sheets.some((sheet, i) => sheet !== after.sheets[i] &&
         !equalDto(exactSheetState(sheet), exactSheetState(after.sheets[i]!)))) {
     if (before.id === after.id && before.dateSystem === after.dateSystem && before.formatVersion === after.formatVersion &&
         equalDto(before.names, after.names) && equalDto(before.pivots ?? [], after.pivots ?? []) &&
-        equalDto(before.charts ?? [], after.charts ?? []) && before.sheets.length === after.sheets.length) {
+        equalDto(before.charts ?? [], after.charts ?? []) &&
+        equalDto(before.media ?? [], after.media ?? []) &&
+        equalDto(before.drawings ?? [], after.drawings ?? []) &&
+        before.sheets.length === after.sheets.length) {
       const compact = diffSheetStates(before, after);
       if (compact) return compact;
     }

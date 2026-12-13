@@ -231,6 +231,7 @@ import type { ChartDocument } from './chart';
 import type { CellComment } from './comment';
 import type { ConditionalFormatRule } from './conditional-format';
 import type { DataValidationRule } from './data-validation';
+import type { DrawingObject, MediaAsset } from './drawing';
 import type { CellHyperlink } from './hyperlink';
 import type { PivotTableDocument } from './pivot';
 import type { SparklineGroup } from './sparkline';
@@ -282,6 +283,8 @@ export interface WorkbookDocument {
   readonly names: readonly WorkbookName[];
   readonly pivots?: readonly PivotTableDocument[];
   readonly charts?: readonly ChartDocument[];
+  readonly media?: readonly MediaAsset[];
+  readonly drawings?: readonly DrawingObject[];
 }
 
 export function emptySheet(id: DocumentId, name: string): SheetDocument {

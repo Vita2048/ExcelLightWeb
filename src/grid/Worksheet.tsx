@@ -36,14 +36,21 @@ import { computeCrossSheetBadges, drawWorksheet, type GridViewport } from './dra
 import type { ChartDocument, ChartPlacement } from '../core/chart';
 import type { ChartReorderAction, ChartUpdatePatch } from '../application/chart-commands';
 import type { ChartSelectedElement } from '../features/charts/chart-chrome';
+import type { DrawingPlacement, MediaAsset, PictureObject } from '../core/drawing';
+import type { DrawingReorderAction, PictureStylePatch } from '../application/drawing-commands';
+import type { DrawingAlignAction, DrawingRotateAction } from '../features/drawings/PictureFormatRibbon';
+import type { FormatPictureCategory, FormatPictureSection } from '../features/drawings/FormatPicturePane';
+import { DrawingOverlay } from '../features/drawings/DrawingOverlay';
 import type { FigurePlacement, PythonFigure } from '../core/workbook';
 import {
   ChartOverlay,
   type ChartRangeHandleConfig,
   type WorksheetChartItem,
 } from '../features/charts/ChartOverlay';
-import { chartLogicalRect, figureLogicalRect, figurePlacementFromRect, figureScreenRect, logicalPoint,
-  type FigureRect } from './figure-geometry';
+import {
+  chartLogicalRect, drawingLogicalRect, drawingPlacementFromRect, figureLogicalRect, figurePlacementFromRect,
+  figureScreenRect, logicalPoint, type FigureRect,
+} from './figure-geometry';
 import drawBorderCursor from './cursors/draw-border.svg';
 import eraseBorderCursor from './cursors/erase-border.svg';
 import formatPainterCursor from './cursors/format-painter.svg';
@@ -63,6 +70,15 @@ export interface WorksheetHandle {
   reveal(point: Coordinate, focus?: boolean): void;
   zoomToSelection(): number;
   moveAfterEdit(point: Coordinate, key: AfterEditKey, reverse: boolean): void;
+  alignDrawingsPlacement(
+    pictures: readonly PictureObject[],
+    alignment: DrawingAlignAction,
+  ): readonly { readonly id: DocumentId; readonly patch: Partial<DrawingPlacement> }[];
+  rotateDrawingsPlacement(
+    pictures: readonly PictureObject[],
+    action: DrawingRotateAction,
+    asGroup: boolean,
+  ): readonly { readonly id: DocumentId; readonly patch: Partial<DrawingPlacement> }[];
 }
 
 interface WorksheetProps {
@@ -132,6 +148,42 @@ interface WorksheetProps {
   readonly onOpenChangeChartType?: (chartId: DocumentId) => void;
   readonly onOpenMoveChart?: (chartId: DocumentId) => void;
   readonly onOpenFormatChartPane?: (chartId: DocumentId, el?: ChartSelectedElement) => void;
+  readonly drawings?: readonly PictureObject[];
+  readonly media?: readonly MediaAsset[];
+  readonly selectedDrawingIds?: readonly DocumentId[];
+  readonly drawingCropMode?: boolean;
+  readonly drawingSnapToGrid?: boolean;
+  readonly drawingSnapToShape?: boolean;
+  readonly canGroupDrawings?: boolean;
+  readonly canRegroupDrawings?: boolean;
+  readonly canUngroupDrawings?: boolean;
+  readonly hasClipboardDrawing?: boolean;
+  readonly onSelectDrawing?: (drawingId: DocumentId | undefined, additive?: boolean) => void;
+  readonly onToggleDrawingCropMode?: (next?: boolean) => void;
+  readonly onDrawingPlacement?: (drawingId: DocumentId, patch: Partial<DrawingPlacement>) => void;
+  readonly onUpdateDrawingsPlacement?: (
+    updates: readonly { readonly id: DocumentId; readonly patch: Partial<DrawingPlacement> }[],
+  ) => void;
+  readonly onUpdatePictureStyle?: (drawingId: DocumentId, patch: PictureStylePatch) => void;
+  readonly onResetPicture?: (drawingId: DocumentId, resetSize?: boolean) => void;
+  readonly onReorderDrawing?: (drawingId: DocumentId, action: DrawingReorderAction) => void;
+  readonly onSetPictureInCell?: (drawingId: DocumentId, inCell: boolean) => void;
+  readonly onChangePictureFile?: (drawingId: DocumentId, file: File) => void;
+  readonly onGroupDrawings?: () => void;
+  readonly onRegroupDrawings?: () => void;
+  readonly onUngroupDrawings?: () => void;
+  readonly onCopyDrawing?: (drawingId: DocumentId) => void;
+  readonly onCutDrawing?: (drawingId: DocumentId) => void;
+  readonly onPasteDrawing?: () => void;
+  readonly onDuplicateDrawing?: (drawingId: DocumentId) => void;
+  readonly onDeleteDrawing?: (drawingId: DocumentId) => void;
+  readonly onDeleteDrawings?: (drawingIds: readonly DocumentId[]) => void;
+  readonly onOpenPictureAltText?: (drawingId: DocumentId) => void;
+  readonly onOpenPictureFormatPane?: (
+    drawingId: DocumentId,
+    category: FormatPictureCategory,
+    section?: FormatPictureSection,
+  ) => void;
   readonly showValidationCircles?: boolean;
   readonly onCommitValidationValue?: (point: Coordinate, value: string) => void;
   readonly showAllComments?: boolean;
@@ -862,6 +914,152 @@ export function Worksheet(props: WorksheetProps) {
       const next = navigate(sheet, rows, columns, point, key, false, reverse, 1) ?? point;
       if (onSelection(singleSelection(next))) reveal(next);
     },
+    alignDrawingsPlacement(pictures, alignment) {
+      const items = pictures
+        .filter(p => !p.inCell && !p.hidden)
+        .map(p => ({ picture: p, rect: drawingLogicalRect(p.placement, rows, columns, scale) }))
+        .filter((entry): entry is { readonly picture: PictureObject; readonly rect: FigureRect } => entry.rect !== undefined);
+      if (alignment === 'distributeH' || alignment === 'distributeV') {
+        if (items.length < 3) return [];
+        const sorted = [...items].sort((a, b) =>
+          alignment === 'distributeH' ? a.rect.x - b.rect.x : a.rect.y - b.rect.y,
+        );
+        const first = sorted[0]!;
+        const last = sorted[sorted.length - 1]!;
+        if (alignment === 'distributeH') {
+          const totalSpan = last.rect.x + last.rect.width - first.rect.x;
+          const totalWidth = sorted.reduce((sum, entry) => sum + entry.rect.width, 0);
+          const gap = (totalSpan - totalWidth) / (sorted.length - 1);
+          let cursor = first.rect.x + first.rect.width + gap;
+          const updates: { readonly id: DocumentId; readonly patch: Partial<DrawingPlacement> }[] = [];
+          for (let i = 1; i < sorted.length - 1; i++) {
+            const entry = sorted[i]!;
+            updates.push({
+              id: entry.picture.id,
+              patch: drawingPlacementFromRect({ ...entry.rect, x: cursor }, rows, columns, scale),
+            });
+            cursor += entry.rect.width + gap;
+          }
+          return updates;
+        }
+        const totalSpan = last.rect.y + last.rect.height - first.rect.y;
+        const totalHeight = sorted.reduce((sum, entry) => sum + entry.rect.height, 0);
+        const gap = (totalSpan - totalHeight) / (sorted.length - 1);
+        let cursor = first.rect.y + first.rect.height + gap;
+        const updates: { readonly id: DocumentId; readonly patch: Partial<DrawingPlacement> }[] = [];
+        for (let i = 1; i < sorted.length - 1; i++) {
+          const entry = sorted[i]!;
+          updates.push({
+            id: entry.picture.id,
+            patch: drawingPlacementFromRect({ ...entry.rect, y: cursor }, rows, columns, scale),
+          });
+          cursor += entry.rect.height + gap;
+        }
+        return updates;
+      }
+
+      if (items.length < 2) return [];
+      const minX = Math.min(...items.map(i => i.rect.x));
+      const maxRight = Math.max(...items.map(i => i.rect.x + i.rect.width));
+      const minY = Math.min(...items.map(i => i.rect.y));
+      const maxBottom = Math.max(...items.map(i => i.rect.y + i.rect.height));
+      const centerX = (minX + maxRight) / 2;
+      const middleY = (minY + maxBottom) / 2;
+      return items.map(({ picture, rect }) => {
+        let nextX = rect.x;
+        let nextY = rect.y;
+        if (alignment === 'left') nextX = minX;
+        else if (alignment === 'center') nextX = centerX - rect.width / 2;
+        else if (alignment === 'right') nextX = maxRight - rect.width;
+        else if (alignment === 'top') nextY = minY;
+        else if (alignment === 'middle') nextY = middleY - rect.height / 2;
+        else if (alignment === 'bottom') nextY = maxBottom - rect.height;
+        return {
+          id: picture.id,
+          patch: drawingPlacementFromRect({ ...rect, x: nextX, y: nextY }, rows, columns, scale),
+        };
+      });
+    },
+    rotateDrawingsPlacement(pictures, action, asGroup) {
+      const items = pictures
+        .filter(p => !p.inCell && !p.hidden)
+        .map(p => ({ picture: p, rect: drawingLogicalRect(p.placement, rows, columns, scale) }))
+        .filter((entry): entry is { readonly picture: PictureObject; readonly rect: FigureRect } => entry.rect !== undefined);
+      if (items.length === 0) return [];
+      if (!asGroup || items.length < 2) {
+        return items.map(({ picture }) => {
+          const curRot = picture.placement.rotation ?? 0;
+          if (action === 'right90') return { id: picture.id, patch: { rotation: (((curRot + 90) % 360) + 360) % 360 } };
+          if (action === 'left90') return { id: picture.id, patch: { rotation: (((curRot + 270) % 360) + 360) % 360 } };
+          if (action === 'flipV') return { id: picture.id, patch: { flipV: !(picture.placement.flipV ?? false) } };
+          return { id: picture.id, patch: { flipH: !(picture.placement.flipH ?? false) } };
+        });
+      }
+
+      const minX = Math.min(...items.map(i => i.rect.x));
+      const maxRight = Math.max(...items.map(i => i.rect.x + i.rect.width));
+      const minY = Math.min(...items.map(i => i.rect.y));
+      const maxBottom = Math.max(...items.map(i => i.rect.y + i.rect.height));
+      const cx = (minX + maxRight) / 2;
+      const cy = (minY + maxBottom) / 2;
+
+      const raw = items.map(({ picture, rect }) => {
+        const mx = rect.x + rect.width / 2;
+        const my = rect.y + rect.height / 2;
+        const curRot = picture.placement.rotation ?? 0;
+        let nextMx = mx;
+        let nextMy = my;
+        let nextRot = curRot;
+        let nextFlipH = picture.placement.flipH ?? false;
+        let nextFlipV = picture.placement.flipV ?? false;
+
+        if (action === 'right90') {
+          nextMx = cx - (my - cy);
+          nextMy = cy + (mx - cx);
+          nextRot = (((curRot + 90) % 360) + 360) % 360;
+        } else if (action === 'left90') {
+          nextMx = cx + (my - cy);
+          nextMy = cy - (mx - cx);
+          nextRot = (((curRot + 270) % 360) + 360) % 360;
+        } else if (action === 'flipH') {
+          nextMx = 2 * cx - mx;
+          nextFlipH = !nextFlipH;
+          nextRot = ((360 - curRot) % 360 + 360) % 360;
+        } else {
+          nextMy = 2 * cy - my;
+          nextFlipV = !nextFlipV;
+          nextRot = ((360 - curRot) % 360 + 360) % 360;
+        }
+
+        return {
+          id: picture.id,
+          x: nextMx - rect.width / 2,
+          y: nextMy - rect.height / 2,
+          width: rect.width,
+          height: rect.height,
+          rotation: nextRot,
+          flipH: nextFlipH,
+          flipV: nextFlipV,
+        };
+      });
+
+      const shiftX = Math.max(0, -Math.min(...raw.map(r => r.x)));
+      const shiftY = Math.max(0, -Math.min(...raw.map(r => r.y)));
+      return raw.map(entry => ({
+        id: entry.id,
+        patch: {
+          ...drawingPlacementFromRect(
+            { x: entry.x + shiftX, y: entry.y + shiftY, width: entry.width, height: entry.height },
+            rows,
+            columns,
+            scale,
+          ),
+          rotation: entry.rotation,
+          flipH: entry.flipH,
+          flipV: entry.flipV,
+        },
+      }));
+    },
     zoomToSelection() {
       const minRow = Math.min(...areas.map(area => area.top));
       const maxRow = Math.max(...areas.map(area => area.bottom));
@@ -1172,6 +1370,7 @@ export function Worksheet(props: WorksheetProps) {
     if (event.button !== 0 || !event.isPrimary) return;
     setSelectedFigureId(undefined);
     props.onSelectChart?.(undefined);
+    props.onSelectDrawing?.(undefined);
     const node = event.currentTarget;
     const bounds = node.getBoundingClientRect();
     const x = event.clientX - bounds.left;
@@ -1844,39 +2043,90 @@ export function Worksheet(props: WorksheetProps) {
           </>;
         })()}
       </div>
-      {((props.charts && props.charts.length > 0) || props.chartRangeHandle) && (
-        <ChartOverlay
-          workbook={props.document}
-          charts={props.charts ?? []}
-          selectedChartId={props.selectedChartId}
-          selectedElement={props.selectedChartElement}
-          rangePicking={!!props.rangePicking}
-          rows={rows}
-          columns={columns}
-          scale={scale}
-          scrollX={view.x}
-          scrollY={view.y}
-          headerLeft={left}
-          headerTop={top}
-          scrollContainer={() => scroll.current}
-          scrollOrigin={scrollOrigin}
-          cellBounds={cellBounds}
-          pointAt={(x, y) => pointAt(x, y, 'cells')}
-          chartRangeHandle={props.chartRangeHandle}
-          onSelectChart={props.onSelectChart}
-          onSelectElement={props.onSelectChartElement}
-          onChartPlacement={props.onChartPlacement}
-          onUpdateChart={props.onUpdateChart}
-          onReorderChart={props.onReorderChart}
-          onChartDelete={props.onChartDelete}
-          onResetToStyle={props.onResetChartToStyle}
-          onOpenSelectData={props.onOpenSelectData}
-          onOpenChangeChartType={props.onOpenChangeChartType}
-          onOpenMoveChart={props.onOpenMoveChart}
-          onOpenFormatPane={props.onOpenFormatChartPane}
-          onPivotFilter={props.onPivotFilter}
-          onFocusGrid={focus}
-        />
+      {((props.charts && props.charts.length > 0) || props.chartRangeHandle || (props.drawings && props.drawings.length > 0)) && (
+        <div className="worksheet-floating-layer">
+          {((props.charts && props.charts.length > 0) || props.chartRangeHandle) && (
+            <ChartOverlay
+              workbook={props.document}
+              charts={props.charts ?? []}
+              selectedChartId={props.selectedChartId}
+              selectedElement={props.selectedChartElement}
+              rangePicking={!!props.rangePicking}
+              rows={rows}
+              columns={columns}
+              scale={scale}
+              scrollX={view.x}
+              scrollY={view.y}
+              headerLeft={left}
+              headerTop={top}
+              scrollContainer={() => scroll.current}
+              scrollOrigin={scrollOrigin}
+              cellBounds={cellBounds}
+              pointAt={(x, y) => pointAt(x, y, 'cells')}
+              chartRangeHandle={props.chartRangeHandle}
+              onSelectChart={props.onSelectChart}
+              onSelectElement={props.onSelectChartElement}
+              onChartPlacement={props.onChartPlacement}
+              onUpdateChart={props.onUpdateChart}
+              onReorderChart={props.onReorderChart}
+              onChartDelete={props.onChartDelete}
+              onResetToStyle={props.onResetChartToStyle}
+              onOpenSelectData={props.onOpenSelectData}
+              onOpenChangeChartType={props.onOpenChangeChartType}
+              onOpenMoveChart={props.onOpenMoveChart}
+              onOpenFormatPane={props.onOpenFormatChartPane}
+              onPivotFilter={props.onPivotFilter}
+              onFocusGrid={focus}
+            />
+          )}
+          {props.drawings && props.drawings.length > 0 && (
+            <DrawingOverlay
+              drawings={props.drawings}
+              media={props.media ?? []}
+              merges={sheet.merges}
+              activeCell={selection.anchor}
+              selectedDrawingIds={props.selectedDrawingIds ?? []}
+              cropMode={!!props.drawingCropMode}
+              snapToGrid={!!props.drawingSnapToGrid}
+              snapToShape={!!props.drawingSnapToShape}
+              canGroup={!!props.canGroupDrawings}
+              canRegroup={!!props.canRegroupDrawings}
+              canUngroup={!!props.canUngroupDrawings}
+              hasClipboardDrawing={!!props.hasClipboardDrawing}
+              rangePicking={!!props.rangePicking}
+              rows={rows}
+              columns={columns}
+              scale={scale}
+              scrollX={view.x}
+              scrollY={view.y}
+              headerLeft={left}
+              headerTop={top}
+              scrollContainer={() => scroll.current}
+              scrollOrigin={scrollOrigin}
+              onSelectDrawing={(id, additive) => props.onSelectDrawing?.(id, additive)}
+              onToggleCropMode={next => props.onToggleDrawingCropMode?.(next)}
+              onUpdatePlacement={(id, patch) => props.onDrawingPlacement?.(id, patch)}
+              onUpdateDrawingsPlacement={updates => props.onUpdateDrawingsPlacement?.(updates)}
+              onUpdateStyle={(id, patch) => props.onUpdatePictureStyle?.(id, patch)}
+              onResetPicture={(id, resetSize) => props.onResetPicture?.(id, resetSize)}
+              onReorderDrawing={(id, action) => props.onReorderDrawing?.(id, action)}
+              onSetPictureInCell={(id, inCell) => props.onSetPictureInCell?.(id, inCell)}
+              onChangePictureFile={(id, file) => props.onChangePictureFile?.(id, file)}
+              onGroupDrawings={() => props.onGroupDrawings?.()}
+              onRegroupDrawings={() => props.onRegroupDrawings?.()}
+              onUngroupDrawings={() => props.onUngroupDrawings?.()}
+              onCopyDrawing={id => props.onCopyDrawing?.(id)}
+              onCutDrawing={id => props.onCutDrawing?.(id)}
+              onPasteDrawing={() => props.onPasteDrawing?.()}
+              onDuplicateDrawing={id => props.onDuplicateDrawing?.(id)}
+              onDeleteDrawing={id => props.onDeleteDrawing?.(id)}
+              onDeleteDrawings={ids => props.onDeleteDrawings?.(ids)}
+              onOpenAltText={id => props.onOpenPictureAltText?.(id)}
+              onOpenFormatPane={(id, category, section) => props.onOpenPictureFormatPane?.(id, category, section)}
+              onFocusGrid={focus}
+            />
+          )}
+        </div>
       )}
       {guide && <div ref={guideRef} aria-hidden="true" className={'dimension-guide ' + guide.axis}
         style={{ transform: guide.axis === 'row' ? `translate3d(0, ${guide.offset}px, 0)` : `translate3d(${guide.offset}px, 0, 0)` }} />}

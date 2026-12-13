@@ -6,6 +6,11 @@ import {
 } from '../core/hyperlink';
 import { nextChartName, rewriteChartFormulaRefs } from '../core/chart';
 import {
+  adjustDrawingPlacementForAxisEdit,
+  nextPictureName,
+  pruneUnreferencedMedia,
+} from '../core/drawing';
+import {
   cloneConditionalFormatsForSheetCopy, rewriteConditionalFormatsForSheetChange,
   shiftConditionalFormats, withConditionalFormats,
 } from '../core/conditional-format';
@@ -41,6 +46,8 @@ export function changeSheet(basis: WorkbookSnapshot, id: string, change: SheetCh
   let names = document.names;
   let pivots = document.pivots;
   let charts = document.charts;
+  let drawings = document.drawings;
+  let media = document.media;
   const index = sheets.findIndex(sheet => sheet.id === id);
   requireDocument(index >= 0, 'The worksheet no longer exists.');
   const target = sheets[index]!;
@@ -83,6 +90,11 @@ export function changeSheet(basis: WorkbookSnapshot, id: string, change: SheetCh
         .filter(chart => chart.placement.sheetId !== id)
         .map(chart => rewriteChartFormulaRefs(chart, source => rewriteSheetReferences(source, target.name, undefined, originalOrder)));
       charts = kept.length > 0 ? kept : undefined;
+    }
+    if (drawings) {
+      const kept = drawings.filter(drawing => drawing.placement.sheetId !== id);
+      drawings = kept.length > 0 ? kept : undefined;
+      media = pruneUnreferencedMedia(media, drawings);
     }
     label = 'Delete Sheet';
   } else if (change.kind === 'hide') {
@@ -212,12 +224,37 @@ export function changeSheet(basis: WorkbookSnapshot, id: string, change: SheetCh
           });
         if (copiedCharts.length > 0) charts = existingCharts;
       }
+      if (drawings) {
+        const existingDrawings = [...drawings];
+        const copiedDrawings = existingDrawings
+          .filter(drawing => drawing.placement.sheetId === id)
+          .map(drawing => {
+            const drawingName = nextPictureName({ ...document, drawings: existingDrawings });
+            const cloned = {
+              ...drawing,
+              id: makeId(),
+              name: drawingName,
+              placement: { ...drawing.placement, sheetId: active },
+            };
+            existingDrawings.push(cloned);
+            return cloned;
+          });
+        if (copiedDrawings.length > 0) drawings = existingDrawings;
+      }
       label = 'Copy Sheet';
     }
     sheets.splice(before, 0, next);
   }
-  const { pivots: _oldPivots, charts: _oldCharts, ...restDoc } = document;
-  const nextDoc = { ...restDoc, sheets, names, ...(pivots ? { pivots } : {}), ...(charts ? { charts } : {}) };
+  const { pivots: _oldPivots, charts: _oldCharts, drawings: _oldDrawings, media: _oldMedia, ...restDoc } = document;
+  const nextDoc = {
+    ...restDoc,
+    sheets,
+    names,
+    ...(pivots ? { pivots } : {}),
+    ...(charts ? { charts } : {}),
+    ...(media ? { media } : {}),
+    ...(drawings ? { drawings } : {}),
+  };
   return { active, command: { kind: 'structure', label, document: nextDoc } satisfies StructureCommand };
 }
 
@@ -411,8 +448,40 @@ export function editAxis(basis: WorkbookSnapshot, id: string, edit: AxisEdit): S
     }
     return next;
   });
-  return { kind: 'structure', document: { ...basis.document, sheets, names, ...(charts ? { charts } : {}) },
-    label: (edit.delete ? 'Delete ' : 'Insert ') + (edit.lane ? 'cells' : edit.axis + 's') };
+  const rawDrawings = basis.document.drawings?.flatMap(drawing => {
+    if (drawing.placement.sheetId !== id || edit.lane) return [drawing];
+    if (
+      edit.delete &&
+      drawing.kind === 'picture' &&
+      drawing.inCell &&
+      drawing.placement[edit.axis] >= edit.start &&
+      drawing.placement[edit.axis] < edit.start + edit.count
+    ) {
+      return [];
+    }
+    const nextPlacement = adjustDrawingPlacementForAxisEdit(
+      drawing.placement,
+      edit.axis,
+      edit.start,
+      edit.delete ? -edit.count : edit.count,
+    );
+    return [nextPlacement === drawing.placement ? drawing : { ...drawing, placement: nextPlacement }];
+  });
+  const drawings = rawDrawings && rawDrawings.length > 0 ? rawDrawings : undefined;
+  const media = pruneUnreferencedMedia(basis.document.media, drawings);
+  const { charts: _oldCharts, media: _oldMedia, drawings: _oldDrawings, ...restBasis } = basis.document;
+  return {
+    kind: 'structure',
+    document: {
+      ...restBasis,
+      sheets,
+      names,
+      ...(charts ? { charts } : {}),
+      ...(media ? { media } : {}),
+      ...(drawings ? { drawings } : {}),
+    },
+    label: (edit.delete ? 'Delete ' : 'Insert ') + (edit.lane ? 'cells' : edit.axis + 's'),
+  };
 }
 
 export function changeDimensions(basis: WorkbookSnapshot, id: string, axis: Axis,

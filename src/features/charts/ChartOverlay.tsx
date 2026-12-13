@@ -396,6 +396,7 @@ export function ChartOverlay({
               transform: `translate3d(${bounds.x}px, ${bounds.y}px, 0)`,
               width: bounds.width,
               height: bounds.height,
+              zIndex: 10 + (chart.placement.zIndex ?? 0),
             }}
             onPointerDown={event => {
               if (rangePicking) return;
