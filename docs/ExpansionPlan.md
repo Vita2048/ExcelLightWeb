@@ -18,6 +18,7 @@ Only the active tier (**Tier 2**) is expanded into sprints; later tiers stay hig
    - **XLSX Export Parity for Live Native Objects**: OOXML write-back for Excel Tables (`xl/tables/*.xml`), 2D Charts (`xl/drawings/` + `xl/charts/*.xml`), and PivotTables (`xl/pivotTables/*.xml` + `xl/pivotCache/*.xml`).
    - **Threaded Comments (`xl/threadedComments/*.xml`)**: Modern reply threads and `@mentions` alongside existing Classic Notes (`F40`).
    - **CSV / TSV Import & Export**: Delimiter/encoding/locale wizard *(requires explicitly lifting the CSV exclusion in [Features.md](Features.md) when scheduled)*.
+   - **True 3D Drawing Effects & Extrusion Rendering**: Parametric 3D shape/picture model (`extrusionH`, top/bottom bevel dimensions, contour, 11 materials, 17 light rigs, camera FOV/X-Y-Z rotation), 2D-to-3D mesh/bevel extrusion, shared WebGL2 shading/compositing renderer, full `3-D Format` / `3-D Rotation` Format-pane controls, and full `<a:scene3d>` / `<a:sp3d>` OOXML parity.
 
 ### Permanently Out of Scope
 - **VBA Macros (`.xlsm`), ActiveX & COM Add-ins** *(automation is covered by `=PY`)*.

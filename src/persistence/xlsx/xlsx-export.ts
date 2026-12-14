@@ -1,4 +1,4 @@
-import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
+import { BlobWriter, TextReader, Uint8ArrayReader, ZipWriter } from '@zip.js/zip.js';
 import type { CellCache, CellDocument, CellStyle, SheetDocument, WorkbookDocument } from '../../core/workbook';
 import { maxOutlineLevel } from '../../core/outline';
 import { columnLetters } from '../../core/formula-references';
@@ -14,6 +14,12 @@ import {
 import { writeSheetAutoFilter, writeSortStateXml } from './xlsx-autofilter';
 import { writeSheetConditionalFormats } from './xlsx-conditional-formats';
 import { writeSheetDataValidations } from './xlsx-data-validations';
+import {
+  buildWorkbookDrawingsExport,
+  drawingContentType,
+  drawingRelType,
+  type WorkbookDrawingsExport,
+} from './xlsx-drawings';
 import { buildHyperlinksXml, hyperlinkRelType, type BuiltHyperlinkRelationship } from './xlsx-hyperlinks';
 import { writeSheetSparklines } from './xlsx-sparklines';
 import { createStyleWriter } from './xlsx-styles';
@@ -54,7 +60,7 @@ export function inspectXlsxExport(document: WorkbookDocument): XlsxReport {
   report.add(exchangeCodes.unevaluatedFormulas,
     'Formula text and stored caches are written. Formulas are not evaluated. Unsupported formula text is not replaced with zero.');
   report.add(exchangeCodes.omittedObjects,
-    'Charts, pivots, tables, defined names, drawings and macros are not exported.');
+    'Charts, pivots, tables, defined names and macros are not exported.');
   if (document.names.some(name => !name.isTable)) {
     report.add(exchangeCodes.definedNames, 'Workbook named ranges are omitted from XLSX. Native .exlt retains them.');
   }
@@ -69,10 +75,6 @@ export function inspectXlsxExport(document: WorkbookDocument): XlsxReport {
   if ((document.charts?.length ?? 0) > 0) {
     report.add(exchangeCodes.charts,
       'Charts are omitted from XLSX export. Native .exlt retains live charts.');
-  }
-  if ((document.drawings?.length ?? 0) > 0) {
-    report.add(exchangeCodes.pictures,
-      'Embedded pictures and drawings are omitted from XLSX export in this version. Native .exlt retains embedded media and drawings.');
   }
   if (document.sheets.some(sheet => sheet.cells.some(cell => cell.requiresExternalCalculation))) {
     report.add(exchangeCodes.unsupportedFormulas,
@@ -212,7 +214,12 @@ function paneXml(sheet: SheetDocument): string {
 
 function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | undefined) => number,
   dxfIndexOf: (style: CellStyle) => number, strings: SharedStrings, report: XlsxReport,
-  exportState: { hasDynamicArrays: boolean }): { readonly xml: string; readonly hyperlinkRels: readonly BuiltHyperlinkRelationship[] } {
+  exportState: { hasDynamicArrays: boolean },
+  hasDrawing: boolean): {
+    readonly xml: string;
+    readonly hyperlinkRels: readonly BuiltHyperlinkRelationship[];
+    readonly drawingRId?: string;
+  } {
   const dimensionRows = new Map(sheet.rows.map(row => [row.index, row]));
   const dimensionColumns = new Map(sheet.columns.map(column => [column.index, column]));
   const cellsByRow = new Map<number, CellDocument[]>();
@@ -319,9 +326,12 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
 
   const hasComments = (sheet.comments?.length ?? 0) > 0;
   const legacyDrawingXml = hasComments ? '<legacyDrawing r:id="rId1"/>' : '';
+  let nextRelId = hasComments ? 3 : 1;
+  const drawingRId = hasDrawing ? `rId${nextRelId++}` : undefined;
+  const drawingXml = drawingRId ? `<drawing r:id="${drawingRId}"/>` : '';
   const { xml: hyperlinksXml, relationships: hyperlinkRels } = buildHyperlinksXml(
     sheet.hyperlinks,
-    hasComments ? 3 : 1,
+    nextRelId,
   );
 
   const maxRowLevel = maxOutlineLevel(sheet.rows);
@@ -356,10 +366,11 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
     standardXml +
     dvStandardXml +
     hyperlinksXml +
+    drawingXml +
     legacyDrawingXml +
     extLstXml +
     '</worksheet>';
-  return { xml, hyperlinkRels };
+  return { xml, hyperlinkRels, ...(drawingRId && { drawingRId }) };
 }
 
 function contentTypesXml(
@@ -367,6 +378,7 @@ function contentTypesXml(
   hasSharedStrings: boolean,
   hasDynamicArrays: boolean,
   commentSheetIndexes: readonly number[],
+  drawingsExport: WorkbookDrawingsExport,
 ): string {
   return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
@@ -375,6 +387,8 @@ function contentTypesXml(
     (commentSheetIndexes.length > 0
       ? '<Default Extension="vml" ContentType="application/vnd.openxmlformats-officedocument.vmlDrawing"/>'
       : '') +
+    drawingsExport.mediaExtensions.map(m =>
+      `<Default Extension="${escapeAttribute(m.extension)}" ContentType="${escapeAttribute(m.mimeType)}"/>`).join('') +
     `<Override PartName="/xl/workbook.xml" ContentType="${workbookContentType}"/>` +
     `<Override PartName="/xl/styles.xml" ContentType="${stylesContentType}"/>` +
     (hasSharedStrings ? `<Override PartName="/xl/sharedStrings.xml" ContentType="${sharedStringsContentType}"/>` : '') +
@@ -383,6 +397,8 @@ function contentTypesXml(
       `<Override PartName="/xl/worksheets/sheet${index + 1}.xml" ContentType="${worksheetContentType}"/>`).join('') +
     commentSheetIndexes.map(sheetNum =>
       `<Override PartName="/xl/comments${sheetNum}.xml" ContentType="${commentsContentType}"/>`).join('') +
+    drawingsExport.sheetDrawings.map(d =>
+      `<Override PartName="/${escapeAttribute(d.drawingPath)}" ContentType="${drawingContentType}"/>`).join('') +
     '</Types>';
 }
 
@@ -421,8 +437,18 @@ export async function writeXlsx(document: WorkbookDocument): Promise<XlsxExport>
   const styles = createStyleWriter();
   const strings = new SharedStrings();
   const exportState = { hasDynamicArrays: false };
-  const sheets = document.sheets.map(sheet =>
-    worksheetXml(sheet, style => styles.indexOf(style), dxf => styles.dxfIndexOf(dxf), strings, report, exportState));
+  const drawingsExport = buildWorkbookDrawingsExport(document);
+  const drawingBySheetIndex = new Map(drawingsExport.sheetDrawings.map(d => [d.sheetIndex, d]));
+  const sheets = document.sheets.map((sheet, index) =>
+    worksheetXml(
+      sheet,
+      style => styles.indexOf(style),
+      dxf => styles.dxfIndexOf(dxf),
+      strings,
+      report,
+      exportState,
+      drawingBySheetIndex.has(index),
+    ));
   const hasSharedStrings = strings.items.length > 0;
   const commentSheetIndexes = document.sheets
     .map((sheet, index) => (sheet.comments?.length ? index + 1 : 0))
@@ -431,7 +457,7 @@ export async function writeXlsx(document: WorkbookDocument): Promise<XlsxExport>
   const writer = new ZipWriter(new BlobWriter(exportMimeType), { useWebWorkers: false, zip64: false });
   try {
     await writer.add('[Content_Types].xml', new TextReader(
-      contentTypesXml(document.sheets.length, hasSharedStrings, exportState.hasDynamicArrays, commentSheetIndexes)));
+      contentTypesXml(document.sheets.length, hasSharedStrings, exportState.hasDynamicArrays, commentSheetIndexes, drawingsExport)));
     await writer.add('_rels/.rels', new TextReader('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
       `<Relationships xmlns="${packageRelationshipNamespace}">` +
       `<Relationship Id="rId1" Type="${relationshipNamespace}/officeDocument" Target="xl/workbook.xml"/>` +
@@ -442,10 +468,20 @@ export async function writeXlsx(document: WorkbookDocument): Promise<XlsxExport>
     await writer.add('xl/styles.xml', new TextReader(styles.toXml()));
     if (hasSharedStrings) await writer.add('xl/sharedStrings.xml', new TextReader(strings.xml));
     if (exportState.hasDynamicArrays) await writer.add('xl/metadata.xml', new TextReader(writeDynamicArrayMetadataXml()));
+    for (const mediaPart of drawingsExport.mediaParts) {
+      await writer.add(mediaPart.path, new Uint8ArrayReader(mediaPart.bytes));
+    }
+    for (const drawingPart of drawingsExport.sheetDrawings) {
+      await writer.add(drawingPart.drawingPath, new TextReader(drawingPart.xml));
+      if (drawingPart.relsPath && drawingPart.relsXml) {
+        await writer.add(drawingPart.relsPath, new TextReader(drawingPart.relsXml));
+      }
+    }
     for (const [index, sheetEntry] of sheets.entries()) {
       const sheetNum = index + 1;
       await writer.add(`xl/worksheets/sheet${sheetNum}.xml`, new TextReader(sheetEntry.xml));
       const sheetComments = document.sheets[index]!.comments;
+      const sheetDrawing = drawingBySheetIndex.get(index);
       const relEntries: string[] = [];
       if (sheetComments?.length) {
         await writer.add(`xl/comments${sheetNum}.xml`, new TextReader(buildCommentsXml(sheetComments)));
@@ -453,6 +489,11 @@ export async function writeXlsx(document: WorkbookDocument): Promise<XlsxExport>
         relEntries.push(
           `<Relationship Id="rId1" Type="${vmlDrawingRelType}" Target="../drawings/vmlDrawing${sheetNum}.vml"/>`,
           `<Relationship Id="rId2" Type="${commentsRelType}" Target="../comments${sheetNum}.xml"/>`,
+        );
+      }
+      if (sheetDrawing && sheetEntry.drawingRId) {
+        relEntries.push(
+          `<Relationship Id="${sheetEntry.drawingRId}" Type="${drawingRelType}" Target="../drawings/drawing${sheetDrawing.drawingNumber}.xml"/>`,
         );
       }
       for (const rel of sheetEntry.hyperlinkRels) {

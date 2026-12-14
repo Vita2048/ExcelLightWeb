@@ -42,6 +42,7 @@ import {
 } from './xlsx-xml';
 import { exchangeCodes, XlsxReport } from './xlsx-report';
 import { importCharts } from './xlsx-charts';
+import { importDrawings } from './xlsx-drawings';
 import { normalizeStructuredReferencesForImport, stripXlfnPrefixes } from './xlsx-formulas';
 
 const cfbSignature = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
@@ -77,6 +78,7 @@ function isWantedPart(name: string): boolean {
     lower === 'xl/styles.xml' || themePart.test(name) || metadataPart.test(name) || worksheetPart.test(name) ||
     tablePart.test(name) || pivotTablePart.test(name) || pivotRelsPart.test(name) || pivotCacheDefPart.test(name) ||
     drawingPart.test(name) || vmlDrawingPart.test(name) || commentsPart.test(name) || drawingRelsPart.test(name) || chartPart.test(name) ||
+    lower.startsWith('xl/media/') ||
     lower.endsWith('.rels') && lower.startsWith('xl/worksheets/_rels/');
 }
 
@@ -157,8 +159,9 @@ function scanEntries(entries: readonly string[], report: XlsxReport): void {
       report.add(exchangeCodes.comments, 'Threaded comments were not imported.');
     } else if (lower.startsWith('xl/externallinks/')) {
       report.add(exchangeCodes.externalLinks, 'External links were not imported.');
-    } else if (lower.startsWith('xl/media/')) {
-      report.add(exchangeCodes.pictures, 'Pictures were not imported.');
+    } else if (lower.startsWith('xl/diagrams/') || lower.startsWith('xl/activex/') || lower.startsWith('xl/ctrlprops/')) {
+      report.add(exchangeCodes.drawings,
+        'Unsupported drawing constructs (SmartArt, ActiveX, 3D/WordArt effects, or unsupported media formats) were omitted.');
     }
   }
 }
@@ -717,6 +720,10 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
       }
     : undefined);
   if (firstChild(raw, 'sheetProtection')) report.add(exchangeCodes.protection, 'Worksheet protection is not retained.');
+  if (firstChild(raw, 'controls')) {
+    report.add(exchangeCodes.drawings,
+      'Unsupported drawing constructs (SmartArt, ActiveX, 3D/WordArt effects, or unsupported media formats) were omitted.');
+  }
   const dataValidations = readSheetDataValidations(raw, makeId, report);
   const conditionalFormats = readSheetConditionalFormats(raw, styles, makeId, report);
   const sparklineGroups = readSheetSparklines(raw, makeId, report, themeColors);
@@ -1545,12 +1552,18 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
 
   const { document: withPivotsDoc, importedPivotParts } = importPivotTables(baseDocument, sheetMetas, parts, styles, makeId);
   const {
-    document,
+    document: withChartsDoc,
     importedChartParts,
-    importedDrawingParts,
+    importedDrawingParts: chartDrawingParts,
     hasUnsupportedCharts,
-    hasUnimportedDrawings,
   } = importCharts(withPivotsDoc, sheetMetas, parts, makeId);
+  const {
+    document,
+    importedDrawingParts: shapeDrawingParts,
+    importedMediaParts,
+    hasUnsupportedDrawings,
+  } = importDrawings(withChartsDoc, sheetMetas, parts, themeColors, makeId);
+  const importedDrawingParts = new Set([...chartDrawingParts, ...shapeDrawingParts]);
 
   if (entries.some(name => tablePart.test(name) && !importedTableParts.has(name.toLowerCase()))) {
     report.add(exchangeCodes.tables, 'Tables were not imported.');
@@ -1567,8 +1580,11 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
     report.add(exchangeCodes.charts, 'Charts or chart sheets that could not be mapped cleanly to 2D charts were omitted.');
   }
   const hasUnimportedDrawing = entries.some(name => drawingPart.test(name) && !importedDrawingParts.has(name.toLowerCase()));
-  if (hasUnimportedDrawings || hasUnimportedDrawing) {
-    report.add(exchangeCodes.drawings, 'Non-chart drawings or shapes were not imported.');
+  const hasUnimportedMedia = entries.some(name =>
+    name.toLowerCase().startsWith('xl/media/') && !importedMediaParts.has(name.toLowerCase()));
+  if (hasUnsupportedDrawings || hasUnimportedDrawing || hasUnimportedMedia) {
+    report.add(exchangeCodes.drawings,
+      'Unsupported drawing constructs (SmartArt, ActiveX, 3D/WordArt effects, or unsupported media formats) were omitted.');
   }
 
   try {

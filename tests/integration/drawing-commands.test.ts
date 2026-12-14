@@ -217,9 +217,9 @@ describe('drawing commands, structural edits, native .exlt media persistence, an
     expect(loaded.media).toHaveLength(4);
     expect(loaded.drawings).toHaveLength(4);
 
-    // XLSX export report includes pictures loss notice
+    // XLSX export now exports pictures cleanly without reporting pictures omission
     const report = inspectXlsxExport(session.active);
-    expect(report.has(exchangeCodes.pictures)).toBe(true);
+    expect(report.has(exchangeCodes.pictures)).toBe(false);
   });
 
   it('supports Place in Cell insertion, cell replacement, Place over Cells toggling, row-delete GC, and .exlt persistence', async () => {
