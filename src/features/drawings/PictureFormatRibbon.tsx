@@ -2,7 +2,6 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent, 
 import { createPortal } from 'react-dom';
 import type {
   DrawingBorderStyle,
-  DrawingLineDash,
   DrawingPlacement,
   MediaAsset,
   PictureAdjustments,
@@ -14,44 +13,29 @@ import { ColorPalette, ColorPickerDialog, ribbonColors, standards } from '../for
 import { positionRibbonPopup, RibbonFlyout } from '../shell/RibbonFlyout';
 import { dashArrayFor } from '../charts/chart-chrome';
 import {
-  BringForwardIcon,
-  BringToFrontIcon,
-  SendBackwardIcon,
-  SendToBackIcon,
-} from '../charts/chart-ribbon-icons';
-import {
   artisticEffectPresets,
-  bevelPresets,
   brightnessContrastSteps,
   buildFilterString,
   buildPictureVisualStyles,
-  glowColors,
-  glowSizes,
   pictureStylePresets,
-  presetEffectItems,
   recolorPresets,
-  reflectionPresets,
-  rotation3dPresets,
   saturationPresets,
-  shadowPresets,
   sharpenSoftenPresets,
-  softEdgeSizes,
   temperaturePresets,
   transparencyPresets,
 } from './picture-effects';
 import type { FormatPictureCategory, FormatPictureSection } from './FormatPicturePane';
+import {
+  AltTextIcon,
+  DrawingArrangeGroup,
+  DrawingEffectsFlyout,
+  outlineDashes,
+  outlineWeights,
+  type DrawingAlignAction,
+  type DrawingRotateAction,
+} from './DrawingRibbonShared';
 
-export type DrawingAlignAction =
-  | 'left'
-  | 'center'
-  | 'right'
-  | 'top'
-  | 'middle'
-  | 'bottom'
-  | 'distributeH'
-  | 'distributeV';
-
-export type DrawingRotateAction = 'right90' | 'left90' | 'flipV' | 'flipH';
+export type { DrawingAlignAction, DrawingRotateAction };
 
 export interface PictureFormatRibbonProps {
   readonly picture: PictureObject;
@@ -64,6 +48,8 @@ export interface PictureFormatRibbonProps {
   readonly canGroup: boolean;
   readonly canRegroup: boolean;
   readonly canUngroup: boolean;
+  readonly selectionPaneOpen?: boolean;
+  readonly onToggleSelectionPane?: () => void;
   readonly onToggleCrop: () => void;
   readonly onToggleSnapToGrid: () => void;
   readonly onToggleSnapToShape: () => void;
@@ -82,27 +68,6 @@ export interface PictureFormatRibbonProps {
   readonly onOpenCompressDialog: () => void;
   readonly onOpenFormatPane: (category: FormatPictureCategory, section?: FormatPictureSection) => void;
 }
-
-const outlineWeights: readonly { readonly pt: number; readonly label: string }[] = [
-  { pt: 0.5, label: '½ pt' },
-  { pt: 1, label: '1 pt' },
-  { pt: 1.5, label: '1½ pt' },
-  { pt: 2.25, label: '2¼ pt' },
-  { pt: 3, label: '3 pt' },
-  { pt: 4.5, label: '4½ pt' },
-  { pt: 6, label: '6 pt' },
-];
-
-const outlineDashes: readonly { readonly id: DrawingLineDash; readonly label: string }[] = [
-  { id: 'solid', label: 'Solid' },
-  { id: 'roundDot', label: 'Round Dot' },
-  { id: 'squareDot', label: 'Square Dot' },
-  { id: 'dash', label: 'Dash' },
-  { id: 'dashDot', label: 'Dash Dot' },
-  { id: 'longDash', label: 'Long Dash' },
-  { id: 'longDashDot', label: 'Long Dash Dot' },
-  { id: 'longDashDotDot', label: 'Long Dash Dot Dot' },
-];
 
 function CorrectionsIcon() {
   return (
@@ -180,14 +145,7 @@ function CompactPictureBorderIcon({ color }: { readonly color?: string | undefin
   );
 }
 
-function EffectsCubeIcon() {
-  return (
-    <svg className="ribbon-glyph" width={16} height={16} viewBox="0 0 24 24" aria-hidden="true">
-      <polygon points="12,3 20,7.5 20,16.5 12,21 4,16.5 4,7.5" fill="#2c3544" stroke="#c8d0dc" strokeWidth="1.4" />
-      <path d="M4 7.5 L12 12 L20 7.5 M12 12 V21" fill="none" stroke="#9aa3b2" strokeWidth="1.2" />
-    </svg>
-  );
-}
+type AdjustPopupKind = 'corrections' | 'color' | 'artistic' | 'transparency';
 
 function CropIcon() {
   return (
@@ -222,189 +180,6 @@ function CropSmallIcon({ kind }: { readonly kind: 'crop' | 'fill' | 'fit' }) {
   );
 }
 
-function AltTextIcon() {
-  return (
-    <svg className="ribbon-glyph" width={28} height={28} viewBox="0 0 24 24" aria-hidden="true">
-      <rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" strokeWidth="1.4" />
-      <path d="M6.5 10 H17.5 M6.5 14 H13.5" stroke="#4ea1ff" strokeWidth="1.6" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-function AlignIcon() {
-  return (
-    <svg className="ribbon-glyph" width={28} height={28} viewBox="0 0 24 24" aria-hidden="true">
-      <line x1="4" y1="3" x2="4" y2="21" stroke="#4ea1ff" strokeWidth="1.8" strokeLinecap="round" />
-      <rect x="7" y="5" width="13" height="5" rx="1" fill="#2b3340" stroke="#c8d0dc" strokeWidth="1.3" />
-      <rect x="7" y="13" width="9" height="5" rx="1" fill="#2b3340" stroke="#c8d0dc" strokeWidth="1.3" />
-    </svg>
-  );
-}
-
-function RotateIcon() {
-  return (
-    <svg className="ribbon-glyph" width={28} height={28} viewBox="0 0 24 24" aria-hidden="true">
-      <polygon points="13,9 21,19 13,19" fill="#465061" stroke="#c8d0dc" strokeWidth="1.3" strokeLinejoin="round" />
-      <polygon points="10,13 4,19 10,19" fill="none" stroke="#c8d0dc" strokeWidth="1.3" strokeLinejoin="round" />
-      <path d="M6 10 A6 6 0 0 1 16.5 6.5 M16.5 3.5 V7 H13" fill="none" stroke="#4ea1ff" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function AlignMenuItemIcon({ kind }: { readonly kind: DrawingAlignAction | 'snap' | 'snapShape' | 'gridlines' }) {
-  if (kind === 'distributeH') {
-    return (
-      <svg className="ribbon-glyph" width={18} height={18} viewBox="0 0 24 24" aria-hidden="true">
-        <line x1="6" y1="3" x2="6" y2="21" stroke="#4ea1ff" strokeWidth="1.6" />
-        <line x1="18" y1="3" x2="18" y2="21" stroke="#4ea1ff" strokeWidth="1.6" />
-        <rect x="4" y="6" width="4" height="12" fill="#2c3544" stroke="#c8d0dc" strokeWidth="1.2" />
-        <rect x="16" y="8" width="4" height="8" fill="#2c3544" stroke="#c8d0dc" strokeWidth="1.2" />
-      </svg>
-    );
-  }
-  if (kind === 'distributeV') {
-    return (
-      <svg className="ribbon-glyph" width={18} height={18} viewBox="0 0 24 24" aria-hidden="true">
-        <line x1="3" y1="6" x2="21" y2="6" stroke="#4ea1ff" strokeWidth="1.6" />
-        <line x1="3" y1="18" x2="21" y2="18" stroke="#4ea1ff" strokeWidth="1.6" />
-        <rect x="6" y="4" width="12" height="4" fill="#2c3544" stroke="#c8d0dc" strokeWidth="1.2" />
-        <rect x="8" y="16" width="8" height="4" fill="#2c3544" stroke="#c8d0dc" strokeWidth="1.2" />
-      </svg>
-    );
-  }
-  if (kind === 'snap') {
-    return (
-      <svg className="ribbon-glyph" width={18} height={18} viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M4 8 H20 M4 16 H20 M8 4 V20 M16 4 V20" stroke="#9aa3b2" strokeWidth="1.4" />
-        <path d="M12 9 L15 12 L12 15" fill="none" stroke="#4ea1ff" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-    );
-  }
-  if (kind === 'snapShape') {
-    return (
-      <svg className="ribbon-glyph" width={18} height={18} viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="4" y="7" width="11" height="11" fill="none" stroke="#c8d0dc" strokeWidth="1.4" />
-        <path d="M15 7 L19 4 M15 7 L19 10" fill="none" stroke="#4ea1ff" strokeWidth="1.6" strokeLinecap="round" />
-      </svg>
-    );
-  }
-  if (kind === 'gridlines') {
-    return (
-      <svg className="ribbon-glyph" width={18} height={18} viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="4" y="4" width="16" height="16" rx="1" fill="#18202c" stroke="#c8d0dc" strokeWidth="1.4" />
-        <path d="M4 10 H20 M4 15 H20 M10 4 V20 M15 4 V20" stroke="#4ea1ff" strokeWidth="1.2" />
-      </svg>
-    );
-  }
-  if (kind === 'left' || kind === 'center' || kind === 'right') {
-    const lineX = kind === 'left' ? 4 : kind === 'center' ? 12 : 20;
-    const x1 = kind === 'left' ? 7 : kind === 'center' ? 5 : 5;
-    const x2 = kind === 'left' ? 7 : kind === 'center' ? 8 : 9;
-    return (
-      <svg className="ribbon-glyph" width={18} height={18} viewBox="0 0 24 24" aria-hidden="true">
-        <line x1={lineX} y1="3" x2={lineX} y2="21" stroke="#4ea1ff" strokeWidth="1.8" />
-        <rect x={x1} y="6" width="12" height="4" fill="#2c3544" stroke="#c8d0dc" strokeWidth="1.2" />
-        <rect x={x2} y="14" width="8" height="4" fill="#2c3544" stroke="#c8d0dc" strokeWidth="1.2" />
-      </svg>
-    );
-  }
-  const lineY = kind === 'top' ? 4 : kind === 'middle' ? 12 : 20;
-  const y1 = kind === 'top' ? 7 : kind === 'middle' ? 6 : 5;
-  const y2 = kind === 'top' ? 7 : kind === 'middle' ? 8 : 9;
-  return (
-    <svg className="ribbon-glyph" width={18} height={18} viewBox="0 0 24 24" aria-hidden="true">
-      <line x1="3" y1={lineY} x2="21" y2={lineY} stroke="#4ea1ff" strokeWidth="1.8" />
-      <rect x="6" y={y1} width="4" height="12" fill="#2c3544" stroke="#c8d0dc" strokeWidth="1.2" />
-      <rect x="14" y={y2} width="4" height="8" fill="#2c3544" stroke="#c8d0dc" strokeWidth="1.2" />
-    </svg>
-  );
-}
-
-function RotateMenuItemIcon({ kind }: { readonly kind: 'right90' | 'left90' | 'flipV' | 'flipH' }) {
-  if (kind === 'right90') {
-    return (
-      <svg className="ribbon-glyph" width={18} height={18} viewBox="0 0 24 24" aria-hidden="true">
-        <polygon points="9,18 19,18 9,11" fill="#465061" stroke="#c8d0dc" strokeWidth="1.3" strokeLinejoin="round" />
-        <path d="M5 10 A5.5 5.5 0 0 1 14 7 M14 4.5 V7.5 H11" fill="none" stroke="#4ea1ff" strokeWidth="1.6" strokeLinecap="round" />
-      </svg>
-    );
-  }
-  if (kind === 'left90') {
-    return (
-      <svg className="ribbon-glyph" width={18} height={18} viewBox="0 0 24 24" aria-hidden="true">
-        <polygon points="15,18 5,18 15,11" fill="#465061" stroke="#c8d0dc" strokeWidth="1.3" strokeLinejoin="round" />
-        <path d="M19 10 A5.5 5.5 0 0 0 10 7 M10 4.5 V7.5 H13" fill="none" stroke="#4ea1ff" strokeWidth="1.6" strokeLinecap="round" />
-      </svg>
-    );
-  }
-  if (kind === 'flipV') {
-    return (
-      <svg className="ribbon-glyph" width={18} height={18} viewBox="0 0 24 24" aria-hidden="true">
-        <line x1="3" y1="12" x2="21" y2="12" stroke="#4ea1ff" strokeWidth="1.6" />
-        <polygon points="6,10 18,10 6,4" fill="#465061" stroke="#c8d0dc" strokeWidth="1.2" />
-        <polygon points="6,14 18,14 6,20" fill="none" stroke="#c8d0dc" strokeWidth="1.2" />
-      </svg>
-    );
-  }
-  return (
-    <svg className="ribbon-glyph" width={18} height={18} viewBox="0 0 24 24" aria-hidden="true">
-      <line x1="12" y1="3" x2="12" y2="21" stroke="#4ea1ff" strokeWidth="1.6" />
-      <polygon points="10,6 10,18 4,18" fill="#465061" stroke="#c8d0dc" strokeWidth="1.2" />
-      <polygon points="14,6 14,18 20,18" fill="none" stroke="#c8d0dc" strokeWidth="1.2" />
-    </svg>
-  );
-}
-
-function GroupIcon() {
-  return (
-    <svg className="ribbon-glyph" width={28} height={28} viewBox="0 0 24 24" aria-hidden="true">
-      <rect x="4" y="4" width="10" height="10" fill="none" stroke="#c8d0dc" strokeWidth="1.3" />
-      <rect x="10" y="10" width="10" height="10" fill="#2b3340" stroke="#c8d0dc" strokeWidth="1.3" />
-      <rect x="2" y="2" width="2.5" height="2.5" fill="#c8d0dc" />
-      <rect x="19.5" y="2" width="2.5" height="2.5" fill="#c8d0dc" />
-      <rect x="2" y="19.5" width="2.5" height="2.5" fill="#c8d0dc" />
-      <rect x="19.5" y="19.5" width="2.5" height="2.5" fill="#c8d0dc" />
-    </svg>
-  );
-}
-
-function GroupMenuItemIcon({ kind }: { readonly kind: 'group' | 'regroup' | 'ungroup' }) {
-  if (kind === 'regroup') {
-    return (
-      <svg className="ribbon-glyph" width={18} height={18} viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="5" y="5" width="8" height="8" fill="none" stroke="#c8d0dc" strokeWidth="1.2" />
-        <rect x="11" y="11" width="8" height="8" fill="#2c3544" stroke="#c8d0dc" strokeWidth="1.2" />
-        <path d="M3 10 A5 5 0 0 1 8 5" fill="none" stroke="#4ea1ff" strokeWidth="1.5" />
-      </svg>
-    );
-  }
-  if (kind === 'ungroup') {
-    return (
-      <svg className="ribbon-glyph" width={18} height={18} viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="3" y="3" width="8" height="8" fill="none" stroke="#c8d0dc" strokeWidth="1.2" />
-        <rect x="13" y="13" width="8" height="8" fill="#2c3544" stroke="#c8d0dc" strokeWidth="1.2" />
-        <rect x="2" y="2" width="2" height="2" fill="#4ea1ff" />
-        <rect x="10" y="10" width="2" height="2" fill="#4ea1ff" />
-        <rect x="12" y="12" width="2" height="2" fill="#4ea1ff" />
-        <rect x="20" y="20" width="2" height="2" fill="#4ea1ff" />
-      </svg>
-    );
-  }
-  return (
-    <svg className="ribbon-glyph" width={18} height={18} viewBox="0 0 24 24" aria-hidden="true">
-      <rect x="4" y="4" width="9" height="9" fill="none" stroke="#c8d0dc" strokeWidth="1.2" />
-      <rect x="11" y="11" width="9" height="9" fill="#2c3544" stroke="#c8d0dc" strokeWidth="1.2" />
-      <rect x="2" y="2" width="2" height="2" fill="#c8d0dc" />
-      <rect x="20" y="2" width="2" height="2" fill="#c8d0dc" />
-      <rect x="2" y="20" width="2" height="2" fill="#c8d0dc" />
-      <rect x="20" y="20" width="2" height="2" fill="#c8d0dc" />
-    </svg>
-  );
-}
-
-type AdjustPopupKind = 'corrections' | 'color' | 'artistic' | 'transparency';
-type EffectSubKind = 'preset' | 'shadow' | 'reflection' | 'glow' | 'softEdges' | 'bevel' | 'rotation3d';
-
 export function PictureFormatRibbon({
   picture,
   mediaAsset,
@@ -416,6 +191,8 @@ export function PictureFormatRibbon({
   canGroup,
   canRegroup,
   canUngroup,
+  selectionPaneOpen = false,
+  onToggleSelectionPane,
   onToggleCrop,
   onToggleSnapToGrid,
   onToggleSnapToShape,
@@ -458,14 +235,6 @@ export function PictureFormatRibbon({
   const weightTrigger = useRef<HTMLButtonElement>(null);
   const dashesTrigger = useRef<HTMLButtonElement>(null);
   const borderSubMenu = useRef<HTMLDivElement>(null);
-
-  const [effectsOpen, setEffectsOpen] = useState(false);
-  const [effectSub, setEffectSub] = useState<EffectSubKind | undefined>(undefined);
-  const effectsId = useId();
-  const effectsTrigger = useRef<HTMLButtonElement>(null);
-  const effectsMenu = useRef<HTMLDivElement>(null);
-  const effectSubMenu = useRef<HTMLDivElement>(null);
-  const effectSubTriggers = useRef<Partial<Record<EffectSubKind, HTMLButtonElement | null>>>({});
 
   useEffect(() => {
     setWidthDraft(String(Math.round(picture.placement.width)));
@@ -562,49 +331,6 @@ export function PictureFormatRibbon({
     sub.style.left = `${left}px`;
     sub.style.top = `${top}px`;
   }, [borderOpen, borderSub]);
-
-  useLayoutEffect(() => {
-    if (!effectsOpen) {
-      setEffectSub(undefined);
-      return;
-    }
-    const button = effectsTrigger.current!;
-    const panel = effectsMenu.current!;
-    const position = () => positionRibbonPopup(button, panel);
-    const dismiss = (event: Event) => {
-      const target = event.target as Node;
-      if (!panel.contains(target) && !button.contains(target) && !effectSubMenu.current?.contains(target)) {
-        setEffectsOpen(false);
-      }
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setEffectsOpen(false);
-    };
-    position();
-    window.addEventListener('pointerdown', dismiss, true);
-    window.addEventListener('resize', position);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('pointerdown', dismiss, true);
-      window.removeEventListener('resize', position);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [effectsOpen]);
-
-  useLayoutEffect(() => {
-    if (!effectsOpen || !effectSub || !effectSubMenu.current) return;
-    const subTrigger = effectSubTriggers.current[effectSub];
-    if (!subTrigger) return;
-    const sub = effectSubMenu.current;
-    const tr = subTrigger.getBoundingClientRect();
-    const sr = sub.getBoundingClientRect();
-    const left = tr.right + 4 + sr.width <= window.innerWidth - 8
-      ? tr.right + 4
-      : Math.max(8, tr.left - sr.width - 4);
-    const top = Math.max(8, Math.min(tr.top, window.innerHeight - sr.height - 8));
-    sub.style.left = `${left}px`;
-    sub.style.top = `${top}px`;
-  }, [effectsOpen, effectSub]);
 
   const currentOpacity = picture.opacity ?? 1;
   const currentBorder = picture.border;
@@ -794,16 +520,6 @@ export function PictureFormatRibbon({
       </button>
     );
   }
-
-  const effectItems: readonly { readonly id: EffectSubKind; readonly label: string }[] = [
-    { id: 'preset', label: 'Preset' },
-    { id: 'shadow', label: 'Shadow' },
-    { id: 'reflection', label: 'Reflection' },
-    { id: 'glow', label: 'Glow' },
-    { id: 'softEdges', label: 'Soft Edges' },
-    { id: 'bevel', label: 'Bevel' },
-    { id: 'rotation3d', label: '3-D Rotation' },
-  ];
 
   return (
     <>
@@ -1200,7 +916,6 @@ export function PictureFormatRibbon({
               aria-expanded={borderOpen}
               aria-controls={borderOpen ? borderId : undefined}
               onClick={() => {
-                setEffectsOpen(false);
                 setBorderOpen(open => !open);
               }}
             >
@@ -1362,284 +1077,16 @@ export function PictureFormatRibbon({
             )}
           </div>
 
-          <div className="ribbon-menu-anchor">
-            <button
-              ref={effectsTrigger}
-              type="button"
-              className="ribbon-command picture-compact-cmd"
-              aria-haspopup="menu"
-              aria-expanded={effectsOpen}
-              aria-controls={effectsOpen ? effectsId : undefined}
-              onClick={() => {
-                setBorderOpen(false);
-                setEffectsOpen(open => !open);
-              }}
-            >
-              <EffectsCubeIcon />
-              <span>Picture Effects</span>
-              <span className="ribbon-chevron" aria-hidden="true" />
-            </button>
-            {effectsOpen && createPortal(
-              <>
-                <div
-                  ref={effectsMenu}
-                  id={effectsId}
-                  role="menu"
-                  aria-label="Picture Effects"
-                  className="ribbon-flyout picture-effects-menu"
-                  onPointerDown={event => event.stopPropagation()}
-                >
-                  {effectItems.map(item => (
-                    <button
-                      key={item.id}
-                      ref={node => { effectSubTriggers.current[item.id] = node; }}
-                      type="button"
-                      role="menuitem"
-                      aria-haspopup="menu"
-                      aria-expanded={effectSub === item.id}
-                      className="chart-outline-subtrigger"
-                      onMouseEnter={() => setEffectSub(item.id)}
-                      onClick={() => setEffectSub(item.id)}
-                    >
-                      <span>{item.label}</span>
-                      <span className="ribbon-submenu-chevron" aria-hidden="true" />
-                    </button>
-                  ))}
-                </div>
-                {effectSub && (
-                  <div
-                    ref={effectSubMenu}
-                    role="menu"
-                    aria-label={`Picture Effects ${effectSub}`}
-                    className="ribbon-flyout picture-effects-submenu"
-                    onPointerDown={event => event.stopPropagation()}
-                  >
-                    {effectSub === 'preset' && (
-                      <div className="picture-thumb-grid cols-4">
-                        {presetEffectItems.map(item => (
-                          <button
-                            key={item.id}
-                            type="button"
-                            role="menuitemradio"
-                            aria-checked={(fx.preset ?? 'none') === item.id}
-                            aria-label={item.label}
-                            title={item.label}
-                            className={'picture-effect-swatch' + ((fx.preset ?? 'none') === item.id ? ' selected' : '')}
-                            onClick={() => {
-                              updateEffects(item.id === 'none' ? null : { preset: item.id, ...item.effects });
-                              setEffectsOpen(false);
-                            }}
-                          >
-                            <span className="effect-chip" style={buildPictureVisualStyles({ effects: item.effects }).frameStyle} />
-                          </button>
-                        ))}
-                      </div>
-                    )}
-
-                    {effectSub === 'shadow' && (
-                      <>
-                        {(['none', 'outer', 'inner', 'perspective'] as const).map(group => {
-                          const list = shadowPresets.filter(s => s.group === group);
-                          return (
-                            <div key={group}>
-                              <div className="picture-gallery-heading">
-                                {group === 'none' ? 'No Shadow' : group === 'outer' ? 'Outer' : group === 'inner' ? 'Inner' : 'Perspective'}
-                              </div>
-                              <div className="picture-thumb-grid cols-3">
-                                {list.map(item => (
-                                  <button
-                                    key={item.id}
-                                    type="button"
-                                    role="menuitemradio"
-                                    aria-checked={(fx.shadow ?? 'none') === item.id}
-                                    aria-label={item.label}
-                                    title={item.label}
-                                    className={'picture-effect-swatch' + ((fx.shadow ?? 'none') === item.id ? ' selected' : '')}
-                                    onClick={() => {
-                                      updateEffects({ shadow: item.id === 'none' ? undefined : item.id });
-                                      setEffectsOpen(false);
-                                    }}
-                                  >
-                                    <span className="effect-chip" style={{ boxShadow: item.cssShadow }} />
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </>
-                    )}
-
-                    {effectSub === 'reflection' && (
-                      <>
-                        <div className="picture-gallery-heading">Reflection Variations</div>
-                        <div className="picture-thumb-grid cols-3">
-                          {reflectionPresets.map(item => (
-                            <button
-                              key={item.id}
-                              type="button"
-                              role="menuitemradio"
-                              aria-checked={(fx.reflection ?? 'none') === item.id}
-                              aria-label={item.label}
-                              title={item.label}
-                              className={'picture-effect-swatch' + ((fx.reflection ?? 'none') === item.id ? ' selected' : '')}
-                              onClick={() => {
-                                updateEffects({ reflection: item.id === 'none' ? undefined : item.id });
-                                setEffectsOpen(false);
-                              }}
-                            >
-                              <span className="effect-chip-reflect">
-                                <span className="effect-chip-top" />
-                                {item.heightPct > 0 && <span className="effect-chip-bottom" style={{ opacity: item.startOpacity }} />}
-                              </span>
-                            </button>
-                          ))}
-                        </div>
-                      </>
-                    )}
-
-                    {effectSub === 'glow' && (
-                      <>
-                        <button
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={!fx.glow}
-                          className="ribbon-palette-action"
-                          onClick={() => {
-                            updateEffects({ glow: undefined });
-                            setEffectsOpen(false);
-                          }}
-                        >
-                          No Glow
-                        </button>
-                        <div className="picture-gallery-heading">Glow Variations</div>
-                        <div className="picture-thumb-grid cols-6">
-                          {glowSizes.flatMap(size =>
-                            glowColors.map(color => {
-                              const active = fx.glow?.colorRgb === color.rgb && fx.glow?.size === size;
-                              const label = `${color.name}, ${size} pt glow`;
-                              return (
-                                <button
-                                  key={`${color.rgb}-${size}`}
-                                  type="button"
-                                  role="menuitemradio"
-                                  aria-checked={active}
-                                  aria-label={label}
-                                  title={label}
-                                  className={'picture-effect-swatch' + (active ? ' selected' : '')}
-                                  onClick={() => {
-                                    updateEffects({ glow: { colorRgb: color.rgb, size } });
-                                    setEffectsOpen(false);
-                                  }}
-                                >
-                                  <span
-                                    className="effect-chip"
-                                    style={{ boxShadow: `0 0 ${Math.round(size / 2 + 2)}px #${color.rgb}` }}
-                                  />
-                                </button>
-                              );
-                            }),
-                          )}
-                        </div>
-                      </>
-                    )}
-
-                    {effectSub === 'softEdges' && (
-                      <>
-                        <div className="picture-gallery-heading">Soft Edge Variations</div>
-                        <div className="picture-thumb-grid cols-3">
-                          {softEdgeSizes.map(item => (
-                            <button
-                              key={item.pt}
-                              type="button"
-                              role="menuitemradio"
-                              aria-checked={(fx.softEdges ?? 0) === item.pt}
-                              aria-label={item.label}
-                              title={item.label}
-                              className={'picture-effect-swatch' + ((fx.softEdges ?? 0) === item.pt ? ' selected' : '')}
-                              onClick={() => {
-                                updateEffects({ softEdges: item.pt === 0 ? undefined : item.pt });
-                                setEffectsOpen(false);
-                              }}
-                            >
-                              <span
-                                className="effect-chip"
-                                style={{ filter: item.pt > 0 ? `blur(${Math.min(4, item.pt / 5)}px)` : undefined }}
-                              />
-                            </button>
-                          ))}
-                        </div>
-                      </>
-                    )}
-
-                    {effectSub === 'bevel' && (
-                      <>
-                        <div className="picture-gallery-heading">Bevel</div>
-                        <div className="picture-thumb-grid cols-4">
-                          {bevelPresets.map(item => (
-                            <button
-                              key={item.id}
-                              type="button"
-                              role="menuitemradio"
-                              aria-checked={(fx.bevel ?? 'none') === item.id}
-                              aria-label={item.label}
-                              title={item.label}
-                              className={'picture-effect-swatch' + ((fx.bevel ?? 'none') === item.id ? ' selected' : '')}
-                              onClick={() => {
-                                updateEffects({ bevel: item.id === 'none' ? undefined : item.id });
-                                setEffectsOpen(false);
-                              }}
-                            >
-                              <span className="effect-chip" style={{ boxShadow: item.cssInset || undefined }} />
-                            </button>
-                          ))}
-                        </div>
-                      </>
-                    )}
-
-                    {effectSub === 'rotation3d' && (
-                      <>
-                        {(['none', 'parallel', 'perspective', 'oblique'] as const).map(group => {
-                          const list = rotation3dPresets.filter(r => r.group === group);
-                          return (
-                            <div key={group}>
-                              <div className="picture-gallery-heading">
-                                {group === 'none' ? 'No Rotation' : group === 'parallel' ? 'Parallel' : group === 'perspective' ? 'Perspective' : 'Oblique'}
-                              </div>
-                              <div className="picture-thumb-grid cols-4">
-                                {list.map(item => (
-                                  <button
-                                    key={item.id}
-                                    type="button"
-                                    role="menuitemradio"
-                                    aria-checked={(fx.rotation3d ?? 'none') === item.id}
-                                    aria-label={item.label}
-                                    title={item.label}
-                                    className={'picture-effect-swatch' + ((fx.rotation3d ?? 'none') === item.id ? ' selected' : '')}
-                                    onClick={() => {
-                                      updateEffects({ rotation3d: item.id === 'none' ? undefined : item.id });
-                                      setEffectsOpen(false);
-                                    }}
-                                  >
-                                    <span className="effect-chip" style={{ transform: item.transform || undefined }} />
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </>
-                    )}
-                  </div>
-                )}
-              </>,
-              document.body,
-            )}
-          </div>
+          <DrawingEffectsFlyout
+            label="Picture Effects"
+            fx={fx}
+            onUpdateEffects={updateEffects}
+            onOpenTrigger={() => setBorderOpen(false)}
+          />
         </div>
       </fieldset>
 
-      <fieldset>
+      <fieldset className="ribbon-group-accessibility">
         <legend>Accessibility</legend>
         <button type="button" className="ribbon-command ribbon-large" onClick={onOpenAltText}>
           <AltTextIcon />
@@ -1647,116 +1094,27 @@ export function PictureFormatRibbon({
         </button>
       </fieldset>
 
-      <fieldset>
-        <legend>Arrange</legend>
-        <div className="ribbon-stack outline-split-stack">
-          <button
-            type="button"
-            className="ribbon-command outline-split-primary"
-            aria-label="Bring Forward"
-            title="Bring Forward"
-            onClick={() => onReorderPicture('bringForward')}
-          >
-            <BringForwardIcon size={28} />
-          </button>
-          <RibbonFlyout
-            label="Bring Forward options"
-            caption={<>Bring<br />Forward</>}
-            preserveFocus
-            items={[
-              { label: 'Bring Forward', iconNode: <BringForwardIcon size={20} />, select: () => onReorderPicture('bringForward') },
-              { label: 'Bring to Front', iconNode: <BringToFrontIcon size={20} />, select: () => onReorderPicture('bringToFront') },
-            ]}
-          />
-        </div>
-        <div className="ribbon-stack outline-split-stack">
-          <button
-            type="button"
-            className="ribbon-command outline-split-primary"
-            aria-label="Send Backward"
-            title="Send Backward"
-            onClick={() => onReorderPicture('sendBackward')}
-          >
-            <SendBackwardIcon size={28} />
-          </button>
-          <RibbonFlyout
-            label="Send Backward options"
-            caption={<>Send<br />Backward</>}
-            preserveFocus
-            items={[
-              { label: 'Send Backward', iconNode: <SendBackwardIcon size={20} />, select: () => onReorderPicture('sendBackward') },
-              { label: 'Send to Back', iconNode: <SendToBackIcon size={20} />, select: () => onReorderPicture('sendToBack') },
-            ]}
-          />
-        </div>
-        <RibbonFlyout
-          label="Align"
-          caption="Align"
-          iconNode={<AlignIcon />}
-          large
-          preserveFocus
-          items={[
-            { label: 'Align Left', iconNode: <AlignMenuItemIcon kind="left" />, disabled: selectedCount < 2, select: () => onAlignPicture('left') },
-            { label: 'Align Center', iconNode: <AlignMenuItemIcon kind="center" />, disabled: selectedCount < 2, select: () => onAlignPicture('center') },
-            { label: 'Align Right', iconNode: <AlignMenuItemIcon kind="right" />, disabled: selectedCount < 2, select: () => onAlignPicture('right') },
-            { label: 'Align Top', divider: true, iconNode: <AlignMenuItemIcon kind="top" />, disabled: selectedCount < 2, select: () => onAlignPicture('top') },
-            { label: 'Align Middle', iconNode: <AlignMenuItemIcon kind="middle" />, disabled: selectedCount < 2, select: () => onAlignPicture('middle') },
-            { label: 'Align Bottom', iconNode: <AlignMenuItemIcon kind="bottom" />, disabled: selectedCount < 2, select: () => onAlignPicture('bottom') },
-            { label: 'Distribute Horizontally', divider: true, iconNode: <AlignMenuItemIcon kind="distributeH" />, disabled: selectedCount < 3, select: () => onAlignPicture('distributeH') },
-            { label: 'Distribute Vertically', iconNode: <AlignMenuItemIcon kind="distributeV" />, disabled: selectedCount < 3, select: () => onAlignPicture('distributeV') },
-            { label: 'Snap to Grid', divider: true, iconNode: <AlignMenuItemIcon kind="snap" />, checked: snapToGrid, select: onToggleSnapToGrid },
-            { label: 'Snap to Shape', iconNode: <AlignMenuItemIcon kind="snapShape" />, checked: snapToShape, select: onToggleSnapToShape },
-            { label: 'View Gridlines', iconNode: <AlignMenuItemIcon kind="gridlines" />, checked: showGridlines, select: onToggleGridlines },
-          ]}
-        />
-        <RibbonFlyout
-          label="Group"
-          caption="Group"
-          iconNode={<GroupIcon />}
-          large
-          disabled={!canGroup && !canRegroup && !canUngroup}
-          preserveFocus
-          items={[
-            { label: 'Group', iconNode: <GroupMenuItemIcon kind="group" />, disabled: !canGroup, select: onGroupPictures },
-            { label: 'Regroup', iconNode: <GroupMenuItemIcon kind="regroup" />, disabled: !canRegroup, select: onRegroupPictures },
-            { label: 'Ungroup', divider: true, iconNode: <GroupMenuItemIcon kind="ungroup" />, disabled: !canUngroup, select: onUngroupPictures },
-          ]}
-        />
-        <RibbonFlyout
-          label="Rotate"
-          caption="Rotate"
-          iconNode={<RotateIcon />}
-          large
-          preserveFocus
-          items={[
-            {
-              label: 'Rotate Right 90°',
-              iconNode: <RotateMenuItemIcon kind="right90" />,
-              select: () => onRotatePictures('right90'),
-            },
-            {
-              label: 'Rotate Left 90°',
-              iconNode: <RotateMenuItemIcon kind="left90" />,
-              select: () => onRotatePictures('left90'),
-            },
-            {
-              label: 'Flip Vertical',
-              iconNode: <RotateMenuItemIcon kind="flipV" />,
-              select: () => onRotatePictures('flipV'),
-            },
-            {
-              label: 'Flip Horizontal',
-              iconNode: <RotateMenuItemIcon kind="flipH" />,
-              select: () => onRotatePictures('flipH'),
-            },
-            {
-              label: 'More Rotation Options...',
-              divider: true,
-              select: () => onOpenFormatPane('sizeProps', 'size'),
-            },
-          ]}
-        />
-      </fieldset>
+      <DrawingArrangeGroup
+        selectedCount={selectedCount}
+        snapToGrid={snapToGrid}
+        snapToShape={snapToShape}
+        showGridlines={showGridlines}
+        canGroup={canGroup}
+        canRegroup={canRegroup}
+        canUngroup={canUngroup}
+        selectionPaneOpen={selectionPaneOpen}
+        onToggleSelectionPane={() => onToggleSelectionPane?.()}
+        onReorder={onReorderPicture}
+        onAlign={onAlignPicture}
+        onToggleSnapToGrid={onToggleSnapToGrid}
+        onToggleSnapToShape={onToggleSnapToShape}
+        onToggleGridlines={onToggleGridlines}
+        onGroup={onGroupPictures}
+        onRegroup={onRegroupPictures}
+        onUngroup={onUngroupPictures}
+        onRotate={onRotatePictures}
+        onMoreRotation={() => onOpenFormatPane('sizeProps', 'size')}
+      />
 
       <fieldset>
         <legend>Size</legend>

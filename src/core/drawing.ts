@@ -71,10 +71,15 @@ export const drawingLineDashes = [
 
 export type DrawingLineDash = (typeof drawingLineDashes)[number];
 
+export const drawingLineSketches = ['none', 'curved', 'freehand', 'scribble'] as const;
+
+export type DrawingLineSketch = (typeof drawingLineSketches)[number];
+
 export interface DrawingBorderStyle {
   readonly colorRgb?: string;
   readonly width?: number;
   readonly dash?: DrawingLineDash;
+  readonly sketch?: DrawingLineSketch;
 }
 
 export interface PictureAdjustments {
@@ -90,6 +95,12 @@ export interface PictureAdjustments {
 export interface PictureGlowEffect {
   readonly colorRgb: string;
   readonly size: number;
+}
+
+export interface DrawingHyperlink {
+  readonly target?: string;
+  readonly location?: string;
+  readonly tooltip?: string;
 }
 
 export interface PictureEffects {
@@ -116,6 +127,7 @@ export interface PictureObject {
   readonly opacity?: number;
   readonly altText?: string;
   readonly decorative?: boolean;
+  readonly hyperlink?: DrawingHyperlink;
   readonly adjustments?: PictureAdjustments;
   readonly effects?: PictureEffects;
   readonly groupId?: DocumentId;
@@ -123,8 +135,11 @@ export interface PictureObject {
 }
 
 export interface DrawingFillStyle {
-  readonly kind: 'solid' | 'none';
+  readonly kind: 'solid' | 'none' | 'gradient' | 'texture' | 'picture';
   readonly colorRgb?: string;
+  readonly gradientVariant?: string;
+  readonly textureId?: string;
+  readonly mediaId?: DocumentId;
 }
 
 export type DrawingTextHorizontalAlign = 'left' | 'center' | 'right';
@@ -144,9 +159,44 @@ export interface DrawingTextStyle {
   readonly italic?: boolean;
   readonly underline?: boolean;
   readonly colorRgb?: string;
+  readonly outlineColorRgb?: string;
+  readonly shadow?: 'none' | 'drop' | 'glow';
+  readonly glowColorRgb?: string;
+  readonly shadowPreset?: string;
+  readonly reflection?: string;
+  readonly glow?: PictureGlowEffect;
+  readonly bevel?: string;
+  readonly rotation3d?: string;
+  readonly transform?: string;
   readonly align?: DrawingTextHorizontalAlign;
   readonly verticalAlign?: DrawingTextVerticalAlign;
   readonly padding?: DrawingTextPadding;
+}
+
+export interface DrawingTextRun {
+  readonly text: string;
+  readonly style?: DrawingTextStyle;
+}
+
+export interface ShapeCustomPoint {
+  readonly x: number;
+  readonly y: number;
+}
+
+export interface ShapeCustomVertex {
+  readonly x: number;
+  readonly y: number;
+  readonly cp1?: ShapeCustomPoint;
+  readonly cp2?: ShapeCustomPoint;
+  readonly kind?: 'line' | 'cubic';
+}
+
+export interface ShapeCustomSubpath {
+  readonly points: readonly ShapeCustomVertex[];
+  readonly closed: boolean;
+  readonly fillRule?: 'evenodd' | 'nonzero';
+  readonly noFill?: boolean;
+  readonly noStroke?: boolean;
 }
 
 export interface ShapeObject {
@@ -158,12 +208,16 @@ export interface ShapeObject {
   readonly fill?: DrawingFillStyle;
   readonly outline?: DrawingBorderStyle;
   readonly opacity?: number;
+  readonly effects?: PictureEffects;
   readonly adjustments?: Readonly<Record<string, number>>;
+  readonly customPaths?: readonly ShapeCustomSubpath[];
   readonly text?: string;
   readonly textStyle?: DrawingTextStyle;
+  readonly textRuns?: readonly DrawingTextRun[];
   readonly lockAspectRatio?: boolean;
   readonly altText?: string;
   readonly decorative?: boolean;
+  readonly hyperlink?: DrawingHyperlink;
   readonly groupId?: DocumentId;
   readonly hidden?: boolean;
 }
@@ -185,9 +239,11 @@ export interface ConnectorObject {
   readonly endArrow?: ConnectorArrowHead;
   readonly outline?: DrawingBorderStyle;
   readonly opacity?: number;
+  readonly effects?: PictureEffects;
   readonly adjustments?: Readonly<Record<string, number>>;
   readonly altText?: string;
   readonly decorative?: boolean;
+  readonly hyperlink?: DrawingHyperlink;
   readonly groupId?: DocumentId;
   readonly hidden?: boolean;
 }
@@ -249,9 +305,13 @@ export function pruneUnreferencedMedia(
 ): readonly MediaAsset[] | undefined {
   if (!media || media.length === 0) return undefined;
   if (!drawings || drawings.length === 0) return undefined;
-  const usedIds = new Set(
-    drawings.flatMap(item => (item.kind === 'picture' ? [item.mediaId] : [])),
-  );
+  const usedIds = new Set<DocumentId>();
+  for (const item of drawings) {
+    if (item.kind === 'picture') usedIds.add(item.mediaId);
+    else if (item.kind === 'shape' && item.fill?.kind === 'picture' && item.fill.mediaId) {
+      usedIds.add(item.fill.mediaId);
+    }
+  }
   if (usedIds.size === 0) return undefined;
   const kept = media.filter(asset => usedIds.has(asset.id));
   return kept.length > 0 ? kept : undefined;

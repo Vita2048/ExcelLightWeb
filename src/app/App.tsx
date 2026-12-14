@@ -177,10 +177,11 @@ import {
   type ChartReorderAction,
   type ChartUpdatePatch,
 } from '../application/chart-commands';
-import type { ConnectorPoint, DrawingObject, DrawingPlacement, MediaAsset, PictureObject, ShapeObject } from '../core/drawing';
-import type { ShapeGalleryItem } from '../core/shape-geometry';
+import type { ConnectorObject, ConnectorPoint, DrawingObject, DrawingPlacement, MediaAsset, PictureObject, ShapeObject } from '../core/drawing';
+import type { ShapeGalleryItem, ShapePreset } from '../core/shape-geometry';
 import {
   compressPictures,
+  convertShapePreset,
   deleteDrawing,
   deleteDrawings,
   duplicateDrawing,
@@ -191,22 +192,29 @@ import {
   reorderDrawing,
   replacePictureMedia,
   resetPicture,
+  setAllDrawingsHidden,
   setPictureInCell,
+  setShapePictureFill,
   ungroupDrawings,
   updateConnector,
+  updateDrawingMeta,
   updateDrawingPlacement,
   updateDrawingsPlacement,
   updatePictureStyle,
   updateShapeStyle,
+  updateShapesStyle,
   updateShapesTextStyle,
   updateShapeText,
   type CompressPictureUpdate,
   type ConnectorPatch,
+  type DrawingMetaPatch,
   type DrawingReorderAction,
+  type DrawingTextStylePatch,
   type PictureStylePatch,
   type ShapeStylePatch,
 } from '../application/drawing-commands';
 import type { PictureInsertMode } from '../features/drawings/InsertIllustrationsRibbon';
+import { applyStyleToTextRange, getEffectiveStyleAtRange } from '../core/shape-text-runs';
 import { readPictureFile } from '../features/drawings/picture-file';
 import { compressPictureAsset } from '../features/drawings/picture-compress';
 import { CompressPicturesDialog, type CompressPicturesSubmit } from '../features/drawings/CompressPicturesDialog';
@@ -215,8 +223,15 @@ import {
   type FormatPictureCategory,
   type FormatPictureSection,
 } from '../features/drawings/FormatPicturePane';
+import {
+  FormatShapePane,
+  type FormatShapeCategory,
+  type FormatShapeSection,
+} from '../features/drawings/FormatShapePane';
 import { PictureAltTextDialog } from '../features/drawings/PictureAltTextDialog';
 import type { DrawingAlignAction, DrawingRotateAction, PictureFormatRibbonProps } from '../features/drawings/PictureFormatRibbon';
+import type { ShapeFormatRibbonProps } from '../features/drawings/ShapeFormatRibbon';
+import { SelectionPane } from '../features/drawings/SelectionPane';
 import { formatAbsoluteAreaRef, inferChartSeriesFromSource, resolveChartData, resolveFormulaExtent, transposeChartSeries } from '../charts/chart-data';
 import { chartRangeHighlights } from '../charts/chart-highlights';
 import { buildComboPresetOverrides, InsertChartDialog, type ComboSeriesOverride } from '../features/charts/InsertChartDialog';
@@ -460,7 +475,16 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const [selectedDrawingIds, setSelectedDrawingIds] = useState<readonly DocumentId[]>([]);
   const [lastUngroupedIds, setLastUngroupedIds] = useState<readonly DocumentId[]>([]);
   const [drawingCropMode, setDrawingCropMode] = useState(false);
+  const [editPointsDrawingId, setEditPointsDrawingId] = useState<DocumentId | undefined>(undefined);
+  const [shapeTextSelection, setShapeTextSelection] = useState<{
+    readonly drawingId: DocumentId;
+    readonly text: string;
+    readonly start: number;
+    readonly end: number;
+  } | undefined>(undefined);
   const [pendingDrawTool, setPendingDrawTool] = useState<ShapeGalleryItem | undefined>(undefined);
+  const [selectObjectsMode, setSelectObjectsMode] = useState(false);
+  const [selectionPaneOpen, setSelectionPaneOpen] = useState(false);
   const [autoEditDrawingId, setAutoEditDrawingId] = useState<DocumentId | undefined>(undefined);
   const [drawingSnapToGrid, setDrawingSnapToGrid] = useState(false);
   const [drawingSnapToShape, setDrawingSnapToShape] = useState(false);
@@ -470,6 +494,11 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     readonly category: FormatPictureCategory;
     readonly section?: FormatPictureSection;
   } | undefined>(undefined);
+  const [formatShapePane, setFormatShapePane] = useState<{
+    readonly category: FormatShapeCategory;
+    readonly section?: FormatShapeSection;
+  } | undefined>(undefined);
+  const [drawingHyperlinkId, setDrawingHyperlinkId] = useState<DocumentId | undefined>(undefined);
   const [drawingClipboard, setDrawingClipboard] = useState<{
     readonly mode: 'copy' | 'cut';
     readonly drawing: DrawingObject;
@@ -1068,6 +1097,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     setLastUngroupedIds([]);
     setDrawingCropMode(false);
     setPendingDrawTool(undefined);
+    setSelectObjectsMode(false);
+    setSelectionPaneOpen(false);
     setAutoEditDrawingId(undefined);
     setAltTextDrawingId(undefined);
     setCompressDialogDrawingId(undefined);
@@ -1590,6 +1621,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     setSelectedDrawingIds([]);
     setDrawingCropMode(false);
     setPendingDrawTool(undefined);
+    setSelectObjectsMode(false);
+    setSelectionPaneOpen(false);
     requestedFocus.current = true;
     setActiveSheetId(nextSheetId);
   }
@@ -1630,6 +1663,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     setSelectedDrawingIds([]);
     setDrawingCropMode(false);
     setPendingDrawTool(undefined);
+    setSelectObjectsMode(false);
+    setSelectionPaneOpen(false);
     return true;
   }
 
@@ -2135,21 +2170,21 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     applyStructure(basis, updateDrawingsPlacement(basis, updates, label), undefined, true);
   }
 
-  function handleAlignPictures(alignment: DrawingAlignAction) {
-    if (selectedPictures.length < 2) return;
-    const updates = worksheet.current?.alignDrawingsPlacement(selectedPictures, alignment);
+  function handleAlignDrawings(alignment: DrawingAlignAction) {
+    if (selectedDrawings.length < 2) return;
+    const updates = worksheet.current?.alignDrawingsPlacement(selectedDrawings, alignment);
     if (updates && updates.length > 0) {
-      handleUpdateDrawingsPlacement(updates, 'Align Pictures');
+      handleUpdateDrawingsPlacement(updates, 'Align Objects');
     }
   }
 
-  function handleRotatePictures(action: DrawingRotateAction) {
-    if (selectedPictures.length === 0) return;
-    const isSingleGroup = selectedPictures.length >= 2 &&
-      selectedPictures.every(p => p.groupId !== undefined && p.groupId === selectedPictures[0]?.groupId);
-    const updates = worksheet.current?.rotateDrawingsPlacement(selectedPictures, action, isSingleGroup);
+  function handleRotateDrawings(action: DrawingRotateAction) {
+    if (selectedDrawings.length === 0) return;
+    const isSingleGroup = selectedDrawings.length >= 2 &&
+      selectedDrawings.every(p => p.groupId !== undefined && p.groupId === selectedDrawings[0]?.groupId);
+    const updates = worksheet.current?.rotateDrawingsPlacement(selectedDrawings, action, isSingleGroup);
     if (updates && updates.length > 0) {
-      handleUpdateDrawingsPlacement(updates, 'Rotate Pictures');
+      handleUpdateDrawingsPlacement(updates, 'Rotate Objects');
     }
   }
 
@@ -2425,12 +2460,52 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   function handleSelectShapeTool(item: ShapeGalleryItem) {
     setBorderTool(undefined);
     setBrush(undefined);
+    setSelectObjectsMode(false);
     setSelectedChartId(undefined);
     setFormatChartPaneOpen(false);
     setSelectedDrawingIds([]);
     setDrawingCropMode(false);
     setPendingDrawTool(item);
     focusGrid();
+  }
+
+  function handleToggleSelectObjects() {
+    setBorderTool(undefined);
+    setBrush(undefined);
+    setPendingDrawTool(undefined);
+    setSelectObjectsMode(cur => !cur);
+    focusGrid();
+  }
+
+  function handleToggleSelectionPane() {
+    setSelectionPaneOpen(cur => {
+      const next = !cur;
+      if (next) {
+        setFormatPicturePane(undefined);
+        setFormatShapePane(undefined);
+        setFormatChartPaneOpen(false);
+        setPivotFieldListOpen(false);
+      }
+      return next;
+    });
+  }
+
+  function handleUpdateDrawingMeta(drawingId: DocumentId, patch: DrawingMetaPatch) {
+    if (!editing.commit()) return;
+    const basis = session.capture();
+    applyStructure(basis, updateDrawingMeta(basis, drawingId, patch), undefined, true);
+    if (patch.hidden === true) {
+      setSelectedDrawingIds(cur => cur.filter(id => id !== drawingId));
+    }
+  }
+
+  function handleSetAllDrawingsHidden(hidden: boolean) {
+    if (!editing.commit()) return;
+    const basis = session.capture();
+    applyStructure(basis, setAllDrawingsHidden(basis, sheet.id, hidden), undefined, true);
+    if (hidden) {
+      setSelectedDrawingIds([]);
+    }
   }
 
   function handleCommitDrawTool(
@@ -2477,6 +2552,61 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     if (!editing.commit()) return;
     const basis = session.capture();
     applyStructure(basis, updateShapeStyle(basis, drawingId, patch), undefined, true);
+  }
+
+  function handleUpdateSelectedShapesStyle(patch: ShapeStylePatch) {
+    if (selectedDrawings.length === 0 || !editing.commit()) return;
+    const basis = session.capture();
+    if (
+      patch.textStyle &&
+      Object.keys(patch).length === 1 &&
+      shapeTextSelection &&
+      shapeTextSelection.start < shapeTextSelection.end &&
+      selectedDrawings.some(d => d.id === shapeTextSelection.drawingId)
+    ) {
+      const targetShape = (basis.document.drawings ?? []).find(
+        (item): item is ShapeObject => item.kind === 'shape' && item.id === shapeTextSelection.drawingId,
+      );
+      if (targetShape) {
+        const nextRuns = applyStyleToTextRange(
+          shapeTextSelection.text,
+          targetShape.textRuns,
+          shapeTextSelection.start,
+          shapeTextSelection.end,
+          patch.textStyle,
+        );
+        applyStructure(basis, updateShapeStyle(basis, targetShape.id, { text: shapeTextSelection.text, textRuns: nextRuns }), undefined, true);
+        return;
+      }
+    }
+    applyStructure(basis, updateShapesStyle(basis, selectedDrawings.map(d => d.id), patch), undefined, true);
+  }
+
+  async function handleSetShapePictureFill(file: File) {
+    if (selectedShapes.length === 0 || !editing.commit()) return;
+    try {
+      const loaded = await readPictureFile(file);
+      const basis = session.capture();
+      applyStructure(basis, setShapePictureFill(basis, selectedShapes.map(s => s.id), {
+        mimeType: loaded.mimeType,
+        dataBase64: loaded.dataBase64,
+        width: loaded.width,
+        height: loaded.height,
+        fileName: loaded.fileName,
+      }, makeId), undefined, true);
+    } catch (error: unknown) {
+      editing.reject(error instanceof Error ? error : new Error(String(error)));
+    }
+  }
+
+  function handleChangeSelectedShapePreset(preset: ShapePreset) {
+    if (selectedShapes.length === 0 || !editing.commit()) return;
+    const basis = session.capture();
+    let doc = basis.document;
+    for (const s of selectedShapes) {
+      doc = convertShapePreset({ ...basis, document: doc }, s.id, preset).document;
+    }
+    applyStructure(basis, { kind: 'structure', label: 'Change Shape', document: doc }, undefined, true);
   }
 
   function handleUpdateConnector(drawingId: DocumentId, patch: ConnectorPatch) {
@@ -3028,6 +3158,41 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       scheduleFocusGrid();
     } catch (err: unknown) {
       editing.reject(err);
+    }
+  }
+
+  function handleActivateDrawingHyperlink(drawingId: DocumentId) {
+    if (!python.barrier() || !editing.commit()) return;
+    const targetDrawing = snapshot.document.drawings?.find(d => d.id === drawingId);
+    const link = targetDrawing?.hyperlink;
+    if (!link) return;
+    if (link.location) {
+      const resolved = parseInternalLocation(session.active, sheet.id, link.location);
+      const targetSheet = resolved ? session.active.sheets.find(s => s.id === resolved.sheetId) : undefined;
+      if (!resolved || !targetSheet || targetSheet.hidden) {
+        editing.reject(new Error("Reference isn't valid."));
+        return;
+      }
+      const nextSelection: GridSelection = {
+        anchor: { row: resolved.extent.row, column: resolved.extent.column },
+        end: {
+          row: resolved.extent.row + resolved.extent.rows - 1,
+          column: resolved.extent.column + resolved.extent.columns - 1,
+        },
+        kind: 'cells',
+        additional: [],
+      };
+      setSelections(current => new Map(current).set(resolved.sheetId, nextSelection));
+      if (resolved.sheetId !== activeSheetId) setActiveSheetId(resolved.sheetId);
+      setSelectedDrawingIds([]);
+      requestAnimationFrame(() => {
+        worksheet.current?.reveal({ row: resolved.extent.row, column: resolved.extent.column }, false);
+        worksheet.current?.focus();
+      });
+      return;
+    }
+    if (link.target) {
+      setOpenHyperlinkTarget(link.target);
     }
   }
 
@@ -4822,6 +4987,61 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   function runAppearance(patch: AppearancePatch, focus = true) {
     if (!editing.commit()) return;
     if (Object.keys(patch).length) {
+      const hasShapeFontPatch =
+        'fontFamily' in patch ||
+        'fontSize' in patch ||
+        'bold' in patch ||
+        'italic' in patch ||
+        'underline' in patch ||
+        'textRgb' in patch;
+      if (hasShapeFontPatch && selectedDrawingIds.length > 0) {
+        const basis = session.capture();
+        const selectedSet = new Set(selectedDrawingIds);
+        const shapeIds = (basis.document.drawings ?? [])
+          .filter((item): item is ShapeObject =>
+            item.kind === 'shape' &&
+            item.placement.sheetId === sheet.id &&
+            selectedSet.has(item.id) &&
+            item.hidden !== true)
+          .map(item => item.id);
+        if (shapeIds.length > 0) {
+          const textPatch: DrawingTextStylePatch = {
+            ...('fontFamily' in patch && { fontFamily: patch.fontFamily }),
+            ...('fontSize' in patch && { fontSize: patch.fontSize }),
+            ...('bold' in patch && { bold: patch.bold ? true : undefined }),
+            ...('italic' in patch && { italic: patch.italic ? true : undefined }),
+            ...('underline' in patch && { underline: patch.underline ? true : undefined }),
+            ...('textRgb' in patch && { colorRgb: patch.textRgb ?? 'FFFFFF' }),
+          };
+          if (
+            shapeTextSelection &&
+            shapeTextSelection.start < shapeTextSelection.end &&
+            selectedSet.has(shapeTextSelection.drawingId)
+          ) {
+            const targetShape = (basis.document.drawings ?? []).find(
+              (item): item is ShapeObject => item.kind === 'shape' && item.id === shapeTextSelection.drawingId,
+            );
+            if (targetShape) {
+              const nextRuns = applyStyleToTextRange(
+                shapeTextSelection.text,
+                targetShape.textRuns,
+                shapeTextSelection.start,
+                shapeTextSelection.end,
+                textPatch,
+              );
+              applyStructure(
+                basis,
+                updateShapeStyle(basis, targetShape.id, { text: shapeTextSelection.text, textRuns: nextRuns }),
+                undefined,
+                true,
+              );
+              return;
+            }
+          }
+          applyStructure(basis, updateShapesTextStyle(basis, shapeIds, textPatch), undefined, true);
+          return;
+        }
+      }
       setBrush(undefined);
       setBorderTool(undefined);
       try { applyStyleCommand(formatStyles(session.capture(), ranges(), patch)); }
@@ -5518,6 +5738,10 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     () => selectedDrawings.filter((item): item is ShapeObject => item.kind === 'shape'),
     [selectedDrawings],
   );
+  const selectedConnectors = useMemo(
+    () => selectedDrawings.filter((item): item is ConnectorObject => item.kind === 'connector'),
+    [selectedDrawings],
+  );
   const allSelectedArePictures = selectedDrawings.length > 0 && selectedDrawings.length === selectedPictures.length;
   const selectedPicture = allSelectedArePictures ? selectedPictures.at(-1) : undefined;
   const selectedPictureAsset = useMemo(
@@ -5536,8 +5760,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       setFormatPicturePane(undefined);
     }
   }, [selectedPicture]);
-  const altTextPicture = altTextDrawingId
-    ? snapshot.document.drawings?.find((item): item is PictureObject => item.id === altTextDrawingId && item.kind === 'picture')
+  const altTextDrawing = altTextDrawingId
+    ? snapshot.document.drawings?.find(item => item.id === altTextDrawingId)
     : undefined;
 
   const sheetCharts = useMemo(
@@ -6417,8 +6641,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onToggleSnapToGrid: () => { setDrawingSnapToGrid(current => !current); },
     onToggleSnapToShape: () => { setDrawingSnapToShape(current => !current); },
     onToggleGridlines: () => { onView({ gridlines: !view.gridlines }); },
-    onAlignPicture: (alignment: DrawingAlignAction) => { handleAlignPictures(alignment); },
-    onRotatePictures: (action: DrawingRotateAction) => { handleRotatePictures(action); },
+    onAlignPicture: (alignment: DrawingAlignAction) => { handleAlignDrawings(alignment); },
+    onRotatePictures: (action: DrawingRotateAction) => { handleRotateDrawings(action); },
     onGroupPictures: () => { handleGroupPictures(); },
     onRegroupPictures: () => { handleRegroupPictures(); },
     onUngroupPictures: () => { handleUngroupPictures(); },
@@ -6466,6 +6690,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         canGroup: canGroupPictures,
         canRegroup: canRegroupPictures,
         canUngroup: canUngroupPictures,
+        selectionPaneOpen,
+        onToggleSelectionPane: handleToggleSelectionPane,
         ...pictureRibbonCallbacks,
       }
       : undefined
@@ -6480,21 +6706,154 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     canGroupPictures,
     canRegroupPictures,
     canUngroupPictures,
+    selectionPaneOpen,
     pictureRibbonCallbacks,
+  ]);
+
+  useEffect(() => {
+    if (editPointsDrawingId && (selectedDrawingIds.length !== 1 || selectedDrawingIds[0] !== editPointsDrawingId)) {
+      setEditPointsDrawingId(undefined);
+    }
+  }, [editPointsDrawingId, selectedDrawingIds]);
+
+  const shapeLatest = useRef({
+    onSelectShapeTool: (_item: ShapeGalleryItem) => {},
+    onChangeShapePreset: (_preset: ShapePreset) => {},
+    onToggleEditPoints: () => {},
+    onUpdateShapeStyle: (_patch: ShapeStylePatch) => {},
+    onSetShapePictureFill: (_file: File) => {},
+    onUpdateConnector: (_patch: ConnectorPatch) => {},
+    onUpdatePlacement: (_patch: Partial<DrawingPlacement>) => {},
+    onReorderDrawing: (_action: DrawingReorderAction) => {},
+    onToggleSelectionPane: () => {},
+    onToggleSnapToGrid: () => {},
+    onToggleSnapToShape: () => {},
+    onToggleGridlines: () => {},
+    onAlignDrawings: (_alignment: DrawingAlignAction) => {},
+    onRotateDrawings: (_action: DrawingRotateAction) => {},
+    onGroupDrawings: () => {},
+    onRegroupDrawings: () => {},
+    onUngroupDrawings: () => {},
+    onOpenAltText: () => {},
+  });
+  const primaryShapeDrawing = selectedDrawings.length > 0 && !allSelectedArePictures ? selectedDrawings.at(-1) : undefined;
+  const activeShapeForRibbon = selectedShapes.at(-1);
+  const activeConnectorForRibbon = selectedConnectors.at(-1);
+  const formatShapeTarget = activeShapeForRibbon ?? activeConnectorForRibbon;
+  useEffect(() => {
+    if (!formatShapeTarget) setFormatShapePane(undefined);
+  }, [formatShapeTarget]);
+  shapeLatest.current = {
+    onSelectShapeTool: item => handleSelectShapeTool(item),
+    onChangeShapePreset: preset => handleChangeSelectedShapePreset(preset),
+    onToggleEditPoints: () => {
+      if (activeShapeForRibbon) {
+        setEditPointsDrawingId(cur => (cur === activeShapeForRibbon.id ? undefined : activeShapeForRibbon.id));
+      }
+    },
+    onUpdateShapeStyle: patch => handleUpdateSelectedShapesStyle(patch),
+    onSetShapePictureFill: file => { void handleSetShapePictureFill(file); },
+    onUpdateConnector: patch => { if (activeConnectorForRibbon) handleUpdateConnector(activeConnectorForRibbon.id, patch); },
+    onUpdatePlacement: patch => { if (primaryShapeDrawing) handleDrawingPlacement(primaryShapeDrawing.id, patch); },
+    onReorderDrawing: action => { if (primaryShapeDrawing) handleReorderDrawing(primaryShapeDrawing.id, action); },
+    onToggleSelectionPane: () => handleToggleSelectionPane(),
+    onToggleSnapToGrid: () => setDrawingSnapToGrid(c => !c),
+    onToggleSnapToShape: () => setDrawingSnapToShape(c => !c),
+    onToggleGridlines: () => onView({ gridlines: !view.gridlines }),
+    onAlignDrawings: alignment => handleAlignDrawings(alignment),
+    onRotateDrawings: action => handleRotateDrawings(action),
+    onGroupDrawings: () => handleGroupPictures(),
+    onRegroupDrawings: () => handleRegroupPictures(),
+    onUngroupDrawings: () => handleUngroupPictures(),
+    onOpenAltText: () => { if (primaryShapeDrawing) setAltTextDrawingId(primaryShapeDrawing.id); },
+  };
+  const shapeRibbonCallbacks = useMemo(() => ({
+    onSelectShapeTool: (item: ShapeGalleryItem) => shapeLatest.current.onSelectShapeTool(item),
+    onChangeShapePreset: (preset: ShapePreset) => shapeLatest.current.onChangeShapePreset(preset),
+    onToggleEditPoints: () => shapeLatest.current.onToggleEditPoints(),
+    onUpdateShapeStyle: (patch: ShapeStylePatch) => shapeLatest.current.onUpdateShapeStyle(patch),
+    onSetShapePictureFill: (file: File) => shapeLatest.current.onSetShapePictureFill(file),
+    onUpdateConnector: (patch: ConnectorPatch) => shapeLatest.current.onUpdateConnector(patch),
+    onUpdatePlacement: (patch: Partial<DrawingPlacement>) => shapeLatest.current.onUpdatePlacement(patch),
+    onReorderDrawing: (action: DrawingReorderAction) => shapeLatest.current.onReorderDrawing(action),
+    onToggleSelectionPane: () => shapeLatest.current.onToggleSelectionPane(),
+    onToggleSnapToGrid: () => shapeLatest.current.onToggleSnapToGrid(),
+    onToggleSnapToShape: () => shapeLatest.current.onToggleSnapToShape(),
+    onToggleGridlines: () => shapeLatest.current.onToggleGridlines(),
+    onAlignDrawings: (alignment: DrawingAlignAction) => shapeLatest.current.onAlignDrawings(alignment),
+    onRotateDrawings: (action: DrawingRotateAction) => shapeLatest.current.onRotateDrawings(action),
+    onGroupDrawings: () => shapeLatest.current.onGroupDrawings(),
+    onRegroupDrawings: () => shapeLatest.current.onRegroupDrawings(),
+    onUngroupDrawings: () => shapeLatest.current.onUngroupDrawings(),
+    onOpenAltText: () => shapeLatest.current.onOpenAltText(),
+  }), []);
+  const shapeRibbonProps = useMemo<ShapeFormatRibbonProps | undefined>(() => (
+    primaryShapeDrawing
+      ? {
+        primaryDrawing: primaryShapeDrawing,
+        activeShape: activeShapeForRibbon,
+        activeConnector: activeConnectorForRibbon,
+        hasShapeSelected: selectedShapes.length > 0,
+        hasConnectorSelected: selectedConnectors.length > 0,
+        selectedCount: selectedDrawings.length,
+        snapToGrid: drawingSnapToGrid,
+        snapToShape: drawingSnapToShape,
+        showGridlines: view.gridlines,
+        canGroup: canGroupPictures,
+        canRegroup: canRegroupPictures,
+        canUngroup: canUngroupPictures,
+        selectionPaneOpen,
+        editPointsActive: Boolean(editPointsDrawingId && activeShapeForRibbon?.id === editPointsDrawingId),
+        ...(pendingDrawTool && { activeShapeToolId: pendingDrawTool.id }),
+        ...shapeRibbonCallbacks,
+      }
+      : undefined
+  ), [
+    primaryShapeDrawing,
+    activeShapeForRibbon,
+    activeConnectorForRibbon,
+    selectedShapes.length,
+    selectedConnectors.length,
+    selectedDrawings.length,
+    drawingSnapToGrid,
+    drawingSnapToShape,
+    view.gridlines,
+    canGroupPictures,
+    canRegroupPictures,
+    canUngroupPictures,
+    selectionPaneOpen,
+    editPointsDrawingId,
+    pendingDrawTool,
+    shapeRibbonCallbacks,
   ]);
   const activeCell = findCell(sheet, selection.anchor);
   const activeStyle = resolvedCellStyle(sheet, selection.anchor, activeCell);
   const ribbonStyle = useMemo(() => {
     const activeShape = selectedShapes.at(-1);
     if (!activeShape) return activeStyle;
-    const align = activeShape.textStyle?.align ?? (activeShape.preset === 'textBox' ? 'left' : 'center');
-    const vAlign = activeShape.textStyle?.verticalAlign ?? (activeShape.preset === 'textBox' ? 'top' : 'middle');
+    const effective = shapeTextSelection && shapeTextSelection.drawingId === activeShape.id
+      ? getEffectiveStyleAtRange(
+        shapeTextSelection.text,
+        activeShape.textRuns,
+        activeShape.textStyle,
+        shapeTextSelection.start,
+        shapeTextSelection.end,
+      )
+      : (activeShape.textStyle ?? {});
+    const align = effective.align ?? (activeShape.preset === 'textBox' ? 'left' : 'center');
+    const vAlign = effective.verticalAlign ?? (activeShape.preset === 'textBox' ? 'top' : 'middle');
     return {
       ...activeStyle,
+      ...(effective.fontFamily !== undefined && { fontFamily: effective.fontFamily }),
+      ...(effective.fontSize !== undefined && { fontSize: effective.fontSize }),
+      ...(effective.bold !== undefined && { bold: effective.bold }),
+      ...(effective.italic !== undefined && { italic: effective.italic }),
+      ...(effective.underline !== undefined && { underline: effective.underline }),
+      ...(effective.colorRgb !== undefined && { textRgb: effective.colorRgb }),
       alignment: align,
       verticalAlignment: vAlign === 'middle' ? 'center' : vAlign,
     };
-  }, [activeStyle, selectedShapes]);
+  }, [activeStyle, selectedShapes, shapeTextSelection]);
   const activeMerged = !!mergeAt(sheet, selection.anchor.row, selection.anchor.column);
   const painterMode = painter ? painter.locked ? 'locked' : 'single' : undefined;
   const sheetFrozen = sheet.frozenPanes.rows > 0 || sheet.frozenPanes.columns > 0;
@@ -6566,6 +6925,11 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         {...(sparklineRibbonProps && { sparklineRibbon: sparklineRibbonProps })}
         {...(chartRibbonProps && { chartRibbon: chartRibbonProps })}
         {...(pictureRibbonProps && { pictureRibbon: pictureRibbonProps })}
+        {...(shapeRibbonProps && { shapeRibbon: shapeRibbonProps })}
+        selectionPaneOpen={selectionPaneOpen}
+        onToggleSelectionPane={handleToggleSelectionPane}
+        selectObjectsMode={selectObjectsMode}
+        onToggleSelectObjects={handleToggleSelectObjects}
         {...(pivotRibbonProps && { pivotRibbon: pivotRibbonProps })}
         onFind={ribbonHandlers.onFind} onReplace={ribbonHandlers.onReplace}
         definedNames={snapshot.document.names}
@@ -6683,9 +7047,19 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             media={snapshot.document.media ?? []}
             selectedDrawingIds={selectedDrawingIds}
             drawingCropMode={drawingCropMode}
+            {...(editPointsDrawingId !== undefined && { editPointsDrawingId })}
+            onExitEditPoints={() => setEditPointsDrawingId(undefined)}
             {...(autoEditDrawingId !== undefined && { autoEditDrawingId })}
             onConsumedAutoEdit={() => setAutoEditDrawingId(undefined)}
             {...(pendingDrawTool && { pendingDrawTool })}
+            selectObjectsMode={selectObjectsMode}
+            onSelectDrawings={ids => {
+              setSelectedChartId(undefined);
+              setFormatChartPaneOpen(false);
+              setSelectedDrawingIds(ids);
+              setSelectObjectsMode(false);
+            }}
+            onCancelSelectObjects={() => { setSelectObjectsMode(false); focusGrid(); }}
             onCommitDrawTool={handleCommitDrawTool}
             onCancelDrawTool={() => { setPendingDrawTool(undefined); focusGrid(); }}
             drawingSnapToGrid={drawingSnapToGrid}
@@ -6701,6 +7075,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             onUpdatePictureStyle={handleUpdatePictureStyle}
             onUpdateShapeStyle={handleUpdateShapeStyle}
             onUpdateShapeText={handleUpdateShapeText}
+            onShapeTextSelectionChange={setShapeTextSelection}
             onUpdateConnector={handleUpdateConnector}
             onResetPicture={handleResetPicture}
             onReorderDrawing={handleReorderDrawing}
@@ -6718,7 +7093,26 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             onOpenPictureAltText={id => setAltTextDrawingId(id)}
             onOpenPictureFormatPane={(id, category, section) => {
               if (!selectedDrawingSet.has(id)) handleSelectDrawing(id, false);
+              setFormatShapePane(undefined);
+              setSelectionPaneOpen(false);
               setFormatPicturePane(section ? { category, section } : { category });
+            }}
+            onEditPoints={id => {
+              if (!selectedDrawingSet.has(id) || selectedDrawingIds.length !== 1) handleSelectDrawing(id, false);
+              setEditPointsDrawingId(cur => (cur === id ? undefined : id));
+            }}
+            onOpenDrawingHyperlink={id => {
+              if (!editing.commit()) return;
+              if (!selectedDrawingSet.has(id)) handleSelectDrawing(id, false);
+              setDrawingHyperlinkId(id);
+            }}
+            onActivateDrawingHyperlink={id => handleActivateDrawingHyperlink(id)}
+            onRemoveDrawingHyperlink={id => handleUpdateDrawingMeta(id, { hyperlink: null })}
+            onOpenShapeFormatPane={(id, category, section) => {
+              if (!selectedDrawingSet.has(id) || selectedDrawingIds.length !== 1) handleSelectDrawing(id, false);
+              setFormatPicturePane(undefined);
+              setSelectionPaneOpen(false);
+              setFormatShapePane(section ? { category, section } : { category });
             }}
             onHeaderFit={(axis, index) => openStructure(`fit-${axis}`, targetHeader(axis, index))}
             onHeaderResize={(axis, index) => {
@@ -6836,6 +7230,50 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
               onUpdatePlacement={patch => handleDrawingPlacement(selectedPicture.id, patch)}
               onResetPicture={resetSize => handleResetPicture(selectedPicture.id, resetSize)}
               onClose={() => { setFormatPicturePane(undefined); scheduleFocusGrid(); }}
+            />
+          </>}
+          {formatShapePane && formatShapeTarget && !formatPicturePane && !formatChartPaneOpen && !pivotOpen && <>
+            <div className="python-divider pivot-divider" role="separator" aria-label="Resize Format Shape pane"
+              aria-orientation="vertical" aria-valuemin={260} aria-valuemax={520} aria-valuenow={formatChartPaneWidth}
+              tabIndex={0} onPointerDown={beginFormatChartResize} onPointerMove={moveFormatChartResize}
+              onPointerUp={endFormatChartResize} onPointerCancel={endFormatChartResize} onKeyDown={resizeFormatChartKeys} />
+            <FormatShapePane
+              width={formatChartPaneWidth}
+              drawing={formatShapeTarget}
+              initialCategory={formatShapePane.category}
+              {...(formatShapePane.section && { initialSection: formatShapePane.section })}
+              onUpdateStyle={patch => handleUpdateShapeStyle(formatShapeTarget.id, patch)}
+              onUpdateConnector={patch => handleUpdateConnector(formatShapeTarget.id, patch)}
+              onUpdatePlacement={patch => handleDrawingPlacement(formatShapeTarget.id, patch)}
+              onUpdateMeta={patch => handleUpdateDrawingMeta(formatShapeTarget.id, patch)}
+              onClose={() => { setFormatShapePane(undefined); scheduleFocusGrid(); }}
+            />
+          </>}
+          {selectionPaneOpen && !formatPicturePane && !formatShapePane && !formatChartPaneOpen && !pivotOpen && <>
+            <div className="python-divider pivot-divider" role="separator" aria-label="Resize Selection pane"
+              aria-orientation="vertical" aria-valuemin={260} aria-valuemax={520} aria-valuenow={formatChartPaneWidth}
+              tabIndex={0} onPointerDown={beginFormatChartResize} onPointerMove={moveFormatChartResize}
+              onPointerUp={endFormatChartResize} onPointerCancel={endFormatChartResize} onKeyDown={resizeFormatChartKeys} />
+            <SelectionPane
+              width={formatChartPaneWidth}
+              drawings={sheetDrawings}
+              charts={sheetCharts.map(item => item.chart)}
+              selectedDrawingIds={selectedDrawingIds}
+              {...(selectedChartId !== undefined && { selectedChartId })}
+              onSelectDrawing={handleSelectDrawing}
+              onSelectChart={id => {
+                setSelectedChartId(id);
+                setSelectedDrawingIds([]);
+                setDrawingCropMode(false);
+              }}
+              onRenameDrawing={(id, name) => handleUpdateDrawingMeta(id, { name })}
+              onRenameChart={(id, name) => handleUpdateChart(id, { name })}
+              onToggleDrawingHidden={(id, hidden) => handleUpdateDrawingMeta(id, { hidden })}
+              onShowAll={() => handleSetAllDrawingsHidden(false)}
+              onHideAll={() => handleSetAllDrawingsHidden(true)}
+              onReorderDrawing={handleReorderDrawing}
+              onReorderChart={handleReorderChart}
+              onClose={() => { setSelectionPaneOpen(false); scheduleFocusGrid(); }}
             />
           </>}
         </div>
@@ -7251,6 +7689,46 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         onSubmit={handleCommitHyperlink}
         onCancel={() => { setHyperlinkDialog(undefined); scheduleFocusGrid(); }}
       />}
+      {drawingHyperlinkId && (() => {
+        const targetDrawing = snapshot.document.drawings?.find(d => d.id === drawingHyperlinkId);
+        if (!targetDrawing) return null;
+        return (
+          <HyperlinkDialog
+            sheets={snapshot.document.sheets}
+            activeSheetId={targetDrawing.placement.sheetId}
+            definedNames={snapshot.document.names}
+            initialDisplayText={targetDrawing.name}
+            displayTextDisabled
+            {...(targetDrawing.hyperlink ? {
+              existingLink: {
+                row: 0,
+                column: 0,
+                ...targetDrawing.hyperlink,
+              },
+              onRemove: () => {
+                handleUpdateDrawingMeta(targetDrawing.id, { hyperlink: null });
+                setDrawingHyperlinkId(undefined);
+              },
+            } : {})}
+            onSubmit={result => {
+              try {
+                handleUpdateDrawingMeta(targetDrawing.id, {
+                  hyperlink: {
+                    ...(result.target ? { target: result.target } : {}),
+                    ...(result.location ? { location: result.location } : {}),
+                    ...(result.tooltip ? { tooltip: result.tooltip } : {}),
+                  },
+                });
+                setDrawingHyperlinkId(undefined);
+                return undefined;
+              } catch (err: unknown) {
+                return err instanceof Error ? err.message : String(err);
+              }
+            }}
+            onCancel={() => setDrawingHyperlinkId(undefined)}
+          />
+        );
+      })()}
       {openHyperlinkTarget && <OpenHyperlinkDialog
         target={openHyperlinkTarget}
         onConfirm={handleConfirmOpenHyperlink}
@@ -7379,12 +7857,12 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         onSubmit={targetSheetId => handleMoveChartSubmit(moveChart.id, targetSheetId)}
         onCancel={() => setMoveChartId(undefined)}
       />}
-      {altTextPicture && <PictureAltTextDialog
-        initialName={altTextPicture.name}
-        initialAltText={altTextPicture.altText ?? ''}
-        initialDecorative={altTextPicture.decorative === true}
+      {altTextDrawing && <PictureAltTextDialog
+        initialName={altTextDrawing.name}
+        initialAltText={altTextDrawing.altText ?? ''}
+        initialDecorative={altTextDrawing.decorative === true}
         onSubmit={({ name, altText, decorative }) => {
-          handleUpdatePictureStyle(altTextPicture.id, { name, altText, decorative });
+          handleUpdateDrawingMeta(altTextDrawing.id, { name, altText, decorative });
           setAltTextDrawingId(undefined);
         }}
         onCancel={() => setAltTextDrawingId(undefined)}

@@ -13,19 +13,29 @@ import {
   reorderDrawing,
   replacePictureMedia,
   resetPicture,
+  setAllDrawingsHidden,
   setPictureInCell,
+  setShapePictureFill,
   ungroupDrawings,
   updateConnector,
+  updateDrawingMeta,
   updateDrawingPlacement,
   updateDrawingsPlacement,
   updatePictureStyle,
   updateShapeStyle,
+  updateShapesStyle,
   updateShapesTextStyle,
   updateShapeText,
 } from '../../src/application/drawing-commands';
 import { changeSheet, editAxis } from '../../src/application/structure-commands';
 import { WorkbookSession } from '../../src/application/workbook-session';
 import { encodeBase64Bytes, type ConnectorObject, type PictureObject, type ShapeObject } from '../../src/core/drawing';
+import {
+  buildSvgPathsFromCustomPaths,
+  extractCustomPathsFromPreset,
+  moveCustomPathVertex,
+} from '../../src/core/shape-geometry';
+import { applyStyleToTextRange, updateTextPreservingRuns } from '../../src/core/shape-text-runs';
 import { newWorkbook, type CellDocument, type WorkbookDocument } from '../../src/core/workbook';
 import { sameAuthoredWorkbook } from '../../src/core/workbook-delta';
 import { loadNativePackage, saveNativePackage } from '../../src/persistence/native/native-package';
@@ -565,5 +575,344 @@ describe('drawing commands, structural edits, native .exlt media persistence, an
     // A single Send Backward on picId moves it directly below topArrowId
     session.execute(reorderDrawing(session.capture(), picId, 'sendBackward'));
     expect(getZ(picId)).toBeLessThan(getZ(topArrowId));
+  });
+
+  it('supports updateShapesStyle (effects + WordArt text), updateDrawingMeta, setAllDrawingsHidden, and convertShapePreset with .exlt persistence', async () => {
+    const { doc, makeId } = buildWorkbook();
+    const sheetId = doc.sheets[0]!.id;
+    const session = new WorkbookSession(doc, { makeId });
+    const pngBase64 = encodeBase64Bytes(makeTestPngBytes(64, 48));
+
+    session.execute(insertPicture(session.capture(), {
+      placement: { sheetId, row: 2, column: 2, width: 100, height: 60 },
+      media: { mimeType: 'image/png', dataBase64: pngBase64, width: 64, height: 48 },
+    }, makeId));
+    const picId = session.active.drawings![0]!.id;
+
+    session.execute(insertShape(session.capture(), {
+      preset: 'rect',
+      placement: { sheetId, row: 3, column: 4, width: 140, height: 80 },
+      text: 'Hero',
+    }, makeId));
+    const shapeId = session.active.drawings![1]!.id;
+
+    session.execute(insertConnector(session.capture(), {
+      routing: 'straight',
+      placement: { sheetId, row: 5, column: 2, width: 120, height: 40 },
+      startPoint: { x: 0, y: 0 },
+      endPoint: { x: 1, y: 1 },
+    }, makeId));
+    const connId = session.active.drawings![2]!.id;
+
+    // Bulk style shape + connector (effects & WordArt text outline/glow apply to shape; outline applies to both)
+    session.execute(updateShapesStyle(session.capture(), [shapeId, connId], {
+      fill: { kind: 'solid', colorRgb: 'ED7D31' },
+      outline: { colorRgb: 'AE5A21', width: 2.25, dash: 'dash' },
+      effects: { shadow: 'outerBottomRight', glow: { colorRgb: 'FFC000', size: 8 } },
+      textStyle: { colorRgb: 'FFFFFF', outlineColorRgb: '4472C4', shadow: 'glow', glowColorRgb: '4472C4', bold: true },
+    }));
+
+    session.execute(convertShapePreset(session.capture(), shapeId, 'star5'));
+
+    // Metadata updates across Picture, Shape, Connector (rename, altText, hidden)
+    session.execute(updateDrawingMeta(session.capture(), picId, { name: 'Product Photo', altText: 'Front shot', decorative: false }));
+    session.execute(updateDrawingMeta(session.capture(), shapeId, { name: 'Callout Star', hidden: true }));
+    session.execute(updateDrawingMeta(session.capture(), connId, { altText: 'Flow arrow', decorative: true }));
+
+    expect(session.active.drawings!.find(d => d.id === shapeId)?.hidden).toBe(true);
+
+    // Show All / Hide All
+    session.execute(setAllDrawingsHidden(session.capture(), sheetId, false));
+    expect(session.active.drawings!.every(d => d.hidden !== true)).toBe(true);
+    session.execute(setAllDrawingsHidden(session.capture(), sheetId, true));
+    expect(session.active.drawings!.every(d => d.hidden === true)).toBe(true);
+    session.execute(setAllDrawingsHidden(session.capture(), sheetId, false));
+
+    // Lossless .exlt v1 round-trip
+    const saved = await saveNativePackage(session.active);
+    const loaded = await loadNativePackage(saved);
+    expect(sameAuthoredWorkbook(loaded, session.active)).toBe(true);
+    const loadedShape = loaded.drawings!.find(d => d.id === shapeId) as ShapeObject;
+    const loadedConn = loaded.drawings!.find(d => d.id === connId) as ConnectorObject;
+    expect(loadedShape.name).toBe('Callout Star');
+    expect(loadedShape.preset).toBe('star5');
+    expect(loadedShape.effects?.shadow).toBe('outerBottomRight');
+    expect(loadedShape.effects?.glow).toEqual({ colorRgb: 'FFC000', size: 8 });
+    expect(loadedShape.textStyle?.outlineColorRgb).toBe('4472C4');
+    expect(loadedShape.textStyle?.shadow).toBe('glow');
+    expect(loadedConn.outline?.dash).toBe('dash');
+    expect(loadedConn.decorative).toBe(true);
+  });
+
+  it('coalesces grouped objects onto contiguous z-levels and moves them together in front of or behind an overlapping picture', () => {
+    const { doc, makeId } = buildWorkbook();
+    const sheetId = doc.sheets[0]!.id;
+    const session = new WorkbookSession(doc, { makeId });
+    const pngBase64 = encodeBase64Bytes(makeTestPngBytes(80, 60));
+
+    // Shape A (z=1), Picture (z=2), Shape B (z=3) all overlapping at B2
+    session.execute(insertShape(session.capture(), {
+      preset: 'rect',
+      placement: { sheetId, row: 2, column: 2, width: 120, height: 80 },
+    }, makeId));
+    const shapeA = session.active.drawings![0]!.id;
+
+    session.execute(insertPicture(session.capture(), {
+      placement: { sheetId, row: 2, column: 2, width: 120, height: 80 },
+      media: { mimeType: 'image/png', dataBase64: pngBase64, width: 80, height: 60 },
+    }, makeId));
+    const picId = session.active.drawings![1]!.id;
+
+    session.execute(insertShape(session.capture(), {
+      preset: 'plus',
+      placement: { sheetId, row: 2, column: 2, width: 120, height: 80 },
+    }, makeId));
+    const shapeB = session.active.drawings![2]!.id;
+
+    const getZ = (id: string) => session.active.drawings!.find(d => d.id === id)!.placement.zIndex ?? 0;
+    expect(getZ(shapeA)).toBeLessThan(getZ(picId));
+    expect(getZ(shapeB)).toBeGreaterThan(getZ(picId));
+
+    // Grouping Shape A + Shape B brings both onto contiguous z-levels together on the same side of Picture
+    session.execute(groupDrawings(session.capture(), [shapeA, shapeB], makeId));
+    expect(getZ(shapeA)).toBeGreaterThan(getZ(picId));
+    expect(getZ(shapeB)).toBeGreaterThan(getZ(picId));
+
+    // Single Send Backward on the group moves BOTH shapes behind Picture together
+    session.execute(reorderDrawing(session.capture(), shapeB, 'sendBackward'));
+    expect(getZ(shapeA)).toBeLessThan(getZ(picId));
+    expect(getZ(shapeB)).toBeLessThan(getZ(picId));
+
+    // Single Bring Forward on the group brings BOTH shapes in front of Picture together
+    session.execute(reorderDrawing(session.capture(), shapeA, 'bringForward'));
+    expect(getZ(shapeA)).toBeGreaterThan(getZ(picId));
+    expect(getZ(shapeB)).toBeGreaterThan(getZ(picId));
+  });
+
+  it('clears individual shape effects without dropping sibling effects, clears all effects via null, and persists rich textStyle effects', async () => {
+    const { doc, makeId } = buildWorkbook();
+    const sheetId = doc.sheets[0]!.id;
+    const session = new WorkbookSession(doc, { makeId });
+
+    session.execute(insertShape(session.capture(), {
+      preset: 'rect',
+      placement: { sheetId, row: 2, column: 2, width: 140, height: 90 },
+      text: 'Styled Text',
+    }, makeId));
+    const shapeId = session.active.drawings![0]!.id;
+
+    // Apply both shadow and glow, then clear only shadow via undefined key
+    session.execute(updateShapeStyle(session.capture(), shapeId, {
+      effects: { shadow: 'outer-br', glow: { colorRgb: '4EA1FF', size: 8 } },
+    }));
+    session.execute(updateShapeStyle(session.capture(), shapeId, {
+      effects: { shadow: undefined },
+    }));
+    let shape = session.active.drawings![0] as ShapeObject;
+    expect(shape.effects?.shadow).toBeUndefined();
+    expect(shape.effects?.glow).toEqual({ colorRgb: '4EA1FF', size: 8 });
+
+    // Clear all shape effects via null
+    session.execute(updateShapeStyle(session.capture(), shapeId, { effects: null }));
+    shape = session.active.drawings![0] as ShapeObject;
+    expect(shape.effects).toBeUndefined();
+
+    // Rich WordArt textStyle fields round-trip in .exlt v1
+    session.execute(updateShapesTextStyle(session.capture(), [shapeId], {
+      fontFamily: 'Arial',
+      fontSize: 18,
+      bold: true,
+      italic: true,
+      underline: true,
+      shadowPreset: 'outer-br',
+      reflection: 'tight-touch',
+      glow: { colorRgb: 'ED7D31', size: 8 },
+      bevel: 'circle',
+      rotation3d: 'persp-front',
+      transform: 'arch-up',
+    }));
+
+    const saved = await saveNativePackage(session.active);
+    const loaded = await loadNativePackage(saved);
+    expect(sameAuthoredWorkbook(loaded, session.active)).toBe(true);
+    const loadedShape = loaded.drawings!.find(d => d.id === shapeId) as ShapeObject;
+    expect(loadedShape.textStyle).toMatchObject({
+      fontFamily: 'Arial',
+      fontSize: 18,
+      bold: true,
+      italic: true,
+      underline: true,
+      shadowPreset: 'outer-br',
+      reflection: 'tight-touch',
+      glow: { colorRgb: 'ED7D31', size: 8 },
+      bevel: 'circle',
+      rotation3d: 'persp-front',
+      transform: 'arch-up',
+    });
+  });
+
+  it('extracts editable vertices from presets, moves vertices for Edit Points, applies partial-range textRuns, and persists both in .exlt v1', async () => {
+    const { doc, makeId } = buildWorkbook();
+    const sheetId = doc.sheets[0]!.id;
+    const session = new WorkbookSession(doc, { makeId });
+
+    session.execute(insertShape(session.capture(), {
+      preset: 'rightArrow',
+      placement: { sheetId, row: 2, column: 2, width: 160, height: 90 },
+      text: 'Hello World',
+    }, makeId));
+    const shapeId = session.active.drawings![0]!.id;
+
+    // Extract vertices & drag tip point
+    const extracted = extractCustomPathsFromPreset('rightArrow');
+    expect(extracted.length).toBeGreaterThan(0);
+    expect(extracted[0]!.points.length).toBe(7);
+    const movedPaths = moveCustomPathVertex(extracted, 0, 3, 1.15, 0.45);
+    expect(movedPaths[0]!.points[3]!.x).toBe(1.15);
+    session.execute(updateShapeStyle(session.capture(), shapeId, { customPaths: movedPaths }));
+    const builtSvg = buildSvgPathsFromCustomPaths((session.active.drawings![0] as ShapeObject).customPaths!, 160, 90);
+    expect(builtSvg[0]!.d).toContain('184 ');
+
+    // Partial-text run formatting: bold only "World" (6..11)
+    const runs = applyStyleToTextRange('Hello World', undefined, 6, 11, { bold: true, colorRgb: 'ED7D31' });
+    expect(runs).toEqual([
+      { text: 'Hello ' },
+      { text: 'World', style: { bold: true, colorRgb: 'ED7D31' } },
+    ]);
+    const preserved = updateTextPreservingRuns('Hello World', runs, 'Hello Big World');
+    expect(preserved).toEqual([
+      { text: 'Hello Big ' },
+      { text: 'World', style: { bold: true, colorRgb: 'ED7D31' } },
+    ]);
+    const preservedInsideBold = updateTextPreservingRuns('Hello World', runs, 'Hello Woorld');
+    expect(preservedInsideBold).toEqual([
+      { text: 'Hello ' },
+      { text: 'Woorld', style: { bold: true, colorRgb: 'ED7D31' } },
+    ]);
+    session.execute(updateShapeStyle(session.capture(), shapeId, { text: 'Hello World', textRuns: runs }));
+
+    const saved = await saveNativePackage(session.active);
+    const loaded = await loadNativePackage(saved);
+    expect(sameAuthoredWorkbook(loaded, session.active)).toBe(true);
+    const reloaded = loaded.drawings!.find(d => d.id === shapeId) as ShapeObject;
+    expect(reloaded.customPaths?.[0]?.points[3]?.x).toBe(1.15);
+    expect(reloaded.textRuns).toEqual(runs);
+  });
+
+  it('persists shape gradient, texture, picture fills (preserving referenced media) and outline sketch in .exlt v1', async () => {
+    const { doc, makeId } = buildWorkbook();
+    const sheetId = doc.sheets[0]!.id;
+    const session = new WorkbookSession(doc, { makeId });
+
+    session.execute(insertShape(session.capture(), {
+      preset: 'rect',
+      placement: { sheetId, row: 2, column: 2, width: 140, height: 80 },
+    }, makeId));
+    session.execute(insertShape(session.capture(), {
+      preset: 'ellipse',
+      placement: { sheetId, row: 2, column: 5, width: 120, height: 80 },
+    }, makeId));
+    const rectId = session.active.drawings![0]!.id;
+    const ovalId = session.active.drawings![1]!.id;
+
+    // Gradient + Sketched on rect
+    session.execute(updateShapeStyle(session.capture(), rectId, {
+      fill: { kind: 'gradient', colorRgb: '4472C4', gradientVariant: 'light-down' },
+      outline: { colorRgb: '2F5597', width: 1.5, dash: 'solid', sketch: 'curved' },
+    }));
+    // Texture on oval, then replaced with Picture fill
+    session.execute(updateShapeStyle(session.capture(), ovalId, {
+      fill: { kind: 'texture', textureId: 'oak' },
+    }));
+    expect((session.active.drawings![1] as ShapeObject).fill).toEqual({ kind: 'texture', textureId: 'oak' });
+
+    const pngBytes = makeTestPngBytes(1, 1);
+    session.execute(setShapePictureFill(session.capture(), [ovalId], {
+      mimeType: 'image/png',
+      dataBase64: encodeBase64Bytes(pngBytes),
+      width: 1,
+      height: 1,
+      fileName: 'fill.png',
+    }, makeId));
+    const ovalAfterPic = session.active.drawings!.find(d => d.id === ovalId) as ShapeObject;
+    expect(ovalAfterPic.fill?.kind).toBe('picture');
+    expect(ovalAfterPic.fill?.mediaId).toBeTruthy();
+    expect(session.active.media?.some(m => m.id === ovalAfterPic.fill?.mediaId)).toBe(true);
+
+    const saved = await saveNativePackage(session.active);
+    const loaded = await loadNativePackage(saved);
+    expect(sameAuthoredWorkbook(loaded, session.active)).toBe(true);
+    const reloadedRect = loaded.drawings!.find(d => d.id === rectId) as ShapeObject;
+    const reloadedOval = loaded.drawings!.find(d => d.id === ovalId) as ShapeObject;
+    expect(reloadedRect.fill?.gradientVariant).toBe('light-down');
+    expect(reloadedRect.outline?.sketch).toBe('curved');
+    expect(reloadedOval.fill?.mediaId).toBe(ovalAfterPic.fill?.mediaId);
+    expect(loaded.media?.some(m => m.id === reloadedOval.fill?.mediaId)).toBe(true);
+  });
+
+  it('sets, edits, removes, undoes/redoes, and persists shape hyperlinks in .exlt v1', async () => {
+    const { doc, makeId } = buildWorkbook();
+    const sheetId = doc.sheets[0]!.id;
+    const session = new WorkbookSession(doc, { makeId });
+
+    session.execute(insertShape(session.capture(), {
+      preset: 'rect',
+      placement: { sheetId, row: 1, column: 1, width: 120, height: 70 },
+    }, makeId));
+    const shapeId = session.active.drawings![0]!.id;
+
+    session.execute(updateDrawingMeta(session.capture(), shapeId, {
+      hyperlink: { location: 'Sheet1!D8', tooltip: 'Jump to D8' },
+    }));
+    expect((session.active.drawings![0] as ShapeObject).hyperlink).toEqual({
+      location: 'Sheet1!D8',
+      tooltip: 'Jump to D8',
+    });
+
+    const saved = await saveNativePackage(session.active);
+    const loaded = await loadNativePackage(saved);
+    expect(sameAuthoredWorkbook(loaded, session.active)).toBe(true);
+    expect((loaded.drawings![0] as ShapeObject).hyperlink).toEqual({
+      location: 'Sheet1!D8',
+      tooltip: 'Jump to D8',
+    });
+
+    session.execute(updateDrawingMeta(session.capture(), shapeId, { hyperlink: null }));
+    expect((session.active.drawings![0] as ShapeObject).hyperlink).toBeUndefined();
+    session.undo();
+    expect((session.active.drawings![0] as ShapeObject).hyperlink).toEqual({
+      location: 'Sheet1!D8',
+      tooltip: 'Jump to D8',
+    });
+  });
+
+  it('applies, persists, and clears effects on connectors via updateConnector and updateShapesStyle', async () => {
+    const { doc, makeId } = buildWorkbook();
+    const sheetId = doc.sheets[0]!.id;
+    const session = new WorkbookSession(doc, { makeId });
+
+    session.execute(insertConnector(session.capture(), {
+      routing: 'straight',
+      placement: { sheetId, row: 1, column: 1, width: 140, height: 60 },
+      endArrow: 'triangle',
+    }, makeId));
+    const connId = session.active.drawings![0]!.id;
+
+    session.execute(updateShapesStyle(session.capture(), [connId], {
+      effects: { shadow: 'outer-br', glow: { colorRgb: 'FFC000', size: 8 } },
+    }));
+    const withEffects = session.active.drawings![0] as ConnectorObject;
+    expect(withEffects.effects).toEqual({ shadow: 'outer-br', glow: { colorRgb: 'FFC000', size: 8 } });
+
+    const saved = await saveNativePackage(session.active);
+    const loaded = await loadNativePackage(saved);
+    expect(sameAuthoredWorkbook(loaded, session.active)).toBe(true);
+    expect((loaded.drawings![0] as ConnectorObject).effects).toEqual({
+      shadow: 'outer-br',
+      glow: { colorRgb: 'FFC000', size: 8 },
+    });
+
+    session.execute(updateConnector(session.capture(), connId, { effects: null }));
+    expect((session.active.drawings![0] as ConnectorObject).effects).toBeUndefined();
   });
 });

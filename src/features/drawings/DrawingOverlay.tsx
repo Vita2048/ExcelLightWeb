@@ -9,21 +9,29 @@ import {
   type PointerEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { ShapeTextMiniToolbar } from './ShapeTextMiniToolbar';
+import { buildTextEffectStyles } from './text-effects';
 import type {
   ConnectorObject,
   ConnectorPoint,
+  DrawingFillStyle,
   DrawingObject,
   DrawingPlacement,
+  DrawingTextRun,
   MediaAsset,
   PictureCrop,
   PictureObject,
+  ShapeCustomSubpath,
   ShapeObject,
 } from '../../core/drawing';
 import {
   buildConnectorSvgPath,
   buildShapeSvgPaths,
+  buildSvgPathsFromCustomPaths,
+  extractCustomPathsFromPreset,
   getConnectorAdjustmentHandle,
   getShapeAdjustmentHandles,
+  moveCustomPathVertex,
   normalizeConnectorEndpoints,
   snapConnectorAngle,
   updateConnectorAdjustmentFromPoint,
@@ -31,6 +39,21 @@ import {
   type ConnectorArrowHead,
   type ShapePreset,
 } from '../../core/shape-geometry';
+import {
+  applyStyleToTextRange,
+  clearRunKeysForWholeShapePatch,
+  getEffectiveStyleAtRange,
+  updateTextPreservingRuns,
+} from '../../core/shape-text-runs';
+import {
+  buildTextRunSpanStyle,
+  readEditorPlainText,
+  readEditorSelectionOffsets,
+  renderRunsIntoEditorDom,
+  restoreEditorSelectionOffsets,
+} from './shape-text-editor-dom';
+import { resolveGradientStops, shapeTexturePresets } from './shape-fills';
+import { getShapeSvgFilterSpec, type ShapeSvgFilterSpec } from './shape-svg-effects';
 import type { CellExtent, Coordinate, DocumentId } from '../../core/workbook';
 import type {
   ConnectorPatch,
@@ -56,6 +79,7 @@ import {
 } from '../charts/chart-ribbon-icons';
 import { buildPictureVisualStyles } from './picture-effects';
 import type { FormatPictureCategory, FormatPictureSection } from './FormatPicturePane';
+import type { FormatShapeCategory, FormatShapeSection } from './FormatShapePane';
 
 function PictureArtisticSvgFilters() {
   return (
@@ -98,6 +122,212 @@ function PictureArtisticSvgFilters() {
       </defs>
     </svg>
   );
+}
+
+function ShapeFilterElement({ id, spec }: { readonly id: string; readonly spec: ShapeSvgFilterSpec }) {
+  const bevel = spec.bevel;
+  const outer = spec.outerShadow;
+  const inner = spec.innerShadow;
+  const glow = spec.glow;
+  const softBlur = spec.softEdgeBlur;
+  const sketch = spec.sketch;
+  const hasSoftBlur = softBlur !== undefined && softBlur > 0;
+
+  return (
+    <filter id={id} x="-40%" y="-40%" width="180%" height="180%" colorInterpolationFilters="sRGB">
+      {bevel ? (
+        <>
+          <feGaussianBlur in="SourceAlpha" stdDeviation={bevel.stdDeviation} result="bevBlur" />
+          <feSpecularLighting
+            in="bevBlur"
+            surfaceScale={bevel.surfaceScale}
+            specularConstant={bevel.specularConstant}
+            specularExponent={bevel.specularExponent}
+            lightingColor="#ffffff"
+            result="bevSpec"
+          >
+            <feDistantLight azimuth={bevel.azimuth} elevation={bevel.elevation} />
+          </feSpecularLighting>
+          <feComposite in="bevSpec" in2="SourceAlpha" operator="in" result="bevHighlight" />
+          <feSpecularLighting
+            in="bevBlur"
+            surfaceScale={bevel.surfaceScale}
+            specularConstant={0.65}
+            specularExponent={14}
+            lightingColor="#000000"
+            result="bevDarkLight"
+          >
+            <feDistantLight azimuth={(bevel.azimuth + 180) % 360} elevation={Math.max(16, bevel.elevation - 8)} />
+          </feSpecularLighting>
+          <feComposite in="bevDarkLight" in2="SourceAlpha" operator="in" result="bevDarkClip" />
+          <feComposite in="SourceGraphic" in2="bevHighlight" operator="arithmetic" k1="0" k2="1" k3="0.72" k4="0" result="bevLit" />
+          <feBlend in="bevLit" in2="bevDarkClip" mode="normal" result="bevBase" />
+        </>
+      ) : (
+        <feOffset in="SourceGraphic" dx="0" dy="0" result="bevBase" />
+      )}
+
+      {inner ? (
+        <>
+          <feComponentTransfer in="SourceAlpha" result="inAlpha">
+            <feFuncA type="table" tableValues="1 0" />
+          </feComponentTransfer>
+          <feGaussianBlur in="inAlpha" stdDeviation={inner.stdDeviation} result="inBlur" />
+          <feOffset in="inBlur" dx={inner.dx} dy={inner.dy} result="inOffset" />
+          <feFlood floodColor="#000000" floodOpacity={inner.opacity} result="inFlood" />
+          <feComposite in="inFlood" in2="inOffset" operator="in" result="inShadow" />
+          <feComposite in="inShadow" in2="SourceAlpha" operator="in" result="inShadowClip" />
+          <feMerge result="withInner">
+            <feMergeNode in="bevBase" />
+            <feMergeNode in="inShadowClip" />
+          </feMerge>
+        </>
+      ) : (
+        <feOffset in="bevBase" dx="0" dy="0" result="withInner" />
+      )}
+
+      {glow ? (
+        <>
+          <feGaussianBlur in="SourceAlpha" stdDeviation={glow.stdDeviation} result="glowBlur" />
+          <feFlood floodColor={`#${glow.colorRgb}`} floodOpacity="0.92" result="glowFlood" />
+          <feComposite in="glowFlood" in2="glowBlur" operator="in" result="glowImg" />
+        </>
+      ) : null}
+
+      {outer ? (
+        <>
+          <feGaussianBlur in="SourceAlpha" stdDeviation={outer.stdDeviation} result="outBlur" />
+          <feOffset in="outBlur" dx={outer.dx} dy={outer.dy} result="outOffset" />
+          <feComponentTransfer in="outOffset" result="outShadow">
+            <feFuncA type="linear" slope={outer.opacity} />
+          </feComponentTransfer>
+        </>
+      ) : null}
+
+      <feMerge result="merged">
+        {outer && <feMergeNode in="outShadow" />}
+        {glow && <feMergeNode in="glowImg" />}
+        <feMergeNode in="withInner" />
+      </feMerge>
+
+      {hasSoftBlur ? (
+        <feGaussianBlur in="merged" stdDeviation={softBlur} result="afterSoft" />
+      ) : null}
+
+      {sketch ? (
+        <>
+          <feTurbulence type="fractalNoise" baseFrequency={sketch.baseFrequency} numOctaves={sketch.numOctaves} seed="7" result="sketchNoise" />
+          <feDisplacementMap in={hasSoftBlur ? 'afterSoft' : 'merged'} in2="sketchNoise" scale={sketch.scale} xChannelSelector="R" yChannelSelector="G" />
+        </>
+      ) : null}
+    </filter>
+  );
+}
+
+function ShapeSvgFilterDefs({ id, spec }: { readonly id: string; readonly spec: ShapeSvgFilterSpec }) {
+  return (
+    <defs>
+      <ShapeFilterElement id={id} spec={spec} />
+    </defs>
+  );
+}
+
+function ShapeFillDefs({ id, fill, media }: {
+  readonly id: string;
+  readonly fill: DrawingFillStyle;
+  readonly media?: MediaAsset | undefined;
+}) {
+  if (fill.kind === 'gradient') {
+    const { preset, startColor, midColor, endColor } = resolveGradientStops(fill.colorRgb, fill.gradientVariant);
+    if (preset.kind === 'radial') {
+      const cx = preset.cx ?? '50%';
+      const cy = preset.cy ?? '50%';
+      return (
+        <defs>
+          <radialGradient id={id} cx={cx} cy={cy} r={cx === '50%' && cy === '50%' ? '60%' : '85%'}>
+            <stop offset="0%" stopColor={startColor} />
+            <stop offset="55%" stopColor={midColor} />
+            <stop offset="100%" stopColor={endColor} />
+          </radialGradient>
+        </defs>
+      );
+    }
+    return (
+      <defs>
+        <linearGradient id={id} x1={preset.x1} y1={preset.y1} x2={preset.x2} y2={preset.y2}>
+          <stop offset="0%" stopColor={startColor} />
+          <stop offset="50%" stopColor={midColor} />
+          <stop offset="100%" stopColor={endColor} />
+        </linearGradient>
+      </defs>
+    );
+  }
+  if (fill.kind === 'texture') {
+    const tex = shapeTexturePresets.find(t => t.id === fill.textureId) ?? shapeTexturePresets[0]!;
+    return (
+      <defs>
+        <pattern id={id} width="24" height="24" patternUnits="userSpaceOnUse">
+          <rect width="24" height="24" fill={tex.baseHex} />
+          {tex.motif === 'weave' && (
+            <>
+              <path d="M0 4 H24 M0 12 H24 M0 20 H24" stroke={tex.accentHex} strokeWidth="1.2" opacity="0.5" />
+              <path d="M4 0 V24 M12 0 V24 M20 0 V24" stroke={tex.highlightHex} strokeWidth="1" opacity="0.45" />
+            </>
+          )}
+          {tex.motif === 'wood' && (
+            <>
+              <path d="M0 5 Q8 2 16 5 T24 5" fill="none" stroke={tex.accentHex} strokeWidth="2.2" opacity="0.65" />
+              <path d="M0 14 Q10 17 18 13 T24 14" fill="none" stroke={tex.highlightHex} strokeWidth="1.4" opacity="0.55" />
+              <path d="M0 21 Q6 19 14 22 T24 21" fill="none" stroke={tex.accentHex} strokeWidth="1.8" opacity="0.6" />
+            </>
+          )}
+          {tex.motif === 'drops' && (
+            <>
+              <circle cx="6" cy="7" r="3.2" fill={tex.accentHex} opacity="0.5" />
+              <circle cx="5.2" cy="6" r="1" fill={tex.highlightHex} opacity="0.85" />
+              <circle cx="17" cy="17" r="4" fill={tex.accentHex} opacity="0.45" />
+              <circle cx="15.8" cy="15.8" r="1.2" fill={tex.highlightHex} opacity="0.85" />
+            </>
+          )}
+          {tex.motif === 'stone' && (
+            <>
+              <path d="M0 10 L10 4 L19 13 L24 8" fill="none" stroke={tex.highlightHex} strokeWidth="1.8" opacity="0.55" />
+              <path d="M2 22 L14 15 L22 23" fill="none" stroke={tex.accentHex} strokeWidth="1.5" opacity="0.6" />
+            </>
+          )}
+          {tex.motif === 'cork' && (
+            <>
+              <rect x="2" y="3" width="4" height="3" fill={tex.accentHex} opacity="0.65" />
+              <rect x="13" y="5" width="5" height="4" fill={tex.highlightHex} opacity="0.55" />
+              <rect x="7" y="14" width="6" height="4" fill={tex.accentHex} opacity="0.6" />
+              <rect x="18" y="17" width="4" height="4" fill={tex.highlightHex} opacity="0.5" />
+            </>
+          )}
+          {tex.motif === 'paper' && (
+            <>
+              <path d="M0 8 L9 3 L16 12 L24 6" fill="none" stroke={tex.accentHex} strokeWidth="1.4" opacity="0.45" />
+              <path d="M3 20 L12 14 L21 21" fill="none" stroke={tex.highlightHex} strokeWidth="1.2" opacity="0.55" />
+            </>
+          )}
+        </pattern>
+      </defs>
+    );
+  }
+  if (fill.kind === 'picture' && media) {
+    return (
+      <defs>
+        <pattern id={id} width="100%" height="100%" patternContentUnits="objectBoundingBox">
+          <image
+            href={`data:${media.mimeType};base64,${media.dataBase64}`}
+            width="1"
+            height="1"
+            preserveAspectRatio="xMidYMid slice"
+          />
+        </pattern>
+      </defs>
+    );
+  }
+  return null;
 }
 
 type DrawingEdge = 'left' | 'top' | 'right' | 'bottom' | 'top-left' | 'top-right' | 'bottom-right' | 'bottom-left';
@@ -157,6 +387,18 @@ type DrawingDragState =
     }
   | {
       readonly pointerId: number;
+      readonly drawingId: DocumentId;
+      readonly mode: 'editPoint';
+      readonly subIndex: number;
+      readonly pointIndex: number;
+      readonly centerClient: { readonly x: number; readonly y: number };
+      readonly width: number;
+      readonly height: number;
+      readonly rotation: number;
+      readonly initialPaths: readonly ShapeCustomSubpath[];
+    }
+  | {
+      readonly pointerId: number;
       readonly mode: 'groupRotate';
       readonly centerClient: { readonly x: number; readonly y: number };
       readonly centerLogical: { readonly x: number; readonly y: number };
@@ -197,6 +439,7 @@ type DrawingContextIconKind =
   | 'copy'
   | 'paste'
   | 'editText'
+  | 'editPoints'
   | 'inCell'
   | 'change'
   | 'group'
@@ -206,6 +449,9 @@ type DrawingContextIconKind =
   | 'bringForward'
   | 'sendToBack'
   | 'sendBackward'
+  | 'link'
+  | 'openLink'
+  | 'removeLink'
   | 'save'
   | 'altText'
   | 'size'
@@ -239,6 +485,33 @@ function DrawingContextIcon({ kind }: { readonly kind: DrawingContextIconKind })
         <>
           <rect x="3" y="4" width="18" height="16" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.4" />
           <path d="M8 9 H16 M12 9 V16" stroke="#4ea1ff" strokeWidth="1.6" strokeLinecap="round" />
+        </>
+      )}
+      {kind === 'editPoints' && (
+        <>
+          <path d="M6 17 L9 6 L18 9 L15 18 Z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+          <rect x="7" y="4" width="4" height="4" fill="#4ea1ff" />
+          <rect x="16" y="7" width="4" height="4" fill="#4ea1ff" />
+          <rect x="4" y="15" width="4" height="4" fill="#4ea1ff" />
+        </>
+      )}
+      {kind === 'link' && (
+        <>
+          <path d="M10 14 L14 10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+          <path d="M8 16 A3.8 3.8 0 0 1 8 10.5 L10 8.5 A3.8 3.8 0 0 1 15.5 8.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          <path d="M16 8 A3.8 3.8 0 0 1 16 13.5 L14 15.5 A3.8 3.8 0 0 1 8.5 15.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+        </>
+      )}
+      {kind === 'openLink' && (
+        <>
+          <path d="M3 7 H9 L11 9 H21 V18 H3 Z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+          <circle cx="15" cy="14" r="3.5" fill="none" stroke="#4ea1ff" strokeWidth="1.3" />
+        </>
+      )}
+      {kind === 'removeLink' && (
+        <>
+          <path d="M8 15 A3.5 3.5 0 0 1 8 10 L10 8 A3.5 3.5 0 0 1 14 7.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          <path d="M15 14 L19 18 M19 14 L15 18" stroke="#f87171" strokeWidth="1.7" strokeLinecap="round" />
         </>
       )}
       {kind === 'inCell' && (
@@ -417,6 +690,8 @@ export function DrawingOverlay({
   activeCell,
   selectedDrawingIds = [],
   cropMode,
+  editPointsDrawingId,
+  onExitEditPoints,
   autoEditDrawingId,
   onConsumedAutoEdit,
   snapToGrid = false,
@@ -442,6 +717,7 @@ export function DrawingOverlay({
   onUpdateStyle,
   onUpdateShapeStyle,
   onUpdateShapeText,
+  onShapeTextSelectionChange,
   onUpdateConnector,
   onResetPicture: _onResetPicture,
   onReorderDrawing,
@@ -458,6 +734,11 @@ export function DrawingOverlay({
   onDeleteDrawings,
   onOpenAltText,
   onOpenFormatPane,
+  onEditPoints,
+  onOpenDrawingHyperlink,
+  onActivateDrawingHyperlink,
+  onRemoveDrawingHyperlink,
+  onOpenFormatShapePane,
   onFocusGrid,
 }: {
   readonly drawings: readonly DrawingObject[];
@@ -466,6 +747,8 @@ export function DrawingOverlay({
   readonly activeCell?: Coordinate;
   readonly selectedDrawingIds?: readonly DocumentId[];
   readonly cropMode: boolean;
+  readonly editPointsDrawingId?: DocumentId;
+  readonly onExitEditPoints?: () => void;
   readonly autoEditDrawingId?: DocumentId;
   readonly onConsumedAutoEdit?: () => void;
   readonly snapToGrid?: boolean;
@@ -491,6 +774,12 @@ export function DrawingOverlay({
   readonly onUpdateStyle: (drawingId: DocumentId, patch: PictureStylePatch) => void;
   readonly onUpdateShapeStyle?: (drawingId: DocumentId, patch: ShapeStylePatch) => void;
   readonly onUpdateShapeText?: (drawingId: DocumentId, text: string) => void;
+  readonly onShapeTextSelectionChange?: (selection: {
+    readonly drawingId: DocumentId;
+    readonly text: string;
+    readonly start: number;
+    readonly end: number;
+  } | undefined) => void;
   readonly onUpdateConnector?: (drawingId: DocumentId, patch: ConnectorPatch) => void;
   readonly onResetPicture: (drawingId: DocumentId, resetSize?: boolean) => void;
   readonly onReorderDrawing: (drawingId: DocumentId, action: DrawingReorderAction) => void;
@@ -507,6 +796,11 @@ export function DrawingOverlay({
   readonly onDeleteDrawings?: (drawingIds: readonly DocumentId[]) => void;
   readonly onOpenAltText: (drawingId: DocumentId) => void;
   readonly onOpenFormatPane?: (drawingId: DocumentId, category: FormatPictureCategory, section?: FormatPictureSection) => void;
+  readonly onEditPoints?: (drawingId: DocumentId) => void;
+  readonly onOpenDrawingHyperlink?: (drawingId: DocumentId) => void;
+  readonly onActivateDrawingHyperlink?: (drawingId: DocumentId) => void;
+  readonly onRemoveDrawingHyperlink?: (drawingId: DocumentId) => void;
+  readonly onOpenFormatShapePane?: (drawingId: DocumentId, category: FormatShapeCategory, section?: FormatShapeSection) => void;
   readonly onFocusGrid: () => void;
 }) {
   const dragRef = useRef<DrawingDragState | null>(null);
@@ -518,7 +812,7 @@ export function DrawingOverlay({
   const submenuCloseTimerRef = useRef<number | undefined>(undefined);
   const changeInputRef = useRef<HTMLInputElement>(null);
   const changeTargetIdRef = useRef<DocumentId | undefined>(undefined);
-  const shapeEditorRef = useRef<HTMLTextAreaElement>(null);
+  const shapeEditorRef = useRef<HTMLDivElement>(null);
   const drawingNodeRefs = useRef<Map<DocumentId, HTMLDivElement>>(new Map());
   const [boxDraft, setBoxDraft] = useState<{ readonly drawingId: DocumentId; readonly box: FigureRect } | undefined>(undefined);
   const [connectorDraft, setConnectorDraft] = useState<{
@@ -536,8 +830,20 @@ export function DrawingOverlay({
     readonly drawingId: DocumentId;
     readonly adjustments: Readonly<Record<string, number>>;
   } | undefined>(undefined);
+  const [customPathsDraft, setCustomPathsDraft] = useState<{
+    readonly drawingId: DocumentId;
+    readonly paths: readonly ShapeCustomSubpath[];
+  } | undefined>(undefined);
   const [editingShapeId, setEditingShapeId] = useState<DocumentId | undefined>(undefined);
   const [editingDraftText, setEditingDraftText] = useState<string>('');
+  const [editingDraftRuns, setEditingDraftRuns] = useState<readonly DrawingTextRun[] | undefined>(undefined);
+  const [editorSyncTick, setEditorSyncTick] = useState(0);
+  const [editingSelectionTick, setEditingSelectionTick] = useState(0);
+  const editingDraftTextRef = useRef<string>('');
+  const editingSelectionRef = useRef<{ readonly start: number; readonly end: number }>({ start: 0, end: 0 });
+  const skipNextDomSyncRef = useRef<boolean>(false);
+  const lastExternalRunsSigRef = useRef<string>('');
+  const initialFocusPendingRef = useRef<boolean>(false);
   const [contextSubmenu, setContextSubmenu] = useState<'group' | 'bringToFront' | 'sendToBack' | undefined>(undefined);
   const selectedSet = new Set(selectedDrawingIds);
   const [contextMenu, setContextMenu] = useState<{
@@ -658,8 +964,7 @@ export function DrawingOverlay({
     if (!autoEditDrawingId) return;
     const target = drawings.find(d => d.id === autoEditDrawingId);
     if (target && target.kind === 'shape') {
-      setEditingShapeId(target.id);
-      setEditingDraftText(target.text ?? '');
+      startEditingShape(target);
     }
     onConsumedAutoEdit?.();
   }, [autoEditDrawingId, drawings, onConsumedAutoEdit]);
@@ -671,28 +976,96 @@ export function DrawingOverlay({
         onUpdateShapeText?.(target.id, editingDraftText);
       }
       setEditingShapeId(undefined);
+      setEditingDraftRuns(undefined);
+      onShapeTextSelectionChange?.(undefined);
     }
-  }, [editingShapeId, selectedSet, drawings, editingDraftText, onUpdateShapeText]);
+  }, [editingShapeId, selectedSet, drawings, editingDraftText, onUpdateShapeText, onShapeTextSelectionChange]);
+
+  useEffect(() => {
+    if (!editingShapeId) return;
+    const target = drawings.find(d => d.id === editingShapeId);
+    if (!target || target.kind !== 'shape') return;
+    const sig = JSON.stringify(target.textRuns ?? null);
+    if (sig !== lastExternalRunsSigRef.current) {
+      lastExternalRunsSigRef.current = sig;
+      setEditingDraftRuns(target.textRuns);
+      setEditorSyncTick(t => t + 1);
+    }
+  }, [editingShapeId, drawings]);
 
   useLayoutEffect(() => {
     if (!editingShapeId) return;
     const editor = shapeEditorRef.current;
     if (!editor) return;
-    editor.focus({ preventScroll: true });
-    const len = editor.value.length;
-    editor.setSelectionRange(len, len);
-  }, [editingShapeId]);
+    if (skipNextDomSyncRef.current) {
+      skipNextDomSyncRef.current = false;
+      return;
+    }
+    const text = editingDraftTextRef.current;
+    renderRunsIntoEditorDom(editor, text, editingDraftRuns, scale);
+    if (initialFocusPendingRef.current) {
+      initialFocusPendingRef.current = false;
+      editor.focus({ preventScroll: true });
+      const endPos = text.length;
+      editingSelectionRef.current = { start: endPos, end: endPos };
+      restoreEditorSelectionOffsets(editor, endPos, endPos);
+      onShapeTextSelectionChange?.({ drawingId: editingShapeId, text, start: endPos, end: endPos });
+    } else if (document.activeElement === editor || editor.contains(document.getSelection()?.anchorNode ?? null)) {
+      restoreEditorSelectionOffsets(editor, editingSelectionRef.current.start, editingSelectionRef.current.end);
+    }
+  }, [editingShapeId, editingDraftRuns, editorSyncTick, scale]);
+
+  function syncEditorSelection(editor: HTMLDivElement) {
+    if (!editingShapeId) return;
+    const nextSel = readEditorSelectionOffsets(editor);
+    if (
+      nextSel.start !== editingSelectionRef.current.start ||
+      nextSel.end !== editingSelectionRef.current.end
+    ) {
+      editingSelectionRef.current = nextSel;
+      setEditingSelectionTick(t => t + 1);
+      onShapeTextSelectionChange?.({
+        drawingId: editingShapeId,
+        text: editingDraftTextRef.current,
+        start: nextSel.start,
+        end: nextSel.end,
+      });
+    }
+  }
+
+  useEffect(() => {
+    if (!editingShapeId) return;
+    const onSelectionChange = () => {
+      const editor = shapeEditorRef.current;
+      if (!editor || document.activeElement !== editor) return;
+      syncEditorSelection(editor);
+    };
+    document.addEventListener('selectionchange', onSelectionChange);
+    return () => document.removeEventListener('selectionchange', onSelectionChange);
+  }, [editingShapeId, onShapeTextSelectionChange]);
 
   function startEditingShape(drawing: ShapeObject) {
+    const text = drawing.text ?? '';
+    editingDraftTextRef.current = text;
+    lastExternalRunsSigRef.current = JSON.stringify(drawing.textRuns ?? null);
+    skipNextDomSyncRef.current = false;
+    initialFocusPendingRef.current = true;
+    editingSelectionRef.current = { start: text.length, end: text.length };
     setEditingShapeId(drawing.id);
-    setEditingDraftText(drawing.text ?? '');
+    setEditingDraftText(text);
+    setEditingDraftRuns(drawing.textRuns);
+    setEditorSyncTick(t => t + 1);
   }
 
   function commitEditingShape(drawing: ShapeObject, restoreShapeFocus = false) {
-    if (editingDraftText !== (drawing.text ?? '')) {
-      onUpdateShapeText?.(drawing.id, editingDraftText);
+    const nextText = editingDraftTextRef.current;
+    if (nextText !== (drawing.text ?? '')) {
+      onUpdateShapeText?.(drawing.id, nextText);
     }
+    skipNextDomSyncRef.current = false;
     setEditingShapeId(undefined);
+    setEditingDraftRuns(undefined);
+    onShapeTextSelectionChange?.(undefined);
     if (restoreShapeFocus) {
       window.requestAnimationFrame(() => {
         drawingNodeRefs.current.get(drawing.id)?.focus({ preventScroll: true });
@@ -978,8 +1351,39 @@ export function DrawingOverlay({
     event.currentTarget.focus({ preventScroll: true });
   }
 
+  function beginEditPointDrag(
+    event: PointerEvent<HTMLDivElement>,
+    drawing: ShapeObject,
+    subIndex: number,
+    pointIndex: number,
+    bounds: FigureRect,
+  ) {
+    if (event.button !== 0 || !event.isPrimary || rangePicking) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setContextMenu(undefined);
+    const objRect = event.currentTarget.getBoundingClientRect();
+    const initialPaths = drawing.customPaths ?? extractCustomPathsFromPreset(drawing.preset, drawing.adjustments);
+    dragRef.current = {
+      pointerId: event.pointerId,
+      drawingId: drawing.id,
+      mode: 'editPoint',
+      subIndex,
+      pointIndex,
+      centerClient: { x: objRect.left + objRect.width / 2, y: objRect.top + objRect.height / 2 },
+      width: Math.max(1, bounds.width),
+      height: Math.max(1, bounds.height),
+      rotation: drawing.placement.rotation ?? 0,
+      initialPaths,
+    };
+    if (!selectedSet.has(drawing.id)) onSelectDrawing(drawing.id, false);
+    setCustomPathsDraft({ drawingId: drawing.id, paths: initialPaths });
+    event.currentTarget.setPointerCapture(event.pointerId);
+    event.currentTarget.focus({ preventScroll: true });
+  }
+
   function shapeLocalPointForAdjust(
-    active: Extract<DrawingDragState, { mode: 'adjustShape' }>,
+    active: { readonly centerClient: { readonly x: number; readonly y: number }; readonly width: number; readonly height: number; readonly rotation: number },
     clientX: number,
     clientY: number,
   ): { readonly x: number; readonly y: number } {
@@ -1193,6 +1597,18 @@ export function DrawingOverlay({
       setAdjustmentDraft({ drawingId: active.drawingId, adjustments: nextAdj });
       return;
     }
+    if (active.mode === 'editPoint') {
+      const local = shapeLocalPointForAdjust(active, event.clientX, event.clientY);
+      const nextPaths = moveCustomPathVertex(
+        active.initialPaths,
+        active.subIndex,
+        active.pointIndex,
+        local.x / active.width,
+        local.y / active.height,
+      );
+      setCustomPathsDraft({ drawingId: active.drawingId, paths: nextPaths });
+      return;
+    }
     const pt = logicalFromPointer(event.clientX, event.clientY);
     if (active.mode === 'adjustConnector') {
       const nextAdj = updateConnectorAdjustmentFromPoint(
@@ -1281,6 +1697,20 @@ export function DrawingOverlay({
       dragRef.current = null;
       return;
     }
+    if (active.mode === 'editPoint') {
+      const local = shapeLocalPointForAdjust(active, event.clientX, event.clientY);
+      const nextPaths = moveCustomPathVertex(
+        active.initialPaths,
+        active.subIndex,
+        active.pointIndex,
+        local.x / active.width,
+        local.y / active.height,
+      );
+      onUpdateShapeStyle?.(active.drawingId, { customPaths: nextPaths });
+      setCustomPathsDraft(undefined);
+      dragRef.current = null;
+      return;
+    }
     const pt = logicalFromPointer(event.clientX, event.clientY);
     if (active.mode === 'adjustConnector') {
       const nextAdj = updateConnectorAdjustmentFromPoint(
@@ -1366,6 +1796,7 @@ export function DrawingOverlay({
     setCropDraft(undefined);
     setRotationDraft(undefined);
     setAdjustmentDraft(undefined);
+    setCustomPathsDraft(undefined);
   }
 
   function handleChangePictureInput(event: ChangeEvent<HTMLInputElement>) {
@@ -1398,6 +1829,10 @@ export function DrawingOverlay({
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
+      if (editPointsDrawingId === drawing.id) {
+        onExitEditPoints?.();
+        return;
+      }
       if (cropMode) {
         onToggleCropMode(false);
         return;
@@ -1609,7 +2044,11 @@ export function DrawingOverlay({
         const borderWidthPx = isPicture && drawing.border ? Math.max(0, (drawing.border.width ?? 1.5) * scale) : 0;
         const borderColor = isPicture && drawing.border?.colorRgb ? `#${drawing.border.colorRgb}` : '#4ea1ff';
         const borderDash = isPicture ? (drawing.border?.dash ?? 'solid') : 'solid';
-        const visual = isPicture ? buildPictureVisualStyles(drawing) : undefined;
+        const visual = isPicture
+          ? buildPictureVisualStyles(drawing)
+          : drawing.effects
+            ? buildPictureVisualStyles({ effects: drawing.effects })
+            : undefined;
         const drawingOpacity = drawing.opacity ?? 1;
         const activeRotation = rotationDraft?.drawingId === drawing.id
           ? rotationDraft.rotation
@@ -1620,31 +2059,59 @@ export function DrawingOverlay({
           ...(visual?.frameStyle.transform ? [visual.frameStyle.transform] : []),
         ];
         const surfaceStyle: CSSProperties = {
-          ...(visual?.frameStyle ?? {}),
+          ...(isShape ? {} : (visual?.frameStyle ?? {})),
           opacity: drawingOpacity,
           ...(flipParts.length > 0 && { transform: flipParts.join(' ') }),
         };
-        const softMask = visual && visual.softEdgeBlurPx > 0
+        const softMask = !isShape && visual && visual.softEdgeBlurPx > 0
           ? `radial-gradient(closest-side, #000 ${Math.max(40, 100 - visual.softEdgeBlurPx * 2)}%, transparent 100%)`
           : undefined;
 
         const activeAdjustments = adjustmentDraft?.drawingId === drawing.id
           ? adjustmentDraft.adjustments
           : (drawing.kind !== 'picture' ? drawing.adjustments : undefined);
+        const activeCustomPaths = isShape
+          ? (customPathsDraft?.drawingId === drawing.id ? customPathsDraft.paths : drawing.customPaths)
+          : undefined;
+        const isEditingPoints = isShape && singleSelected && !rangePicking && editPointsDrawingId === drawing.id;
+        const resolvedEditPaths = isEditingPoints
+          ? (activeCustomPaths ?? extractCustomPathsFromPreset(drawing.preset, activeAdjustments))
+          : undefined;
         const shapeGeom = isShape
           ? buildShapeSvgPaths(drawing.preset, bounds.width, bounds.height, activeAdjustments)
           : undefined;
-        const shapeAdjustHandles = isShape && singleSelected && !rangePicking
+        const shapePathsToRender = isShape
+          ? (activeCustomPaths
+            ? buildSvgPathsFromCustomPaths(activeCustomPaths, bounds.width, bounds.height)
+            : (shapeGeom?.paths ?? []))
+          : [];
+        const shapeFilterSpec = isShape ? getShapeSvgFilterSpec(drawing.effects, drawing.outline?.sketch) : { active: false };
+        const shapeFilterId = `shape-fx-${drawing.id}`;
+        const shapeFillId = `shape-fill-${drawing.id}`;
+        const shapeFillAsset = isShape && drawing.fill?.kind === 'picture' && drawing.fill.mediaId
+          ? mediaById.get(drawing.fill.mediaId)
+          : undefined;
+        const hasCustomShapeFill = isShape && (
+          drawing.fill?.kind === 'gradient' ||
+          drawing.fill?.kind === 'texture' ||
+          (drawing.fill?.kind === 'picture' && Boolean(shapeFillAsset))
+        );
+        const shapeAdjustHandles = isShape && singleSelected && !rangePicking && !isEditingPoints
           ? getShapeAdjustmentHandles(drawing.preset, bounds.width, bounds.height, activeAdjustments)
           : [];
         const shapeFill = isShape
-          ? (drawing.fill?.kind === 'none' ? 'none' : `#${drawing.fill?.colorRgb ?? '4472C4'}`)
+          ? (drawing.fill?.kind === 'none'
+            ? 'none'
+            : hasCustomShapeFill
+              ? `url(#${shapeFillId})`
+              : `#${drawing.fill?.colorRgb ?? '4472C4'}`)
           : 'none';
         const shapeStrokeColor = isShape && drawing.outline?.colorRgb ? `#${drawing.outline.colorRgb}` : 'none';
         const shapeStrokeWidth = isShape && drawing.outline ? (drawing.outline.width ?? 1.5) * scale : 0;
         const shapeStrokeDash = isShape && drawing.outline?.dash ? dashArrayFor(drawing.outline.dash, shapeStrokeWidth) : undefined;
         const shapeInsets = shapeGeom?.textInsets ?? { top: 6, right: 8, bottom: 6, left: 8 };
         const shapePad = isShape && drawing.textStyle?.padding ? drawing.textStyle.padding : undefined;
+        const textEffect = isShape ? buildTextEffectStyles(drawing.textStyle, scale) : { style: {} };
         const textBoxPaddingStyle: CSSProperties = isShape ? {
           paddingTop: (shapePad ? shapePad.top * scale : shapeInsets.top),
           paddingRight: (shapePad ? shapePad.right * scale : shapeInsets.right),
@@ -1656,12 +2123,16 @@ export function DrawingOverlay({
           fontStyle: drawing.textStyle?.italic ? 'italic' : 'normal',
           textDecoration: drawing.textStyle?.underline ? 'underline' : 'none',
           color: `#${drawing.textStyle?.colorRgb ?? 'FFFFFF'}`,
+          ...(drawing.textStyle?.outlineColorRgb && {
+            WebkitTextStroke: `${Math.max(0.75, scale)}px #${drawing.textStyle.outlineColorRgb}`,
+          }),
           textAlign: drawing.textStyle?.align ?? 'center',
           justifyContent: drawing.textStyle?.verticalAlign === 'top'
             ? 'flex-start'
             : drawing.textStyle?.verticalAlign === 'bottom'
               ? 'flex-end'
               : 'center',
+          ...textEffect.style,
         } : {};
 
         const startPt = isConnector ? (activeConnectorDraft?.startPoint ?? drawing.startPoint) : undefined;
@@ -1669,6 +2140,8 @@ export function DrawingOverlay({
         const connStrokeColor = isConnector ? `#${drawing.outline?.colorRgb ?? '5B9BD5'}` : '#5B9BD5';
         const connStrokeWidth = isConnector ? Math.max(1, (drawing.outline?.width ?? 2) * scale) : 2;
         const connStrokeDash = isConnector && drawing.outline?.dash ? dashArrayFor(drawing.outline.dash, connStrokeWidth) : undefined;
+        const connFilterSpec = isConnector ? getShapeSvgFilterSpec(drawing.effects, drawing.outline?.sketch) : { active: false };
+        const connFilterId = `conn-fx-${drawing.id}`;
         const startMarkerId = `conn-start-${drawing.id}`;
         const endMarkerId = `conn-end-${drawing.id}`;
 
@@ -1703,6 +2176,12 @@ export function DrawingOverlay({
             onPointerDown={event => {
               if (rangePicking || isEditingThisShape) return;
               const target = event.target as HTMLElement;
+              const editPointAttr = target.closest<HTMLElement>('[data-edit-point]')?.dataset.editPoint;
+              if (editPointAttr && isShape) {
+                const [subStr, ptStr] = editPointAttr.split(':');
+                beginEditPointDrag(event, drawing, Number(subStr), Number(ptStr), bounds);
+                return;
+              }
               const adjustKey = target.closest<HTMLElement>('[data-drawing-adjust]')?.dataset.drawingAdjust as 'adj1' | 'adj2' | undefined;
               if (adjustKey && isShape) {
                 beginShapeAdjustDrag(event, drawing, adjustKey, bounds);
@@ -1730,7 +2209,7 @@ export function DrawingOverlay({
               beginDrag(event, drawing, edge ? 'resize' : 'move', edge);
             }}
             onDoubleClick={event => {
-              if (rangePicking || !isShape) return;
+              if (rangePicking || !isShape || isEditingThisShape) return;
               event.stopPropagation();
               if (!selectedSet.has(drawing.id)) onSelectDrawing(drawing.id, false);
               startEditingShape(drawing);
@@ -1847,30 +2326,39 @@ export function DrawingOverlay({
                     width="100%"
                     height="100%"
                     viewBox={`0 0 ${Math.max(1, bounds.width)} ${Math.max(1, bounds.height)}`}
+                    {...(shapeFilterSpec.active && { 'data-shape-filter': 'active' })}
                     aria-hidden="true"
                   >
-                    {shapeGeom.paths.map((seg, idx) => (
-                      <path
-                        key={idx}
-                        d={seg.d}
-                        fill={seg.noFill ? 'none' : shapeFill}
-                        fillRule={seg.fillRule}
-                        stroke={seg.noStroke ? 'none' : shapeStrokeColor}
-                        strokeWidth={seg.noStroke ? 0 : shapeStrokeWidth}
-                        strokeDasharray={shapeStrokeDash}
-                        strokeLinejoin="round"
-                        strokeLinecap="round"
-                      />
-                    ))}
+                    {hasCustomShapeFill && drawing.fill && (
+                      <ShapeFillDefs id={shapeFillId} fill={drawing.fill} media={shapeFillAsset} />
+                    )}
+                    {shapeFilterSpec.active && <ShapeSvgFilterDefs id={shapeFilterId} spec={shapeFilterSpec} />}
+                    <g filter={shapeFilterSpec.active ? `url(#${shapeFilterId})` : undefined}>
+                      {shapePathsToRender.map((seg, idx) => (
+                        <path
+                          key={idx}
+                          d={seg.d}
+                          fill={seg.noFill ? 'none' : shapeFill}
+                          fillRule={seg.fillRule}
+                          stroke={seg.noStroke ? 'none' : shapeStrokeColor}
+                          strokeWidth={seg.noStroke ? 0 : shapeStrokeWidth}
+                          strokeDasharray={shapeStrokeDash}
+                          strokeLinejoin="round"
+                          strokeLinecap="round"
+                        />
+                      ))}
+                    </g>
                   </svg>
                   {isEditingThisShape ? (
                     <div className="drawing-shape-text-wrap" style={textBoxPaddingStyle}>
-                      <textarea
+                      <div
                         ref={shapeEditorRef}
+                        role="textbox"
+                        aria-multiline="true"
+                        contentEditable
+                        suppressContentEditableWarning
                         className="drawing-shape-editor"
                         aria-label={`Edit ${drawing.name} text`}
-                        rows={Math.max(1, editingDraftText.split('\n').length)}
-                        value={editingDraftText}
                         style={{
                           textAlign: drawing.textStyle?.align ?? 'center',
                           color: textBoxPaddingStyle.color,
@@ -1879,10 +2367,45 @@ export function DrawingOverlay({
                           fontWeight: textBoxPaddingStyle.fontWeight,
                           fontStyle: textBoxPaddingStyle.fontStyle,
                           textDecoration: textBoxPaddingStyle.textDecoration,
+                          WebkitTextStroke: textBoxPaddingStyle.WebkitTextStroke,
+                          textShadow: textBoxPaddingStyle.textShadow,
                         }}
-                        onChange={event => setEditingDraftText(event.currentTarget.value)}
+                        onInput={event => {
+                          const editor = event.currentTarget;
+                          const nextText = readEditorPlainText(editor);
+                          const prevText = editingDraftTextRef.current;
+                          editingDraftTextRef.current = nextText;
+                          setEditingDraftText(nextText);
+                          if (editingDraftRuns && editingDraftRuns.length > 0) {
+                            const updatedRuns = updateTextPreservingRuns(prevText, editingDraftRuns, nextText);
+                            skipNextDomSyncRef.current = true;
+                            setEditingDraftRuns(updatedRuns);
+                          }
+                          const sel = readEditorSelectionOffsets(editor);
+                          editingSelectionRef.current = sel;
+                          onShapeTextSelectionChange?.({
+                            drawingId: drawing.id,
+                            text: nextText,
+                            start: sel.start,
+                            end: sel.end,
+                          });
+                        }}
                         onPointerDown={event => event.stopPropagation()}
-                        onBlur={() => commitEditingShape(drawing, false)}
+                        onDoubleClick={event => {
+                          event.stopPropagation();
+                          syncEditorSelection(event.currentTarget);
+                        }}
+                        onMouseUp={event => {
+                          syncEditorSelection(event.currentTarget);
+                        }}
+                        onKeyUp={event => {
+                          syncEditorSelection(event.currentTarget);
+                        }}
+                        onBlur={event => {
+                          const related = event.relatedTarget as HTMLElement | null;
+                          if (related?.closest('.shape-mini-toolbar, .shape-mini-color-popover, .ribbon, .ribbon-flyout, .ribbon-palette')) return;
+                          commitEditingShape(drawing, false);
+                        }}
                         onKeyDown={event => {
                           event.stopPropagation();
                           if (event.key === 'Escape') {
@@ -1891,11 +2414,102 @@ export function DrawingOverlay({
                           }
                         }}
                       />
+                      <ShapeTextMiniToolbar
+                        anchorElement={drawingNodeRefs.current.get(drawing.id) ?? null}
+                        textStyle={getEffectiveStyleAtRange(
+                          editingDraftText,
+                          editingDraftRuns,
+                          drawing.textStyle,
+                          editingSelectionRef.current.start,
+                          editingSelectionRef.current.end,
+                        )}
+                        isTextBox={drawing.preset === 'textBox'}
+                        onUpdateTextStyle={patch => {
+                          const sel = editingSelectionRef.current;
+                          const curText = editingDraftTextRef.current;
+                          if (sel.start < sel.end && curText.length > 0) {
+                            const nextRuns = applyStyleToTextRange(curText, editingDraftRuns, sel.start, sel.end, patch);
+                            lastExternalRunsSigRef.current = JSON.stringify(nextRuns);
+                            setEditingDraftRuns(nextRuns);
+                            setEditorSyncTick(t => t + 1);
+                            onUpdateShapeStyle?.(drawing.id, { text: curText, textRuns: nextRuns });
+                          } else {
+                            const clearedRuns = clearRunKeysForWholeShapePatch(editingDraftRuns, patch);
+                            lastExternalRunsSigRef.current = JSON.stringify(clearedRuns ?? null);
+                            setEditingDraftRuns(clearedRuns);
+                            setEditorSyncTick(t => t + 1);
+                            onUpdateShapeStyle?.(drawing.id, { textStyle: patch });
+                          }
+                          void editingSelectionTick;
+                        }}
+                        onReturnEditorFocus={() => {
+                          window.requestAnimationFrame(() => {
+                            const editor = shapeEditorRef.current;
+                            if (!editor) return;
+                            editor.focus({ preventScroll: true });
+                            restoreEditorSelectionOffsets(
+                              editor,
+                              editingSelectionRef.current.start,
+                              editingSelectionRef.current.end,
+                            );
+                          });
+                        }}
+                        onToolbarBlur={relatedTarget => {
+                          const el = relatedTarget as HTMLElement | null;
+                          if (el === shapeEditorRef.current || el?.closest('.shape-mini-toolbar, .shape-mini-color-popover, .ribbon, .ribbon-flyout, .ribbon-palette')) {
+                            return;
+                          }
+                          commitEditingShape(drawing, false);
+                        }}
+                      />
                     </div>
                   ) : drawing.text ? (
-                    <div className="drawing-shape-text" style={textBoxPaddingStyle}>
-                      {drawing.text}
-                    </div>
+                    textEffect.transformPreset?.pathD ? (
+                      <div className="drawing-shape-text" style={textBoxPaddingStyle}>
+                        <svg className="drawing-shape-text-path-svg" viewBox="0 0 100 100" aria-hidden="true">
+                          <defs>
+                            <path id={`shape-text-path-${drawing.id}`} d={textEffect.transformPreset.pathD} />
+                          </defs>
+                          <text
+                            fontFamily={textBoxPaddingStyle.fontFamily}
+                            fontSize={13 * scale}
+                            fontWeight={drawing.textStyle?.bold ? 700 : 400}
+                            fontStyle={drawing.textStyle?.italic ? 'italic' : 'normal'}
+                            fill={typeof textBoxPaddingStyle.color === 'string' ? textBoxPaddingStyle.color : '#FFFFFF'}
+                            stroke={drawing.textStyle?.outlineColorRgb ? `#${drawing.textStyle.outlineColorRgb}` : 'none'}
+                            strokeWidth={drawing.textStyle?.outlineColorRgb ? 0.8 : 0}
+                          >
+                            <textPath href={`#shape-text-path-${drawing.id}`} startOffset="50%" textAnchor="middle">
+                              {drawing.text}
+                            </textPath>
+                          </text>
+                        </svg>
+                      </div>
+                    ) : (
+                      <div className="drawing-shape-text" style={textBoxPaddingStyle}>
+                        <span>
+                          {drawing.textRuns && drawing.textRuns.length > 0
+                            ? drawing.textRuns.map((run, idx) => (
+                              <span key={idx} style={buildTextRunSpanStyle(run.style, scale)}>
+                                {run.text}
+                              </span>
+                            ))
+                            : drawing.text}
+                        </span>
+                        {textEffect.reflection && (
+                          <span
+                            className="drawing-shape-text-reflection"
+                            aria-hidden="true"
+                            style={{
+                              opacity: textEffect.reflection.startOpacity,
+                              marginTop: `${textEffect.reflection.offsetPx}px`,
+                            }}
+                          >
+                            {drawing.text}
+                          </span>
+                        )}
+                      </div>
+                    )
                   ) : null}
                 </>
               )}
@@ -1907,11 +2521,13 @@ export function DrawingOverlay({
                   height="100%"
                   viewBox={`0 0 ${Math.max(1, bounds.width)} ${Math.max(1, bounds.height)}`}
                   style={{ overflow: 'visible' }}
+                  {...(connFilterSpec.active && { 'data-shape-filter': 'active' })}
                   aria-hidden="true"
                 >
                   <defs>
                     <ConnectorArrowMarker id={startMarkerId} kind={drawing.startArrow} color={connStrokeColor} />
                     <ConnectorArrowMarker id={endMarkerId} kind={drawing.endArrow} color={connStrokeColor} />
+                    {connFilterSpec.active && <ShapeFilterElement id={connFilterId} spec={connFilterSpec} />}
                   </defs>
                   {(() => {
                     const sx = startPt.x * bounds.width;
@@ -1930,6 +2546,7 @@ export function DrawingOverlay({
                           strokeDasharray={connStrokeDash}
                           strokeLinecap="round"
                           strokeLinejoin="round"
+                          filter={connFilterSpec.active ? `url(#${connFilterId})` : undefined}
                           markerStart={drawing.startArrow && drawing.startArrow !== 'none' ? `url(#${startMarkerId})` : undefined}
                           markerEnd={drawing.endArrow && drawing.endArrow !== 'none' ? `url(#${endMarkerId})` : undefined}
                         />
@@ -1957,6 +2574,75 @@ export function DrawingOverlay({
                   style={{ ...(visual.imgFilter && { filter: visual.imgFilter }) }}
                 />
               </div>
+            )}
+
+            {isShape && visual?.reflection && (
+              <div
+                className="drawing-shape-reflection-wrap"
+                aria-hidden="true"
+                style={{
+                  top: `calc(100% + ${visual.reflection.offsetPx * scale}px)`,
+                  opacity: visual.reflection.startOpacity * drawingOpacity,
+                }}
+              >
+                <svg
+                  className="drawing-shape-svg"
+                  width="100%"
+                  height="100%"
+                  viewBox={`0 0 ${Math.max(1, bounds.width)} ${Math.max(1, bounds.height)}`}
+                >
+                  {shapePathsToRender.map((seg, idx) => (
+                    <path
+                      key={idx}
+                      d={seg.d}
+                      fill={seg.noFill ? 'none' : shapeFill}
+                      fillRule={seg.fillRule}
+                      stroke={seg.noStroke ? 'none' : shapeStrokeColor}
+                      strokeWidth={seg.noStroke ? 0 : shapeStrokeWidth}
+                    />
+                  ))}
+                </svg>
+              </div>
+            )}
+
+            {isEditingPoints && resolvedEditPaths && (
+              <>
+                <svg
+                  className="drawing-edit-points-svg drawing-edit-points-outline"
+                  width="100%"
+                  height="100%"
+                  viewBox={`0 0 ${Math.max(1, bounds.width)} ${Math.max(1, bounds.height)}`}
+                  aria-hidden="true"
+                >
+                  {shapePathsToRender.map((seg, idx) => (
+                    <path
+                      key={idx}
+                      d={seg.d}
+                      fill="none"
+                      stroke="#ff0000"
+                      strokeWidth={1.5}
+                      strokeLinejoin="round"
+                      strokeLinecap="round"
+                    />
+                  ))}
+                </svg>
+                {resolvedEditPaths.flatMap((sub, subIdx) =>
+                  sub.points.map((pt, ptIdx) => (
+                    <button
+                      key={`${subIdx}:${ptIdx}`}
+                      type="button"
+                      className="drawing-edit-point-handle"
+                      data-edit-point={`${subIdx}:${ptIdx}`}
+                      aria-label={`Edit point ${subIdx + 1}-${ptIdx + 1}`}
+                      title={`Drag point ${subIdx + 1}-${ptIdx + 1}`}
+                      style={{
+                        left: `${pt.x * bounds.width}px`,
+                        top: `${pt.y * bounds.height}px`,
+                      }}
+                    />
+                  )),
+                )}
+              </>
             )}
 
             {isConnector && singleSelected && !rangePicking && startPt && endPt && (() => {
@@ -2000,7 +2686,7 @@ export function DrawingOverlay({
               );
             })()}
 
-            {!isConnector && selected && !rangePicking && !(isPicture && cropMode) && (
+            {!isConnector && selected && !rangePicking && !(isPicture && cropMode) && !isEditingPoints && (
               <div
                 className="drawing-selection-frame"
                 style={{
@@ -2232,6 +2918,19 @@ export function DrawingOverlay({
                 <span className="ribbon-flyout-glyph" aria-hidden="true"><DrawingContextIcon kind="editText" /></span>
                 <span className="ribbon-flyout-label">Edit Text</span>
               </button>
+              <button
+                type="button"
+                role="menuitem"
+                onMouseEnter={closeContextSubmenuImmediate}
+                onClick={() => {
+                  const targetId = contextMenu.drawing.id;
+                  setContextMenu(undefined);
+                  onEditPoints?.(targetId);
+                }}
+              >
+                <span className="ribbon-flyout-glyph" aria-hidden="true"><DrawingContextIcon kind="editPoints" /></span>
+                <span className="ribbon-flyout-label">Edit Points</span>
+              </button>
             </div>
           )}
           {contextMenu.drawing.kind === 'picture' && (
@@ -2417,6 +3116,118 @@ export function DrawingOverlay({
                 >
                   <span className="ribbon-flyout-glyph" aria-hidden="true"><DrawingContextIcon kind="format" /></span>
                   <span className="ribbon-flyout-label">Format Picture...</span>
+                </button>
+              </div>
+            </>
+          )}
+          {contextMenu.drawing.kind !== 'picture' && (
+            <>
+              <div className="ribbon-flyout-divider" role="none">
+                {!contextMenu.drawing.hyperlink ? (
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onMouseEnter={closeContextSubmenuImmediate}
+                      onClick={() => {
+                        const targetId = contextMenu.drawing.id;
+                        setContextMenu(undefined);
+                        onOpenDrawingHyperlink?.(targetId);
+                      }}
+                    >
+                      <span className="ribbon-flyout-glyph" aria-hidden="true"><DrawingContextIcon kind="link" /></span>
+                      <span className="ribbon-flyout-label">Link</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled
+                      onMouseEnter={closeContextSubmenuImmediate}
+                    >
+                      <span className="ribbon-flyout-glyph" aria-hidden="true"><DrawingContextIcon kind="openLink" /></span>
+                      <span className="ribbon-flyout-label">Open Link</span>
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onMouseEnter={closeContextSubmenuImmediate}
+                      onClick={() => {
+                        const targetId = contextMenu.drawing.id;
+                        setContextMenu(undefined);
+                        onOpenDrawingHyperlink?.(targetId);
+                      }}
+                    >
+                      <span className="ribbon-flyout-glyph" aria-hidden="true"><DrawingContextIcon kind="link" /></span>
+                      <span className="ribbon-flyout-label">Edit Link</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onMouseEnter={closeContextSubmenuImmediate}
+                      onClick={() => {
+                        const targetId = contextMenu.drawing.id;
+                        setContextMenu(undefined);
+                        onActivateDrawingHyperlink?.(targetId);
+                      }}
+                    >
+                      <span className="ribbon-flyout-glyph" aria-hidden="true"><DrawingContextIcon kind="openLink" /></span>
+                      <span className="ribbon-flyout-label">Open Link</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onMouseEnter={closeContextSubmenuImmediate}
+                      onClick={() => {
+                        const targetId = contextMenu.drawing.id;
+                        setContextMenu(undefined);
+                        onRemoveDrawingHyperlink?.(targetId);
+                      }}
+                    >
+                      <span className="ribbon-flyout-glyph" aria-hidden="true"><DrawingContextIcon kind="removeLink" /></span>
+                      <span className="ribbon-flyout-label">Remove Link</span>
+                    </button>
+                  </>
+                )}
+              </div>
+              <div className="ribbon-flyout-divider" role="none">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onMouseEnter={closeContextSubmenuImmediate}
+                  onClick={() => {
+                    onOpenAltText(contextMenu.drawing.id);
+                    setContextMenu(undefined);
+                  }}
+                >
+                  <span className="ribbon-flyout-glyph" aria-hidden="true"><DrawingContextIcon kind="altText" /></span>
+                  <span className="ribbon-flyout-label">View Alt Text...</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onMouseEnter={closeContextSubmenuImmediate}
+                  onClick={() => {
+                    onOpenFormatShapePane?.(contextMenu.drawing.id, 'sizeProps', 'size');
+                    setContextMenu(undefined);
+                  }}
+                >
+                  <span className="ribbon-flyout-glyph" aria-hidden="true"><DrawingContextIcon kind="size" /></span>
+                  <span className="ribbon-flyout-label">Size and Properties...</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onMouseEnter={closeContextSubmenuImmediate}
+                  onClick={() => {
+                    onOpenFormatShapePane?.(contextMenu.drawing.id, 'fillLine', 'line');
+                    setContextMenu(undefined);
+                  }}
+                >
+                  <span className="ribbon-flyout-glyph" aria-hidden="true"><DrawingContextIcon kind="format" /></span>
+                  <span className="ribbon-flyout-label">Format Shape...</span>
                 </button>
               </div>
             </>

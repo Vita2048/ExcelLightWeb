@@ -233,7 +233,9 @@
       "trigger": "Find & Select",
       "items": [
         "Find...",
-        "Replace..."
+        "Replace...",
+        "Select Objects",
+        "Selection Pane..."
       ]
     },
     {

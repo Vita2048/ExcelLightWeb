@@ -10,16 +10,10 @@ import {
 } from '../../core/drawing';
 import type { PictureStylePatch } from '../../application/drawing-commands';
 import { DashTypePicker } from '../charts/FormatChartPane';
+import { DrawingEffectsPaneSections } from './FormatEffectsSections';
 import {
   artisticEffectPresets,
-  bevelPresets,
-  glowColors,
-  glowSizes,
   recolorPresets,
-  reflectionPresets,
-  rotation3dPresets,
-  shadowPresets,
-  softEdgeSizes,
 } from './picture-effects';
 
 export type FormatPictureCategory = 'fillLine' | 'effects' | 'sizeProps' | 'picture';
@@ -134,14 +128,7 @@ export function FormatPicturePane({
   }
 
   function updateFx(patch: Partial<{ [K in keyof PictureEffects]: PictureEffects[K] | undefined }>) {
-    const merged: Record<string, unknown> = { ...fx };
-    for (const [k, v] of Object.entries(patch)) {
-      if (v === undefined) delete merged[k];
-      else merged[k] = v;
-    }
-    onUpdateStyle({
-      effects: Object.keys(merged).length > 0 ? (merged as PictureEffects) : null,
-    });
+    onUpdateStyle({ effects: patch });
   }
 
   function updateBorder(patch: Partial<DrawingBorderStyle>) {
@@ -212,8 +199,6 @@ export function FormatPicturePane({
   const borderHex = `#${picture.border?.colorRgb ?? '4EA1FF'}`;
   const borderWidth = picture.border?.width ?? 1.5;
   const borderDash = picture.border?.dash ?? 'solid';
-
-  const glowPresetKey = fx.glow ? `${fx.glow.colorRgb}-${fx.glow.size}` : 'none';
 
   return (
     <aside
@@ -316,70 +301,12 @@ export function FormatPicturePane({
         )}
 
         {category === 'effects' && (
-          <>
-            <details className="format-chart-section" open={isSectionOpen('shadow', true)}>
-              <summary>Shadow</summary>
-              <div className="format-chart-group">
-                <label className="format-chart-field-row">
-                  <span>Presets</span>
-                  <select
-                    aria-label="Shadow Presets"
-                    value={fx.shadow ?? 'none'}
-                    onChange={e => updateFx({ shadow: e.currentTarget.value === 'none' ? undefined : e.currentTarget.value })}
-                  >
-                    {shadowPresets.map(p => (
-                      <option key={p.id} value={p.id}>{p.label}</option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-            </details>
-
-            <details className="format-chart-section" open={isSectionOpen('reflection', false)}>
-              <summary>Reflection</summary>
-              <div className="format-chart-group">
-                <label className="format-chart-field-row">
-                  <span>Presets</span>
-                  <select
-                    aria-label="Reflection Presets"
-                    value={fx.reflection ?? 'none'}
-                    onChange={e => updateFx({ reflection: e.currentTarget.value === 'none' ? undefined : e.currentTarget.value })}
-                  >
-                    {reflectionPresets.map(p => (
-                      <option key={p.id} value={p.id}>{p.label}</option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-            </details>
-
-            <details className="format-chart-section" open={isSectionOpen('glow', true)}>
-              <summary>Glow</summary>
-              <div className="format-chart-group">
-                <label className="format-chart-field-row">
-                  <span>Presets</span>
-                  <select
-                    aria-label="Glow Presets"
-                    value={glowSizes.some(s => glowColors.some(c => `${c.rgb}-${s}` === glowPresetKey)) ? glowPresetKey : 'none'}
-                    onChange={e => {
-                      const val = e.currentTarget.value;
-                      if (val === 'none') updateFx({ glow: undefined });
-                      else {
-                        const [colorRgb, sizeStr] = val.split('-');
-                        if (colorRgb && sizeStr) updateFx({ glow: { colorRgb, size: Number(sizeStr) } });
-                      }
-                    }}
-                  >
-                    <option value="none">No Glow</option>
-                    {glowSizes.flatMap(size =>
-                      glowColors.map(color => (
-                        <option key={`${color.rgb}-${size}`} value={`${color.rgb}-${size}`}>
-                          {`${color.name}, ${size} pt`}
-                        </option>
-                      )),
-                    )}
-                  </select>
-                </label>
+          <DrawingEffectsPaneSections
+            fx={fx}
+            isSectionOpen={isSectionOpen}
+            onUpdateFx={updateFx}
+            extraGlowControls={(
+              <>
                 <label className="format-chart-field-row">
                   <span>Color</span>
                   <input
@@ -427,95 +354,40 @@ export function FormatPicturePane({
                     }}
                   />
                 </div>
+              </>
+            )}
+            extraSoftEdgeControls={(
+              <div className="format-picture-slider-row">
+                <span>Size</span>
+                <input
+                  type="range"
+                  aria-label="Soft Edges Size Slider"
+                  min={0}
+                  max={50}
+                  step={1}
+                  value={fx.softEdges ?? 0}
+                  onChange={e => {
+                    const pt = Number(e.currentTarget.value);
+                    updateFx({ softEdges: pt <= 0 ? undefined : pt });
+                  }}
+                />
+                <input
+                  type="number"
+                  aria-label="Soft Edges Size"
+                  min={0}
+                  max={50}
+                  step={1}
+                  value={fx.softEdges ?? 0}
+                  onChange={e => {
+                    const pt = Number(e.currentTarget.value);
+                    if (Number.isFinite(pt)) {
+                      updateFx({ softEdges: pt <= 0 ? undefined : Math.min(50, pt) });
+                    }
+                  }}
+                />
               </div>
-            </details>
-
-            <details className="format-chart-section" open={isSectionOpen('softEdges', false)}>
-              <summary>Soft Edges</summary>
-              <div className="format-chart-group">
-                <label className="format-chart-field-row">
-                  <span>Presets</span>
-                  <select
-                    aria-label="Soft Edges Presets"
-                    value={String(fx.softEdges ?? 0)}
-                    onChange={e => {
-                      const pt = Number(e.currentTarget.value);
-                      updateFx({ softEdges: pt <= 0 ? undefined : pt });
-                    }}
-                  >
-                    {softEdgeSizes.map(s => (
-                      <option key={s.pt} value={String(s.pt)}>{s.label}</option>
-                    ))}
-                  </select>
-                </label>
-                <div className="format-picture-slider-row">
-                  <span>Size</span>
-                  <input
-                    type="range"
-                    aria-label="Soft Edges Size Slider"
-                    min={0}
-                    max={50}
-                    step={1}
-                    value={fx.softEdges ?? 0}
-                    onChange={e => {
-                      const pt = Number(e.currentTarget.value);
-                      updateFx({ softEdges: pt <= 0 ? undefined : pt });
-                    }}
-                  />
-                  <input
-                    type="number"
-                    aria-label="Soft Edges Size"
-                    min={0}
-                    max={50}
-                    step={1}
-                    value={fx.softEdges ?? 0}
-                    onChange={e => {
-                      const pt = Number(e.currentTarget.value);
-                      if (Number.isFinite(pt)) {
-                        updateFx({ softEdges: pt <= 0 ? undefined : Math.min(50, pt) });
-                      }
-                    }}
-                  />
-                </div>
-              </div>
-            </details>
-
-            <details className="format-chart-section" open={isSectionOpen('bevel', true)}>
-              <summary>3-D Format</summary>
-              <div className="format-chart-group">
-                <label className="format-chart-field-row">
-                  <span>Top bevel</span>
-                  <select
-                    aria-label="Top Bevel"
-                    value={fx.bevel ?? 'none'}
-                    onChange={e => updateFx({ bevel: e.currentTarget.value === 'none' ? undefined : e.currentTarget.value })}
-                  >
-                    {bevelPresets.map(p => (
-                      <option key={p.id} value={p.id}>{p.label}</option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-            </details>
-
-            <details className="format-chart-section" open={isSectionOpen('rotation3d', false)}>
-              <summary>3-D Rotation</summary>
-              <div className="format-chart-group">
-                <label className="format-chart-field-row">
-                  <span>Presets</span>
-                  <select
-                    aria-label="3-D Rotation Presets"
-                    value={fx.rotation3d ?? 'none'}
-                    onChange={e => updateFx({ rotation3d: e.currentTarget.value === 'none' ? undefined : e.currentTarget.value })}
-                  >
-                    {rotation3dPresets.map(p => (
-                      <option key={p.id} value={p.id}>{p.label}</option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-            </details>
-          </>
+            )}
+          />
         )}
 
         {category === 'sizeProps' && (

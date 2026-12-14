@@ -119,11 +119,13 @@ export function ShapeGalleryGlyph({ item }: { readonly item: ShapeGalleryItem })
 export function ShapesGallery({
   anchorRef,
   recentIds,
+  overlayAnchor = false,
   onSelect,
   onClose,
 }: {
-  readonly anchorRef: React.RefObject<HTMLButtonElement | null>;
+  readonly anchorRef: React.RefObject<HTMLElement | null>;
   readonly recentIds: readonly string[];
+  readonly overlayAnchor?: boolean;
   readonly onSelect: (item: ShapeGalleryItem) => void;
   readonly onClose: (restoreFocus?: boolean) => void;
 }) {
@@ -134,7 +136,18 @@ export function ShapesGallery({
     const anchor = anchorRef.current;
     const panel = panelRef.current;
     if (!anchor || !panel) return;
-    const position = () => positionRibbonPopup(anchor, panel);
+    const position = () => {
+      if (!overlayAnchor) {
+        positionRibbonPopup(anchor, panel);
+        return;
+      }
+      const rect = anchor.getBoundingClientRect();
+      panel.style.maxHeight = `${Math.max(120, window.innerHeight - rect.top - 8)}px`;
+      const left = Math.max(4, Math.min(rect.left, window.innerWidth - panel.offsetWidth - 4));
+      const top = Math.max(4, Math.min(rect.top, window.innerHeight - panel.offsetHeight - 4));
+      panel.style.left = `${left}px`;
+      panel.style.top = `${top}px`;
+    };
     position();
     panel.querySelector<HTMLButtonElement>('button.shapes-gallery-tile')?.focus({ preventScroll: true });
 
@@ -159,7 +172,7 @@ export function ShapesGallery({
       document.removeEventListener('pointerdown', onDismiss);
       document.removeEventListener('focusin', onDismiss);
     };
-  }, [anchorRef, onClose]);
+  }, [anchorRef, onClose, overlayAnchor]);
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key === 'Escape') {

@@ -15,10 +15,11 @@ import type {
 import type { CellComment } from '../../core/comment';
 import {
   decodeBase64Bytes, encodeBase64Bytes, extensionForMime, inspectMediaBytes, mediaLimits,
-  type ConnectorPoint, type DrawingBorderStyle, type DrawingFillStyle, type DrawingLineDash,
+  type ConnectorPoint, type DrawingBorderStyle, type DrawingFillStyle, type DrawingHyperlink, type DrawingLineDash, type DrawingLineSketch,
   type DrawingObject, type DrawingPlacement, type DrawingPlacementMode, type DrawingTextHorizontalAlign,
-  type DrawingTextPadding, type DrawingTextStyle, type DrawingTextVerticalAlign, type MediaAsset,
+  type DrawingTextPadding, type DrawingTextRun, type DrawingTextStyle, type DrawingTextVerticalAlign, type MediaAsset,
   type MediaMimeType, type PictureAdjustments, type PictureCrop, type PictureEffects, type PictureGlowEffect,
+  type ShapeCustomPoint, type ShapeCustomSubpath, type ShapeCustomVertex,
 } from '../../core/drawing';
 import type { ConnectorArrowHead, ConnectorRouting, ShapePreset } from '../../core/shape-geometry';
 import { isValidHyperlinkTarget, type CellHyperlink } from '../../core/hyperlink';
@@ -1002,11 +1003,12 @@ function readDrawingPlacement(raw: unknown): DrawingPlacement {
 
 function readDrawingBorderStyle(raw: unknown, label: string): DrawingBorderStyle {
   const bObj = requireObject(raw, label);
-  rejectUnknown(bObj, 'colorRgb', 'width', 'dash');
+  rejectUnknown(bObj, 'colorRgb', 'width', 'dash', 'sketch');
   return {
     ...(Object.hasOwn(bObj, 'colorRgb') ? { colorRgb: requireString(bObj.colorRgb, `${label}.colorRgb`) } : {}),
     ...(Object.hasOwn(bObj, 'width') ? { width: requireFinite(bObj.width, `${label}.width`) } : {}),
     ...(Object.hasOwn(bObj, 'dash') ? { dash: requireString(bObj.dash, `${label}.dash`) as DrawingLineDash } : {}),
+    ...(Object.hasOwn(bObj, 'sketch') ? { sketch: requireString(bObj.sketch, `${label}.sketch`) as DrawingLineSketch } : {}),
   };
 }
 
@@ -1020,12 +1022,148 @@ function readDrawingAdjustmentsMap(raw: unknown, label: string): Record<string, 
 }
 
 function readDrawingCommonMetadata(obj: Record<string, unknown>) {
+  let hyperlink: DrawingHyperlink | undefined;
+  if (Object.hasOwn(obj, 'hyperlink')) {
+    const hObj = requireObject(obj.hyperlink, 'drawing.hyperlink');
+    rejectUnknown(hObj, 'target', 'location', 'tooltip');
+    const target = Object.hasOwn(hObj, 'target') ? requireString(hObj.target, 'hyperlink.target') : undefined;
+    if (target !== undefined && !isValidHyperlinkTarget(target)) {
+      throw new PackageException(`Invalid drawing hyperlink target '${target}'.`);
+    }
+    const location = Object.hasOwn(hObj, 'location') ? requireString(hObj.location, 'hyperlink.location') : undefined;
+    const tooltip = Object.hasOwn(hObj, 'tooltip') ? requireString(hObj.tooltip, 'hyperlink.tooltip') : undefined;
+    hyperlink = {
+      ...(target !== undefined ? { target } : {}),
+      ...(location !== undefined ? { location } : {}),
+      ...(tooltip !== undefined ? { tooltip } : {}),
+    };
+  }
   return {
     ...(Object.hasOwn(obj, 'opacity') ? { opacity: requireFinite(obj.opacity, 'opacity') } : {}),
     ...(Object.hasOwn(obj, 'altText') ? { altText: requireString(obj.altText, 'altText') } : {}),
     ...(Object.hasOwn(obj, 'decorative') ? { decorative: requireBool(obj.decorative, 'decorative') } : {}),
+    ...(hyperlink !== undefined ? { hyperlink } : {}),
     ...(Object.hasOwn(obj, 'groupId') ? { groupId: requireGuid(obj.groupId, 'groupId') } : {}),
     ...(Object.hasOwn(obj, 'hidden') ? { hidden: requireBool(obj.hidden, 'hidden') } : {}),
+  };
+}
+
+function readDrawingEffects(rawEffects: unknown): PictureEffects {
+  const eObj = requireObject(rawEffects, 'drawing.effects');
+  rejectUnknown(eObj, 'preset', 'shadow', 'reflection', 'glow', 'softEdges', 'bevel', 'rotation3d', 'borderRadius');
+  let glow: PictureGlowEffect | undefined;
+  if (Object.hasOwn(eObj, 'glow')) {
+    const gObj = requireObject(eObj.glow, 'effects.glow');
+    rejectUnknown(gObj, 'colorRgb', 'size');
+    glow = {
+      colorRgb: requireString(requireProperty(gObj, 'colorRgb'), 'glow.colorRgb'),
+      size: requireFinite(requireProperty(gObj, 'size'), 'glow.size'),
+    };
+  }
+  return {
+    ...(Object.hasOwn(eObj, 'preset') ? { preset: requireString(eObj.preset, 'effects.preset') } : {}),
+    ...(Object.hasOwn(eObj, 'shadow') ? { shadow: requireString(eObj.shadow, 'effects.shadow') } : {}),
+    ...(Object.hasOwn(eObj, 'reflection') ? { reflection: requireString(eObj.reflection, 'effects.reflection') } : {}),
+    ...(glow !== undefined ? { glow } : {}),
+    ...(Object.hasOwn(eObj, 'softEdges') ? { softEdges: requireFinite(eObj.softEdges, 'effects.softEdges') } : {}),
+    ...(Object.hasOwn(eObj, 'bevel') ? { bevel: requireString(eObj.bevel, 'effects.bevel') } : {}),
+    ...(Object.hasOwn(eObj, 'rotation3d') ? { rotation3d: requireString(eObj.rotation3d, 'effects.rotation3d') } : {}),
+    ...(Object.hasOwn(eObj, 'borderRadius') ? { borderRadius: requireString(eObj.borderRadius, 'effects.borderRadius') } : {}),
+  };
+}
+
+function requireArray(value: unknown, label: string): readonly unknown[] {
+  if (!Array.isArray(value)) {
+    throw new PackageException(`Expected array for ${label}.`);
+  }
+  return value;
+}
+
+function readDrawingCustomPaths(raw: unknown): ShapeCustomSubpath[] {
+  const arr = requireArray(raw, 'shape.customPaths');
+  const readPoint = (rawPt: unknown, label: string): ShapeCustomPoint => {
+    const ptObj = requireObject(rawPt, label);
+    rejectUnknown(ptObj, 'x', 'y');
+    return {
+      x: requireFinite(requireProperty(ptObj, 'x'), `${label}.x`),
+      y: requireFinite(requireProperty(ptObj, 'y'), `${label}.y`),
+    };
+  };
+  return arr.map((rawSub, sIdx) => {
+    const subObj = requireObject(rawSub, `shape.customPaths[${sIdx}]`);
+    rejectUnknown(subObj, 'points', 'closed', 'fillRule', 'noFill', 'noStroke');
+    const ptsArr = requireArray(requireProperty(subObj, 'points'), `customPaths[${sIdx}].points`);
+    const points: ShapeCustomVertex[] = ptsArr.map((rawV, vIdx) => {
+      const vObj = requireObject(rawV, `customPaths[${sIdx}].points[${vIdx}]`);
+      rejectUnknown(vObj, 'x', 'y', 'cp1', 'cp2', 'kind');
+      const kind = Object.hasOwn(vObj, 'kind')
+        ? requireString(vObj.kind, 'vertex.kind') as 'line' | 'cubic'
+        : undefined;
+      return {
+        x: requireFinite(requireProperty(vObj, 'x'), 'vertex.x'),
+        y: requireFinite(requireProperty(vObj, 'y'), 'vertex.y'),
+        ...(Object.hasOwn(vObj, 'cp1') ? { cp1: readPoint(vObj.cp1, 'vertex.cp1') } : {}),
+        ...(Object.hasOwn(vObj, 'cp2') ? { cp2: readPoint(vObj.cp2, 'vertex.cp2') } : {}),
+        ...(kind !== undefined ? { kind } : {}),
+      };
+    });
+    return {
+      points,
+      closed: requireBool(requireProperty(subObj, 'closed'), `customPaths[${sIdx}].closed`),
+      ...(Object.hasOwn(subObj, 'fillRule') ? { fillRule: requireString(subObj.fillRule, 'subpath.fillRule') as 'evenodd' | 'nonzero' } : {}),
+      ...(Object.hasOwn(subObj, 'noFill') ? { noFill: requireBool(subObj.noFill, 'subpath.noFill') } : {}),
+      ...(Object.hasOwn(subObj, 'noStroke') ? { noStroke: requireBool(subObj.noStroke, 'subpath.noStroke') } : {}),
+    };
+  });
+}
+
+function readDrawingTextStyleObject(raw: unknown): DrawingTextStyle {
+  const tObj = requireObject(raw, 'shape.textStyle');
+  rejectUnknown(
+    tObj,
+    'fontFamily', 'fontSize', 'bold', 'italic', 'underline', 'colorRgb',
+    'outlineColorRgb', 'shadow', 'glowColorRgb', 'shadowPreset', 'reflection', 'glow', 'bevel', 'rotation3d', 'transform',
+    'align', 'verticalAlign', 'padding',
+  );
+  let padding: DrawingTextPadding | undefined;
+  if (Object.hasOwn(tObj, 'padding')) {
+    const padObj = requireObject(tObj.padding, 'textStyle.padding');
+    rejectUnknown(padObj, 'top', 'right', 'bottom', 'left');
+    padding = {
+      top: requireFinite(requireProperty(padObj, 'top'), 'padding.top'),
+      right: requireFinite(requireProperty(padObj, 'right'), 'padding.right'),
+      bottom: requireFinite(requireProperty(padObj, 'bottom'), 'padding.bottom'),
+      left: requireFinite(requireProperty(padObj, 'left'), 'padding.left'),
+    };
+  }
+  let textGlow: PictureGlowEffect | undefined;
+  if (Object.hasOwn(tObj, 'glow')) {
+    const gObj = requireObject(tObj.glow, 'textStyle.glow');
+    rejectUnknown(gObj, 'colorRgb', 'size');
+    textGlow = {
+      colorRgb: requireString(requireProperty(gObj, 'colorRgb'), 'textStyle.glow.colorRgb'),
+      size: requireFinite(requireProperty(gObj, 'size'), 'textStyle.glow.size'),
+    };
+  }
+  return {
+    ...(Object.hasOwn(tObj, 'fontFamily') ? { fontFamily: requireString(tObj.fontFamily, 'textStyle.fontFamily') } : {}),
+    ...(Object.hasOwn(tObj, 'fontSize') ? { fontSize: requireFinite(tObj.fontSize, 'textStyle.fontSize') } : {}),
+    ...(Object.hasOwn(tObj, 'bold') ? { bold: requireBool(tObj.bold, 'textStyle.bold') } : {}),
+    ...(Object.hasOwn(tObj, 'italic') ? { italic: requireBool(tObj.italic, 'textStyle.italic') } : {}),
+    ...(Object.hasOwn(tObj, 'underline') ? { underline: requireBool(tObj.underline, 'textStyle.underline') } : {}),
+    ...(Object.hasOwn(tObj, 'colorRgb') ? { colorRgb: requireString(tObj.colorRgb, 'textStyle.colorRgb') } : {}),
+    ...(Object.hasOwn(tObj, 'outlineColorRgb') ? { outlineColorRgb: requireString(tObj.outlineColorRgb, 'textStyle.outlineColorRgb') } : {}),
+    ...(Object.hasOwn(tObj, 'shadow') ? { shadow: requireString(tObj.shadow, 'textStyle.shadow') as 'none' | 'drop' | 'glow' } : {}),
+    ...(Object.hasOwn(tObj, 'glowColorRgb') ? { glowColorRgb: requireString(tObj.glowColorRgb, 'textStyle.glowColorRgb') } : {}),
+    ...(Object.hasOwn(tObj, 'shadowPreset') ? { shadowPreset: requireString(tObj.shadowPreset, 'textStyle.shadowPreset') } : {}),
+    ...(Object.hasOwn(tObj, 'reflection') ? { reflection: requireString(tObj.reflection, 'textStyle.reflection') } : {}),
+    ...(textGlow !== undefined ? { glow: textGlow } : {}),
+    ...(Object.hasOwn(tObj, 'bevel') ? { bevel: requireString(tObj.bevel, 'textStyle.bevel') } : {}),
+    ...(Object.hasOwn(tObj, 'rotation3d') ? { rotation3d: requireString(tObj.rotation3d, 'textStyle.rotation3d') } : {}),
+    ...(Object.hasOwn(tObj, 'transform') ? { transform: requireString(tObj.transform, 'textStyle.transform') } : {}),
+    ...(Object.hasOwn(tObj, 'align') ? { align: requireString(tObj.align, 'textStyle.align') as DrawingTextHorizontalAlign } : {}),
+    ...(Object.hasOwn(tObj, 'verticalAlign') ? { verticalAlign: requireString(tObj.verticalAlign, 'textStyle.verticalAlign') as DrawingTextVerticalAlign } : {}),
+    ...(padding !== undefined ? { padding } : {}),
   };
 }
 
@@ -1039,48 +1177,38 @@ function readDrawingObject(raw: unknown): DrawingObject {
   if (kind === 'shape') {
     rejectUnknown(
       obj,
-      'kind', 'id', 'name', 'preset', 'placement', 'fill', 'outline', 'opacity', 'adjustments',
-      'text', 'textStyle', 'lockAspectRatio', 'altText', 'decorative', 'groupId', 'hidden',
+      'kind', 'id', 'name', 'preset', 'placement', 'fill', 'outline', 'opacity', 'effects', 'adjustments', 'customPaths',
+      'text', 'textStyle', 'textRuns', 'lockAspectRatio', 'altText', 'decorative', 'hyperlink', 'groupId', 'hidden',
     );
     let fill: DrawingFillStyle | undefined;
     if (Object.hasOwn(obj, 'fill')) {
       const fObj = requireObject(obj.fill, 'shape.fill');
-      rejectUnknown(fObj, 'kind', 'colorRgb');
+      rejectUnknown(fObj, 'kind', 'colorRgb', 'gradientVariant', 'textureId', 'mediaId');
       const fillKind = requireString(requireProperty(fObj, 'kind'), 'fill.kind');
-      if (fillKind !== 'solid' && fillKind !== 'none') {
+      if (fillKind !== 'solid' && fillKind !== 'none' && fillKind !== 'gradient' && fillKind !== 'texture' && fillKind !== 'picture') {
         throw new PackageException(`Invalid shape fill kind '${fillKind}'.`);
       }
       fill = {
         kind: fillKind,
         ...(Object.hasOwn(fObj, 'colorRgb') ? { colorRgb: requireString(fObj.colorRgb, 'fill.colorRgb') } : {}),
+        ...(Object.hasOwn(fObj, 'gradientVariant') ? { gradientVariant: requireString(fObj.gradientVariant, 'fill.gradientVariant') } : {}),
+        ...(Object.hasOwn(fObj, 'textureId') ? { textureId: requireString(fObj.textureId, 'fill.textureId') } : {}),
+        ...(Object.hasOwn(fObj, 'mediaId') ? { mediaId: requireGuid(fObj.mediaId, 'fill.mediaId') } : {}),
       };
     }
-    let textStyle: DrawingTextStyle | undefined;
-    if (Object.hasOwn(obj, 'textStyle')) {
-      const tObj = requireObject(obj.textStyle, 'shape.textStyle');
-      rejectUnknown(tObj, 'fontFamily', 'fontSize', 'bold', 'italic', 'underline', 'colorRgb', 'align', 'verticalAlign', 'padding');
-      let padding: DrawingTextPadding | undefined;
-      if (Object.hasOwn(tObj, 'padding')) {
-        const padObj = requireObject(tObj.padding, 'textStyle.padding');
-        rejectUnknown(padObj, 'top', 'right', 'bottom', 'left');
-        padding = {
-          top: requireFinite(requireProperty(padObj, 'top'), 'padding.top'),
-          right: requireFinite(requireProperty(padObj, 'right'), 'padding.right'),
-          bottom: requireFinite(requireProperty(padObj, 'bottom'), 'padding.bottom'),
-          left: requireFinite(requireProperty(padObj, 'left'), 'padding.left'),
+    const textStyle = Object.hasOwn(obj, 'textStyle') ? readDrawingTextStyleObject(obj.textStyle) : undefined;
+    let textRuns: DrawingTextRun[] | undefined;
+    if (Object.hasOwn(obj, 'textRuns')) {
+      const arr = requireArray(obj.textRuns, 'shape.textRuns');
+      textRuns = arr.map((rawRun, idx) => {
+        const rObj = requireObject(rawRun, `shape.textRuns[${idx}]`);
+        rejectUnknown(rObj, 'text', 'style');
+        const runStyle = Object.hasOwn(rObj, 'style') ? readDrawingTextStyleObject(rObj.style) : undefined;
+        return {
+          text: requireString(requireProperty(rObj, 'text'), `textRuns[${idx}].text`),
+          ...(runStyle !== undefined ? { style: runStyle } : {}),
         };
-      }
-      textStyle = {
-        ...(Object.hasOwn(tObj, 'fontFamily') ? { fontFamily: requireString(tObj.fontFamily, 'textStyle.fontFamily') } : {}),
-        ...(Object.hasOwn(tObj, 'fontSize') ? { fontSize: requireFinite(tObj.fontSize, 'textStyle.fontSize') } : {}),
-        ...(Object.hasOwn(tObj, 'bold') ? { bold: requireBool(tObj.bold, 'textStyle.bold') } : {}),
-        ...(Object.hasOwn(tObj, 'italic') ? { italic: requireBool(tObj.italic, 'textStyle.italic') } : {}),
-        ...(Object.hasOwn(tObj, 'underline') ? { underline: requireBool(tObj.underline, 'textStyle.underline') } : {}),
-        ...(Object.hasOwn(tObj, 'colorRgb') ? { colorRgb: requireString(tObj.colorRgb, 'textStyle.colorRgb') } : {}),
-        ...(Object.hasOwn(tObj, 'align') ? { align: requireString(tObj.align, 'textStyle.align') as DrawingTextHorizontalAlign } : {}),
-        ...(Object.hasOwn(tObj, 'verticalAlign') ? { verticalAlign: requireString(tObj.verticalAlign, 'textStyle.verticalAlign') as DrawingTextVerticalAlign } : {}),
-        ...(padding !== undefined ? { padding } : {}),
-      };
+      });
     }
     return {
       kind: 'shape',
@@ -1090,9 +1218,12 @@ function readDrawingObject(raw: unknown): DrawingObject {
       placement,
       ...(fill !== undefined ? { fill } : {}),
       ...(Object.hasOwn(obj, 'outline') ? { outline: readDrawingBorderStyle(obj.outline, 'shape.outline') } : {}),
+      ...(Object.hasOwn(obj, 'effects') ? { effects: readDrawingEffects(obj.effects) } : {}),
       ...(Object.hasOwn(obj, 'adjustments') ? { adjustments: readDrawingAdjustmentsMap(obj.adjustments, 'shape.adjustments') } : {}),
+      ...(Object.hasOwn(obj, 'customPaths') ? { customPaths: readDrawingCustomPaths(obj.customPaths) } : {}),
       ...(Object.hasOwn(obj, 'text') ? { text: requireString(obj.text, 'shape.text') } : {}),
       ...(textStyle !== undefined ? { textStyle } : {}),
+      ...(textRuns !== undefined ? { textRuns } : {}),
       ...(Object.hasOwn(obj, 'lockAspectRatio') ? { lockAspectRatio: requireBool(obj.lockAspectRatio, 'shape.lockAspectRatio') } : {}),
       ...readDrawingCommonMetadata(obj),
     };
@@ -1102,7 +1233,7 @@ function readDrawingObject(raw: unknown): DrawingObject {
     rejectUnknown(
       obj,
       'kind', 'id', 'name', 'routing', 'placement', 'startPoint', 'endPoint', 'startArrow', 'endArrow',
-      'outline', 'opacity', 'adjustments', 'altText', 'decorative', 'groupId', 'hidden',
+      'outline', 'opacity', 'effects', 'adjustments', 'altText', 'decorative', 'hyperlink', 'groupId', 'hidden',
     );
     const readConnectorPoint = (rawPt: unknown, label: string): ConnectorPoint => {
       const ptObj = requireObject(rawPt, label);
@@ -1123,6 +1254,7 @@ function readDrawingObject(raw: unknown): DrawingObject {
       ...(Object.hasOwn(obj, 'startArrow') ? { startArrow: requireString(obj.startArrow, 'connector.startArrow') as ConnectorArrowHead } : {}),
       ...(Object.hasOwn(obj, 'endArrow') ? { endArrow: requireString(obj.endArrow, 'connector.endArrow') as ConnectorArrowHead } : {}),
       ...(Object.hasOwn(obj, 'outline') ? { outline: readDrawingBorderStyle(obj.outline, 'connector.outline') } : {}),
+      ...(Object.hasOwn(obj, 'effects') ? { effects: readDrawingEffects(obj.effects) } : {}),
       ...(Object.hasOwn(obj, 'adjustments') ? { adjustments: readDrawingAdjustmentsMap(obj.adjustments, 'connector.adjustments') } : {}),
       ...readDrawingCommonMetadata(obj),
     };
@@ -1133,7 +1265,7 @@ function readDrawingObject(raw: unknown): DrawingObject {
   }
   rejectUnknown(
     obj,
-    'kind', 'id', 'name', 'mediaId', 'placement', 'inCell', 'lockAspectRatio', 'crop', 'border', 'opacity', 'altText', 'decorative', 'adjustments', 'effects', 'groupId', 'hidden',
+    'kind', 'id', 'name', 'mediaId', 'placement', 'inCell', 'lockAspectRatio', 'crop', 'border', 'opacity', 'altText', 'decorative', 'hyperlink', 'adjustments', 'effects', 'groupId', 'hidden',
   );
 
   let crop: PictureCrop | undefined;
@@ -1165,30 +1297,7 @@ function readDrawingObject(raw: unknown): DrawingObject {
     };
   }
 
-  let effects: PictureEffects | undefined;
-  if (Object.hasOwn(obj, 'effects')) {
-    const eObj = requireObject(obj.effects, 'drawing.effects');
-    rejectUnknown(eObj, 'preset', 'shadow', 'reflection', 'glow', 'softEdges', 'bevel', 'rotation3d', 'borderRadius');
-    let glow: PictureGlowEffect | undefined;
-    if (Object.hasOwn(eObj, 'glow')) {
-      const gObj = requireObject(eObj.glow, 'effects.glow');
-      rejectUnknown(gObj, 'colorRgb', 'size');
-      glow = {
-        colorRgb: requireString(requireProperty(gObj, 'colorRgb'), 'glow.colorRgb'),
-        size: requireFinite(requireProperty(gObj, 'size'), 'glow.size'),
-      };
-    }
-    effects = {
-      ...(Object.hasOwn(eObj, 'preset') ? { preset: requireString(eObj.preset, 'effects.preset') } : {}),
-      ...(Object.hasOwn(eObj, 'shadow') ? { shadow: requireString(eObj.shadow, 'effects.shadow') } : {}),
-      ...(Object.hasOwn(eObj, 'reflection') ? { reflection: requireString(eObj.reflection, 'effects.reflection') } : {}),
-      ...(glow !== undefined ? { glow } : {}),
-      ...(Object.hasOwn(eObj, 'softEdges') ? { softEdges: requireFinite(eObj.softEdges, 'effects.softEdges') } : {}),
-      ...(Object.hasOwn(eObj, 'bevel') ? { bevel: requireString(eObj.bevel, 'effects.bevel') } : {}),
-      ...(Object.hasOwn(eObj, 'rotation3d') ? { rotation3d: requireString(eObj.rotation3d, 'effects.rotation3d') } : {}),
-      ...(Object.hasOwn(eObj, 'borderRadius') ? { borderRadius: requireString(eObj.borderRadius, 'effects.borderRadius') } : {}),
-    };
-  }
+  const effects = Object.hasOwn(obj, 'effects') ? readDrawingEffects(obj.effects) : undefined;
 
   return {
     kind: 'picture',

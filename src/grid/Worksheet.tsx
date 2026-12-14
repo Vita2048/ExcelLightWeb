@@ -47,6 +47,7 @@ import {
 } from '../core/shape-geometry';
 import type { DrawingAlignAction, DrawingRotateAction } from '../features/drawings/PictureFormatRibbon';
 import type { FormatPictureCategory, FormatPictureSection } from '../features/drawings/FormatPicturePane';
+import type { FormatShapeCategory, FormatShapeSection } from '../features/drawings/FormatShapePane';
 import { ConnectorArrowMarker, DrawingOverlay } from '../features/drawings/DrawingOverlay';
 import type { FigurePlacement, PythonFigure } from '../core/workbook';
 import {
@@ -159,6 +160,7 @@ interface WorksheetProps {
   readonly media?: readonly MediaAsset[];
   readonly selectedDrawingIds?: readonly DocumentId[];
   readonly drawingCropMode?: boolean;
+  readonly editPointsDrawingId?: DocumentId;
   readonly autoEditDrawingId?: DocumentId;
   readonly onConsumedAutoEdit?: () => void;
   readonly drawingSnapToGrid?: boolean;
@@ -168,6 +170,9 @@ interface WorksheetProps {
   readonly canUngroupDrawings?: boolean;
   readonly hasClipboardDrawing?: boolean;
   readonly pendingDrawTool?: ShapeGalleryItem;
+  readonly selectObjectsMode?: boolean;
+  readonly onSelectDrawings?: (drawingIds: readonly DocumentId[]) => void;
+  readonly onCancelSelectObjects?: () => void;
   readonly onCommitDrawTool?: (
     tool: ShapeGalleryItem,
     placement: Omit<DrawingPlacement, 'sheetId'>,
@@ -183,6 +188,13 @@ interface WorksheetProps {
   readonly onUpdatePictureStyle?: (drawingId: DocumentId, patch: PictureStylePatch) => void;
   readonly onUpdateShapeStyle?: (drawingId: DocumentId, patch: ShapeStylePatch) => void;
   readonly onUpdateShapeText?: (drawingId: DocumentId, text: string) => void;
+  readonly onShapeTextSelectionChange?: (selection: {
+    readonly drawingId: DocumentId;
+    readonly text: string;
+    readonly start: number;
+    readonly end: number;
+  } | undefined) => void;
+  readonly onExitEditPoints?: () => void;
   readonly onUpdateConnector?: (drawingId: DocumentId, patch: ConnectorPatch) => void;
   readonly onResetPicture?: (drawingId: DocumentId, resetSize?: boolean) => void;
   readonly onReorderDrawing?: (drawingId: DocumentId, action: DrawingReorderAction) => void;
@@ -202,6 +214,15 @@ interface WorksheetProps {
     drawingId: DocumentId,
     category: FormatPictureCategory,
     section?: FormatPictureSection,
+  ) => void;
+  readonly onEditPoints?: (drawingId: DocumentId) => void;
+  readonly onOpenDrawingHyperlink?: (drawingId: DocumentId) => void;
+  readonly onActivateDrawingHyperlink?: (drawingId: DocumentId) => void;
+  readonly onRemoveDrawingHyperlink?: (drawingId: DocumentId) => void;
+  readonly onOpenShapeFormatPane?: (
+    drawingId: DocumentId,
+    category: FormatShapeCategory,
+    section?: FormatShapeSection,
   ) => void;
   readonly showValidationCircles?: boolean;
   readonly onCommitValidationValue?: (point: Coordinate, value: string) => void;
@@ -397,6 +418,12 @@ export function Worksheet(props: WorksheetProps) {
     readonly startPoint?: ConnectorPoint;
     readonly endPoint?: ConnectorPoint;
   } | undefined>(undefined);
+  const marqueeRef = useRef<{
+    readonly pointerId: number;
+    readonly startX: number;
+    readonly startY: number;
+  } | null>(null);
+  const [marqueePreview, setMarqueePreview] = useState<FigureRect | undefined>(undefined);
   const [validationOpenSignal, setValidationOpenSignal] = useState(0);
   const [hoveredCommentCoord, setHoveredCommentCoord] = useState<Coordinate | undefined>(undefined);
   const commentKeySet = useMemo(() => {
@@ -1357,6 +1384,8 @@ export function Worksheet(props: WorksheetProps) {
     if (!node || resize.current || borderDrag.current || drawGestureRef.current) return;
     if (props.pendingDrawTool && !props.borderTool) {
       node.style.cursor = 'crosshair';
+    } else if (props.selectObjectsMode && !props.borderTool) {
+      node.style.cursor = 'crosshair';
     } else if (props.paintActive && !props.borderTool) {
       node.style.cursor = `url("${formatPainterCursor}") 6 6, crosshair`;
     } else if (!props.borderTool) {
@@ -1487,6 +1516,17 @@ export function Worksheet(props: WorksheetProps) {
       }
       props.onCancelDrawTool?.();
     }
+    if (props.selectObjectsMode && !props.borderTool) {
+      if (x >= left && y >= top && event.button === 0) {
+        marqueeRef.current = { pointerId: event.pointerId, startX: x, startY: y };
+        setMarqueePreview({ x, y, width: 1, height: 1 });
+        event.preventDefault();
+        node.setPointerCapture(event.pointerId);
+        focus();
+        return;
+      }
+      props.onCancelSelectObjects?.();
+    }
     if (props.borderTool) {
       if (x >= left && y >= top) {
         const start = borderHit(x, y, props.borderTool === 'erase');
@@ -1612,6 +1652,19 @@ export function Worksheet(props: WorksheetProps) {
       }
       return;
     }
+    const activeMarquee = marqueeRef.current;
+    if (activeMarquee && activeMarquee.pointerId === event.pointerId) {
+      node.style.cursor = 'crosshair';
+      const curX = event.clientX - bounds.left;
+      const curY = event.clientY - bounds.top;
+      setMarqueePreview({
+        x: Math.min(activeMarquee.startX, curX),
+        y: Math.min(activeMarquee.startY, curY),
+        width: Math.max(1, Math.abs(curX - activeMarquee.startX)),
+        height: Math.max(1, Math.abs(curY - activeMarquee.startY)),
+      });
+      return;
+    }
     const header = headerAt(event.clientX - bounds.left, event.clientY - bounds.top, true);
     const axis = header?.axis;
     const heading = header ?? headerAt(event.clientX - bounds.left, event.clientY - bounds.top, false);
@@ -1619,7 +1672,7 @@ export function Worksheet(props: WorksheetProps) {
       heading?.axis === 'row' ? `url("${selectRowCursor}") 14 8, default` :
       heading?.axis === 'column' ? `url("${selectColumnCursor}") 8 14, default` : props.borderTool === 'erase' ? `url("${eraseBorderCursor}") 7 17, cell` :
       props.borderTool ? `url("${drawBorderCursor}") 2 18, crosshair` :
-      props.pendingDrawTool ? 'crosshair' :
+      props.pendingDrawTool || props.selectObjectsMode ? 'crosshair' :
       props.paintActive ? `url("${formatPainterCursor}") 6 6, crosshair` : '';
     const stroke = borderDrag.current;
     if (stroke?.id === event.pointerId) {
@@ -1712,6 +1765,40 @@ export function Worksheet(props: WorksheetProps) {
       }
       return;
     }
+    const activeMarquee = marqueeRef.current;
+    if (activeMarquee?.pointerId === event.pointerId) {
+      marqueeRef.current = null;
+      setMarqueePreview(undefined);
+      if (event.type === 'pointerup') {
+        const node = event.currentTarget;
+        const bounds = node.getBoundingClientRect();
+        const origin = scrollOrigin(node);
+        const curX = event.clientX - bounds.left;
+        const curY = event.clientY - bounds.top;
+        const marquee = {
+          x: Math.min(activeMarquee.startX, curX),
+          y: Math.min(activeMarquee.startY, curY),
+          width: Math.max(1, Math.abs(curX - activeMarquee.startX)),
+          height: Math.max(1, Math.abs(curY - activeMarquee.startY)),
+        };
+        const hitIds: DocumentId[] = [];
+        for (const d of props.drawings ?? []) {
+          if (d.hidden || (d.kind === 'picture' && d.inCell === true)) continue;
+          const rect = drawingScreenRect(d.placement, rows, columns, scale, origin.x, origin.y, left, top);
+          if (!rect) continue;
+          if (
+            rect.x < marquee.x + marquee.width &&
+            rect.x + rect.width > marquee.x &&
+            rect.y < marquee.y + marquee.height &&
+            rect.y + rect.height > marquee.y
+          ) {
+            hitIds.push(d.id);
+          }
+        }
+        props.onSelectDrawings?.(hitIds);
+      }
+      return;
+    }
     const stroke = borderDrag.current;
     if (stroke?.id === event.pointerId) {
       borderDrag.current = null;
@@ -1769,6 +1856,13 @@ export function Worksheet(props: WorksheetProps) {
       props.onCancelDrawTool?.();
       return;
     }
+    if (props.selectObjectsMode && event.key === 'Escape') {
+      event.preventDefault();
+      marqueeRef.current = null;
+      setMarqueePreview(undefined);
+      props.onCancelSelectObjects?.();
+      return;
+    }
     if (props.pendingFigure && event.key === 'Escape') {
       event.preventDefault();
       props.onFigureCancel?.();
@@ -1785,6 +1879,11 @@ export function Worksheet(props: WorksheetProps) {
     if (selectedFigureId && event.key === 'Escape') {
       event.preventDefault();
       setSelectedFigureId(undefined);
+      return;
+    }
+    if (props.selectedDrawingIds && props.selectedDrawingIds.length > 0 && event.key === 'Escape') {
+      event.preventDefault();
+      props.onSelectDrawing?.(undefined);
       return;
     }
     if (props.rangePicking) {
@@ -2235,7 +2334,7 @@ export function Worksheet(props: WorksheetProps) {
           </>;
         })()}
       </div>
-      {((props.charts && props.charts.length > 0) || props.chartRangeHandle || (props.drawings && props.drawings.length > 0) || drawPreview) && (
+      {((props.charts && props.charts.length > 0) || props.chartRangeHandle || (props.drawings && props.drawings.length > 0) || drawPreview || marqueePreview) && (
         <div className="worksheet-floating-layer">
           {((props.charts && props.charts.length > 0) || props.chartRangeHandle) && (
             <ChartOverlay
@@ -2243,7 +2342,7 @@ export function Worksheet(props: WorksheetProps) {
               charts={props.charts ?? []}
               selectedChartId={props.selectedChartId}
               selectedElement={props.selectedChartElement}
-              rangePicking={!!props.rangePicking}
+              rangePicking={!!props.rangePicking || !!props.pendingDrawTool}
               rows={rows}
               columns={columns}
               scale={scale}
@@ -2279,6 +2378,8 @@ export function Worksheet(props: WorksheetProps) {
               activeCell={selection.anchor}
               selectedDrawingIds={props.selectedDrawingIds ?? []}
               cropMode={!!props.drawingCropMode}
+              {...(props.editPointsDrawingId !== undefined && { editPointsDrawingId: props.editPointsDrawingId })}
+              {...(props.onExitEditPoints && { onExitEditPoints: props.onExitEditPoints })}
               {...(props.autoEditDrawingId !== undefined && { autoEditDrawingId: props.autoEditDrawingId })}
               {...(props.onConsumedAutoEdit && { onConsumedAutoEdit: props.onConsumedAutoEdit })}
               snapToGrid={!!props.drawingSnapToGrid}
@@ -2287,7 +2388,7 @@ export function Worksheet(props: WorksheetProps) {
               canRegroup={!!props.canRegroupDrawings}
               canUngroup={!!props.canUngroupDrawings}
               hasClipboardDrawing={!!props.hasClipboardDrawing}
-              rangePicking={!!props.rangePicking}
+              rangePicking={!!props.rangePicking || !!props.pendingDrawTool}
               rows={rows}
               columns={columns}
               scale={scale}
@@ -2304,6 +2405,7 @@ export function Worksheet(props: WorksheetProps) {
               onUpdateStyle={(id, patch) => props.onUpdatePictureStyle?.(id, patch)}
               onUpdateShapeStyle={(id, patch) => props.onUpdateShapeStyle?.(id, patch)}
               onUpdateShapeText={(id, text) => props.onUpdateShapeText?.(id, text)}
+              {...(props.onShapeTextSelectionChange && { onShapeTextSelectionChange: props.onShapeTextSelectionChange })}
               onUpdateConnector={(id, patch) => props.onUpdateConnector?.(id, patch)}
               onResetPicture={(id, resetSize) => props.onResetPicture?.(id, resetSize)}
               onReorderDrawing={(id, action) => props.onReorderDrawing?.(id, action)}
@@ -2320,6 +2422,11 @@ export function Worksheet(props: WorksheetProps) {
               onDeleteDrawings={ids => props.onDeleteDrawings?.(ids)}
               onOpenAltText={id => props.onOpenPictureAltText?.(id)}
               onOpenFormatPane={(id, category, section) => props.onOpenPictureFormatPane?.(id, category, section)}
+              onEditPoints={id => props.onEditPoints?.(id)}
+              onOpenDrawingHyperlink={id => props.onOpenDrawingHyperlink?.(id)}
+              onActivateDrawingHyperlink={id => props.onActivateDrawingHyperlink?.(id)}
+              onRemoveDrawingHyperlink={id => props.onRemoveDrawingHyperlink?.(id)}
+              onOpenFormatShapePane={(id, category, section) => props.onOpenShapeFormatPane?.(id, category, section)}
               onFocusGrid={focus}
             />
           )}
@@ -2380,6 +2487,17 @@ export function Worksheet(props: WorksheetProps) {
                 )}
               </svg>
             </div>
+          )}
+          {marqueePreview && (
+            <div
+              className="worksheet-marquee-box"
+              aria-hidden="true"
+              style={{
+                transform: `translate3d(${marqueePreview.x}px, ${marqueePreview.y}px, 0)`,
+                width: Math.max(1, marqueePreview.width),
+                height: Math.max(1, marqueePreview.height),
+              }}
+            />
           )}
         </div>
       )}
@@ -2675,6 +2793,17 @@ export function Worksheet(props: WorksheetProps) {
             onToggleGroup={handleToggleOutline}
             onCollapseToLevel={handleOutlineLevel}
           />
+          {marqueePreview && (
+            <div
+              className="worksheet-marquee-box"
+              aria-hidden="true"
+              style={{
+                transform: `translate3d(${marqueePreview.x}px, ${marqueePreview.y}px, 0)`,
+                width: Math.max(1, marqueePreview.width),
+                height: Math.max(1, marqueePreview.height),
+              }}
+            />
+          )}
         </div>
       )}
       {outlineMeta.row.maxLevel > 0 && (
@@ -2690,6 +2819,17 @@ export function Worksheet(props: WorksheetProps) {
             onToggleGroup={handleToggleOutline}
             onCollapseToLevel={handleOutlineLevel}
           />
+          {marqueePreview && (
+            <div
+              className="worksheet-marquee-box"
+              aria-hidden="true"
+              style={{
+                transform: `translate3d(${marqueePreview.x}px, ${marqueePreview.y}px, 0)`,
+                width: Math.max(1, marqueePreview.width),
+                height: Math.max(1, marqueePreview.height),
+              }}
+            />
+          )}
         </div>
       )}
       {worksheetNode}

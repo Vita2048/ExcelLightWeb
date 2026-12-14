@@ -1,3 +1,9 @@
+import type {
+  ShapeCustomPoint,
+  ShapeCustomSubpath,
+  ShapeCustomVertex,
+} from './drawing';
+
 export const shapePresets = [
   // Open / Freeform Lines (rendered as shapes)
   'curve',
@@ -1973,4 +1979,356 @@ export function normalizeConnectorEndpoints(
     startPoint: { x: clamp01((x1 - x) / width), y: clamp01((y1 - y) / height) },
     endPoint: { x: clamp01((x2 - x) / width), y: clamp01((y2 - y) / height) },
   };
+}
+
+function roundNorm(v: number): number {
+  return Math.round(v * 10_000) / 10_000;
+}
+
+function svgArcToCubicSegments(
+  x1: number,
+  y1: number,
+  rxIn: number,
+  ryIn: number,
+  angleDeg: number,
+  largeArc: boolean,
+  sweep: boolean,
+  x2: number,
+  y2: number,
+): readonly { cp1: ShapeCustomPoint; cp2: ShapeCustomPoint; end: ShapeCustomPoint }[] {
+  if (x1 === x2 && y1 === y2) return [];
+  let rx = Math.abs(rxIn);
+  let ry = Math.abs(ryIn);
+  if (rx === 0 || ry === 0) {
+    return [{ cp1: { x: x1, y: y1 }, cp2: { x: x2, y: y2 }, end: { x: x2, y: y2 } }];
+  }
+  const phi = (angleDeg * Math.PI) / 180;
+  const cosPhi = Math.cos(phi);
+  const sinPhi = Math.sin(phi);
+  const dx2 = (x1 - x2) / 2;
+  const dy2 = (y1 - y2) / 2;
+  const x1p = cosPhi * dx2 + sinPhi * dy2;
+  const y1p = -sinPhi * dx2 + cosPhi * dy2;
+
+  const lambda = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry);
+  if (lambda > 1) {
+    const scale = Math.sqrt(lambda);
+    rx *= scale;
+    ry *= scale;
+  }
+
+  const rx2 = rx * rx;
+  const ry2 = ry * ry;
+  const x1p2 = x1p * x1p;
+  const y1p2 = y1p * y1p;
+  const num = Math.max(0, rx2 * ry2 - rx2 * y1p2 - ry2 * x1p2);
+  const den = rx2 * y1p2 + ry2 * x1p2;
+  const factor = den === 0 ? 0 : Math.sqrt(num / den) * (largeArc === sweep ? -1 : 1);
+  const cxp = factor * ((rx * y1p) / ry);
+  const cyp = factor * (-(ry * x1p) / rx);
+
+  const cx = cosPhi * cxp - sinPhi * cyp + (x1 + x2) / 2;
+  const cy = sinPhi * cxp + cosPhi * cyp + (y1 + y2) / 2;
+
+  const vectorAngle = (ux: number, uy: number, vx: number, vy: number) => {
+    const sign = ux * vy - uy * vx < 0 ? -1 : 1;
+    const dot = ux * vx + uy * vy;
+    const len = Math.hypot(ux, uy) * Math.hypot(vx, vy);
+    const ratio = len === 0 ? 1 : clampVal(dot / len, -1, 1);
+    return sign * Math.acos(ratio);
+  };
+
+  const ux = (x1p - cxp) / rx;
+  const uy = (y1p - cyp) / ry;
+  const vx = (-x1p - cxp) / rx;
+  const vy = (-y1p - cyp) / ry;
+  const theta1 = vectorAngle(1, 0, ux, uy);
+  let dTheta = vectorAngle(ux, uy, vx, vy);
+  if (!sweep && dTheta > 0) dTheta -= 2 * Math.PI;
+  if (sweep && dTheta < 0) dTheta += 2 * Math.PI;
+
+  const segCount = Math.max(1, Math.ceil(Math.abs(dTheta) / (Math.PI / 2)));
+  const delta = dTheta / segCount;
+  const alpha = (4 / 3) * Math.tan(delta / 4);
+
+  const mapPt = (px: number, py: number): ShapeCustomPoint => ({
+    x: cosPhi * rx * px - sinPhi * ry * py + cx,
+    y: sinPhi * rx * px + cosPhi * ry * py + cy,
+  });
+
+  const segments: { cp1: ShapeCustomPoint; cp2: ShapeCustomPoint; end: ShapeCustomPoint }[] = [];
+  for (let i = 0; i < segCount; i++) {
+    const t1 = theta1 + i * delta;
+    const t2 = theta1 + (i + 1) * delta;
+    const cos1 = Math.cos(t1);
+    const sin1 = Math.sin(t1);
+    const cos2 = Math.cos(t2);
+    const sin2 = Math.sin(t2);
+    segments.push({
+      cp1: mapPt(cos1 - alpha * sin1, sin1 + alpha * cos1),
+      cp2: mapPt(cos2 + alpha * sin2, sin2 - alpha * cos2),
+      end: mapPt(cos2, sin2),
+    });
+  }
+  return segments;
+}
+
+export function extractCustomPathsFromPreset(
+  preset: ShapePreset,
+  adjustments?: Readonly<Record<string, number>>,
+): readonly ShapeCustomSubpath[] {
+  const geom = buildShapeSvgPaths(preset, 100, 100, adjustments);
+  const subpaths: ShapeCustomSubpath[] = [];
+
+  for (const seg of geom.paths) {
+    const tokens = seg.d.match(/[MmLlHhVvCcQqAaZz]|[-+]?(?:\d*\.\d+|\d+)(?:[eE][-+]?\d+)?/g) ?? [];
+    let idx = 0;
+    let cmd = '';
+    let curX = 0;
+    let curY = 0;
+    let startX = 0;
+    let startY = 0;
+    let currentPts: ShapeCustomVertex[] = [];
+
+    const flushSubpath = (closed: boolean) => {
+      if (currentPts.length === 0) return;
+      const pts = [...currentPts];
+      if (closed && pts.length > 2) {
+        const first = pts[0]!;
+        const last = pts[pts.length - 1]!;
+        if (Math.hypot(last.x - first.x, last.y - first.y) < 0.004 && last.kind !== 'cubic') {
+          pts.pop();
+        }
+      }
+      subpaths.push({
+        points: pts,
+        closed,
+        ...(seg.fillRule && { fillRule: seg.fillRule }),
+        ...(seg.noFill && { noFill: true }),
+        ...(seg.noStroke && { noStroke: true }),
+      });
+      currentPts = [];
+    };
+
+    const nextNum = () => Number(tokens[idx++]);
+    const isNum = () => idx < tokens.length && !/^[A-Za-z]$/u.test(tokens[idx]!);
+
+    while (idx < tokens.length) {
+      const tok = tokens[idx]!;
+      if (/^[A-Za-z]$/u.test(tok)) {
+        cmd = tok;
+        idx++;
+        if (cmd === 'Z' || cmd === 'z') {
+          flushSubpath(true);
+          curX = startX;
+          curY = startY;
+          continue;
+        }
+      }
+      if (!isNum()) continue;
+
+      if (cmd === 'M' || cmd === 'm') {
+        const rel = cmd === 'm';
+        const nx = (rel ? curX : 0) + nextNum();
+        const ny = (rel ? curY : 0) + nextNum();
+        flushSubpath(false);
+        curX = nx;
+        curY = ny;
+        startX = nx;
+        startY = ny;
+        currentPts.push({ x: roundNorm(nx / 100), y: roundNorm(ny / 100), kind: 'line' });
+        cmd = rel ? 'l' : 'L';
+      } else if (cmd === 'L' || cmd === 'l') {
+        const rel = cmd === 'l';
+        curX = (rel ? curX : 0) + nextNum();
+        curY = (rel ? curY : 0) + nextNum();
+        currentPts.push({ x: roundNorm(curX / 100), y: roundNorm(curY / 100), kind: 'line' });
+      } else if (cmd === 'H' || cmd === 'h') {
+        const rel = cmd === 'h';
+        curX = (rel ? curX : 0) + nextNum();
+        currentPts.push({ x: roundNorm(curX / 100), y: roundNorm(curY / 100), kind: 'line' });
+      } else if (cmd === 'V' || cmd === 'v') {
+        const rel = cmd === 'v';
+        curY = (rel ? curY : 0) + nextNum();
+        currentPts.push({ x: roundNorm(curX / 100), y: roundNorm(curY / 100), kind: 'line' });
+      } else if (cmd === 'C' || cmd === 'c') {
+        const rel = cmd === 'c';
+        const ox = rel ? curX : 0;
+        const oy = rel ? curY : 0;
+        const c1x = ox + nextNum();
+        const c1y = oy + nextNum();
+        const c2x = ox + nextNum();
+        const c2y = oy + nextNum();
+        const nx = ox + nextNum();
+        const ny = oy + nextNum();
+        curX = nx;
+        curY = ny;
+        currentPts.push({
+          x: roundNorm(nx / 100),
+          y: roundNorm(ny / 100),
+          kind: 'cubic',
+          cp1: { x: roundNorm(c1x / 100), y: roundNorm(c1y / 100) },
+          cp2: { x: roundNorm(c2x / 100), y: roundNorm(c2y / 100) },
+        });
+      } else if (cmd === 'Q' || cmd === 'q') {
+        const rel = cmd === 'q';
+        const ox = rel ? curX : 0;
+        const oy = rel ? curY : 0;
+        const qx = ox + nextNum();
+        const qy = oy + nextNum();
+        const nx = ox + nextNum();
+        const ny = oy + nextNum();
+        const c1x = curX + (2 / 3) * (qx - curX);
+        const c1y = curY + (2 / 3) * (qy - curY);
+        const c2x = nx + (2 / 3) * (qx - nx);
+        const c2y = ny + (2 / 3) * (qy - ny);
+        curX = nx;
+        curY = ny;
+        currentPts.push({
+          x: roundNorm(nx / 100),
+          y: roundNorm(ny / 100),
+          kind: 'cubic',
+          cp1: { x: roundNorm(c1x / 100), y: roundNorm(c1y / 100) },
+          cp2: { x: roundNorm(c2x / 100), y: roundNorm(c2y / 100) },
+        });
+      } else if (cmd === 'A' || cmd === 'a') {
+        const rel = cmd === 'a';
+        const rx = nextNum();
+        const ry = nextNum();
+        const xRot = nextNum();
+        const largeArc = nextNum() !== 0;
+        const sweep = nextNum() !== 0;
+        const nx = (rel ? curX : 0) + nextNum();
+        const ny = (rel ? curY : 0) + nextNum();
+        const arcSegs = svgArcToCubicSegments(curX, curY, rx, ry, xRot, largeArc, sweep, nx, ny);
+        for (const arcSeg of arcSegs) {
+          currentPts.push({
+            x: roundNorm(arcSeg.end.x / 100),
+            y: roundNorm(arcSeg.end.y / 100),
+            kind: 'cubic',
+            cp1: { x: roundNorm(arcSeg.cp1.x / 100), y: roundNorm(arcSeg.cp1.y / 100) },
+            cp2: { x: roundNorm(arcSeg.cp2.x / 100), y: roundNorm(arcSeg.cp2.y / 100) },
+          });
+        }
+        curX = nx;
+        curY = ny;
+      } else {
+        idx++;
+      }
+    }
+    flushSubpath(false);
+  }
+
+  return subpaths;
+}
+
+export function buildSvgPathsFromCustomPaths(
+  customPaths: readonly ShapeCustomSubpath[],
+  width: number,
+  height: number,
+): readonly ShapeSvgPathSegment[] {
+  const buildSubpathD = (sub: ShapeCustomSubpath): string => {
+    if (sub.points.length === 0) return '';
+    const cmds: string[] = [];
+    const p0 = sub.points[0]!;
+    cmds.push(`M ${fmt(p0.x * width)} ${fmt(p0.y * height)}`);
+    for (let i = 1; i < sub.points.length; i++) {
+      const pt = sub.points[i]!;
+      if (pt.kind === 'cubic' && pt.cp1 && pt.cp2) {
+        cmds.push(
+          `C ${fmt(pt.cp1.x * width)} ${fmt(pt.cp1.y * height)} ` +
+          `${fmt(pt.cp2.x * width)} ${fmt(pt.cp2.y * height)} ` +
+          `${fmt(pt.x * width)} ${fmt(pt.y * height)}`,
+        );
+      } else {
+        cmds.push(`L ${fmt(pt.x * width)} ${fmt(pt.y * height)}`);
+      }
+    }
+    if (sub.closed) cmds.push('Z');
+    return cmds.join(' ');
+  };
+
+  const segments: ShapeSvgPathSegment[] = [];
+  let i = 0;
+  while (i < customPaths.length) {
+    const sub = customPaths[i]!;
+    if (sub.fillRule === 'evenodd') {
+      const parts = [buildSubpathD(sub)];
+      let j = i + 1;
+      while (
+        j < customPaths.length &&
+        customPaths[j]!.fillRule === 'evenodd' &&
+        Boolean(customPaths[j]!.noFill) === Boolean(sub.noFill) &&
+        Boolean(customPaths[j]!.noStroke) === Boolean(sub.noStroke)
+      ) {
+        parts.push(buildSubpathD(customPaths[j]!));
+        j++;
+      }
+      segments.push({
+        d: parts.filter(Boolean).join(' '),
+        fillRule: 'evenodd',
+        ...(sub.noFill && { noFill: true }),
+        ...(sub.noStroke && { noStroke: true }),
+      });
+      i = j;
+      continue;
+    }
+    const d = buildSubpathD(sub);
+    if (d) {
+      segments.push({
+        d,
+        ...(sub.fillRule && { fillRule: sub.fillRule }),
+        ...(sub.noFill && { noFill: true }),
+        ...(sub.noStroke && { noStroke: true }),
+      });
+    }
+    i++;
+  }
+  return segments;
+}
+
+export function moveCustomPathVertex(
+  customPaths: readonly ShapeCustomSubpath[],
+  subIndex: number,
+  pointIndex: number,
+  rawX: number,
+  rawY: number,
+): ShapeCustomSubpath[] {
+  const nextX = roundNorm(clampVal(rawX, -1, 2));
+  const nextY = roundNorm(clampVal(rawY, -1, 2));
+  return customPaths.map((sub, sIdx) => {
+    if (sIdx !== subIndex || pointIndex < 0 || pointIndex >= sub.points.length) return sub;
+    const prevPt = sub.points[pointIndex]!;
+    const dx = nextX - prevPt.x;
+    const dy = nextY - prevPt.y;
+    const nextOutgoingIdx = pointIndex + 1 < sub.points.length
+      ? pointIndex + 1
+      : (sub.closed ? 0 : -1);
+
+    const updatedPts = sub.points.map((pt, pIdx) => {
+      let nextPt = pt;
+      if (pIdx === pointIndex) {
+        nextPt = {
+          ...nextPt,
+          x: nextX,
+          y: nextY,
+          ...(nextPt.cp2 && {
+            cp2: { x: roundNorm(nextPt.cp2.x + dx), y: roundNorm(nextPt.cp2.y + dy) },
+          }),
+        };
+      }
+      if (pIdx === nextOutgoingIdx && nextPt.cp1) {
+        nextPt = {
+          ...nextPt,
+          cp1: { x: roundNorm(nextPt.cp1.x + dx), y: roundNorm(nextPt.cp1.y + dy) },
+        };
+      }
+      return nextPt;
+    });
+
+    return {
+      ...sub,
+      points: updatedPts,
+    };
+  });
 }
