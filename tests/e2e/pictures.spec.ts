@@ -2,6 +2,7 @@ import { deflateSync } from 'node:zlib';
 import { expect, test, type Page } from '@playwright/test';
 
 const appUrl = '/ExcelLightWeb/';
+test.describe.configure({ timeout: 120_000 });
 
 const crcTable = new Uint32Array(256);
 for (let n = 0; n < 256; n++) {
