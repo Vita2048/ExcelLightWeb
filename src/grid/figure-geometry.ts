@@ -180,11 +180,12 @@ export function drawingPlacementFromRect(
   rows: GridAxis,
   columns: GridAxis,
   scale: number,
+  minSize = 24,
 ): Pick<DrawingPlacement, 'row' | 'column' | 'offsetX' | 'offsetY' | 'width' | 'height'> {
   const maxWidth = columns.total / scale;
   const maxHeight = rows.total / scale;
-  const width = clamp(rect.width, 24, Math.min(4096, maxWidth));
-  const height = clamp(rect.height, 24, Math.min(4096, maxHeight));
+  const width = clamp(rect.width, minSize, Math.min(4096, maxWidth));
+  const height = clamp(rect.height, minSize, Math.min(4096, maxHeight));
   const x = clamp(rect.x, 0, Math.max(0, maxWidth - width));
   const y = clamp(rect.y, 0, Math.max(0, maxHeight - height));
   const firstColumn = columns.at(x * scale);

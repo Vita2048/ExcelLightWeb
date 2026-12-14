@@ -4,20 +4,28 @@ import {
   encodeBase64Bytes,
   inspectMediaBytes,
   mediaLimits,
+  nextConnectorName,
   nextPictureName,
+  nextShapeName,
   pruneUnreferencedMedia,
+  type ConnectorObject,
+  type ConnectorPoint,
   type DrawingBorderStyle,
+  type DrawingFillStyle,
   type DrawingObject,
   type DrawingPlacement,
   type DrawingPlacementMode,
+  type DrawingTextStyle,
   type MediaAsset,
   type MediaMimeType,
   type PictureAdjustments,
   type PictureCrop,
   type PictureEffects,
   type PictureObject,
+  type ShapeObject,
 } from '../core/drawing';
-import type { DocumentId, IdFactory, WorkbookDocument } from '../core/workbook';
+import type { ConnectorArrowHead, ConnectorRouting, ShapePreset } from '../core/shape-geometry';
+import type { AxisDimension, DocumentId, IdFactory, SheetDocument, WorkbookDocument } from '../core/workbook';
 import { ordinalNameKey, requireDocument } from '../core/workbook-validation';
 import type { WorkbookSnapshot } from './workbook-protocol';
 import type { StructureCommand } from './workbook-session';
@@ -82,6 +90,10 @@ function replaceDrawingsAndMedia(
   };
 }
 
+function isFloatingDrawing(drawing: DrawingObject): boolean {
+  return !(drawing.kind === 'picture' && drawing.inCell) && !drawing.hidden;
+}
+
 export function nextSheetFloatingZIndex(document: WorkbookDocument, sheetId: DocumentId): number {
   let maxZ = 0;
   for (const chart of document.charts ?? []) {
@@ -90,7 +102,7 @@ export function nextSheetFloatingZIndex(document: WorkbookDocument, sheetId: Doc
     }
   }
   for (const drawing of document.drawings ?? []) {
-    if (drawing.placement.sheetId === sheetId) {
+    if (drawing.placement.sheetId === sheetId && isFloatingDrawing(drawing)) {
       maxZ = Math.max(maxZ, drawing.placement.zIndex ?? 0);
     }
   }
@@ -373,6 +385,47 @@ export function resetPicture(
   };
 }
 
+interface FloatingBox {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+function axisOffset(
+  entries: readonly AxisDimension[] | undefined,
+  defaultSize: number,
+  index: number,
+): number {
+  let offset = Math.max(0, index - 1) * defaultSize;
+  if (!entries) return offset;
+  for (const entry of entries) {
+    if (entry.index >= 1 && entry.index < index) {
+      const actualSize = entry.hidden ? 0 : (entry.size ?? defaultSize);
+      offset += actualSize - defaultSize;
+    }
+  }
+  return offset;
+}
+
+function floatingRectForPlacement(
+  sheet: SheetDocument | undefined,
+  placement: Pick<DrawingPlacement, 'row' | 'column' | 'offsetX' | 'offsetY' | 'width' | 'height'>,
+): FloatingBox {
+  const defaultRow = sheet?.defaultRowHeight ?? 26;
+  const defaultCol = sheet?.defaultColumnWidth ?? 96;
+  return {
+    x: axisOffset(sheet?.columns, defaultCol, placement.column) + placement.offsetX,
+    y: axisOffset(sheet?.rows, defaultRow, placement.row) + placement.offsetY,
+    width: Math.max(1, placement.width),
+    height: Math.max(1, placement.height),
+  };
+}
+
+function rectsOverlap(a: FloatingBox, b: FloatingBox): boolean {
+  return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+}
+
 export function reorderDrawing(
   basis: WorkbookSnapshot,
   drawingId: DocumentId,
@@ -383,40 +436,65 @@ export function reorderDrawing(
   const current = existingDrawings.find(item => item.id === drawingId);
   requireDocument(current, 'Drawing no longer exists.');
   const sheetId = current.placement.sheetId;
+  const sheet = basis.document.sheets.find(item => item.id === sheetId);
 
   type FloatingRef = {
     readonly kind: 'chart' | 'drawing';
     readonly id: DocumentId;
     readonly zIndex: number;
     readonly order: number;
+    readonly rect: FloatingBox;
   };
 
   const combined: FloatingRef[] = [];
   existingCharts.forEach((chart, idx) => {
     if (chart.placement.sheetId === sheetId) {
-      combined.push({ kind: 'chart', id: chart.id, zIndex: chart.placement.zIndex ?? idx + 1, order: idx });
+      combined.push({
+        kind: 'chart',
+        id: chart.id,
+        zIndex: chart.placement.zIndex ?? idx + 1,
+        order: idx,
+        rect: floatingRectForPlacement(sheet, chart.placement),
+      });
     }
   });
   existingDrawings.forEach((drawing, idx) => {
-    if (drawing.placement.sheetId === sheetId) {
+    if (drawing.placement.sheetId === sheetId && (isFloatingDrawing(drawing) || drawing.id === drawingId)) {
       combined.push({
         kind: 'drawing',
         id: drawing.id,
         zIndex: drawing.placement.zIndex ?? existingCharts.length + idx + 1,
         order: existingCharts.length + idx,
+        rect: floatingRectForPlacement(sheet, drawing.placement),
       });
     }
   });
 
   combined.sort((a, b) => a.zIndex - b.zIndex || a.order - b.order);
-  const orderedIds = combined.map(entry => ({ kind: entry.kind, id: entry.id }));
+  const orderedIds = combined.map(entry => ({ kind: entry.kind, id: entry.id, rect: entry.rect }));
   const pos = orderedIds.findIndex(entry => entry.kind === 'drawing' && entry.id === drawingId);
   if (pos >= 0 && orderedIds.length > 1) {
-    const [moved] = orderedIds.splice(pos, 1);
-    if (action === 'bringToFront') orderedIds.push(moved!);
-    else if (action === 'sendToBack') orderedIds.unshift(moved!);
-    else if (action === 'bringForward') orderedIds.splice(Math.min(orderedIds.length, pos + 1), 0, moved!);
-    else orderedIds.splice(Math.max(0, pos - 1), 0, moved!);
+    const moved = orderedIds[pos]!;
+    orderedIds.splice(pos, 1);
+    if (action === 'bringToFront') {
+      orderedIds.push(moved);
+    } else if (action === 'sendToBack') {
+      orderedIds.unshift(moved);
+    } else if (action === 'bringForward') {
+      const overlapRel = orderedIds.findIndex((entry, idx) => idx >= pos && rectsOverlap(moved.rect, entry.rect));
+      const dest = overlapRel >= 0 ? overlapRel + 1 : Math.min(orderedIds.length, pos + 1);
+      orderedIds.splice(dest, 0, moved);
+    } else {
+      let overlapRel = -1;
+      for (let idx = pos - 1; idx >= 0; idx -= 1) {
+        if (rectsOverlap(moved.rect, orderedIds[idx]!.rect)) {
+          overlapRel = idx;
+          break;
+        }
+      }
+      const dest = overlapRel >= 0 ? overlapRel : Math.max(0, pos - 1);
+      orderedIds.splice(dest, 0, moved);
+    }
   }
 
   const chartZ = new Map<DocumentId, number>();
@@ -439,7 +517,7 @@ export function reorderDrawing(
 
   return {
     kind: 'structure',
-    label: 'Reorder Picture',
+    label: 'Reorder Drawing',
     document: replaceDrawingsAndMedia(basis.document, nextDrawings, basis.document.media, nextCharts),
   };
 }
@@ -453,6 +531,463 @@ export function deleteDrawing(basis: WorkbookSnapshot, drawingId: DocumentId): S
     document: replaceDrawingsAndMedia(
       basis.document,
       existing.filter(item => item.id !== drawingId),
+    ),
+  };
+}
+
+export interface InsertShapeInput {
+  readonly preset: ShapePreset;
+  readonly placement: {
+    readonly sheetId: DocumentId;
+    readonly row: number;
+    readonly column: number;
+    readonly offsetX?: number;
+    readonly offsetY?: number;
+    readonly width?: number;
+    readonly height?: number;
+    readonly mode?: DrawingPlacementMode;
+    readonly zIndex?: number;
+    readonly rotation?: number;
+    readonly flipH?: boolean;
+    readonly flipV?: boolean;
+  };
+  readonly name?: string;
+  readonly fill?: DrawingFillStyle;
+  readonly outline?: DrawingBorderStyle;
+  readonly opacity?: number;
+  readonly adjustments?: Readonly<Record<string, number>>;
+  readonly text?: string;
+  readonly textStyle?: DrawingTextStyle;
+  readonly lockAspectRatio?: boolean;
+  readonly altText?: string;
+}
+
+export interface ShapeStylePatch {
+  readonly name?: string;
+  readonly fill?: DrawingFillStyle | null;
+  readonly outline?: DrawingBorderStyle | null;
+  readonly opacity?: number | null;
+  readonly adjustments?: Readonly<Record<string, number>> | null;
+  readonly textStyle?: DrawingTextStyle | null;
+  readonly lockAspectRatio?: boolean;
+  readonly altText?: string | null;
+  readonly decorative?: boolean;
+  readonly hidden?: boolean;
+}
+
+export interface InsertConnectorInput {
+  readonly routing: ConnectorRouting;
+  readonly placement: {
+    readonly sheetId: DocumentId;
+    readonly row: number;
+    readonly column: number;
+    readonly offsetX?: number;
+    readonly offsetY?: number;
+    readonly width?: number;
+    readonly height?: number;
+    readonly mode?: DrawingPlacementMode;
+    readonly zIndex?: number;
+    readonly rotation?: number;
+    readonly flipH?: boolean;
+    readonly flipV?: boolean;
+  };
+  readonly name?: string;
+  readonly startPoint?: ConnectorPoint;
+  readonly endPoint?: ConnectorPoint;
+  readonly startArrow?: ConnectorArrowHead;
+  readonly endArrow?: ConnectorArrowHead;
+  readonly outline?: DrawingBorderStyle;
+  readonly opacity?: number;
+  readonly adjustments?: Readonly<Record<string, number>>;
+  readonly altText?: string;
+}
+
+export interface ConnectorPatch {
+  readonly name?: string;
+  readonly routing?: ConnectorRouting;
+  readonly placement?: Partial<DrawingPlacement>;
+  readonly startPoint?: ConnectorPoint;
+  readonly endPoint?: ConnectorPoint;
+  readonly startArrow?: ConnectorArrowHead;
+  readonly endArrow?: ConnectorArrowHead;
+  readonly outline?: DrawingBorderStyle | null;
+  readonly opacity?: number | null;
+  readonly adjustments?: Readonly<Record<string, number>> | null;
+  readonly altText?: string | null;
+  readonly decorative?: boolean;
+  readonly hidden?: boolean;
+}
+
+function defaultShapeAppearance(preset: ShapePreset): {
+  readonly fill: DrawingFillStyle;
+  readonly outline: DrawingBorderStyle;
+  readonly textStyle: DrawingTextStyle;
+  readonly width: number;
+  readonly height: number;
+} {
+  if (preset === 'textBox') {
+    return {
+      fill: { kind: 'solid', colorRgb: '202020' },
+      outline: { colorRgb: '5A6678', width: 1, dash: 'solid' },
+      textStyle: { fontFamily: 'Calibri', fontSize: 11, colorRgb: 'F0F0F0', align: 'left', verticalAlign: 'top' },
+      width: 160,
+      height: 80,
+    };
+  }
+  if (preset === 'curve' || preset === 'scribble' || preset === 'arc') {
+    return {
+      fill: { kind: 'none' },
+      outline: { colorRgb: '5B9BD5', width: 2, dash: 'solid' },
+      textStyle: { fontFamily: 'Calibri', fontSize: 11, colorRgb: 'FFFFFF', align: 'center', verticalAlign: 'middle' },
+      width: 120,
+      height: 72,
+    };
+  }
+  return {
+    fill: { kind: 'solid', colorRgb: '4472C4' },
+    outline: { colorRgb: '2F5597', width: 1.5, dash: 'solid' },
+    textStyle: { fontFamily: 'Calibri', fontSize: 11, colorRgb: 'FFFFFF', align: 'center', verticalAlign: 'middle' },
+    width: 120,
+    height: 72,
+  };
+}
+
+function buildFloatingPlacement(
+  document: WorkbookDocument,
+  input: InsertShapeInput['placement'] | InsertConnectorInput['placement'],
+  fallbackWidth: number,
+  fallbackHeight: number,
+): DrawingPlacement {
+  return {
+    sheetId: input.sheetId,
+    row: input.row,
+    column: input.column,
+    offsetX: input.offsetX ?? 0,
+    offsetY: input.offsetY ?? 0,
+    width: input.width ?? fallbackWidth,
+    height: input.height ?? fallbackHeight,
+    ...(input.mode !== undefined && { mode: input.mode }),
+    zIndex: input.zIndex ?? nextSheetFloatingZIndex(document, input.sheetId),
+    ...(input.rotation !== undefined && { rotation: input.rotation }),
+    ...(input.flipH !== undefined && { flipH: input.flipH }),
+    ...(input.flipV !== undefined && { flipV: input.flipV }),
+  };
+}
+
+function validateUniqueDrawingName(
+  existing: readonly DrawingObject[],
+  candidateName: string,
+  excludeId?: DocumentId,
+): string {
+  const name = candidateName.trim();
+  requireDocument(name.length > 0 && name.length <= 255, 'Drawing requires a valid name.');
+  const nameKey = ordinalNameKey(name);
+  requireDocument(
+    !existing.some(item => item.id !== excludeId && ordinalNameKey(item.name) === nameKey),
+    'A drawing with this name already exists.',
+  );
+  return name;
+}
+
+export function insertShape(
+  basis: WorkbookSnapshot,
+  input: InsertShapeInput,
+  makeId: IdFactory,
+): StructureCommand {
+  const { document } = basis;
+  requireDocument(
+    document.sheets.some(sheet => sheet.id === input.placement.sheetId),
+    'Shape target worksheet no longer exists.',
+  );
+  const existing = document.drawings ?? [];
+  requireDocument(
+    existing.length < mediaLimits.maxDrawingsPerWorkbook,
+    `A workbook may contain at most ${mediaLimits.maxDrawingsPerWorkbook} drawings.`,
+  );
+
+  const name = validateUniqueDrawingName(
+    existing,
+    input.name ?? nextShapeName(document, input.preset),
+  );
+  const defaults = defaultShapeAppearance(input.preset);
+  const shape: ShapeObject = {
+    kind: 'shape',
+    id: makeId(),
+    name,
+    preset: input.preset,
+    placement: buildFloatingPlacement(document, input.placement, defaults.width, defaults.height),
+    fill: input.fill ?? defaults.fill,
+    outline: input.outline ?? defaults.outline,
+    ...(input.opacity !== undefined && input.opacity !== 1 && { opacity: input.opacity }),
+    ...(input.adjustments !== undefined && { adjustments: input.adjustments }),
+    ...(input.text !== undefined && input.text.length > 0 && { text: input.text }),
+    textStyle: input.textStyle ?? defaults.textStyle,
+    ...(input.lockAspectRatio !== undefined && { lockAspectRatio: input.lockAspectRatio }),
+    ...(input.altText !== undefined && input.altText.length > 0 && { altText: input.altText }),
+  };
+
+  return {
+    kind: 'structure',
+    label: input.preset === 'textBox' ? 'Insert Text Box' : 'Insert Shape',
+    document: replaceDrawingsAndMedia(document, [...existing, shape]),
+  };
+}
+
+export function insertConnector(
+  basis: WorkbookSnapshot,
+  input: InsertConnectorInput,
+  makeId: IdFactory,
+): StructureCommand {
+  const { document } = basis;
+  requireDocument(
+    document.sheets.some(sheet => sheet.id === input.placement.sheetId),
+    'Connector target worksheet no longer exists.',
+  );
+  const existing = document.drawings ?? [];
+  requireDocument(
+    existing.length < mediaLimits.maxDrawingsPerWorkbook,
+    `A workbook may contain at most ${mediaLimits.maxDrawingsPerWorkbook} drawings.`,
+  );
+
+  const name = validateUniqueDrawingName(
+    existing,
+    input.name ?? nextConnectorName(document, input.routing),
+  );
+  const connector: ConnectorObject = {
+    kind: 'connector',
+    id: makeId(),
+    name,
+    routing: input.routing,
+    placement: buildFloatingPlacement(document, input.placement, 120, 60),
+    startPoint: input.startPoint ?? { x: 0, y: 0 },
+    endPoint: input.endPoint ?? { x: 1, y: 1 },
+    ...(input.startArrow && input.startArrow !== 'none' && { startArrow: input.startArrow }),
+    ...(input.endArrow && input.endArrow !== 'none' && { endArrow: input.endArrow }),
+    outline: input.outline ?? { colorRgb: '5B9BD5', width: 2, dash: 'solid' },
+    ...(input.opacity !== undefined && input.opacity !== 1 && { opacity: input.opacity }),
+    ...(input.adjustments !== undefined && { adjustments: input.adjustments }),
+    ...(input.altText !== undefined && input.altText.length > 0 && { altText: input.altText }),
+  };
+
+  return {
+    kind: 'structure',
+    label: 'Insert Line',
+    document: replaceDrawingsAndMedia(document, [...existing, connector]),
+  };
+}
+
+export function updateShapeStyle(
+  basis: WorkbookSnapshot,
+  drawingId: DocumentId,
+  patch: ShapeStylePatch,
+): StructureCommand {
+  const existing = basis.document.drawings ?? [];
+  const current = existing.find(item => item.id === drawingId);
+  requireDocument(current && current.kind === 'shape', 'Shape no longer exists.');
+
+  const nextName = patch.name !== undefined
+    ? validateUniqueDrawingName(existing, patch.name, drawingId)
+    : current.name;
+
+  const next: Record<string, unknown> = { ...current, name: nextName };
+  if (patch.fill !== undefined) {
+    if (patch.fill === null) delete next.fill;
+    else next.fill = patch.fill;
+  }
+  if (patch.outline !== undefined) {
+    if (patch.outline === null || (patch.outline.colorRgb === undefined && patch.outline.width === undefined && patch.outline.dash === undefined)) {
+      delete next.outline;
+    } else {
+      next.outline = patch.outline;
+    }
+  }
+  if (patch.opacity !== undefined) {
+    if (patch.opacity === null || patch.opacity === 1) delete next.opacity;
+    else next.opacity = patch.opacity;
+  }
+  if (patch.adjustments !== undefined) {
+    if (patch.adjustments === null || Object.keys(patch.adjustments).length === 0) delete next.adjustments;
+    else next.adjustments = patch.adjustments;
+  }
+  if (patch.textStyle !== undefined) {
+    if (patch.textStyle === null) delete next.textStyle;
+    else next.textStyle = { ...current.textStyle, ...patch.textStyle };
+  }
+  if (patch.lockAspectRatio !== undefined) {
+    next.lockAspectRatio = patch.lockAspectRatio;
+  }
+  if (patch.altText !== undefined) {
+    if (patch.altText === null || patch.altText === '') delete next.altText;
+    else next.altText = patch.altText;
+  }
+  if (patch.decorative !== undefined) {
+    if (!patch.decorative) delete next.decorative;
+    else next.decorative = true;
+  }
+  if (patch.hidden !== undefined) {
+    if (!patch.hidden) delete next.hidden;
+    else next.hidden = true;
+  }
+
+  const updated = next as unknown as ShapeObject;
+  return {
+    kind: 'structure',
+    label: 'Format Shape',
+    document: replaceDrawingsAndMedia(
+      basis.document,
+      existing.map(item => (item.id === drawingId ? updated : item)),
+    ),
+  };
+}
+
+export function updateShapesTextStyle(
+  basis: WorkbookSnapshot,
+  drawingIds: readonly DocumentId[],
+  textStyle: Partial<DrawingTextStyle>,
+): StructureCommand {
+  let currentDoc = basis.document;
+  for (const drawingId of drawingIds) {
+    currentDoc = updateShapeStyle({ ...basis, document: currentDoc }, drawingId, { textStyle }).document;
+  }
+  return {
+    kind: 'structure',
+    label: 'Align Shape Text',
+    document: currentDoc,
+  };
+}
+
+export function updateShapeText(
+  basis: WorkbookSnapshot,
+  drawingId: DocumentId,
+  text: string,
+  textStyle?: DrawingTextStyle,
+): StructureCommand {
+  const existing = basis.document.drawings ?? [];
+  const current = existing.find(item => item.id === drawingId);
+  requireDocument(current && current.kind === 'shape', 'Shape no longer exists.');
+  requireDocument(text.length <= 32_767, 'Shape text exceeds maximum length.');
+
+  const { text: _prevText, ...rest } = current;
+  const mergedTextStyle = textStyle ? { ...current.textStyle, ...textStyle } : current.textStyle;
+  const updated: ShapeObject = {
+    ...rest,
+    ...(text.length > 0 ? { text } : {}),
+    ...(mergedTextStyle ? { textStyle: mergedTextStyle } : {}),
+  };
+
+  return {
+    kind: 'structure',
+    label: 'Edit Shape Text',
+    document: replaceDrawingsAndMedia(
+      basis.document,
+      existing.map(item => (item.id === drawingId ? updated : item)),
+    ),
+  };
+}
+
+export function convertShapePreset(
+  basis: WorkbookSnapshot,
+  drawingId: DocumentId,
+  nextPreset: ShapePreset,
+): StructureCommand {
+  const existing = basis.document.drawings ?? [];
+  const current = existing.find(item => item.id === drawingId);
+  requireDocument(current && current.kind === 'shape', 'Shape no longer exists.');
+  const { adjustments: _prevAdj, ...rest } = current;
+  const updated: ShapeObject = {
+    ...rest,
+    preset: nextPreset,
+  };
+  return {
+    kind: 'structure',
+    label: 'Change Shape',
+    document: replaceDrawingsAndMedia(
+      basis.document,
+      existing.map(item => (item.id === drawingId ? updated : item)),
+    ),
+  };
+}
+
+export function updateConnector(
+  basis: WorkbookSnapshot,
+  drawingId: DocumentId,
+  patch: ConnectorPatch,
+): StructureCommand {
+  const existing = basis.document.drawings ?? [];
+  const current = existing.find(item => item.id === drawingId);
+  requireDocument(current && current.kind === 'connector', 'Connector no longer exists.');
+
+  const nextName = patch.name !== undefined
+    ? validateUniqueDrawingName(existing, patch.name, drawingId)
+    : current.name;
+
+  let nextPlacement = current.placement;
+  if (patch.placement) {
+    if (patch.placement.sheetId !== undefined) {
+      requireDocument(
+        basis.document.sheets.some(sheet => sheet.id === patch.placement!.sheetId),
+        'Target worksheet no longer exists.',
+      );
+    }
+    const merged = { ...current.placement, ...patch.placement } as Record<string, unknown>;
+    for (const key of Object.keys(merged)) {
+      if (merged[key] === undefined) delete merged[key];
+    }
+    nextPlacement = merged as unknown as DrawingPlacement;
+  }
+
+  const next: Record<string, unknown> = {
+    ...current,
+    name: nextName,
+    placement: nextPlacement,
+    ...(patch.routing !== undefined && { routing: patch.routing }),
+    ...(patch.startPoint !== undefined && { startPoint: patch.startPoint }),
+    ...(patch.endPoint !== undefined && { endPoint: patch.endPoint }),
+  };
+
+  if (patch.startArrow !== undefined) {
+    if (patch.startArrow === 'none') delete next.startArrow;
+    else next.startArrow = patch.startArrow;
+  }
+  if (patch.endArrow !== undefined) {
+    if (patch.endArrow === 'none') delete next.endArrow;
+    else next.endArrow = patch.endArrow;
+  }
+  if (patch.outline !== undefined) {
+    if (patch.outline === null || (patch.outline.colorRgb === undefined && patch.outline.width === undefined && patch.outline.dash === undefined)) {
+      delete next.outline;
+    } else {
+      next.outline = patch.outline;
+    }
+  }
+  if (patch.opacity !== undefined) {
+    if (patch.opacity === null || patch.opacity === 1) delete next.opacity;
+    else next.opacity = patch.opacity;
+  }
+  if (patch.adjustments !== undefined) {
+    if (patch.adjustments === null || Object.keys(patch.adjustments).length === 0) delete next.adjustments;
+    else next.adjustments = patch.adjustments;
+  }
+  if (patch.altText !== undefined) {
+    if (patch.altText === null || patch.altText === '') delete next.altText;
+    else next.altText = patch.altText;
+  }
+  if (patch.decorative !== undefined) {
+    if (!patch.decorative) delete next.decorative;
+    else next.decorative = true;
+  }
+  if (patch.hidden !== undefined) {
+    if (!patch.hidden) delete next.hidden;
+    else next.hidden = true;
+  }
+
+  const updated = next as unknown as ConnectorObject;
+  return {
+    kind: 'structure',
+    label: 'Update Connector',
+    document: replaceDrawingsAndMedia(
+      basis.document,
+      existing.map(item => (item.id === drawingId ? updated : item)),
     ),
   };
 }
@@ -482,10 +1017,14 @@ export function duplicateDrawing(
     'Target worksheet no longer exists.',
   );
 
-  const name = nextPictureName(basis.document);
+  const name = source.kind === 'picture'
+    ? nextPictureName(basis.document)
+    : source.kind === 'shape'
+      ? nextShapeName(basis.document, source.preset)
+      : nextConnectorName(basis.document, source.routing);
   const zIndex = nextSheetFloatingZIndex(basis.document, targetSheetId);
   const sameSheet = targetSheetId === source.placement.sheetId && target?.row === undefined && target?.column === undefined;
-  const cloned: PictureObject = {
+  const cloned: DrawingObject = {
     ...source,
     id: makeId(),
     name,
@@ -502,7 +1041,7 @@ export function duplicateDrawing(
 
   return {
     kind: 'structure',
-    label: 'Duplicate Picture',
+    label: source.kind === 'picture' ? 'Duplicate Picture' : 'Duplicate Shape',
     document: replaceDrawingsAndMedia(basis.document, [...existing, cloned]),
   };
 }
@@ -531,7 +1070,7 @@ export function setPictureInCell(
       );
     })
     .map(item => {
-      if (item.id !== drawingId) return item;
+      if (item.id !== drawingId || item.kind !== 'picture') return item;
       const { inCell: _prevInCell, ...rest } = item;
       if (inCell) {
         return {
@@ -727,14 +1266,14 @@ export function groupDrawings(
 ): StructureCommand {
   const existing = basis.document.drawings ?? [];
   const targetSet = new Set(drawingIds);
-  const targets = existing.filter(item => targetSet.has(item.id) && item.kind === 'picture' && !item.inCell);
-  requireDocument(targets.length >= 2, 'Select at least two floating pictures to group.');
+  const targets = existing.filter(item => targetSet.has(item.id) && (item.kind !== 'picture' || !item.inCell));
+  requireDocument(targets.length >= 2, 'Select at least two floating objects to group.');
   const sheetId = targets[0]!.placement.sheetId;
-  requireDocument(targets.every(item => item.placement.sheetId === sheetId), 'Grouped pictures must belong to the same sheet.');
+  requireDocument(targets.every(item => item.placement.sheetId === sheetId), 'Grouped objects must belong to the same sheet.');
   const groupId = makeId();
   return {
     kind: 'structure',
-    label: 'Group Pictures',
+    label: 'Group Objects',
     document: replaceDrawingsAndMedia(
       basis.document,
       existing.map(item => (targetSet.has(item.id) ? { ...item, groupId } : item)),

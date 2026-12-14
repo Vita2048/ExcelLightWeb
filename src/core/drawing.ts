@@ -1,4 +1,11 @@
 import { documentLimits, DocumentError, type DocumentId, type WorkbookDocument } from './workbook';
+import {
+  connectorDisplayNamePrefix,
+  shapeDisplayNamePrefix,
+  type ConnectorArrowHead,
+  type ConnectorRouting,
+  type ShapePreset,
+} from './shape-geometry';
 
 export const mediaLimits = Object.freeze({
   maxBytes: 16 * 1024 * 1024,
@@ -115,7 +122,77 @@ export interface PictureObject {
   readonly hidden?: boolean;
 }
 
-export type DrawingObject = PictureObject;
+export interface DrawingFillStyle {
+  readonly kind: 'solid' | 'none';
+  readonly colorRgb?: string;
+}
+
+export type DrawingTextHorizontalAlign = 'left' | 'center' | 'right';
+export type DrawingTextVerticalAlign = 'top' | 'middle' | 'bottom';
+
+export interface DrawingTextPadding {
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+  readonly left: number;
+}
+
+export interface DrawingTextStyle {
+  readonly fontFamily?: string;
+  readonly fontSize?: number;
+  readonly bold?: boolean;
+  readonly italic?: boolean;
+  readonly underline?: boolean;
+  readonly colorRgb?: string;
+  readonly align?: DrawingTextHorizontalAlign;
+  readonly verticalAlign?: DrawingTextVerticalAlign;
+  readonly padding?: DrawingTextPadding;
+}
+
+export interface ShapeObject {
+  readonly kind: 'shape';
+  readonly id: DocumentId;
+  readonly name: string;
+  readonly preset: ShapePreset;
+  readonly placement: DrawingPlacement;
+  readonly fill?: DrawingFillStyle;
+  readonly outline?: DrawingBorderStyle;
+  readonly opacity?: number;
+  readonly adjustments?: Readonly<Record<string, number>>;
+  readonly text?: string;
+  readonly textStyle?: DrawingTextStyle;
+  readonly lockAspectRatio?: boolean;
+  readonly altText?: string;
+  readonly decorative?: boolean;
+  readonly groupId?: DocumentId;
+  readonly hidden?: boolean;
+}
+
+export interface ConnectorPoint {
+  readonly x: number;
+  readonly y: number;
+}
+
+export interface ConnectorObject {
+  readonly kind: 'connector';
+  readonly id: DocumentId;
+  readonly name: string;
+  readonly routing: ConnectorRouting;
+  readonly placement: DrawingPlacement;
+  readonly startPoint: ConnectorPoint;
+  readonly endPoint: ConnectorPoint;
+  readonly startArrow?: ConnectorArrowHead;
+  readonly endArrow?: ConnectorArrowHead;
+  readonly outline?: DrawingBorderStyle;
+  readonly opacity?: number;
+  readonly adjustments?: Readonly<Record<string, number>>;
+  readonly altText?: string;
+  readonly decorative?: boolean;
+  readonly groupId?: DocumentId;
+  readonly hidden?: boolean;
+}
+
+export type DrawingObject = PictureObject | ShapeObject | ConnectorObject;
 
 export function isValidMediaMimeType(value: unknown): value is MediaMimeType {
   return typeof value === 'string' && (mediaMimeTypes as readonly string[]).includes(value);
@@ -145,13 +222,25 @@ export function mimeForExtension(ext: string): MediaMimeType | undefined {
   }
 }
 
-export function nextPictureName(document: WorkbookDocument): string {
+function nextUniqueDrawingName(document: WorkbookDocument, prefix: string): string {
   const existing = new Set((document.drawings ?? []).map(item => item.name.trim().toUpperCase()));
   let index = 1;
-  while (existing.has(`PICTURE ${index}`)) {
+  while (existing.has(`${prefix.toUpperCase()} ${index}`)) {
     index += 1;
   }
-  return `Picture ${index}`;
+  return `${prefix} ${index}`;
+}
+
+export function nextPictureName(document: WorkbookDocument): string {
+  return nextUniqueDrawingName(document, 'Picture');
+}
+
+export function nextShapeName(document: WorkbookDocument, preset: ShapePreset): string {
+  return nextUniqueDrawingName(document, shapeDisplayNamePrefix(preset));
+}
+
+export function nextConnectorName(document: WorkbookDocument, routing: ConnectorRouting): string {
+  return nextUniqueDrawingName(document, connectorDisplayNamePrefix(routing));
 }
 
 export function pruneUnreferencedMedia(
@@ -160,7 +249,10 @@ export function pruneUnreferencedMedia(
 ): readonly MediaAsset[] | undefined {
   if (!media || media.length === 0) return undefined;
   if (!drawings || drawings.length === 0) return undefined;
-  const usedIds = new Set(drawings.map(item => item.mediaId));
+  const usedIds = new Set(
+    drawings.flatMap(item => (item.kind === 'picture' ? [item.mediaId] : [])),
+  );
+  if (usedIds.size === 0) return undefined;
   const kept = media.filter(asset => usedIds.has(asset.id));
   return kept.length > 0 ? kept : undefined;
 }

@@ -27,6 +27,7 @@ import { StructureRibbon, type StructureAction } from '../structure/StructureCon
 import type { ChartType } from '../../core/chart';
 import type { SparklineType } from '../../core/sparkline';
 import { InsertChartsRibbon } from '../charts/InsertChartsRibbon';
+import { findShapeGalleryItem, type ShapeGalleryItem } from '../../core/shape-geometry';
 import { InsertIllustrationsRibbon, type PictureInsertMode } from '../drawings/InsertIllustrationsRibbon';
 import { PictureFormatRibbon, type PictureFormatRibbonProps } from '../drawings/PictureFormatRibbon';
 import { InsertSparklinesRibbon } from '../sparklines/InsertSparklinesRibbon';
@@ -98,6 +99,8 @@ interface RibbonProps {
   readonly onInsertPivotChart?: () => void;
   readonly onInsertChart?: (chartType: ChartType, comboPreset?: ComboPresetId) => void;
   readonly onInsertPictureFile?: (file: File, mode: PictureInsertMode) => void;
+  readonly onSelectShapeTool?: (item: ShapeGalleryItem) => void;
+  readonly activeShapeToolId?: string;
   readonly onRecommendedCharts?: () => void;
   readonly onAllCharts?: (category?: ChartDialogCategory) => void;
   readonly onInsertSparkline?: (type: SparklineType) => void;
@@ -369,7 +372,7 @@ function AutoSum({ onEdit }: { onEdit: RibbonProps['onEdit'] }) {
 
 export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBackstage, onFocusGrid, onAlign, onMerge, merged, view, onView, onZoomToSelection, onZoomDialog, frozen, onFreeze, onEdit, hasRichClipboard = false, canPaste = true, onPasteSpecial, onStructure, calculationMode,
   onCalculationMode, onCalculate, pythonOpen, onPython, recentFunctions, onInsertFunction, onOpenInsertFunctionDialog, cell, style = cell?.style, onNumberFormat, onAppearance, onAppearanceError, onFormatDialog, painter, onPainter, borders, conditionalFormatting,
-  activeTable, onTableRename, onTableResize, onTableChangeDesign, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onInsertPictureFile, onRecommendedCharts, onAllCharts, onInsertSparkline, onInsertHyperlink, sparklineRibbon, chartRibbon, pictureRibbon, pivotRibbon,
+  activeTable, onTableRename, onTableResize, onTableChangeDesign, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onInsertPictureFile, onSelectShapeTool, activeShapeToolId, onRecommendedCharts, onAllCharts, onInsertSparkline, onInsertHyperlink, sparklineRibbon, chartRibbon, pictureRibbon, pivotRibbon,
   definedNames, activeSheetId, onNameManagerClick, onDefineNameClick, onApplyNamesClick, onUseInFormula, onPasteNamesClick, onCreateFromSelectionClick,
   filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter, onFlashFill, onRemoveDuplicates, outline, onFind, onReplace, dataValidation, comments, auditing }: RibbonProps) {
   const [active, setActive] = useState<string>('Home');
@@ -729,6 +732,8 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
               </fieldset>
               <InsertIllustrationsRibbon
                 onSelectPictureFile={onInsertPictureFile ?? (() => {})}
+                {...(onSelectShapeTool && { onSelectShapeTool })}
+                {...(activeShapeToolId !== undefined && { activeShapeToolId })}
                 {...(onFocusGrid && { onFocusGrid })}
               />
               <InsertChartsRibbon
@@ -744,6 +749,29 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
                 <legend>Links</legend>
                 <button type="button" className="ribbon-command ribbon-large" onClick={onInsertHyperlink}>
                   <RibbonGlyph name="Link" size={30} />Link
+                </button>
+              </fieldset>
+              <fieldset>
+                <legend>Text</legend>
+                <button
+                  type="button"
+                  className="ribbon-command ribbon-large"
+                  aria-label="Text Box"
+                  aria-pressed={activeShapeToolId === 'textBox'}
+                  onClick={() => {
+                    const item = findShapeGalleryItem('textBox');
+                    if (item) onSelectShapeTool?.(item);
+                  }}
+                >
+                  <svg className="ribbon-glyph" width={30} height={30} viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="4" y="4" width="16" height="16" fill="#18202c" stroke="#c8d0dc" strokeWidth="1.2" />
+                    <rect x="2.5" y="2.5" width="3.2" height="3.2" fill="#2f85f5" />
+                    <rect x="18.3" y="2.5" width="3.2" height="3.2" fill="#2f85f5" />
+                    <rect x="2.5" y="18.3" width="3.2" height="3.2" fill="#2f85f5" />
+                    <rect x="18.3" y="18.3" width="3.2" height="3.2" fill="#2f85f5" />
+                    <text x="12" y="16" textAnchor="middle" fontSize="11.5" fontWeight="600" fill="#f0f0f0" fontFamily="Segoe UI, sans-serif">A</text>
+                  </svg>
+                  Text<br />Box
                 </button>
               </fieldset>
             </>

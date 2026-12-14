@@ -15,7 +15,11 @@ import {
 } from './data-validation';
 import {
   isValidDrawingLineDash, isValidMediaMimeType, mediaLimits,
+  type DrawingBorderStyle,
 } from './drawing';
+import {
+  isValidConnectorArrowHead, isValidConnectorRouting, isValidShapePreset,
+} from './shape-geometry';
 import {
   hyperlinkLimits,
   isValidHyperlinkTarget,
@@ -1220,6 +1224,63 @@ function validateCharts(document: WorkbookDocument, addId: (id: DocumentId) => v
   }
 }
 
+function validateDrawingBorderStyle(border: DrawingBorderStyle, label: string): void {
+  requireDocument(border && typeof border === 'object' && !Array.isArray(border), `Invalid ${label}.`);
+  if (border.colorRgb !== undefined) {
+    requireDocument(validColor(border.colorRgb), `${label} color must be 6 uppercase hex digits.`);
+  }
+  if (border.width !== undefined) {
+    requireDocument(Number.isFinite(border.width) && border.width >= 0 && border.width <= 24,
+      `Invalid ${label} width.`);
+  }
+  if (border.dash !== undefined) {
+    requireDocument(isValidDrawingLineDash(border.dash), `Invalid ${label} dash style.`);
+  }
+}
+
+function validateDrawingCommonMetadata(
+  drawing: {
+    readonly opacity?: number;
+    readonly altText?: string;
+    readonly decorative?: boolean;
+    readonly groupId?: string;
+    readonly hidden?: boolean;
+  },
+  label: string,
+): void {
+  if (drawing.opacity !== undefined) {
+    requireDocument(Number.isFinite(drawing.opacity) && drawing.opacity >= 0 && drawing.opacity <= 1,
+      `${label} opacity must be between 0 and 1.`);
+  }
+  if (drawing.altText !== undefined) {
+    requireDocument(typeof drawing.altText === 'string' && validText(drawing.altText, 2000),
+      `Invalid ${label} alt text.`);
+  }
+  if (drawing.decorative !== undefined) {
+    requireDocument(typeof drawing.decorative === 'boolean', `Invalid ${label} decorative flag.`);
+  }
+  if (drawing.groupId !== undefined) {
+    requireDocument(typeof drawing.groupId === 'string' && drawing.groupId.length > 0 && validText(drawing.groupId, 128),
+      `Invalid ${label} group identifier.`);
+  }
+  if (drawing.hidden !== undefined) {
+    requireDocument(typeof drawing.hidden === 'boolean', `Invalid ${label} hidden flag.`);
+  }
+}
+
+function validateDrawingAdjustments(adjustments: unknown, label: string): void {
+  if (adjustments === undefined) return;
+  requireDocument(adjustments && typeof adjustments === 'object' && !Array.isArray(adjustments),
+    `Invalid ${label} adjustments.`);
+  const entries = Object.entries(adjustments as Record<string, unknown>);
+  requireDocument(entries.length <= 16, `Too many ${label} adjustments.`);
+  for (const [key, val] of entries) {
+    requireDocument(key.length > 0 && validText(key, 64), `Invalid ${label} adjustment key.`);
+    requireDocument(typeof val === 'number' && Number.isFinite(val) && val >= -100 && val <= 100,
+      `Invalid ${label} adjustment value.`);
+  }
+}
+
 function validateMediaAndDrawings(document: WorkbookDocument, addId: (id: DocumentId) => void): void {
   const mediaIds = new Set<DocumentId>();
   if (document.media !== undefined) {
@@ -1291,21 +1352,7 @@ function validateMediaAndDrawings(document: WorkbookDocument, addId: (id: Docume
       if (drawing.lockAspectRatio !== undefined) {
         requireDocument(typeof drawing.lockAspectRatio === 'boolean', 'Invalid picture lockAspectRatio flag.');
       }
-      if (drawing.opacity !== undefined) {
-        requireDocument(Number.isFinite(drawing.opacity) && drawing.opacity >= 0 && drawing.opacity <= 1,
-          'Picture opacity must be between 0 and 1.');
-      }
-      if (drawing.altText !== undefined) {
-        requireDocument(typeof drawing.altText === 'string' && validText(drawing.altText, 2000),
-          'Invalid picture alt text.');
-      }
-      if (drawing.decorative !== undefined) {
-        requireDocument(typeof drawing.decorative === 'boolean', 'Invalid picture decorative flag.');
-      }
-      if (drawing.groupId !== undefined) {
-        requireDocument(typeof drawing.groupId === 'string' && drawing.groupId.length > 0 && validText(drawing.groupId, 128),
-          'Invalid picture group identifier.');
-      }
+      validateDrawingCommonMetadata(drawing, 'Picture');
       if (drawing.adjustments !== undefined) {
         const adj = drawing.adjustments;
         requireDocument(adj && typeof adj === 'object' && !Array.isArray(adj), 'Invalid picture adjustments.');
@@ -1357,9 +1404,6 @@ function validateMediaAndDrawings(document: WorkbookDocument, addId: (id: Docume
             'Invalid picture glow size.');
         }
       }
-      if (drawing.hidden !== undefined) {
-        requireDocument(typeof drawing.hidden === 'boolean', 'Invalid picture hidden flag.');
-      }
       if (drawing.crop !== undefined) {
         const { top, right, bottom, left } = drawing.crop;
         requireDocument(
@@ -1374,14 +1418,82 @@ function validateMediaAndDrawings(document: WorkbookDocument, addId: (id: Docume
       if (drawing.border !== undefined) {
         requireDocument(drawing.border && typeof drawing.border === 'object', 'Invalid picture border.');
         requireDocument(validColor(drawing.border.colorRgb), 'Picture border color must be 6 uppercase hex digits.');
-        if (drawing.border.width !== undefined) {
-          requireDocument(Number.isFinite(drawing.border.width) && drawing.border.width >= 0 && drawing.border.width <= 24,
-            'Invalid picture border width.');
-        }
-        if (drawing.border.dash !== undefined) {
-          requireDocument(isValidDrawingLineDash(drawing.border.dash), 'Invalid picture border dash style.');
+        validateDrawingBorderStyle(drawing.border, 'picture border');
+      }
+    } else if (drawing.kind === 'shape') {
+      requireDocument(isValidShapePreset(drawing.preset), 'Invalid shape preset.');
+      validateDrawingCommonMetadata(drawing, 'Shape');
+      if (drawing.lockAspectRatio !== undefined) {
+        requireDocument(typeof drawing.lockAspectRatio === 'boolean', 'Invalid shape lockAspectRatio flag.');
+      }
+      if (drawing.fill !== undefined) {
+        requireDocument(drawing.fill && typeof drawing.fill === 'object' && !Array.isArray(drawing.fill),
+          'Invalid shape fill.');
+        requireDocument(drawing.fill.kind === 'solid' || drawing.fill.kind === 'none',
+          'Invalid shape fill kind.');
+        if (drawing.fill.colorRgb !== undefined) {
+          requireDocument(validColor(drawing.fill.colorRgb), 'Shape fill color must be 6 uppercase hex digits.');
         }
       }
+      if (drawing.outline !== undefined) {
+        validateDrawingBorderStyle(drawing.outline, 'shape outline');
+      }
+      validateDrawingAdjustments(drawing.adjustments, 'shape');
+      if (drawing.text !== undefined) {
+        requireDocument(typeof drawing.text === 'string' && validText(drawing.text, 32_767),
+          'Invalid shape text.');
+      }
+      if (drawing.textStyle !== undefined) {
+        const ts = drawing.textStyle;
+        requireDocument(ts && typeof ts === 'object' && !Array.isArray(ts), 'Invalid shape textStyle.');
+        if (ts.fontFamily !== undefined) {
+          requireDocument(typeof ts.fontFamily === 'string' && isFontFamily(ts.fontFamily), 'Invalid shape fontFamily.');
+        }
+        if (ts.fontSize !== undefined) {
+          requireDocument(Number.isFinite(ts.fontSize) && ts.fontSize >= 6 && ts.fontSize <= 144,
+            'Shape fontSize must be between 6 and 144.');
+        }
+        if (ts.bold !== undefined) requireDocument(typeof ts.bold === 'boolean', 'Invalid shape text bold flag.');
+        if (ts.italic !== undefined) requireDocument(typeof ts.italic === 'boolean', 'Invalid shape text italic flag.');
+        if (ts.underline !== undefined) requireDocument(typeof ts.underline === 'boolean', 'Invalid shape text underline flag.');
+        if (ts.colorRgb !== undefined) requireDocument(validColor(ts.colorRgb), 'Shape text color must be 6 uppercase hex digits.');
+        if (ts.align !== undefined) {
+          requireDocument(ts.align === 'left' || ts.align === 'center' || ts.align === 'right',
+            'Invalid shape text horizontal alignment.');
+        }
+        if (ts.verticalAlign !== undefined) {
+          requireDocument(ts.verticalAlign === 'top' || ts.verticalAlign === 'middle' || ts.verticalAlign === 'bottom',
+            'Invalid shape text vertical alignment.');
+        }
+        if (ts.padding !== undefined) {
+          const pad = ts.padding;
+          requireDocument(pad && typeof pad === 'object' && !Array.isArray(pad), 'Invalid shape text padding.');
+          for (const side of [pad.top, pad.right, pad.bottom, pad.left]) {
+            requireDocument(Number.isFinite(side) && side >= 0 && side <= 256, 'Invalid shape text padding value.');
+          }
+        }
+      }
+    } else if (drawing.kind === 'connector') {
+      requireDocument(isValidConnectorRouting(drawing.routing), 'Invalid connector routing.');
+      validateDrawingCommonMetadata(drawing, 'Connector');
+      for (const [label, pt] of [['startPoint', drawing.startPoint], ['endPoint', drawing.endPoint]] as const) {
+        requireDocument(
+          pt && typeof pt === 'object' && !Array.isArray(pt) &&
+          Number.isFinite(pt.x) && pt.x >= 0 && pt.x <= 1 &&
+          Number.isFinite(pt.y) && pt.y >= 0 && pt.y <= 1,
+          `Invalid connector ${label}.`,
+        );
+      }
+      if (drawing.startArrow !== undefined) {
+        requireDocument(isValidConnectorArrowHead(drawing.startArrow), 'Invalid connector startArrow.');
+      }
+      if (drawing.endArrow !== undefined) {
+        requireDocument(isValidConnectorArrowHead(drawing.endArrow), 'Invalid connector endArrow.');
+      }
+      if (drawing.outline !== undefined) {
+        validateDrawingBorderStyle(drawing.outline, 'connector outline');
+      }
+      validateDrawingAdjustments(drawing.adjustments, 'connector');
     } else {
       throw new DocumentError('Unsupported drawing kind.');
     }

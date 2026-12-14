@@ -4051,3 +4051,207 @@ button:disabled { cursor: default; opacity: .5; }
     border-color: CanvasText;
   }
 }
+
+/* Shapes gallery popover, shapes, connectors, text boxes & draw preview */
+.shapes-gallery-popover {
+  position: fixed;
+  z-index: 45;
+  width: max-content;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 4px 8px 6px;
+  box-sizing: border-box;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 55%);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.shapes-gallery-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.shapes-gallery-section + .shapes-gallery-section {
+  padding-top: 3px;
+  border-top: 1px solid var(--border);
+}
+.shapes-gallery-header {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+  padding: 0 2px;
+  line-height: 1.15;
+}
+.shapes-gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(12, 21px);
+  gap: 1px;
+}
+.shapes-gallery-tile {
+  width: 21px;
+  height: 21px;
+  padding: 0;
+  margin: 0;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+.shapes-gallery-tile:hover,
+.shapes-gallery-tile:focus-visible {
+  background: var(--raised);
+  border-color: var(--accent);
+  outline: none;
+}
+
+.drawing-object.drawing-shape .drawing-visual-surface {
+  pointer-events: auto;
+  cursor: move;
+}
+.drawing-shape-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: auto;
+}
+.drawing-shape-text,
+.drawing-shape-text-wrap {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  pointer-events: auto;
+}
+.drawing-shape-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.25;
+  user-select: none;
+  cursor: move;
+}
+.drawing-shape-editor {
+  position: static;
+  flex: 0 1 auto;
+  box-sizing: border-box;
+  width: 100%;
+  max-height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  resize: none;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.25;
+  background: transparent;
+  cursor: text;
+  user-select: text;
+}
+.drawing-adjustment-handle {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  margin: -5px 0 0 -5px;
+  border-radius: 50%;
+  background: #ffd800;
+  border: 1.5px solid #404040;
+  box-sizing: border-box;
+  cursor: pointer;
+  pointer-events: auto;
+  z-index: 4;
+}
+.drawing-object.drawing-shape:not(.selected):focus-visible .drawing-shape-svg {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.drawing-connector-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.drawing-connector-hit {
+  pointer-events: stroke;
+  cursor: move;
+}
+.drawing-connector-endpoint {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  margin-left: -5px;
+  margin-top: -5px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1.5px solid var(--accent);
+  background: #ffffff;
+  cursor: crosshair;
+  pointer-events: auto;
+  z-index: 3;
+}
+
+.worksheet-draw-preview {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  z-index: 25;
+}
+
+@media (forced-colors: active) {
+  .shapes-gallery-popover {
+    background: Canvas;
+    color: CanvasText;
+    border-color: CanvasText;
+    box-shadow: none;
+  }
+  .shapes-gallery-section + .shapes-gallery-section {
+    border-color: CanvasText;
+  }
+  .shapes-gallery-tile {
+    color: CanvasText;
+  }
+  .shapes-gallery-tile:hover,
+  .shapes-gallery-tile:focus-visible {
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+  .drawing-shape-svg path {
+    fill: Canvas;
+    stroke: CanvasText;
+  }
+  .drawing-connector-svg path:not(.drawing-connector-hit) {
+    stroke: CanvasText;
+  }
+  .drawing-shape-text,
+  .drawing-shape-editor {
+    color: CanvasText;
+  }
+  .drawing-connector-endpoint {
+    background: ButtonFace;
+    border-color: ButtonText;
+  }
+  .drawing-adjustment-handle {
+    background: Highlight;
+    border-color: ButtonText;
+  }
+}

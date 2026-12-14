@@ -9,9 +9,35 @@ import {
   type PointerEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
-import type { DrawingPlacement, MediaAsset, PictureCrop, PictureObject } from '../../core/drawing';
+import type {
+  ConnectorObject,
+  ConnectorPoint,
+  DrawingObject,
+  DrawingPlacement,
+  MediaAsset,
+  PictureCrop,
+  PictureObject,
+  ShapeObject,
+} from '../../core/drawing';
+import {
+  buildConnectorSvgPath,
+  buildShapeSvgPaths,
+  getConnectorAdjustmentHandle,
+  getShapeAdjustmentHandles,
+  normalizeConnectorEndpoints,
+  snapConnectorAngle,
+  updateConnectorAdjustmentFromPoint,
+  updateShapeAdjustmentsFromPoint,
+  type ConnectorArrowHead,
+  type ShapePreset,
+} from '../../core/shape-geometry';
 import type { CellExtent, Coordinate, DocumentId } from '../../core/workbook';
-import type { DrawingReorderAction, PictureStylePatch } from '../../application/drawing-commands';
+import type {
+  ConnectorPatch,
+  DrawingReorderAction,
+  PictureStylePatch,
+  ShapeStylePatch,
+} from '../../application/drawing-commands';
 import {
   drawingLogicalRect,
   drawingPlacementFromRect,
@@ -100,6 +126,37 @@ type DrawingDragState =
     }
   | {
       readonly pointerId: number;
+      readonly drawingId: DocumentId;
+      readonly mode: 'connectorEndpoint';
+      readonly endpoint: 'start' | 'end';
+      readonly fixedLogical: { readonly x: number; readonly y: number };
+      readonly initialOther: { readonly x: number; readonly y: number };
+    }
+  | {
+      readonly pointerId: number;
+      readonly drawingId: DocumentId;
+      readonly mode: 'adjustShape';
+      readonly key: 'adj1' | 'adj2';
+      readonly preset: ShapePreset;
+      readonly centerClient: { readonly x: number; readonly y: number };
+      readonly width: number;
+      readonly height: number;
+      readonly rotation: number;
+      readonly initialAdjustments: Readonly<Record<string, number>>;
+    }
+  | {
+      readonly pointerId: number;
+      readonly drawingId: DocumentId;
+      readonly mode: 'adjustConnector';
+      readonly routing: 'straight' | 'elbow' | 'curved';
+      readonly x1: number;
+      readonly y1: number;
+      readonly x2: number;
+      readonly y2: number;
+      readonly initialAdjustments: Readonly<Record<string, number>>;
+    }
+  | {
+      readonly pointerId: number;
       readonly mode: 'groupRotate';
       readonly centerClient: { readonly x: number; readonly y: number };
       readonly centerLogical: { readonly x: number; readonly y: number };
@@ -139,6 +196,7 @@ type DrawingContextIconKind =
   | 'cut'
   | 'copy'
   | 'paste'
+  | 'editText'
   | 'inCell'
   | 'change'
   | 'group'
@@ -175,6 +233,12 @@ function DrawingContextIcon({ kind }: { readonly kind: DrawingContextIconKind })
         <>
           <rect x="5" y="6" width="14" height="15" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
           <rect x="9" y="3" width="6" height="4" rx="1" fill="#4ea1ff" />
+        </>
+      )}
+      {kind === 'editText' && (
+        <>
+          <rect x="3" y="4" width="18" height="16" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.4" />
+          <path d="M8 9 H16 M12 9 V16" stroke="#4ea1ff" strokeWidth="1.6" strokeLinecap="round" />
         </>
       )}
       {kind === 'inCell' && (
@@ -306,6 +370,36 @@ function CropHandleSvg({ edge }: { readonly edge: DrawingEdge }) {
   );
 }
 
+export function ConnectorArrowMarker({
+  id,
+  kind,
+  color,
+}: {
+  readonly id: string;
+  readonly kind: ConnectorArrowHead | undefined;
+  readonly color: string;
+}) {
+  if (!kind || kind === 'none') return null;
+  return (
+    <marker
+      id={id}
+      viewBox="0 0 10 10"
+      refX="8.5"
+      refY="5"
+      markerWidth="5.5"
+      markerHeight="5.5"
+      orient="auto-start-reverse"
+      markerUnits="strokeWidth"
+    >
+      {kind === 'triangle' && <path d="M 1 1.5 L 9 5 L 1 8.5 Z" fill={color} />}
+      {kind === 'stealth' && <path d="M 1 1.5 L 9 5 L 1 8.5 L 3 5 Z" fill={color} />}
+      {kind === 'diamond' && <path d="M 1 5 L 5 1.5 L 9 5 L 5 8.5 Z" fill={color} />}
+      {kind === 'oval' && <circle cx="5" cy="5" r="3.2" fill={color} />}
+      {kind === 'open' && <path d="M 1.5 1.5 L 8.5 5 L 1.5 8.5" fill="none" stroke={color} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />}
+    </marker>
+  );
+}
+
 const emptyCrop: PictureCrop = { top: 0, right: 0, bottom: 0, left: 0 };
 
 function normalizeCrop(crop?: PictureCrop): PictureCrop {
@@ -323,6 +417,8 @@ export function DrawingOverlay({
   activeCell,
   selectedDrawingIds = [],
   cropMode,
+  autoEditDrawingId,
+  onConsumedAutoEdit,
   snapToGrid = false,
   snapToShape = false,
   canGroup = false,
@@ -344,6 +440,9 @@ export function DrawingOverlay({
   onUpdatePlacement,
   onUpdateDrawingsPlacement,
   onUpdateStyle,
+  onUpdateShapeStyle,
+  onUpdateShapeText,
+  onUpdateConnector,
   onResetPicture: _onResetPicture,
   onReorderDrawing,
   onSetPictureInCell,
@@ -361,12 +460,14 @@ export function DrawingOverlay({
   onOpenFormatPane,
   onFocusGrid,
 }: {
-  readonly drawings: readonly PictureObject[];
+  readonly drawings: readonly DrawingObject[];
   readonly media: readonly MediaAsset[];
   readonly merges?: readonly CellExtent[];
   readonly activeCell?: Coordinate;
   readonly selectedDrawingIds?: readonly DocumentId[];
   readonly cropMode: boolean;
+  readonly autoEditDrawingId?: DocumentId;
+  readonly onConsumedAutoEdit?: () => void;
   readonly snapToGrid?: boolean;
   readonly snapToShape?: boolean;
   readonly canGroup?: boolean;
@@ -388,6 +489,9 @@ export function DrawingOverlay({
   readonly onUpdatePlacement: (drawingId: DocumentId, patch: Partial<DrawingPlacement>) => void;
   readonly onUpdateDrawingsPlacement?: (updates: readonly { readonly id: DocumentId; readonly patch: Partial<DrawingPlacement> }[]) => void;
   readonly onUpdateStyle: (drawingId: DocumentId, patch: PictureStylePatch) => void;
+  readonly onUpdateShapeStyle?: (drawingId: DocumentId, patch: ShapeStylePatch) => void;
+  readonly onUpdateShapeText?: (drawingId: DocumentId, text: string) => void;
+  readonly onUpdateConnector?: (drawingId: DocumentId, patch: ConnectorPatch) => void;
   readonly onResetPicture: (drawingId: DocumentId, resetSize?: boolean) => void;
   readonly onReorderDrawing: (drawingId: DocumentId, action: DrawingReorderAction) => void;
   readonly onSetPictureInCell: (drawingId: DocumentId, inCell: boolean) => void;
@@ -414,16 +518,30 @@ export function DrawingOverlay({
   const submenuCloseTimerRef = useRef<number | undefined>(undefined);
   const changeInputRef = useRef<HTMLInputElement>(null);
   const changeTargetIdRef = useRef<DocumentId | undefined>(undefined);
+  const shapeEditorRef = useRef<HTMLTextAreaElement>(null);
+  const drawingNodeRefs = useRef<Map<DocumentId, HTMLDivElement>>(new Map());
   const [boxDraft, setBoxDraft] = useState<{ readonly drawingId: DocumentId; readonly box: FigureRect } | undefined>(undefined);
+  const [connectorDraft, setConnectorDraft] = useState<{
+    readonly drawingId: DocumentId;
+    readonly rect: FigureRect;
+    readonly startPoint: ConnectorPoint;
+    readonly endPoint: ConnectorPoint;
+  } | undefined>(undefined);
   const [multiBoxDraft, setMultiBoxDraft] = useState<ReadonlyMap<DocumentId, FigureRect> | undefined>(undefined);
   const [multiRotationDraft, setMultiRotationDraft] = useState<ReadonlyMap<DocumentId, number> | undefined>(undefined);
   const [groupFrameAngle, setGroupFrameAngle] = useState<number>(0);
   const [cropDraft, setCropDraft] = useState<{ readonly drawingId: DocumentId; readonly crop: PictureCrop } | undefined>(undefined);
   const [rotationDraft, setRotationDraft] = useState<{ readonly drawingId: DocumentId; readonly rotation: number } | undefined>(undefined);
+  const [adjustmentDraft, setAdjustmentDraft] = useState<{
+    readonly drawingId: DocumentId;
+    readonly adjustments: Readonly<Record<string, number>>;
+  } | undefined>(undefined);
+  const [editingShapeId, setEditingShapeId] = useState<DocumentId | undefined>(undefined);
+  const [editingDraftText, setEditingDraftText] = useState<string>('');
   const [contextSubmenu, setContextSubmenu] = useState<'group' | 'bringToFront' | 'sendToBack' | undefined>(undefined);
   const selectedSet = new Set(selectedDrawingIds);
   const [contextMenu, setContextMenu] = useState<{
-    readonly drawing: PictureObject;
+    readonly drawing: DrawingObject;
     readonly x: number;
     readonly y: number;
   } | undefined>(undefined);
@@ -536,11 +654,57 @@ export function DrawingOverlay({
     };
   }
 
+  useEffect(() => {
+    if (!autoEditDrawingId) return;
+    const target = drawings.find(d => d.id === autoEditDrawingId);
+    if (target && target.kind === 'shape') {
+      setEditingShapeId(target.id);
+      setEditingDraftText(target.text ?? '');
+    }
+    onConsumedAutoEdit?.();
+  }, [autoEditDrawingId, drawings, onConsumedAutoEdit]);
+
+  useEffect(() => {
+    if (editingShapeId && !selectedSet.has(editingShapeId)) {
+      const target = drawings.find(d => d.id === editingShapeId);
+      if (target && target.kind === 'shape' && editingDraftText !== (target.text ?? '')) {
+        onUpdateShapeText?.(target.id, editingDraftText);
+      }
+      setEditingShapeId(undefined);
+    }
+  }, [editingShapeId, selectedSet, drawings, editingDraftText, onUpdateShapeText]);
+
+  useLayoutEffect(() => {
+    if (!editingShapeId) return;
+    const editor = shapeEditorRef.current;
+    if (!editor) return;
+    editor.focus({ preventScroll: true });
+    const len = editor.value.length;
+    editor.setSelectionRange(len, len);
+  }, [editingShapeId]);
+
+  function startEditingShape(drawing: ShapeObject) {
+    setEditingShapeId(drawing.id);
+    setEditingDraftText(drawing.text ?? '');
+  }
+
+  function commitEditingShape(drawing: ShapeObject, restoreShapeFocus = false) {
+    if (editingDraftText !== (drawing.text ?? '')) {
+      onUpdateShapeText?.(drawing.id, editingDraftText);
+    }
+    setEditingShapeId(undefined);
+    if (restoreShapeFocus) {
+      window.requestAnimationFrame(() => {
+        drawingNodeRefs.current.get(drawing.id)?.focus({ preventScroll: true });
+      });
+    }
+  }
+
   function shapeSnapCandidates(excludeId: DocumentId) {
     const xs: { readonly start: number; readonly end: number }[] = [];
     const ys: { readonly start: number; readonly end: number }[] = [];
     for (const item of drawings) {
-      if (item.id === excludeId || item.hidden || item.inCell) continue;
+      if (item.id === excludeId || item.hidden || (item.kind === 'picture' && item.inCell)) continue;
       const rect = drawingLogicalRect(item.placement, rows, columns, scale);
       if (!rect) continue;
       xs.push({ start: rect.x, end: rect.x + rect.width });
@@ -690,9 +854,149 @@ export function DrawingOverlay({
     };
   }
 
+  function connectorDraftForPoint(
+    active: Extract<DrawingDragState, { mode: 'connectorEndpoint' }>,
+    pt: { readonly x: number; readonly y: number },
+    shiftKey: boolean,
+  ) {
+    const maxW = columns.total / scale;
+    const maxH = rows.total / scale;
+    let dx = pt.x - active.fixedLogical.x;
+    let dy = pt.y - active.fixedLogical.y;
+    if (shiftKey) {
+      const snapped = snapConnectorAngle(dx, dy);
+      dx = snapped.dx;
+      dy = snapped.dy;
+    }
+    const movedX = clamp(active.fixedLogical.x + dx, 0, maxW);
+    const movedY = clamp(active.fixedLogical.y + dy, 0, maxH);
+    const x1 = active.endpoint === 'start' ? movedX : active.fixedLogical.x;
+    const y1 = active.endpoint === 'start' ? movedY : active.fixedLogical.y;
+    const x2 = active.endpoint === 'end' ? movedX : active.fixedLogical.x;
+    const y2 = active.endpoint === 'end' ? movedY : active.fixedLogical.y;
+    return normalizeConnectorEndpoints(x1, y1, x2, y2);
+  }
+
+  function beginConnectorEndpointDrag(
+    event: PointerEvent<HTMLDivElement>,
+    drawing: ConnectorObject,
+    endpoint: 'start' | 'end',
+  ) {
+    if (event.button !== 0 || !event.isPrimary || rangePicking) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setContextMenu(undefined);
+    const initialRect = drawingLogicalRect(drawing.placement, rows, columns, scale);
+    if (!initialRect) return;
+    const startX = initialRect.x + drawing.startPoint.x * initialRect.width;
+    const startY = initialRect.y + drawing.startPoint.y * initialRect.height;
+    const endX = initialRect.x + drawing.endPoint.x * initialRect.width;
+    const endY = initialRect.y + drawing.endPoint.y * initialRect.height;
+    const fixedLogical = endpoint === 'start' ? { x: endX, y: endY } : { x: startX, y: startY };
+    const initialOther = endpoint === 'start' ? { x: startX, y: startY } : { x: endX, y: endY };
+    dragRef.current = {
+      pointerId: event.pointerId,
+      drawingId: drawing.id,
+      mode: 'connectorEndpoint',
+      endpoint,
+      fixedLogical,
+      initialOther,
+    };
+    if (!selectedSet.has(drawing.id)) onSelectDrawing(drawing.id, false);
+    setConnectorDraft({
+      drawingId: drawing.id,
+      rect: initialRect,
+      startPoint: drawing.startPoint,
+      endPoint: drawing.endPoint,
+    });
+    event.currentTarget.setPointerCapture(event.pointerId);
+    event.currentTarget.focus({ preventScroll: true });
+  }
+
+  function beginShapeAdjustDrag(
+    event: PointerEvent<HTMLDivElement>,
+    drawing: ShapeObject,
+    key: 'adj1' | 'adj2',
+    bounds: FigureRect,
+  ) {
+    if (event.button !== 0 || !event.isPrimary || rangePicking) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setContextMenu(undefined);
+    const frameNode = event.currentTarget.querySelector('.drawing-selection-frame') ?? event.currentTarget;
+    const frameRect = frameNode.getBoundingClientRect();
+    const centerClient = {
+      x: frameRect.left + frameRect.width / 2,
+      y: frameRect.top + frameRect.height / 2,
+    };
+    const initialAdjustments = drawing.adjustments ?? {};
+    dragRef.current = {
+      pointerId: event.pointerId,
+      drawingId: drawing.id,
+      mode: 'adjustShape',
+      key,
+      preset: drawing.preset,
+      centerClient,
+      width: bounds.width,
+      height: bounds.height,
+      rotation: drawing.placement.rotation ?? 0,
+      initialAdjustments,
+    };
+    if (!selectedSet.has(drawing.id)) onSelectDrawing(drawing.id, false);
+    setAdjustmentDraft({ drawingId: drawing.id, adjustments: initialAdjustments });
+    event.currentTarget.setPointerCapture(event.pointerId);
+    event.currentTarget.focus({ preventScroll: true });
+  }
+
+  function beginConnectorAdjustDrag(
+    event: PointerEvent<HTMLDivElement>,
+    drawing: ConnectorObject,
+    bounds: FigureRect,
+  ) {
+    if (event.button !== 0 || !event.isPrimary || rangePicking) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setContextMenu(undefined);
+    const initialRect = drawingLogicalRect(drawing.placement, rows, columns, scale);
+    if (!initialRect) return;
+    const initialAdjustments = drawing.adjustments ?? {};
+    dragRef.current = {
+      pointerId: event.pointerId,
+      drawingId: drawing.id,
+      mode: 'adjustConnector',
+      routing: drawing.routing,
+      x1: initialRect.x + drawing.startPoint.x * initialRect.width,
+      y1: initialRect.y + drawing.startPoint.y * initialRect.height,
+      x2: initialRect.x + drawing.endPoint.x * initialRect.width,
+      y2: initialRect.y + drawing.endPoint.y * initialRect.height,
+      initialAdjustments,
+    };
+    void bounds;
+    if (!selectedSet.has(drawing.id)) onSelectDrawing(drawing.id, false);
+    setAdjustmentDraft({ drawingId: drawing.id, adjustments: initialAdjustments });
+    event.currentTarget.setPointerCapture(event.pointerId);
+    event.currentTarget.focus({ preventScroll: true });
+  }
+
+  function shapeLocalPointForAdjust(
+    active: Extract<DrawingDragState, { mode: 'adjustShape' }>,
+    clientX: number,
+    clientY: number,
+  ): { readonly x: number; readonly y: number } {
+    const dx = clientX - active.centerClient.x;
+    const dy = clientY - active.centerClient.y;
+    const rad = (-active.rotation * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    return {
+      x: active.width / 2 + dx * cos - dy * sin,
+      y: active.height / 2 + dx * sin + dy * cos,
+    };
+  }
+
   function beginDrag(
     event: PointerEvent<HTMLDivElement>,
-    drawing: PictureObject,
+    drawing: DrawingObject,
     mode: 'move' | 'resize' | 'crop',
     edge?: DrawingEdge,
   ) {
@@ -709,7 +1013,7 @@ export function DrawingOverlay({
     const activeIds = alreadySelected
       ? selectedDrawingIds
       : drawing.groupId
-        ? drawings.filter(d => d.groupId === drawing.groupId && !d.hidden && !d.inCell).map(d => d.id)
+        ? drawings.filter(d => d.groupId === drawing.groupId && !d.hidden && !(d.kind === 'picture' && d.inCell)).map(d => d.id)
         : [drawing.id];
     if (!alreadySelected) {
       onSelectDrawing(drawing.id, false);
@@ -718,17 +1022,23 @@ export function DrawingOverlay({
     const initialRect = drawingLogicalRect(drawing.placement, rows, columns, scale);
     if (!initialRect) return;
     const start = logicalFromPointer(event.clientX, event.clientY);
-    const initialCrop = normalizeCrop(drawing.crop);
+    const initialCrop = drawing.kind === 'picture' ? normalizeCrop(drawing.crop) : emptyCrop;
 
     const multiMap = new Map<DocumentId, FigureRect>();
     if (mode === 'move' && activeIds.length > 1) {
       for (const id of activeIds) {
         const item = drawings.find(d => d.id === id);
-        if (!item || item.inCell) continue;
+        if (!item || (item.kind === 'picture' && item.inCell)) continue;
         const r = drawingLogicalRect(item.placement, rows, columns, scale);
         if (r) multiMap.set(id, r);
       }
     }
+
+    const defaultLockAspect = drawing.kind === 'picture'
+      ? drawing.lockAspectRatio !== false
+      : drawing.kind === 'shape'
+        ? drawing.lockAspectRatio === true
+        : false;
 
     dragRef.current = {
       pointerId: event.pointerId,
@@ -739,7 +1049,7 @@ export function DrawingOverlay({
       initialRect,
       ...(multiMap.size > 1 && { multiInitialRects: multiMap }),
       initialCrop,
-      lockAspect: drawing.lockAspectRatio !== false,
+      lockAspect: defaultLockAspect,
     };
     if (mode === 'crop') {
       setCropDraft({ drawingId: drawing.id, crop: initialCrop });
@@ -752,7 +1062,7 @@ export function DrawingOverlay({
     event.currentTarget.focus({ preventScroll: true });
   }
 
-  function beginRotate(event: PointerEvent<HTMLDivElement>, drawing: PictureObject) {
+  function beginRotate(event: PointerEvent<HTMLDivElement>, drawing: DrawingObject) {
     if (event.button !== 0 || !event.isPrimary || rangePicking) return;
     event.preventDefault();
     event.stopPropagation();
@@ -817,7 +1127,7 @@ export function DrawingOverlay({
 
   function beginGroupRotate(
     event: PointerEvent<HTMLButtonElement>,
-    members: readonly PictureObject[],
+    members: readonly DrawingObject[],
     groupScreen: FigureRect,
   ) {
     if (event.button !== 0 || !event.isPrimary || rangePicking) return;
@@ -869,7 +1179,40 @@ export function DrawingOverlay({
       });
       return;
     }
+    if (active.mode === 'adjustShape') {
+      const local = shapeLocalPointForAdjust(active, event.clientX, event.clientY);
+      const nextAdj = updateShapeAdjustmentsFromPoint(
+        active.preset,
+        active.key,
+        local.x,
+        local.y,
+        active.width,
+        active.height,
+        active.initialAdjustments,
+      );
+      setAdjustmentDraft({ drawingId: active.drawingId, adjustments: nextAdj });
+      return;
+    }
     const pt = logicalFromPointer(event.clientX, event.clientY);
+    if (active.mode === 'adjustConnector') {
+      const nextAdj = updateConnectorAdjustmentFromPoint(
+        active.routing,
+        pt.x,
+        pt.y,
+        active.x1,
+        active.y1,
+        active.x2,
+        active.y2,
+        active.initialAdjustments,
+      );
+      setAdjustmentDraft({ drawingId: active.drawingId, adjustments: nextAdj });
+      return;
+    }
+    if (active.mode === 'connectorEndpoint') {
+      const next = connectorDraftForPoint(active, pt, event.shiftKey);
+      setConnectorDraft({ drawingId: active.drawingId, ...next });
+      return;
+    }
     if (active.mode === 'crop') {
       setCropDraft({ drawingId: active.drawingId, crop: cropForPoint(active, pt) });
     } else if (active.mode === 'move' && active.multiInitialRects && active.multiInitialRects.size > 1) {
@@ -919,7 +1262,61 @@ export function DrawingOverlay({
       dragRef.current = null;
       return;
     }
+    if (active.mode === 'adjustShape') {
+      const local = shapeLocalPointForAdjust(active, event.clientX, event.clientY);
+      const nextAdj = updateShapeAdjustmentsFromPoint(
+        active.preset,
+        active.key,
+        local.x,
+        local.y,
+        active.width,
+        active.height,
+        active.initialAdjustments,
+      );
+      if (Object.keys(nextAdj).some(k => nextAdj[k] !== active.initialAdjustments[k]) ||
+          Object.keys(active.initialAdjustments).some(k => nextAdj[k] !== active.initialAdjustments[k])) {
+        onUpdateShapeStyle?.(active.drawingId, { adjustments: nextAdj });
+      }
+      setAdjustmentDraft(undefined);
+      dragRef.current = null;
+      return;
+    }
     const pt = logicalFromPointer(event.clientX, event.clientY);
+    if (active.mode === 'adjustConnector') {
+      const nextAdj = updateConnectorAdjustmentFromPoint(
+        active.routing,
+        pt.x,
+        pt.y,
+        active.x1,
+        active.y1,
+        active.x2,
+        active.y2,
+        active.initialAdjustments,
+      );
+      if (Object.keys(nextAdj).some(k => nextAdj[k] !== active.initialAdjustments[k]) ||
+          Object.keys(active.initialAdjustments).some(k => nextAdj[k] !== active.initialAdjustments[k])) {
+        onUpdateConnector?.(active.drawingId, { adjustments: nextAdj });
+      }
+      setAdjustmentDraft(undefined);
+      dragRef.current = null;
+      return;
+    }
+    if (active.mode === 'connectorEndpoint') {
+      const next = connectorDraftForPoint(active, pt, event.shiftKey);
+      try {
+        const nextPlacement = drawingPlacementFromRect(next.rect, rows, columns, scale, 16);
+        onUpdateConnector?.(active.drawingId, {
+          placement: nextPlacement,
+          startPoint: next.startPoint,
+          endPoint: next.endPoint,
+        });
+      } catch {
+        // Ignore out-of-bounds connector endpoint drop
+      }
+      setConnectorDraft(undefined);
+      dragRef.current = null;
+      return;
+    }
     if (active.mode === 'crop') {
       const nextCrop = cropForPoint(active, pt);
       onUpdateStyle(active.drawingId, { crop: isZeroCrop(nextCrop) ? null : nextCrop });
@@ -962,11 +1359,13 @@ export function DrawingOverlay({
     if (event && dragRef.current?.pointerId !== event.pointerId) return;
     dragRef.current = null;
     setBoxDraft(undefined);
+    setConnectorDraft(undefined);
     setMultiBoxDraft(undefined);
     setMultiRotationDraft(undefined);
     setGroupFrameAngle(0);
     setCropDraft(undefined);
     setRotationDraft(undefined);
+    setAdjustmentDraft(undefined);
   }
 
   function handleChangePictureInput(event: ChangeEvent<HTMLInputElement>) {
@@ -977,7 +1376,14 @@ export function DrawingOverlay({
     if (file && targetId) onChangePictureFile?.(targetId, file);
   }
 
-  function handleKeyDown(event: KeyboardEvent<HTMLDivElement>, drawing: PictureObject) {
+  function handleKeyDown(event: KeyboardEvent<HTMLDivElement>, drawing: DrawingObject) {
+    if (editingShapeId === drawing.id) return;
+    if (drawing.kind === 'shape' && (event.key === 'Enter' || event.key === 'F2')) {
+      event.preventDefault();
+      event.stopPropagation();
+      startEditingShape(drawing);
+      return;
+    }
     if (event.key === 'Delete' || event.key === 'Backspace') {
       event.preventDefault();
       event.stopPropagation();
@@ -1044,7 +1450,7 @@ export function DrawingOverlay({
           const updates: { readonly id: DocumentId; readonly patch: Partial<DrawingPlacement> }[] = [];
           for (const id of selectedSet) {
             const target = drawings.find(d => d.id === id);
-            if (!target || target.inCell) continue;
+            if (!target || (target.kind === 'picture' && target.inCell)) continue;
             const rect = drawingLogicalRect(target.placement, rows, columns, scale);
             if (!rect) continue;
             updates.push({
@@ -1071,9 +1477,11 @@ export function DrawingOverlay({
   }
 
   const mediaById = new Map(media.map(asset => [asset.id, asset]));
-  const inCellDrawings = drawings.filter(item => !item.hidden && item.inCell === true);
+  const inCellDrawings = drawings.filter(
+    (item): item is PictureObject => item.kind === 'picture' && !item.hidden && item.inCell === true,
+  );
   const visibleDrawings = [...drawings]
-    .filter(item => !item.hidden && item.inCell !== true)
+    .filter(item => !item.hidden && !(item.kind === 'picture' && item.inCell === true))
     .sort((a, b) => (a.placement.zIndex ?? 0) - (b.placement.zIndex ?? 0));
 
   function inCellScreenRect(drawing: PictureObject): FigureRect | undefined {
@@ -1157,15 +1565,21 @@ export function DrawingOverlay({
         );
       })}
       {visibleDrawings.map(drawing => {
-        const asset = mediaById.get(drawing.mediaId);
-        if (!asset) return null;
+        const asset = drawing.kind === 'picture' ? mediaById.get(drawing.mediaId) : undefined;
+        if (drawing.kind === 'picture' && !asset) return null;
+
+        const activeConnectorDraft = drawing.kind === 'connector' && connectorDraft?.drawingId === drawing.id
+          ? connectorDraft
+          : undefined;
         const multiDraftRect = multiBoxDraft?.get(drawing.id);
         const isBoxDraft = boxDraft?.drawingId === drawing.id;
-        const displayPlacement: DrawingPlacement = multiDraftRect
-          ? { ...drawing.placement, ...drawingPlacementFromRect(multiDraftRect, rows, columns, scale) }
-          : isBoxDraft
-            ? { ...drawing.placement, ...drawingPlacementFromRect(boxDraft.box, rows, columns, scale) }
-            : drawing.placement;
+        const displayPlacement: DrawingPlacement = activeConnectorDraft
+          ? { ...drawing.placement, ...drawingPlacementFromRect(activeConnectorDraft.rect, rows, columns, scale) }
+          : multiDraftRect
+            ? { ...drawing.placement, ...drawingPlacementFromRect(multiDraftRect, rows, columns, scale) }
+            : isBoxDraft
+              ? { ...drawing.placement, ...drawingPlacementFromRect(boxDraft.box, rows, columns, scale) }
+              : drawing.placement;
         const bounds = drawingScreenRect(
           displayPlacement,
           rows,
@@ -1180,15 +1594,22 @@ export function DrawingOverlay({
 
         const selected = selectedSet.has(drawing.id);
         const singleSelected = selected && selectedSet.size === 1;
-        const activeCrop = cropDraft?.drawingId === drawing.id
+        const isPicture = drawing.kind === 'picture';
+        const isShape = drawing.kind === 'shape';
+        const isConnector = drawing.kind === 'connector';
+        const isEditingThisShape = isShape && editingShapeId === drawing.id;
+
+        const activeCrop = isPicture && cropDraft?.drawingId === drawing.id
           ? cropDraft.crop
-          : normalizeCrop(drawing.crop);
+          : isPicture
+            ? normalizeCrop(drawing.crop)
+            : emptyCrop;
         const visibleW = Math.max(0.05, 1 - activeCrop.left - activeCrop.right);
         const visibleH = Math.max(0.05, 1 - activeCrop.top - activeCrop.bottom);
-        const borderWidthPx = drawing.border ? Math.max(0, (drawing.border.width ?? 1.5) * scale) : 0;
-        const borderColor = drawing.border?.colorRgb ? `#${drawing.border.colorRgb}` : '#4ea1ff';
-        const borderDash = drawing.border?.dash ?? 'solid';
-        const visual = buildPictureVisualStyles(drawing);
+        const borderWidthPx = isPicture && drawing.border ? Math.max(0, (drawing.border.width ?? 1.5) * scale) : 0;
+        const borderColor = isPicture && drawing.border?.colorRgb ? `#${drawing.border.colorRgb}` : '#4ea1ff';
+        const borderDash = isPicture ? (drawing.border?.dash ?? 'solid') : 'solid';
+        const visual = isPicture ? buildPictureVisualStyles(drawing) : undefined;
         const drawingOpacity = drawing.opacity ?? 1;
         const activeRotation = rotationDraft?.drawingId === drawing.id
           ? rotationDraft.rotation
@@ -1196,28 +1617,80 @@ export function DrawingOverlay({
         const flipParts = [
           ...(drawing.placement.flipH ? ['scaleX(-1)'] : []),
           ...(drawing.placement.flipV ? ['scaleY(-1)'] : []),
-          ...(visual.frameStyle.transform ? [visual.frameStyle.transform] : []),
+          ...(visual?.frameStyle.transform ? [visual.frameStyle.transform] : []),
         ];
         const surfaceStyle: CSSProperties = {
-          ...visual.frameStyle,
+          ...(visual?.frameStyle ?? {}),
           opacity: drawingOpacity,
           ...(flipParts.length > 0 && { transform: flipParts.join(' ') }),
         };
-        const softMask = visual.softEdgeBlurPx > 0
+        const softMask = visual && visual.softEdgeBlurPx > 0
           ? `radial-gradient(closest-side, #000 ${Math.max(40, 100 - visual.softEdgeBlurPx * 2)}%, transparent 100%)`
           : undefined;
+
+        const activeAdjustments = adjustmentDraft?.drawingId === drawing.id
+          ? adjustmentDraft.adjustments
+          : (drawing.kind !== 'picture' ? drawing.adjustments : undefined);
+        const shapeGeom = isShape
+          ? buildShapeSvgPaths(drawing.preset, bounds.width, bounds.height, activeAdjustments)
+          : undefined;
+        const shapeAdjustHandles = isShape && singleSelected && !rangePicking
+          ? getShapeAdjustmentHandles(drawing.preset, bounds.width, bounds.height, activeAdjustments)
+          : [];
+        const shapeFill = isShape
+          ? (drawing.fill?.kind === 'none' ? 'none' : `#${drawing.fill?.colorRgb ?? '4472C4'}`)
+          : 'none';
+        const shapeStrokeColor = isShape && drawing.outline?.colorRgb ? `#${drawing.outline.colorRgb}` : 'none';
+        const shapeStrokeWidth = isShape && drawing.outline ? (drawing.outline.width ?? 1.5) * scale : 0;
+        const shapeStrokeDash = isShape && drawing.outline?.dash ? dashArrayFor(drawing.outline.dash, shapeStrokeWidth) : undefined;
+        const shapeInsets = shapeGeom?.textInsets ?? { top: 6, right: 8, bottom: 6, left: 8 };
+        const shapePad = isShape && drawing.textStyle?.padding ? drawing.textStyle.padding : undefined;
+        const textBoxPaddingStyle: CSSProperties = isShape ? {
+          paddingTop: (shapePad ? shapePad.top * scale : shapeInsets.top),
+          paddingRight: (shapePad ? shapePad.right * scale : shapeInsets.right),
+          paddingBottom: (shapePad ? shapePad.bottom * scale : shapeInsets.bottom),
+          paddingLeft: (shapePad ? shapePad.left * scale : shapeInsets.left),
+          fontFamily: drawing.textStyle?.fontFamily ?? 'Calibri, Segoe UI, sans-serif',
+          fontSize: `${(drawing.textStyle?.fontSize ?? 11) * scale}pt`,
+          fontWeight: drawing.textStyle?.bold ? 700 : 400,
+          fontStyle: drawing.textStyle?.italic ? 'italic' : 'normal',
+          textDecoration: drawing.textStyle?.underline ? 'underline' : 'none',
+          color: `#${drawing.textStyle?.colorRgb ?? 'FFFFFF'}`,
+          textAlign: drawing.textStyle?.align ?? 'center',
+          justifyContent: drawing.textStyle?.verticalAlign === 'top'
+            ? 'flex-start'
+            : drawing.textStyle?.verticalAlign === 'bottom'
+              ? 'flex-end'
+              : 'center',
+        } : {};
+
+        const startPt = isConnector ? (activeConnectorDraft?.startPoint ?? drawing.startPoint) : undefined;
+        const endPt = isConnector ? (activeConnectorDraft?.endPoint ?? drawing.endPoint) : undefined;
+        const connStrokeColor = isConnector ? `#${drawing.outline?.colorRgb ?? '5B9BD5'}` : '#5B9BD5';
+        const connStrokeWidth = isConnector ? Math.max(1, (drawing.outline?.width ?? 2) * scale) : 2;
+        const connStrokeDash = isConnector && drawing.outline?.dash ? dashArrayFor(drawing.outline.dash, connStrokeWidth) : undefined;
+        const startMarkerId = `conn-start-${drawing.id}`;
+        const endMarkerId = `conn-end-${drawing.id}`;
 
         return (
           <div
             key={drawing.id}
+            ref={node => {
+              if (node) drawingNodeRefs.current.set(drawing.id, node);
+              else drawingNodeRefs.current.delete(drawing.id);
+            }}
             tabIndex={0}
             role="group"
             aria-label={drawing.name}
             data-drawing-id={drawing.id}
+            data-drawing-kind={drawing.kind}
+            {...(isShape && { 'data-shape-preset': drawing.preset })}
             className={
               'drawing-object' +
+              (isShape ? ' drawing-shape' : '') +
+              (isConnector ? ' drawing-connector' : '') +
               (selected ? ' selected' : '') +
-              (selected && cropMode ? ' cropping' : '') +
+              (selected && isPicture && cropMode ? ' cropping' : '') +
               (rangePicking ? ' range-picking' : '')
             }
             style={{
@@ -1228,19 +1701,39 @@ export function DrawingOverlay({
               zIndex: 10 + (drawing.placement.zIndex ?? 0),
             }}
             onPointerDown={event => {
-              if (rangePicking) return;
+              if (rangePicking || isEditingThisShape) return;
               const target = event.target as HTMLElement;
+              const adjustKey = target.closest<HTMLElement>('[data-drawing-adjust]')?.dataset.drawingAdjust as 'adj1' | 'adj2' | undefined;
+              if (adjustKey && isShape) {
+                beginShapeAdjustDrag(event, drawing, adjustKey, bounds);
+                return;
+              }
+              if (adjustKey && isConnector) {
+                beginConnectorAdjustDrag(event, drawing, bounds);
+                return;
+              }
+              const endpoint = target.closest<HTMLElement>('[data-connector-endpoint]')?.dataset.connectorEndpoint as 'start' | 'end' | undefined;
+              if (endpoint && isConnector) {
+                beginConnectorEndpointDrag(event as unknown as PointerEvent<HTMLDivElement>, drawing, endpoint);
+                return;
+              }
               if (target.closest('[data-drawing-rotate]')) {
                 beginRotate(event, drawing);
                 return;
               }
               const cropEdge = target.closest<HTMLElement>('[data-drawing-crop-edge]')?.dataset.drawingCropEdge as DrawingEdge | undefined;
-              if (cropEdge) {
+              if (cropEdge && isPicture) {
                 beginDrag(event, drawing, 'crop', cropEdge);
                 return;
               }
               const edge = target.closest<HTMLElement>('[data-drawing-edge]')?.dataset.drawingEdge as DrawingEdge | undefined;
               beginDrag(event, drawing, edge ? 'resize' : 'move', edge);
+            }}
+            onDoubleClick={event => {
+              if (rangePicking || !isShape) return;
+              event.stopPropagation();
+              if (!selectedSet.has(drawing.id)) onSelectDrawing(drawing.id, false);
+              startEditingShape(drawing);
             }}
             onPointerMove={updateDrag}
             onPointerUp={finishDrag}
@@ -1257,7 +1750,7 @@ export function DrawingOverlay({
               setContextMenu({ drawing, x: event.clientX, y: event.clientY });
             }}
           >
-            {singleSelected && !rangePicking && cropMode && (
+            {isPicture && asset && singleSelected && !rangePicking && cropMode && visual && (
               <>
                 <div className="drawing-crop-ghost" aria-hidden="true">
                   <img
@@ -1280,71 +1773,174 @@ export function DrawingOverlay({
               </>
             )}
             <div className="drawing-visual-surface" style={surfaceStyle}>
-              <div
-                className="drawing-picture-viewport"
-                style={{
-                  left: `${activeCrop.left * 100}%`,
-                  top: `${activeCrop.top * 100}%`,
-                  right: `${activeCrop.right * 100}%`,
-                  bottom: `${activeCrop.bottom * 100}%`,
-                  ...(visual.borderRadius && { borderRadius: visual.borderRadius }),
-                  ...(softMask && { maskImage: softMask, WebkitMaskImage: softMask }),
-                }}
-              >
-                <img
-                  src={`data:${asset.mimeType};base64,${asset.dataBase64}`}
-                  alt={drawing.decorative ? '' : (drawing.altText ?? drawing.name)}
-                  aria-hidden={drawing.decorative ? true : undefined}
-                  draggable={false}
-                  style={{
-                    width: `${(100 / visibleW)}%`,
-                    height: `${(100 / visibleH)}%`,
-                    transform: `translate(${-activeCrop.left * 100}%, ${-activeCrop.top * 100}%)`,
-                    ...(visual.imgFilter && { filter: visual.imgFilter }),
-                  }}
-                />
-              </div>
+              {isPicture && asset && visual && (
+                <>
+                  <div
+                    className="drawing-picture-viewport"
+                    style={{
+                      left: `${activeCrop.left * 100}%`,
+                      top: `${activeCrop.top * 100}%`,
+                      right: `${activeCrop.right * 100}%`,
+                      bottom: `${activeCrop.bottom * 100}%`,
+                      ...(visual.borderRadius && { borderRadius: visual.borderRadius }),
+                      ...(softMask && { maskImage: softMask, WebkitMaskImage: softMask }),
+                    }}
+                  >
+                    <img
+                      src={`data:${asset.mimeType};base64,${asset.dataBase64}`}
+                      alt={drawing.decorative ? '' : (drawing.altText ?? drawing.name)}
+                      aria-hidden={drawing.decorative ? true : undefined}
+                      draggable={false}
+                      style={{
+                        width: `${(100 / visibleW)}%`,
+                        height: `${(100 / visibleH)}%`,
+                        transform: `translate(${-activeCrop.left * 100}%, ${-activeCrop.top * 100}%)`,
+                        ...(visual.imgFilter && { filter: visual.imgFilter }),
+                      }}
+                    />
+                  </div>
 
-              {visual.bevelShadow && (
-                <div
-                  className="picture-bevel-overlay"
-                  aria-hidden="true"
-                  style={{
-                    left: `${activeCrop.left * 100}%`,
-                    top: `${activeCrop.top * 100}%`,
-                    right: `${activeCrop.right * 100}%`,
-                    bottom: `${activeCrop.bottom * 100}%`,
-                    boxShadow: visual.bevelShadow,
-                    ...(visual.borderRadius && { borderRadius: visual.borderRadius }),
-                  }}
-                />
+                  {visual.bevelShadow && (
+                    <div
+                      className="picture-bevel-overlay"
+                      aria-hidden="true"
+                      style={{
+                        left: `${activeCrop.left * 100}%`,
+                        top: `${activeCrop.top * 100}%`,
+                        right: `${activeCrop.right * 100}%`,
+                        bottom: `${activeCrop.bottom * 100}%`,
+                        boxShadow: visual.bevelShadow,
+                        ...(visual.borderRadius && { borderRadius: visual.borderRadius }),
+                      }}
+                    />
+                  )}
+
+                  {drawing.border && borderWidthPx > 0 && (
+                    <svg
+                      className="drawing-border-svg"
+                      aria-hidden="true"
+                      width="100%"
+                      height="100%"
+                      viewBox={`0 0 ${Math.max(1, bounds.width)} ${Math.max(1, bounds.height)}`}
+                      preserveAspectRatio="none"
+                    >
+                      <rect
+                        x={bounds.width * activeCrop.left + borderWidthPx / 2}
+                        y={bounds.height * activeCrop.top + borderWidthPx / 2}
+                        width={Math.max(1, bounds.width * visibleW - borderWidthPx)}
+                        height={Math.max(1, bounds.height * visibleH - borderWidthPx)}
+                        rx={visual.borderRadius === '9999px' ? Math.min(bounds.width, bounds.height) / 2 : visual.borderRadius ? 12 : 0}
+                        fill="none"
+                        stroke={borderColor}
+                        strokeWidth={borderWidthPx}
+                        strokeDasharray={dashArrayFor(borderDash, borderWidthPx)}
+                      />
+                    </svg>
+                  )}
+                </>
               )}
 
-              {drawing.border && borderWidthPx > 0 && (
+              {isShape && shapeGeom && (
+                <>
+                  <svg
+                    className="drawing-shape-svg"
+                    width="100%"
+                    height="100%"
+                    viewBox={`0 0 ${Math.max(1, bounds.width)} ${Math.max(1, bounds.height)}`}
+                    aria-hidden="true"
+                  >
+                    {shapeGeom.paths.map((seg, idx) => (
+                      <path
+                        key={idx}
+                        d={seg.d}
+                        fill={seg.noFill ? 'none' : shapeFill}
+                        fillRule={seg.fillRule}
+                        stroke={seg.noStroke ? 'none' : shapeStrokeColor}
+                        strokeWidth={seg.noStroke ? 0 : shapeStrokeWidth}
+                        strokeDasharray={shapeStrokeDash}
+                        strokeLinejoin="round"
+                        strokeLinecap="round"
+                      />
+                    ))}
+                  </svg>
+                  {isEditingThisShape ? (
+                    <div className="drawing-shape-text-wrap" style={textBoxPaddingStyle}>
+                      <textarea
+                        ref={shapeEditorRef}
+                        className="drawing-shape-editor"
+                        aria-label={`Edit ${drawing.name} text`}
+                        rows={Math.max(1, editingDraftText.split('\n').length)}
+                        value={editingDraftText}
+                        style={{
+                          textAlign: drawing.textStyle?.align ?? 'center',
+                          color: textBoxPaddingStyle.color,
+                          fontFamily: textBoxPaddingStyle.fontFamily,
+                          fontSize: textBoxPaddingStyle.fontSize,
+                          fontWeight: textBoxPaddingStyle.fontWeight,
+                          fontStyle: textBoxPaddingStyle.fontStyle,
+                          textDecoration: textBoxPaddingStyle.textDecoration,
+                        }}
+                        onChange={event => setEditingDraftText(event.currentTarget.value)}
+                        onPointerDown={event => event.stopPropagation()}
+                        onBlur={() => commitEditingShape(drawing, false)}
+                        onKeyDown={event => {
+                          event.stopPropagation();
+                          if (event.key === 'Escape') {
+                            event.preventDefault();
+                            commitEditingShape(drawing, true);
+                          }
+                        }}
+                      />
+                    </div>
+                  ) : drawing.text ? (
+                    <div className="drawing-shape-text" style={textBoxPaddingStyle}>
+                      {drawing.text}
+                    </div>
+                  ) : null}
+                </>
+              )}
+
+              {isConnector && startPt && endPt && (
                 <svg
-                  className="drawing-border-svg"
-                  aria-hidden="true"
+                  className="drawing-connector-svg"
                   width="100%"
                   height="100%"
                   viewBox={`0 0 ${Math.max(1, bounds.width)} ${Math.max(1, bounds.height)}`}
-                  preserveAspectRatio="none"
+                  style={{ overflow: 'visible' }}
+                  aria-hidden="true"
                 >
-                  <rect
-                    x={bounds.width * activeCrop.left + borderWidthPx / 2}
-                    y={bounds.height * activeCrop.top + borderWidthPx / 2}
-                    width={Math.max(1, bounds.width * visibleW - borderWidthPx)}
-                    height={Math.max(1, bounds.height * visibleH - borderWidthPx)}
-                    rx={visual.borderRadius === '9999px' ? Math.min(bounds.width, bounds.height) / 2 : visual.borderRadius ? 12 : 0}
-                    fill="none"
-                    stroke={borderColor}
-                    strokeWidth={borderWidthPx}
-                    strokeDasharray={dashArrayFor(borderDash, borderWidthPx)}
-                  />
+                  <defs>
+                    <ConnectorArrowMarker id={startMarkerId} kind={drawing.startArrow} color={connStrokeColor} />
+                    <ConnectorArrowMarker id={endMarkerId} kind={drawing.endArrow} color={connStrokeColor} />
+                  </defs>
+                  {(() => {
+                    const sx = startPt.x * bounds.width;
+                    const sy = startPt.y * bounds.height;
+                    const ex = endPt.x * bounds.width;
+                    const ey = endPt.y * bounds.height;
+                    const d = buildConnectorSvgPath(drawing.routing, sx, sy, ex, ey, activeAdjustments);
+                    return (
+                      <>
+                        <path d={d} fill="none" stroke="transparent" strokeWidth={14} className="drawing-connector-hit" />
+                        <path
+                          d={d}
+                          fill="none"
+                          stroke={connStrokeColor}
+                          strokeWidth={connStrokeWidth}
+                          strokeDasharray={connStrokeDash}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          markerStart={drawing.startArrow && drawing.startArrow !== 'none' ? `url(#${startMarkerId})` : undefined}
+                          markerEnd={drawing.endArrow && drawing.endArrow !== 'none' ? `url(#${endMarkerId})` : undefined}
+                        />
+                      </>
+                    );
+                  })()}
                 </svg>
               )}
             </div>
 
-            {visual.reflection && (
+            {isPicture && asset && visual?.reflection && (
               <div
                 className="picture-reflection-wrap"
                 aria-hidden="true"
@@ -1363,7 +1959,48 @@ export function DrawingOverlay({
               </div>
             )}
 
-            {selected && !rangePicking && !cropMode && (
+            {isConnector && singleSelected && !rangePicking && startPt && endPt && (() => {
+              const connAdj = getConnectorAdjustmentHandle(
+                drawing.routing,
+                startPt.x * bounds.width,
+                startPt.y * bounds.height,
+                endPt.x * bounds.width,
+                endPt.y * bounds.height,
+                activeAdjustments,
+              );
+              return (
+                <>
+                  <button
+                    type="button"
+                    className="drawing-connector-endpoint"
+                    data-connector-endpoint="start"
+                    aria-label={`Move ${drawing.name} start point`}
+                    title="Drag to move start point (hold Shift for 45° snap)"
+                    style={{ left: `${startPt.x * 100}%`, top: `${startPt.y * 100}%` }}
+                  />
+                  <button
+                    type="button"
+                    className="drawing-connector-endpoint"
+                    data-connector-endpoint="end"
+                    aria-label={`Move ${drawing.name} end point`}
+                    title="Drag to move end point (hold Shift for 45° snap)"
+                    style={{ left: `${endPt.x * 100}%`, top: `${endPt.y * 100}%` }}
+                  />
+                  {connAdj && (
+                    <button
+                      type="button"
+                      className="drawing-adjustment-handle"
+                      data-drawing-adjust={connAdj.key}
+                      aria-label={connAdj.label}
+                      title={connAdj.label}
+                      style={{ left: `${connAdj.x}px`, top: `${connAdj.y}px` }}
+                    />
+                  )}
+                </>
+              );
+            })()}
+
+            {!isConnector && selected && !rangePicking && !(isPicture && cropMode) && (
               <div
                 className="drawing-selection-frame"
                 style={{
@@ -1381,6 +2018,17 @@ export function DrawingOverlay({
                     data-drawing-edge={edge}
                     aria-label={`Resize ${drawing.name} ${edge.replace('-', ' ')}`}
                     title={`Resize ${edge.replace('-', ' ')}`}
+                  />
+                ))}
+                {singleSelected && shapeAdjustHandles.map(handle => (
+                  <button
+                    key={handle.key}
+                    type="button"
+                    className="drawing-adjustment-handle"
+                    data-drawing-adjust={handle.key}
+                    aria-label={handle.label}
+                    title={handle.label}
+                    style={{ left: `${handle.x}px`, top: `${handle.y}px` }}
                   />
                 ))}
                 {singleSelected && (
@@ -1409,7 +2057,7 @@ export function DrawingOverlay({
               </div>
             )}
 
-            {singleSelected && !rangePicking && cropMode && drawingEdges.map(edge => {
+            {isPicture && singleSelected && !rangePicking && cropMode && drawingEdges.map(edge => {
               const handleLeft = edge.includes('left')
                 ? `${activeCrop.left * 100}%`
                 : edge.includes('right')
@@ -1451,7 +2099,7 @@ export function DrawingOverlay({
               : d.placement;
             const rect = drawingScreenRect(placement, rows, columns, scale, scrollX, scrollY, headerLeft, headerTop);
             if (!rect) return undefined;
-            const crop = normalizeCrop(d.crop);
+            const crop = d.kind === 'picture' ? normalizeCrop(d.crop) : emptyCrop;
             return {
               x: rect.x + crop.left * rect.width,
               y: rect.y + crop.top * rect.height,
@@ -1523,7 +2171,7 @@ export function DrawingOverlay({
           ref={contextMenuRef}
           className="ribbon-flyout chart-context-menu"
           role="menu"
-          aria-label="Picture context menu"
+          aria-label={contextMenu.drawing.kind === 'picture' ? 'Picture context menu' : 'Drawing context menu'}
           style={{
             left: contextMenuPos?.left ?? Math.max(8, Math.min(contextMenu.x, (typeof window !== 'undefined' ? window.innerWidth : 1280) - 220)),
             top: contextMenuPos?.top ?? Math.max(8, Math.min(contextMenu.y, (typeof window !== 'undefined' ? window.innerHeight : 800) - 380)),
@@ -1569,35 +2217,56 @@ export function DrawingOverlay({
             <span className="ribbon-flyout-glyph" aria-hidden="true"><DrawingContextIcon kind="paste" /></span>
             <span className="ribbon-flyout-label">Paste</span>
           </button>
-          <div className="ribbon-flyout-divider" role="none">
-            <button
-              type="button"
-              role="menuitem"
-              onMouseEnter={closeContextSubmenuImmediate}
-              onClick={() => {
-                onSetPictureInCell(contextMenu.drawing.id, true);
-                setContextMenu(undefined);
-              }}
-            >
-              <span className="ribbon-flyout-glyph" aria-hidden="true"><DrawingContextIcon kind="inCell" /></span>
-              <span className="ribbon-flyout-label">Place in Cell</span>
-            </button>
-          </div>
-          <div className="ribbon-flyout-divider" role="none">
-            <button
-              type="button"
-              role="menuitem"
-              onMouseEnter={closeContextSubmenuImmediate}
-              onClick={() => {
-                changeTargetIdRef.current = contextMenu.drawing.id;
-                setContextMenu(undefined);
-                changeInputRef.current?.click();
-              }}
-            >
-              <span className="ribbon-flyout-glyph" aria-hidden="true"><DrawingContextIcon kind="change" /></span>
-              <span className="ribbon-flyout-label">Change Picture</span>
-            </button>
-          </div>
+          {contextMenu.drawing.kind === 'shape' && (
+            <div className="ribbon-flyout-divider" role="none">
+              <button
+                type="button"
+                role="menuitem"
+                onMouseEnter={closeContextSubmenuImmediate}
+                onClick={() => {
+                  const targetShape = contextMenu.drawing;
+                  setContextMenu(undefined);
+                  if (targetShape.kind === 'shape') startEditingShape(targetShape);
+                }}
+              >
+                <span className="ribbon-flyout-glyph" aria-hidden="true"><DrawingContextIcon kind="editText" /></span>
+                <span className="ribbon-flyout-label">Edit Text</span>
+              </button>
+            </div>
+          )}
+          {contextMenu.drawing.kind === 'picture' && (
+            <>
+              <div className="ribbon-flyout-divider" role="none">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onMouseEnter={closeContextSubmenuImmediate}
+                  onClick={() => {
+                    onSetPictureInCell(contextMenu.drawing.id, true);
+                    setContextMenu(undefined);
+                  }}
+                >
+                  <span className="ribbon-flyout-glyph" aria-hidden="true"><DrawingContextIcon kind="inCell" /></span>
+                  <span className="ribbon-flyout-label">Place in Cell</span>
+                </button>
+              </div>
+              <div className="ribbon-flyout-divider" role="none">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onMouseEnter={closeContextSubmenuImmediate}
+                  onClick={() => {
+                    changeTargetIdRef.current = contextMenu.drawing.id;
+                    setContextMenu(undefined);
+                    changeInputRef.current?.click();
+                  }}
+                >
+                  <span className="ribbon-flyout-glyph" aria-hidden="true"><DrawingContextIcon kind="change" /></span>
+                  <span className="ribbon-flyout-label">Change Picture</span>
+                </button>
+              </div>
+            </>
+          )}
           <div className="ribbon-flyout-divider" role="none">
             <button
               ref={groupSubTriggerRef}
@@ -1694,59 +2363,64 @@ export function DrawingOverlay({
               </button>
             </div>
           </div>
-          <div className="ribbon-flyout-divider" role="none">
-            <button
-              type="button"
-              role="menuitem"
-              onMouseEnter={closeContextSubmenuImmediate}
-              onClick={() => {
-                const targetAsset = mediaById.get(contextMenu.drawing.mediaId);
-                if (targetAsset) savePictureAsFile(contextMenu.drawing, targetAsset);
-                setContextMenu(undefined);
-              }}
-            >
-              <span className="ribbon-flyout-glyph" aria-hidden="true"><DrawingContextIcon kind="save" /></span>
-              <span className="ribbon-flyout-label">Save as Picture...</span>
-            </button>
-          </div>
-          <div className="ribbon-flyout-divider" role="none">
-            <button
-              type="button"
-              role="menuitem"
-              onMouseEnter={closeContextSubmenuImmediate}
-              onClick={() => {
-                onOpenAltText(contextMenu.drawing.id);
-                setContextMenu(undefined);
-              }}
-            >
-              <span className="ribbon-flyout-glyph" aria-hidden="true"><DrawingContextIcon kind="altText" /></span>
-              <span className="ribbon-flyout-label">View Alt Text...</span>
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              onMouseEnter={closeContextSubmenuImmediate}
-              onClick={() => {
-                onOpenFormatPane?.(contextMenu.drawing.id, 'sizeProps', 'size');
-                setContextMenu(undefined);
-              }}
-            >
-              <span className="ribbon-flyout-glyph" aria-hidden="true"><DrawingContextIcon kind="size" /></span>
-              <span className="ribbon-flyout-label">Size and Properties...</span>
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              onMouseEnter={closeContextSubmenuImmediate}
-              onClick={() => {
-                onOpenFormatPane?.(contextMenu.drawing.id, 'effects', 'shadow');
-                setContextMenu(undefined);
-              }}
-            >
-              <span className="ribbon-flyout-glyph" aria-hidden="true"><DrawingContextIcon kind="format" /></span>
-              <span className="ribbon-flyout-label">Format Picture...</span>
-            </button>
-          </div>
+          {contextMenu.drawing.kind === 'picture' && (
+            <>
+              <div className="ribbon-flyout-divider" role="none">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onMouseEnter={closeContextSubmenuImmediate}
+                  onClick={() => {
+                    const pic = contextMenu.drawing;
+                    const targetAsset = pic.kind === 'picture' ? mediaById.get(pic.mediaId) : undefined;
+                    if (pic.kind === 'picture' && targetAsset) savePictureAsFile(pic, targetAsset);
+                    setContextMenu(undefined);
+                  }}
+                >
+                  <span className="ribbon-flyout-glyph" aria-hidden="true"><DrawingContextIcon kind="save" /></span>
+                  <span className="ribbon-flyout-label">Save as Picture...</span>
+                </button>
+              </div>
+              <div className="ribbon-flyout-divider" role="none">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onMouseEnter={closeContextSubmenuImmediate}
+                  onClick={() => {
+                    onOpenAltText(contextMenu.drawing.id);
+                    setContextMenu(undefined);
+                  }}
+                >
+                  <span className="ribbon-flyout-glyph" aria-hidden="true"><DrawingContextIcon kind="altText" /></span>
+                  <span className="ribbon-flyout-label">View Alt Text...</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onMouseEnter={closeContextSubmenuImmediate}
+                  onClick={() => {
+                    onOpenFormatPane?.(contextMenu.drawing.id, 'sizeProps', 'size');
+                    setContextMenu(undefined);
+                  }}
+                >
+                  <span className="ribbon-flyout-glyph" aria-hidden="true"><DrawingContextIcon kind="size" /></span>
+                  <span className="ribbon-flyout-label">Size and Properties...</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onMouseEnter={closeContextSubmenuImmediate}
+                  onClick={() => {
+                    onOpenFormatPane?.(contextMenu.drawing.id, 'effects', 'shadow');
+                    setContextMenu(undefined);
+                  }}
+                >
+                  <span className="ribbon-flyout-glyph" aria-hidden="true"><DrawingContextIcon kind="format" /></span>
+                  <span className="ribbon-flyout-label">Format Picture...</span>
+                </button>
+              </div>
+            </>
+          )}
           <div className="ribbon-flyout-divider" role="none">
             <button
               type="button"

@@ -1,5 +1,7 @@
-import { useRef, type ChangeEvent } from 'react';
+import { useCallback, useRef, useState, type ChangeEvent } from 'react';
+import { defaultRecentShapeIds, type ShapeGalleryItem } from '../../core/shape-geometry';
 import { RibbonFlyout } from '../shell/RibbonFlyout';
+import { ShapesGallery } from './ShapesGallery';
 
 export type PictureInsertMode = 'inCell' | 'overCells';
 
@@ -34,15 +36,31 @@ function PlaceOverCellsIcon() {
   );
 }
 
+function ShapesIcon() {
+  return (
+    <svg className="ribbon-glyph" width={30} height={30} viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="3" y="3" width="12" height="12" fill="#2b7be9" stroke="#8dc2ff" strokeWidth="1.2" />
+      <circle cx="14.5" cy="14.5" r="6" fill="#20242c" stroke="#d4d8df" strokeWidth="1.4" />
+    </svg>
+  );
+}
+
 export function InsertIllustrationsRibbon({
   onSelectPictureFile,
+  onSelectShapeTool,
+  activeShapeToolId,
   onFocusGrid,
 }: {
   readonly onSelectPictureFile: (file: File, mode: PictureInsertMode) => void;
+  readonly onSelectShapeTool?: (item: ShapeGalleryItem) => void;
+  readonly activeShapeToolId?: string;
   readonly onFocusGrid?: () => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const shapesButtonRef = useRef<HTMLButtonElement>(null);
   const pendingModeRef = useRef<PictureInsertMode>('overCells');
+  const [shapesOpen, setShapesOpen] = useState(false);
+  const [recentShapeIds, setRecentShapeIds] = useState<readonly string[]>(defaultRecentShapeIds);
 
   function openPicker(mode: PictureInsertMode) {
     pendingModeRef.current = mode;
@@ -57,6 +75,20 @@ export function InsertIllustrationsRibbon({
     } else {
       onFocusGrid?.();
     }
+  }
+
+  const handleCloseGallery = useCallback((restoreFocus = false) => {
+    setShapesOpen(false);
+    if (restoreFocus) {
+      shapesButtonRef.current?.focus({ preventScroll: true });
+    }
+  }, []);
+
+  function handlePickShape(item: ShapeGalleryItem) {
+    setShapesOpen(false);
+    setRecentShapeIds(prev => [item.id, ...prev.filter(id => id !== item.id)].slice(0, 17));
+    onSelectShapeTool?.(item);
+    onFocusGrid?.();
   }
 
   return (
@@ -90,6 +122,28 @@ export function InsertIllustrationsRibbon({
           },
         ]}
       />
+      <button
+        ref={shapesButtonRef}
+        type="button"
+        className="ribbon-command ribbon-large"
+        aria-label="Shapes"
+        aria-haspopup="menu"
+        aria-expanded={shapesOpen}
+        aria-pressed={activeShapeToolId !== undefined && activeShapeToolId !== 'textBox'}
+        onClick={() => setShapesOpen(open => !open)}
+      >
+        <ShapesIcon />
+        <span>Shapes</span>
+        <span className="ribbon-chevron" aria-hidden="true" />
+      </button>
+      {shapesOpen && (
+        <ShapesGallery
+          anchorRef={shapesButtonRef}
+          recentIds={recentShapeIds}
+          onSelect={handlePickShape}
+          onClose={handleCloseGallery}
+        />
+      )}
     </fieldset>
   );
 }

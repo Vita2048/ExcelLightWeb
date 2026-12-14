@@ -2,23 +2,30 @@ import { describe, expect, it } from 'vitest';
 import { createChart } from '../../src/application/chart-commands';
 import {
   compressPictures,
+  convertShapePreset,
   deleteDrawing,
   deleteDrawings,
   duplicateDrawing,
   groupDrawings,
+  insertConnector,
   insertPicture,
+  insertShape,
   reorderDrawing,
   replacePictureMedia,
   resetPicture,
   setPictureInCell,
   ungroupDrawings,
+  updateConnector,
   updateDrawingPlacement,
   updateDrawingsPlacement,
   updatePictureStyle,
+  updateShapeStyle,
+  updateShapesTextStyle,
+  updateShapeText,
 } from '../../src/application/drawing-commands';
 import { changeSheet, editAxis } from '../../src/application/structure-commands';
 import { WorkbookSession } from '../../src/application/workbook-session';
-import { encodeBase64Bytes } from '../../src/core/drawing';
+import { encodeBase64Bytes, type ConnectorObject, type PictureObject, type ShapeObject } from '../../src/core/drawing';
 import { newWorkbook, type CellDocument, type WorkbookDocument } from '../../src/core/workbook';
 import { sameAuthoredWorkbook } from '../../src/core/workbook-delta';
 import { loadNativePackage, saveNativePackage } from '../../src/persistence/native/native-package';
@@ -69,7 +76,7 @@ describe('drawing commands, structural edits, native .exlt media persistence, an
 
     expect(session.active.drawings).toHaveLength(1);
     expect(session.active.media).toHaveLength(1);
-    const pic = session.active.drawings![0]!;
+    const pic = session.active.drawings![0]! as PictureObject;
     expect(pic.name).toBe('Picture 1');
     expect(pic.placement.width).toBe(160);
     expect(pic.placement.height).toBe(80);
@@ -84,7 +91,7 @@ describe('drawing commands, structural edits, native .exlt media persistence, an
       altText: 'Company Logo',
     }));
 
-    const styled = session.active.drawings![0]!;
+    const styled = session.active.drawings![0]! as PictureObject;
     expect(styled.placement.width).toBe(240);
     expect(styled.placement.mode).toBe('moveOnly');
     expect(styled.opacity).toBe(0.75);
@@ -93,7 +100,7 @@ describe('drawing commands, structural edits, native .exlt media persistence, an
 
     // Reset picture & size
     session.execute(resetPicture(session.capture(), pic.id, true));
-    const reset = session.active.drawings![0]!;
+    const reset = session.active.drawings![0]! as PictureObject;
     expect(reset.crop).toBeUndefined();
     expect(reset.border).toBeUndefined();
     expect(reset.opacity).toBeUndefined();
@@ -104,7 +111,7 @@ describe('drawing commands, structural edits, native .exlt media persistence, an
     session.execute(duplicateDrawing(session.capture(), pic.id, makeId));
     expect(session.active.drawings).toHaveLength(2);
     expect(session.active.media).toHaveLength(1);
-    const pic2 = session.active.drawings![1]!;
+    const pic2 = session.active.drawings![1]! as PictureObject;
     expect(pic2.name).toBe('Picture 2');
     expect(pic2.mediaId).toBe(pic.mediaId);
     expect(pic2.placement.zIndex).toBe(3);
@@ -221,7 +228,7 @@ describe('drawing commands, structural edits, native .exlt media persistence, an
     }, makeId));
 
     expect(session.active.drawings).toHaveLength(1);
-    const first = session.active.drawings![0]!;
+    const first = session.active.drawings![0]! as PictureObject;
     expect(first.inCell).toBe(true);
     expect(first.placement.offsetX).toBe(0);
     expect(first.placement.offsetY).toBe(0);
@@ -235,16 +242,16 @@ describe('drawing commands, structural edits, native .exlt media persistence, an
 
     expect(session.active.drawings).toHaveLength(1);
     expect(session.active.media).toHaveLength(1);
-    const replaced = session.active.drawings![0]!;
+    const replaced = session.active.drawings![0]! as PictureObject;
     expect(replaced.id).not.toBe(first.id);
     expect(replaced.inCell).toBe(true);
 
     // Pop out to Place over Cells, then place back in cell D4
     session.execute(setPictureInCell(session.capture(), replaced.id, false));
-    expect(session.active.drawings![0]!.inCell).toBeUndefined();
+    expect((session.active.drawings![0]! as PictureObject).inCell).toBeUndefined();
 
     session.execute(setPictureInCell(session.capture(), replaced.id, true, { row: 4, column: 4 }));
-    expect(session.active.drawings![0]!.inCell).toBe(true);
+    expect((session.active.drawings![0]! as PictureObject).inCell).toBe(true);
     expect(session.active.drawings![0]!.placement.row).toBe(4);
     expect(session.active.drawings![0]!.placement.column).toBe(4);
 
@@ -252,7 +259,7 @@ describe('drawing commands, structural edits, native .exlt media persistence, an
     const saved = await saveNativePackage(session.active);
     const loaded = await loadNativePackage(saved);
     expect(sameAuthoredWorkbook(loaded, session.active)).toBe(true);
-    expect(loaded.drawings![0]!.inCell).toBe(true);
+    expect((loaded.drawings![0]! as PictureObject).inCell).toBe(true);
 
     // Deleting row 4 removes the in-cell picture and prunes media
     session.execute(editAxis(session.capture(), sheet1, { axis: 'row', start: 4, count: 1, delete: true }));
@@ -285,8 +292,8 @@ describe('drawing commands, structural edits, native .exlt media persistence, an
     const loaded = await loadNativePackage(saved);
     expect(sameAuthoredWorkbook(loaded, session.active)).toBe(true);
     expect(loaded.drawings![0]!.decorative).toBe(true);
-    expect(loaded.drawings![0]!.adjustments?.artisticEffect).toBe('marker');
-    expect(loaded.drawings![0]!.effects?.glow?.colorRgb).toBe('4EA1FF');
+    expect((loaded.drawings![0]! as PictureObject).adjustments?.artisticEffect).toBe('marker');
+    expect((loaded.drawings![0]! as PictureObject).effects?.glow?.colorRgb).toBe('4EA1FF');
 
     // Compress pictures replaces media and clears crop
     session.execute(compressPictures(session.capture(), [{
@@ -294,7 +301,7 @@ describe('drawing commands, structural edits, native .exlt media persistence, an
       media: { mimeType: 'image/png', dataBase64: png2 },
       clearCrop: true,
     }], makeId));
-    expect(session.active.drawings![0]!.crop).toBeUndefined();
+    expect((session.active.drawings![0]! as PictureObject).crop).toBeUndefined();
     expect(session.active.media).toHaveLength(1);
     expect(session.active.media![0]!.width).toBe(120);
 
@@ -311,8 +318,8 @@ describe('drawing commands, structural edits, native .exlt media persistence, an
 
     // Reset Picture clears adjustments and effects
     session.execute(resetPicture(session.capture(), picId, false));
-    expect(session.active.drawings![0]!.adjustments).toBeUndefined();
-    expect(session.active.drawings![0]!.effects).toBeUndefined();
+    expect((session.active.drawings![0]! as PictureObject).adjustments).toBeUndefined();
+    expect((session.active.drawings![0]! as PictureObject).effects).toBeUndefined();
   });
 
   it('supports multi-picture placement updates, grouping/ungrouping with .exlt persistence, and batch delete', async () => {
@@ -358,5 +365,205 @@ describe('drawing commands, structural edits, native .exlt media persistence, an
     session.execute(deleteDrawings(session.capture(), [id1, id2]));
     expect(session.active.drawings).toBeUndefined();
     expect(session.active.media).toBeUndefined();
+  });
+
+  it('supports insertShape, insertConnector, style/text/preset conversion, endpoint updates, undo/redo, axis shifts, and .exlt persistence', async () => {
+    const { doc, makeId } = buildWorkbook();
+    const sheet1 = doc.sheets[0]!.id;
+    const session = new WorkbookSession(doc, { makeId });
+
+    session.execute(insertShape(session.capture(), {
+      preset: 'rect',
+      placement: { sheetId: sheet1, row: 2, column: 2, width: 150, height: 90 },
+    }, makeId));
+    const shape1 = session.active.drawings![0]! as ShapeObject;
+    expect(shape1.kind).toBe('shape');
+    expect(shape1.name).toBe('Shape 1');
+    expect(shape1.fill?.colorRgb).toBe('4472C4');
+
+    session.execute(updateShapeText(session.capture(), shape1.id, 'Quarterly Summary', {
+      bold: true,
+      fontSize: 13,
+      align: 'center',
+      verticalAlign: 'middle',
+    }));
+    session.execute(updateShapeStyle(session.capture(), shape1.id, {
+      fill: { kind: 'solid', colorRgb: '2E75B6' },
+      outline: { colorRgb: '1F4E79', width: 2, dash: 'dash' },
+      opacity: 0.9,
+    }));
+    session.execute(convertShapePreset(session.capture(), shape1.id, 'roundRect'));
+    const updatedShape = session.active.drawings![0]! as ShapeObject;
+    expect(updatedShape.preset).toBe('roundRect');
+    expect(updatedShape.text).toBe('Quarterly Summary');
+    expect(updatedShape.textStyle?.bold).toBe(true);
+    expect(updatedShape.fill?.colorRgb).toBe('2E75B6');
+    expect(updatedShape.outline?.dash).toBe('dash');
+    expect(updatedShape.opacity).toBe(0.9);
+
+    // Text Box + Elbow Arrow connector
+    session.execute(insertShape(session.capture(), {
+      preset: 'textBox',
+      placement: { sheetId: sheet1, row: 4, column: 3 },
+      text: 'Callout note',
+    }, makeId));
+    session.execute(insertConnector(session.capture(), {
+      routing: 'elbow',
+      placement: { sheetId: sheet1, row: 3, column: 5, width: 120, height: 60 },
+      startPoint: { x: 0, y: 0 },
+      endPoint: { x: 1, y: 1 },
+      endArrow: 'triangle',
+    }, makeId));
+
+    const textBox = session.active.drawings![1]! as ShapeObject;
+    const conn = session.active.drawings![2]! as ConnectorObject;
+    expect(textBox.name).toBe('TextBox 1');
+    expect(textBox.textStyle?.align).toBe('left');
+    expect(conn.kind).toBe('connector');
+    expect(conn.name).toBe('Elbow Connector 1');
+    expect(conn.endArrow).toBe('triangle');
+
+    session.execute(updateConnector(session.capture(), conn.id, {
+      startPoint: { x: 0, y: 1 },
+      endPoint: { x: 1, y: 0 },
+      startArrow: 'oval',
+      placement: { width: 180, height: 80 },
+    }));
+    const updatedConn = session.active.drawings![2]! as ConnectorObject;
+    expect(updatedConn.startPoint).toEqual({ x: 0, y: 1 });
+    expect(updatedConn.startArrow).toBe('oval');
+    expect(updatedConn.placement.width).toBe(180);
+
+    // Axis row insert shifts shape/connector anchors
+    session.execute(editAxis(session.capture(), sheet1, { axis: 'row', start: 1, count: 2, delete: false }));
+    expect(session.active.drawings![0]!.placement.row).toBe(4);
+    expect(session.active.drawings![2]!.placement.row).toBe(5);
+
+    // Round-trip losslessly in .exlt v1
+    const saved = await saveNativePackage(session.active);
+    const loaded = await loadNativePackage(saved);
+    expect(sameAuthoredWorkbook(loaded, session.active)).toBe(true);
+    expect(loaded.drawings).toHaveLength(3);
+    expect((loaded.drawings![0]! as ShapeObject).preset).toBe('roundRect');
+    expect((loaded.drawings![1]! as ShapeObject).text).toBe('Callout note');
+    expect((loaded.drawings![2]! as ConnectorObject).startArrow).toBe('oval');
+
+    // Undo / Redo works atomically
+    expect(session.undo()).toBe(true);
+    expect(session.active.drawings![0]!.placement.row).toBe(2);
+    expect(session.redo()).toBe(true);
+    expect(session.active.drawings![0]!.placement.row).toBe(4);
+
+    // Duplicate & delete shape
+    session.execute(duplicateDrawing(session.capture(), shape1.id, makeId));
+    expect(session.active.drawings).toHaveLength(4);
+    expect(session.active.drawings![3]!.name).toBe('Shape 2');
+    session.execute(deleteDrawing(session.capture(), session.active.drawings![3]!.id));
+    expect(session.active.drawings).toHaveLength(3);
+  });
+
+  it('reorders overlapping floating pictures and shapes cleanly past hidden/in-cell drawings and persists adjustments/alignment', async () => {
+    const { doc, makeId } = buildWorkbook();
+    const sheetId = doc.sheets[0]!.id;
+    const session = new WorkbookSession(doc, { makeId });
+    const pngBase64 = encodeBase64Bytes(makeTestPngBytes(80, 60));
+
+    // Insert floating picture, in-cell picture, hidden shape, and two visible floating shapes
+    session.execute(insertPicture(session.capture(), {
+      placement: { sheetId, row: 2, column: 2, width: 120, height: 80 },
+      media: { mimeType: 'image/png', dataBase64: pngBase64, width: 80, height: 60 },
+    }, makeId));
+    const picId = session.active.drawings![0]!.id;
+
+    session.execute(insertPicture(session.capture(), {
+      placement: { sheetId, row: 1, column: 1 },
+      media: { mimeType: 'image/png', dataBase64: pngBase64, width: 80, height: 60 },
+      inCell: true,
+    }, makeId));
+
+    session.execute(insertShape(session.capture(), {
+      preset: 'rect',
+      placement: { sheetId, row: 3, column: 3, width: 90, height: 50 },
+    }, makeId));
+    const hiddenShapeId = session.active.drawings![2]!.id;
+    session.execute(updateShapeStyle(session.capture(), hiddenShapeId, { hidden: true }));
+
+    session.execute(insertShape(session.capture(), {
+      preset: 'rightArrow',
+      placement: { sheetId, row: 2, column: 2, width: 140, height: 80 },
+      adjustments: { adj1: 0.3, adj2: 0.2 },
+    }, makeId));
+    const arrowId = session.active.drawings![3]!.id;
+
+    const getZ = (id: string) => session.active.drawings!.find(d => d.id === id)!.placement.zIndex ?? 0;
+    expect(getZ(arrowId)).toBeGreaterThan(getZ(picId));
+
+    // Send arrow backward once: must swap directly behind picId without wasting steps on inCell/hidden items
+    session.execute(reorderDrawing(session.capture(), arrowId, 'sendBackward'));
+    expect(getZ(arrowId)).toBeLessThan(getZ(picId));
+
+    // Bring arrow forward once: swaps directly back in front of picId
+    session.execute(reorderDrawing(session.capture(), arrowId, 'bringForward'));
+    expect(getZ(arrowId)).toBeGreaterThan(getZ(picId));
+
+    // Send picture to front and back cleanly
+    session.execute(reorderDrawing(session.capture(), picId, 'bringToFront'));
+    expect(getZ(picId)).toBeGreaterThan(getZ(arrowId));
+    session.execute(reorderDrawing(session.capture(), picId, 'sendToBack'));
+    expect(getZ(picId)).toBeLessThan(getZ(arrowId));
+
+    // Multi-shape text alignment + adjustments round-trip
+    session.execute(updateShapesTextStyle(session.capture(), [arrowId, hiddenShapeId], {
+      align: 'right',
+      verticalAlign: 'bottom',
+    }));
+    const saved = await saveNativePackage(session.active);
+    const loaded = await loadNativePackage(saved);
+    const loadedArrow = loaded.drawings!.find(d => d.id === arrowId) as ShapeObject;
+    expect(loadedArrow.adjustments).toEqual({ adj1: 0.3, adj2: 0.2 });
+    expect(loadedArrow.textStyle?.align).toBe('right');
+    expect(loadedArrow.textStyle?.verticalAlign).toBe('bottom');
+  });
+
+  it('skips non-overlapping intermediate drawings so single-step Bring Forward and Send Backward always cross the overlapping object', () => {
+    const { doc, makeId } = buildWorkbook();
+    const sheetId = doc.sheets[0]!.id;
+    const session = new WorkbookSession(doc, { makeId });
+    const pngBase64 = encodeBase64Bytes(makeTestPngBytes(80, 60));
+
+    // Bottom: floating Picture at B2 (z=1)
+    session.execute(insertPicture(session.capture(), {
+      placement: { sheetId, row: 2, column: 2, width: 120, height: 80 },
+      media: { mimeType: 'image/png', dataBase64: pngBase64, width: 80, height: 60 },
+    }, makeId));
+    const picId = session.active.drawings![0]!.id;
+
+    // Middle non-overlapping shapes at H10 and H15 (z=2, z=3)
+    session.execute(insertShape(session.capture(), {
+      preset: 'rect',
+      placement: { sheetId, row: 10, column: 8, width: 90, height: 50 },
+    }, makeId));
+    session.execute(insertShape(session.capture(), {
+      preset: 'ellipse',
+      placement: { sheetId, row: 15, column: 8, width: 90, height: 50 },
+    }, makeId));
+
+    // Top overlapping Shape at B2 (z=4)
+    session.execute(insertShape(session.capture(), {
+      preset: 'rightArrow',
+      placement: { sheetId, row: 2, column: 2, width: 140, height: 80 },
+    }, makeId));
+    const topArrowId = session.active.drawings![3]!.id;
+
+    const getZ = (id: string) => session.active.drawings!.find(d => d.id === id)!.placement.zIndex ?? 0;
+    expect(getZ(topArrowId)).toBeGreaterThan(getZ(picId));
+
+    // A single Bring Forward on picId jumps past the two non-overlapping shapes and above topArrowId
+    session.execute(reorderDrawing(session.capture(), picId, 'bringForward'));
+    expect(getZ(picId)).toBeGreaterThan(getZ(topArrowId));
+
+    // A single Send Backward on picId moves it directly below topArrowId
+    session.execute(reorderDrawing(session.capture(), picId, 'sendBackward'));
+    expect(getZ(picId)).toBeLessThan(getZ(topArrowId));
   });
 });

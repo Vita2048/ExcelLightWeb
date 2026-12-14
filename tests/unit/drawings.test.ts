@@ -6,9 +6,26 @@ import {
   encodeBase64Bytes,
   inspectMediaBytes,
   mediaLimits,
+  nextConnectorName,
+  nextShapeName,
   sanitizeSvgText,
+  type ConnectorObject,
   type DrawingPlacement,
+  type PictureObject,
+  type ShapeObject,
 } from '../../src/core/drawing';
+import {
+  buildConnectorSvgPath,
+  buildShapeSvgPaths,
+  getConnectorAdjustmentHandle,
+  getShapeAdjustmentHandles,
+  normalizeConnectorEndpoints,
+  shapeGalleryCategories,
+  shapePresets,
+  snapConnectorAngle,
+  updateConnectorAdjustmentFromPoint,
+  updateShapeAdjustmentsFromPoint,
+} from '../../src/core/shape-geometry';
 import { newWorkbook, type WorkbookDocument } from '../../src/core/workbook';
 import { validateWorkbook } from '../../src/core/workbook-validation';
 import {
@@ -203,16 +220,18 @@ describe('workbook drawing validation and geometry helpers', () => {
     };
     expect(() => validateWorkbook(validDoc)).not.toThrow();
 
+    const validPicture = validDoc.drawings![0]! as PictureObject;
+
     // Invalid adjustment range
     expect(() => validateWorkbook({
       ...validDoc,
-      drawings: [{ ...validDoc.drawings![0]!, adjustments: { brightness: 150 } }],
+      drawings: [{ ...validPicture, adjustments: { brightness: 150 } }],
     })).toThrow();
 
     // Invalid glow color
     expect(() => validateWorkbook({
       ...validDoc,
-      drawings: [{ ...validDoc.drawings![0]!, effects: { glow: { colorRgb: 'bad', size: 5 } } }],
+      drawings: [{ ...validPicture, effects: { glow: { colorRgb: 'bad', size: 5 } } }],
     })).toThrow();
 
     // Missing media reference
@@ -224,15 +243,15 @@ describe('workbook drawing validation and geometry helpers', () => {
     // Overlapping crop margins
     expect(() => validateWorkbook({
       ...validDoc,
-      drawings: [{ ...validDoc.drawings![0]!, crop: { top: 0.6, right: 0, bottom: 0.4, left: 0 } }],
+      drawings: [{ ...validPicture, crop: { top: 0.6, right: 0, bottom: 0.4, left: 0 } }],
     })).toThrow();
 
     // Out-of-bounds dimensions
     expect(() => validateWorkbook({
       ...validDoc,
       drawings: [{
-        ...validDoc.drawings![0]!,
-        placement: { ...validDoc.drawings![0]!.placement, width: 8 },
+        ...validPicture,
+        placement: { ...validPicture.placement, width: 8 },
       }],
     })).toThrow();
 
@@ -241,9 +260,78 @@ describe('workbook drawing validation and geometry helpers', () => {
     expect(() => validateWorkbook({
       ...validDoc,
       drawings: [
-        validDoc.drawings![0]!,
-        { ...validDoc.drawings![0]!, id: d2, name: 'picture 1' },
+        validPicture,
+        { ...validPicture, id: d2, name: 'picture 1' },
       ],
+    })).toThrow();
+  });
+
+  it('generates SVG geometry for every shape preset and connector routing and validates shapes/connectors', () => {
+    expect(shapeGalleryCategories.map(c => c.label)).toEqual([
+      'Lines',
+      'Rectangles',
+      'Basic Shapes',
+      'Block Arrows',
+      'Equation Shapes',
+      'Flowchart',
+      'Stars and Banners',
+      'Callouts',
+    ]);
+    for (const preset of shapePresets) {
+      const geom = buildShapeSvgPaths(preset, 120, 80);
+      expect(geom.paths.length).toBeGreaterThan(0);
+      for (const seg of geom.paths) {
+        expect(seg.d.length).toBeGreaterThan(2);
+      }
+    }
+
+    expect(buildConnectorSvgPath('straight', 0, 0, 100, 50)).toContain('L 100 50');
+    expect(buildConnectorSvgPath('elbow', 0, 0, 100, 50)).toContain('L 50 0 L 50 50 L 100 50');
+    expect(buildConnectorSvgPath('curved', 0, 0, 100, 50)).toContain('C ');
+
+    const snapped = snapConnectorAngle(100, 8);
+    expect(Math.abs(snapped.dy)).toBeLessThan(0.01);
+
+    const norm = normalizeConnectorEndpoints(20, 40, 140, 40);
+    expect(norm.rect.width).toBe(120);
+    expect(norm.rect.height).toBe(16);
+    expect(norm.startPoint).toEqual({ x: 0, y: 0.5 });
+    expect(norm.endPoint).toEqual({ x: 1, y: 0.5 });
+
+    const makeId = makeGuidFactory();
+    const base = newWorkbook(makeId);
+    const sheetId = base.sheets[0]!.id;
+    const shape: ShapeObject = {
+      kind: 'shape',
+      id: makeId(),
+      name: nextShapeName(base, 'roundRect'),
+      preset: 'roundRect',
+      placement: { sheetId, row: 2, column: 2, offsetX: 10, offsetY: 5, width: 140, height: 80 },
+      fill: { kind: 'solid', colorRgb: '4472C4' },
+      outline: { colorRgb: '2F5597', width: 1.5, dash: 'dash' },
+      text: 'Hello Shape',
+      textStyle: { fontFamily: 'Calibri', fontSize: 12, bold: true, colorRgb: 'FFFFFF', align: 'center', verticalAlign: 'middle' },
+    };
+    const connector: ConnectorObject = {
+      kind: 'connector',
+      id: makeId(),
+      name: nextConnectorName(base, 'elbow'),
+      routing: 'elbow',
+      placement: { sheetId, row: 3, column: 4, offsetX: 0, offsetY: 0, width: 120, height: 60 },
+      startPoint: { x: 0, y: 0 },
+      endPoint: { x: 1, y: 1 },
+      startArrow: 'none',
+      endArrow: 'triangle',
+      outline: { colorRgb: '5B9BD5', width: 2, dash: 'solid' },
+    };
+    expect(() => validateWorkbook({ ...base, drawings: [shape, connector] })).not.toThrow();
+    expect(() => validateWorkbook({
+      ...base,
+      drawings: [{ ...shape, textStyle: { fontSize: 200 } }],
+    })).toThrow();
+    expect(() => validateWorkbook({
+      ...base,
+      drawings: [{ ...connector, endPoint: { x: 1.5, y: 0 } }],
     })).toThrow();
   });
 
@@ -275,5 +363,56 @@ describe('workbook drawing validation and geometry helpers', () => {
     expect(adjustDrawingPlacementForAxisEdit(placement, 'column', 1, -1, 96).column).toBe(1);
     expect(adjustDrawingPlacementForAxisEdit({ ...placement, mode: 'moveOnly' }, 'row', 1, 2, 26).row).toBe(5);
     expect(adjustDrawingPlacementForAxisEdit({ ...placement, mode: 'freeFloating' }, 'row', 1, 2, 26).row).toBe(3);
+  });
+
+  it('builds non-empty SVG geometry for every shape preset and computes parametric adjustment handles', () => {
+    expect(shapePresets.length).toBeGreaterThanOrEqual(115);
+    for (const preset of shapePresets) {
+      const geom = buildShapeSvgPaths(preset, 120, 80);
+      expect(geom.paths.length).toBeGreaterThan(0);
+      for (const seg of geom.paths) {
+        expect(seg.d.trim().length).toBeGreaterThan(5);
+      }
+    }
+
+    // Arrow: Right has adj1 (shaft top inset y/h) and adj2 (head neck x/w)
+    const arrowHandles = getShapeAdjustmentHandles('rightArrow', 200, 100);
+    expect(arrowHandles.map(h => h.key)).toEqual(['adj1', 'adj2']);
+    const arrowUpdated = updateShapeAdjustmentsFromPoint('rightArrow', 'adj2', 40, 0, 200, 100);
+    expect(arrowUpdated.adj2).toBeLessThan(0.25);
+    expect(buildShapeSvgPaths('rightArrow', 200, 100, arrowUpdated).paths[0]!.d)
+      .not.toBe(buildShapeSvgPaths('rightArrow', 200, 100).paths[0]!.d);
+
+    // Round rectangle corner radius handle
+    const rrHandles = getShapeAdjustmentHandles('roundRect', 100, 60);
+    expect(rrHandles).toHaveLength(1);
+    expect(rrHandles[0]!.key).toBe('adj1');
+    const rrUpdated = updateShapeAdjustmentsFromPoint('roundRect', 'adj1', 25, 0, 100, 60);
+    expect(rrUpdated.adj1).toBeGreaterThan(0.35);
+
+    // Star 5-point inner radius handle
+    const starHandles = getShapeAdjustmentHandles('star5', 100, 100);
+    expect(starHandles).toHaveLength(1);
+    const starUpdated = updateShapeAdjustmentsFromPoint('star5', 'adj1', 50, 35, 100, 100);
+    expect(starUpdated.adj1).toBeDefined();
+
+    // Callout tail pointer handle (adj1 + adj2)
+    const calloutHandles = getShapeAdjustmentHandles('wedgeRectCallout', 120, 80);
+    expect(calloutHandles).toHaveLength(1);
+    expect(calloutHandles[0]!.key).toBe('adj1');
+    const calloutMoved = updateShapeAdjustmentsFromPoint('wedgeRectCallout', 'adj1', 100, 110, 120, 80);
+    expect(calloutMoved.adj1).toBeGreaterThan(0.8);
+    expect(calloutMoved.adj2).toBeGreaterThan(1.2);
+
+    // Elbow & curved connector adjustment handles
+    const elbowHandle = getConnectorAdjustmentHandle('elbow', 0, 0, 100, 80);
+    expect(elbowHandle?.x).toBe(50);
+    const nextElbow = updateConnectorAdjustmentFromPoint('elbow', 75, 40, 0, 0, 100, 80);
+    expect(nextElbow.adj1).toBeCloseTo(0.75, 2);
+
+    const curvedHandle = getConnectorAdjustmentHandle('curved', 0, 0, 100, 80);
+    expect(curvedHandle).toBeDefined();
+    const nextCurved = updateConnectorAdjustmentFromPoint('curved', 20, 40, 0, 0, 100, 80);
+    expect(nextCurved.adj1).toBeCloseTo(0.2, 2);
   });
 });
