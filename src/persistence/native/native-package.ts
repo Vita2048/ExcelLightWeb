@@ -14,6 +14,12 @@ import type {
 } from '../../core/chart';
 import type { CellComment } from '../../core/comment';
 import {
+  cellRunStyleKeys,
+  richTextLimits,
+  type CellRunStyle,
+  type CellTextRun,
+} from '../../core/rich-text';
+import {
   isValidInkEffect,
   isValidInkTool,
   type InkPoint,
@@ -1653,7 +1659,7 @@ function serializeSortLevels(levels: readonly SortLevel[]) {
 
 function readCell(item: unknown, styledRows?: ReadonlySet<number>, styledCols?: ReadonlySet<number>): CellDocument {
   const cell = requireObject(item, 'cell');
-  rejectUnknown(cell, 'id', 'row', 'column', 'content', 'style', 'cache', 'requiresExternalCalculation', 'spillOwner', 'spillKind', 'spillExtent');
+  rejectUnknown(cell, 'id', 'row', 'column', 'content', 'style', 'richText', 'cache', 'requiresExternalCalculation', 'spillOwner', 'spillKind', 'spillExtent');
 
   const id = requireGuid(requireProperty(cell, 'id'), 'id');
   const row = requireInt(requireProperty(cell, 'row'), 'row');
@@ -1739,12 +1745,46 @@ function readCell(item: unknown, styledRows?: ReadonlySet<number>, styledCols?: 
     spillExtent = { rows, columns };
   }
 
+  let richText: CellTextRun[] | undefined;
+  if (Object.hasOwn(cell, 'richText') && cell.richText !== null) {
+    if (!Array.isArray(cell.richText) || cell.richText.length < 1 || cell.richText.length > richTextLimits.maxRunsPerCell) {
+      throw new PackageException('Invalid cell richText array.');
+    }
+    richText = cell.richText.map(rawRun => {
+      const runObj = requireObject(rawRun, 'richText run');
+      rejectUnknown(runObj, 'text', 'style');
+      const runText = requireString(requireProperty(runObj, 'text'), 'richText.text');
+      let runStyle: CellRunStyle | undefined;
+      if (Object.hasOwn(runObj, 'style') && runObj.style !== null) {
+        const sObj = requireObject(runObj.style, 'richText.style');
+        rejectUnknown(sObj, ...cellRunStyleKeys);
+        const parsedStyle: Record<string, unknown> = {};
+        if (Object.hasOwn(sObj, 'fontFamily')) parsedStyle.fontFamily = requireString(sObj.fontFamily, 'richText.style.fontFamily');
+        if (Object.hasOwn(sObj, 'fontSize')) parsedStyle.fontSize = requireFinite(sObj.fontSize, 'richText.style.fontSize');
+        if (Object.hasOwn(sObj, 'bold')) parsedStyle.bold = requireBool(sObj.bold, 'richText.style.bold');
+        if (Object.hasOwn(sObj, 'italic')) parsedStyle.italic = requireBool(sObj.italic, 'richText.style.italic');
+        if (Object.hasOwn(sObj, 'underline')) parsedStyle.underline = requireBool(sObj.underline, 'richText.style.underline');
+        if (Object.hasOwn(sObj, 'doubleUnderline')) parsedStyle.doubleUnderline = requireBool(sObj.doubleUnderline, 'richText.style.doubleUnderline');
+        if (Object.hasOwn(sObj, 'underlineKind')) parsedStyle.underlineKind = requireString(sObj.underlineKind, 'richText.style.underlineKind');
+        if (Object.hasOwn(sObj, 'strikethrough')) parsedStyle.strikethrough = requireBool(sObj.strikethrough, 'richText.style.strikethrough');
+        if (Object.hasOwn(sObj, 'textRgb')) parsedStyle.textRgb = requireString(sObj.textRgb, 'richText.style.textRgb').toUpperCase();
+        if (Object.hasOwn(sObj, 'script')) parsedStyle.script = requireString(sObj.script, 'richText.style.script');
+        if (Object.keys(parsedStyle).length > 0) runStyle = parsedStyle as CellRunStyle;
+      }
+      return {
+        text: runText,
+        ...(runStyle !== undefined ? { style: runStyle } : {}),
+      };
+    });
+  }
+
   return {
     id,
     row,
     column,
     content,
     ...(style !== undefined ? { style } : {}),
+    ...(richText !== undefined ? { richText } : {}),
     ...(cache ? { cache } : {}),
     ...(requiresExternalCalculation ? { requiresExternalCalculation: true } : {}),
     ...(spillOwner ? { spillOwner } : {}),
@@ -2426,6 +2466,13 @@ function serializeCell(cell: CellDocument): Record<string, unknown> {
 
   if (cell.style) {
     obj.style = serializeStyle(cell.style);
+  }
+
+  if (cell.richText?.length) {
+    obj.richText = cell.richText.map(run => ({
+      text: run.text,
+      ...(run.style ? { style: { ...run.style } } : {}),
+    }));
   }
 
   if (cell.requiresExternalCalculation) {

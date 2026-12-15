@@ -1,7 +1,7 @@
 import type { Axis } from '../core/axis-edit';
 import { resolvedCellStyle, type AxisDimension, type SheetDocument } from '../core/workbook';
 import { gridMetrics, clamp } from './grid-geometry';
-import { cellFont } from './cell-appearance';
+import { cellFont, measureRichTextDimensions } from './cell-appearance';
 import { cellDisplay } from './grid-selection';
 
 export function fitDimensions(sheet: SheetDocument, axis: Axis, indexes: readonly number[], showFormulas = false,
@@ -26,21 +26,32 @@ export function fitDimensions(sheet: SheetDocument, axis: Axis, indexes: readonl
     context.font = measured.css;
     const size = measured.size + Math.abs(measured.shift);
     const indent = (style?.indent ?? 0) * size * 1.5;
+    const isRichText = !showFormulas && cell.content.kind === 'text' && Boolean(cell.richText?.length) && value === cell.content.value;
     const lines = value.split(/\r\n|\r|\n/u);
     let needed: number;
     if (axis === 'column') {
-      needed = Math.max(...lines.map(line => context.measureText(line).width)) + 10 + indent;
+      if (isRichText) {
+        const rich = measureRichTextDimensions(context, cell.richText!, style, font, Number.POSITIVE_INFINITY, false);
+        needed = rich.maxLineWidth + 10 + indent;
+      } else {
+        needed = Math.max(...lines.map(line => context.measureText(line).width)) + 10 + indent;
+      }
     } else {
       let width = 0;
       for (let column = cell.column; column < cell.column + (merge?.columns ?? 1); column++) {
         const track = columns.get(column);
         if (!track?.hidden) width += track?.size ?? defaultColSize;
       }
-      let lineCount = 0;
-      for (const line of lines) {
-        lineCount += style?.wrap ? Math.max(1, Math.ceil(context.measureText(line).width / Math.max(1, width - 10 - indent))) : 1;
+      if (isRichText) {
+        const rich = measureRichTextDimensions(context, cell.richText!, style, font, Math.max(1, width - 10 - indent), Boolean(style?.wrap));
+        needed = rich.totalHeight + 6;
+      } else {
+        let lineCount = 0;
+        for (const line of lines) {
+          lineCount += style?.wrap ? Math.max(1, Math.ceil(context.measureText(line).width / Math.max(1, width - 10 - indent))) : 1;
+        }
+        needed = size * 1.25 * lineCount + 6;
       }
-      needed = size * 1.25 * lineCount + 6;
       for (let row = cell.row + 1; row < cell.row + (merge?.rows ?? 1); row++) {
         const track = rows.get(row);
         if (!track?.hidden) needed -= track?.size ?? defaultRowSize;

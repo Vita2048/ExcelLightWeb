@@ -35,9 +35,11 @@ import { changeDimensions, changeSheet, editAxis } from '../application/structur
 import type { FilterComparisonOp, FilterCondition } from '../core/workbook';
 import {
   clearSortState, columnColors, columnValues, currentRegion, filterRange, filteredRows, flashFill, headerLabel,
-  localeTextOrder, looksLikeHeader, rangeLabel, recordSummary, removeDuplicates, setFilter, sortData, sortDataMulti,
-  sortKeyFor, type FilterValue,
+  inspectTextToColumnsDestination, localeTextOrder, looksLikeHeader, parseTextToColumnsDestination, rangeLabel,
+  recordSummary, removeDuplicates, resolveTextToColumnsSource, setFilter, sortData, sortDataMulti, sortKeyFor,
+  textToColumns, type FilterValue, type TextToColumnsDestination, type TextToColumnsSource,
 } from '../application/data-commands';
+import type { TextToColumnsOptions } from '../core/text-to-columns';
 import {
   emptySearchHistory, findMatches, matchLabel, rememberSearch, replaceMatches, searchResultRows,
   type SearchHistory, type SearchLook, type SearchMatch, type SearchOptions,
@@ -53,6 +55,7 @@ import {
 import {
   RemoveDuplicatesDialog, RemoveDuplicatesResultDialog, RemoveDuplicatesWarningDialog,
 } from '../features/data/RemoveDuplicatesDialog';
+import { TextToColumnsDialog } from '../features/data/TextToColumnsDialog';
 import { GroupAxisDialog, OutlineSettingsDialog, SubtotalDialog } from '../features/data/OutlineDialogs';
 import {
   SortDialog, SortOptionsDialog, SortWarningDialog, SubtotalSortWarningDialog,
@@ -635,6 +638,11 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   }>();
   const [removeDuplicatesResult, setRemoveDuplicatesResult] = useState<{
     removedCount: number; uniqueCount: number;
+  }>();
+  const [textToColumnsDialog, setTextToColumnsDialog] = useState<{
+    basis: WorkbookSnapshot;
+    source: TextToColumnsSource;
+    destinationText: string;
   }>();
   const [groupAxisDialog, setGroupAxisDialog] = useState<'group' | 'ungroup'>();
   const [outlineSettingsDialog, setOutlineSettingsDialog] = useState(false);
@@ -4865,6 +4873,72 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     } catch (error) { editing.reject(error); }
   }
 
+  function requestTextToColumns() {
+    if (!editing.commit()) return;
+    let selectedRange: EditRange;
+    try {
+      const chosen = ranges();
+      requireDocument(
+        chosen.length === 1,
+        'You can only convert one column at a time. The range can be many rows tall, but no more than one column wide.',
+      );
+      selectedRange = chosen[0]!;
+    } catch (error) { editing.reject(error); return; }
+    try {
+      const basis = session.capture();
+      const source = resolveTextToColumnsSource(basis.document, sheet.id, selectedRange);
+      const destinationText = `$${columnLetters(source.extent.column)}$${source.extent.row}`;
+      setTextToColumnsDialog({ basis, source, destinationText });
+    } catch (error) { editing.reject(error); }
+  }
+
+  function handlePickTextToColumnsDestination() {
+    if (!textToColumnsDialog) return;
+    const trimmed = textToColumnsDialog.destinationText.trim();
+    const initial = trimmed ? (trimmed.startsWith('=') ? trimmed : `=${trimmed}`) : '';
+    setRangePicker({
+      initial,
+      onDone: picked => {
+        setRangePicker(undefined);
+        if (!picked) return;
+        try {
+          const doc = session.capture().document;
+          const parsed = parseTextToColumnsDestination(picked, doc, sheet.id);
+          const targetSheet = doc.sheets.find(s => s.id === parsed.sheetId);
+          const cellRef = `$${columnLetters(parsed.column)}$${parsed.row}`;
+          const display = targetSheet && targetSheet.id !== sheet.id
+            ? `${/[^A-Za-z0-9_.]/.test(targetSheet.name) ? `'${targetSheet.name.replace(/'/g, "''")}'` : targetSheet.name}!${cellRef}`
+            : cellRef;
+          setTextToColumnsDialog(current => (current ? { ...current, destinationText: display } : undefined));
+        } catch {
+          // Ignore malformed pick text.
+        }
+      },
+    });
+  }
+
+  function submitTextToColumns(destination: TextToColumnsDestination, options: TextToColumnsOptions) {
+    const open = textToColumnsDialog;
+    if (!open) return;
+    setTextToColumnsDialog(undefined);
+    try {
+      requireDocument(session.isCurrentAuthored(open.basis), 'The workbook changed. Open Text to Columns again.');
+      const result = textToColumns(open.basis, open.source, destination, options, makeId, locale);
+      const outcome = session.execute(result.command);
+      if (outcome.changed) {
+        editing.selectionChanged();
+        editing.clearCut();
+        workbookChanged(true);
+      }
+      editing.report(
+        `Text to Columns split ${open.source.lines.length} row(s) into ${rangeLabel(result.outputExtent)}.`,
+      );
+      scheduleFocusGrid();
+    } catch (error) {
+      editing.reject(error);
+    }
+  }
+
   function executeOutlineAxis(mode: 'group' | 'ungroup', axis: 'row' | 'column') {
     try {
       const basis = session.capture();
@@ -6592,6 +6666,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onReapplyFilter: reapplyFilter,
     onFlashFill: () => runFlashFill(),
     onRemoveDuplicates: () => requestRemoveDuplicates(),
+    onTextToColumns: () => requestTextToColumns(),
     onOutlineGroup: () => requestOutlineGroup('group'),
     onAutoOutline: () => handleAutoOutline(),
     onOutlineUngroup: () => requestOutlineGroup('ungroup'),
@@ -6680,6 +6755,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onReapplyFilter: reapplyFilter,
     onFlashFill: () => runFlashFill(),
     onRemoveDuplicates: () => requestRemoveDuplicates(),
+    onTextToColumns: () => requestTextToColumns(),
     onOutlineGroup: () => requestOutlineGroup('group'),
     onAutoOutline: () => handleAutoOutline(),
     onOutlineUngroup: () => requestOutlineGroup('ungroup'),
@@ -6743,6 +6819,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onReapplyFilter: () => ribbonLatest.current.onReapplyFilter(),
     onFlashFill: () => ribbonLatest.current.onFlashFill(),
     onRemoveDuplicates: () => ribbonLatest.current.onRemoveDuplicates(),
+    onTextToColumns: () => ribbonLatest.current.onTextToColumns(),
     onOutlineGroup: () => ribbonLatest.current.onOutlineGroup(),
     onAutoOutline: () => ribbonLatest.current.onAutoOutline(),
     onOutlineUngroup: () => ribbonLatest.current.onOutlineUngroup(),
@@ -7742,6 +7819,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         onClearFilter={ribbonHandlers.onClearFilter} onReapplyFilter={ribbonHandlers.onReapplyFilter}
         onFlashFill={ribbonHandlers.onFlashFill}
         onRemoveDuplicates={ribbonHandlers.onRemoveDuplicates}
+        onTextToColumns={ribbonHandlers.onTextToColumns}
         outline={outlineRibbonProps}
         conditionalFormatting={conditionalFormattingRibbon}
         dataValidation={{
@@ -8903,6 +8981,19 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         removedCount={removeDuplicatesResult.removedCount}
         uniqueCount={removeDuplicatesResult.uniqueCount}
         onClose={() => { setRemoveDuplicatesResult(undefined); scheduleFocusGrid(); }}
+      />}
+      {textToColumnsDialog && <TextToColumnsDialog
+        document={textToColumnsDialog.basis.document}
+        sheetId={sheet.id}
+        source={textToColumnsDialog.source}
+        destinationText={textToColumnsDialog.destinationText}
+        onDestinationTextChange={text =>
+          setTextToColumnsDialog(current => (current ? { ...current, destinationText: text } : undefined))
+        }
+        onPickDestination={handlePickTextToColumnsDestination}
+        rangePicking={!!rangePicker}
+        onSubmit={submitTextToColumns}
+        onCancel={() => { setTextToColumnsDialog(undefined); scheduleFocusGrid(); }}
       />}
       {groupAxisDialog && <GroupAxisDialog
         mode={groupAxisDialog}

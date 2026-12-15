@@ -1,6 +1,13 @@
 import type { EvaluatedCellConditionalFormat } from '../calculation/conditional-format';
+import { resolveRunCellStyle, type CellTextRun } from '../core/rich-text';
 import type { CellStyle } from '../core/workbook';
 export { effectiveCellStyle } from '../core/table-style';
+
+export interface RichTextDrawOptions {
+  readonly runs: readonly CellTextRun[];
+  readonly defaultColor: string;
+  readonly forcedColors: boolean;
+}
 
 export function cellFont(style: CellStyle | undefined, fallback: string, scale = 1): { css: string; size: number; shift: number } {
   const normalSize = (style?.fontSize ?? 10.5) * 4 / 3 * scale;
@@ -37,8 +44,12 @@ interface TextBox { readonly x: number; readonly y: number; readonly width: numb
 
 export function drawAlignedText(ctx: CanvasRenderingContext2D, text: string, style: CellStyle | undefined,
   fallback: string, scale: number, box: TextBox, valueKind: string,
-  inheritedFont?: string, inheritedDirection?: CanvasDirection) {
+  inheritedFont?: string, inheritedDirection?: CanvasDirection, richText?: RichTextDrawOptions) {
   if (!text) return;
+  if (richText && richText.runs.length > 0) {
+    drawRichAlignedText(ctx, text, style, fallback, scale, box, valueKind, richText);
+    return;
+  }
   const align = style?.alignment ?? (valueKind === 'number' || style?.readingOrder === 'rtl' ? 'right' :
     valueKind === 'boolean' || valueKind === 'error' ? 'center' : 'left');
   const vertical = style?.verticalAlignment ?? 'bottom';
@@ -167,6 +178,367 @@ export function drawAlignedText(ctx: CanvasRenderingContext2D, text: string, sty
     });
     return true;
   }
+}
+
+interface MeasuredRichSegment {
+  readonly text: string;
+  readonly style: CellStyle | undefined;
+  readonly font: { readonly css: string; readonly size: number; readonly shift: number };
+  readonly normalSize: number;
+  readonly color: string;
+  readonly width: number;
+  readonly ascent: number;
+  readonly descent: number;
+}
+
+interface MeasuredRichLine {
+  readonly segments: readonly MeasuredRichSegment[];
+  readonly width: number;
+  readonly height: number;
+  readonly maxAscent: number;
+  readonly maxDescent: number;
+}
+
+function measureRichSegment(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  runStyle: CellStyle | undefined,
+  fallback: string,
+  scale: number,
+  color: string,
+): MeasuredRichSegment {
+  const normalSize = (runStyle?.fontSize ?? 10.5) * 4 / 3 * scale;
+  const font = cellFont(runStyle, fallback, scale);
+  ctx.font = font.css;
+  const metrics = ctx.measureText(text);
+  const sample = text.trim() ? metrics : ctx.measureText('Mg');
+  const ascent = (sample.actualBoundingBoxAscent > 0 ? sample.actualBoundingBoxAscent : font.size * 0.78) - font.shift;
+  const descent = (sample.actualBoundingBoxDescent > 0 ? sample.actualBoundingBoxDescent : font.size * 0.22) + font.shift;
+  return {
+    text,
+    style: runStyle,
+    font,
+    normalSize,
+    color,
+    width: metrics.width,
+    ascent,
+    descent,
+  };
+}
+
+function trimEndRichSegments(segments: MeasuredRichSegment[]): MeasuredRichSegment[] {
+  const out = [...segments];
+  while (out.length > 0) {
+    const last = out[out.length - 1]!;
+    const trimmed = last.text.trimEnd();
+    if (trimmed === last.text) break;
+    if (trimmed.length === 0) {
+      out.pop();
+      continue;
+    }
+    out[out.length - 1] = {
+      ...last,
+      text: trimmed,
+    };
+    break;
+  }
+  return out;
+}
+
+function finalizeRichLine(ctx: CanvasRenderingContext2D, segments: MeasuredRichSegment[], baseNormalSize: number): MeasuredRichLine {
+  if (segments.length === 0) {
+    return { segments: [], width: 0, height: baseNormalSize * 1.18, maxAscent: baseNormalSize * 0.78, maxDescent: baseNormalSize * 0.22 };
+  }
+  let width = 0;
+  let maxNormal = baseNormalSize;
+  let maxAscent = 0;
+  let maxDescent = 0;
+  const measured = segments.map(seg => {
+    ctx.font = seg.font.css;
+    const segWidth = ctx.measureText(seg.text).width;
+    width += segWidth;
+    if (seg.normalSize > maxNormal) maxNormal = seg.normalSize;
+    if (seg.ascent > maxAscent) maxAscent = seg.ascent;
+    if (seg.descent > maxDescent) maxDescent = seg.descent;
+    return segWidth === seg.width ? seg : { ...seg, width: segWidth };
+  });
+  const height = Math.max(maxNormal * 1.18, (maxAscent + maxDescent) * 1.15);
+  return { segments: measured, width, height, maxAscent, maxDescent };
+}
+
+function layoutRichLines(
+  ctx: CanvasRenderingContext2D,
+  runs: readonly CellTextRun[],
+  baseStyle: CellStyle | undefined,
+  fallback: string,
+  scale: number,
+  maxWidth: number,
+  wrap: boolean,
+  stacked: boolean,
+  defaultColor: string,
+  forcedColors: boolean,
+): MeasuredRichLine[] {
+  const baseNormalSize = (baseStyle?.fontSize ?? 10.5) * 4 / 3 * scale;
+  const resolvedRuns = runs.map(run => {
+    const runStyle = resolveRunCellStyle(baseStyle, run.style);
+    const color = forcedColors ? defaultColor : (runStyle?.textRgb ? '#' + runStyle.textRgb : defaultColor);
+    return { text: run.text, runStyle, color };
+  });
+
+  if (stacked) {
+    const glyphLines: MeasuredRichLine[] = [];
+    for (const run of resolvedRuns) {
+      for (const ch of Array.from(run.text.replace(/\r\n?/gu, '\n'))) {
+        if (ch === '\n') {
+          glyphLines.push(finalizeRichLine(ctx, [], baseNormalSize));
+        } else {
+          const seg = measureRichSegment(ctx, ch, run.runStyle, fallback, scale, run.color);
+          glyphLines.push(finalizeRichLine(ctx, [seg], baseNormalSize));
+        }
+      }
+    }
+    return glyphLines.length > 0 ? glyphLines : [finalizeRichLine(ctx, [], baseNormalSize)];
+  }
+
+  // Split runs across explicit newlines into logical paragraphs.
+  const paragraphs: { text: string; runStyle: CellStyle | undefined; color: string }[][] = [[]];
+  for (const run of resolvedRuns) {
+    const parts = run.text.split(/\r\n|\r|\n/u);
+    for (let i = 0; i < parts.length; i++) {
+      if (i > 0) paragraphs.push([]);
+      if (parts[i]!.length > 0) {
+        paragraphs[paragraphs.length - 1]!.push({ text: parts[i]!, runStyle: run.runStyle, color: run.color });
+      }
+    }
+  }
+
+  const lines: MeasuredRichLine[] = [];
+  for (const paragraph of paragraphs) {
+    if (!wrap) {
+      const segs = paragraph.map(part => measureRichSegment(ctx, part.text, part.runStyle, fallback, scale, part.color));
+      lines.push(finalizeRichLine(ctx, segs, baseNormalSize));
+      continue;
+    }
+
+    let current: MeasuredRichSegment[] = [];
+    let currentWidth = 0;
+    const flushLine = () => {
+      const trimmed = trimEndRichSegments(current);
+      lines.push(finalizeRichLine(ctx, trimmed, baseNormalSize));
+      current = [];
+      currentWidth = 0;
+    };
+
+    for (const part of paragraph) {
+      const tokens = part.text.split(/(\s+)/u).filter(tok => tok.length > 0);
+      for (const token of tokens) {
+        const seg = measureRichSegment(ctx, token, part.runStyle, fallback, scale, part.color);
+        if (currentWidth + seg.width <= maxWidth) {
+          current.push(seg);
+          currentWidth += seg.width;
+          continue;
+        }
+        if (current.some(s => s.text.trim().length > 0)) {
+          flushLine();
+        } else {
+          current = [];
+          currentWidth = 0;
+        }
+        if (token.trim() === '') continue;
+        if (seg.width <= maxWidth) {
+          current.push(seg);
+          currentWidth = seg.width;
+          continue;
+        }
+        for (const glyph of Array.from(token)) {
+          const gSeg = measureRichSegment(ctx, glyph, part.runStyle, fallback, scale, part.color);
+          if (current.length > 0 && currentWidth + gSeg.width > maxWidth) {
+            flushLine();
+          }
+          current.push(gSeg);
+          currentWidth += gSeg.width;
+        }
+      }
+    }
+    lines.push(finalizeRichLine(ctx, trimEndRichSegments(current), baseNormalSize));
+  }
+
+  return lines.length > 0 ? lines : [finalizeRichLine(ctx, [], baseNormalSize)];
+}
+
+function paintRichLine(
+  ctx: CanvasRenderingContext2D,
+  line: MeasuredRichLine,
+  startX: number,
+  lineTop: number,
+  bottomLimit: number,
+): void {
+  const span = line.maxAscent + line.maxDescent;
+  const alphabeticY = lineTop + (line.height - span) / 2 + line.maxAscent;
+  let cursorX = startX;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+
+  for (const seg of line.segments) {
+    const segY = alphabeticY + seg.font.shift;
+    ctx.font = seg.font.css;
+    ctx.fillStyle = seg.color;
+    ctx.fillText(seg.text, cursorX, segY);
+
+    if (seg.style?.underline || seg.style?.strikethrough) {
+      const thickness = Math.max(1, seg.font.size / 15);
+      if (seg.style.strikethrough) {
+        ctx.fillRect(cursorX, segY - seg.font.size * 0.3, seg.width, thickness);
+      }
+      if (seg.style.underline) {
+        const double = seg.style.doubleUnderline || seg.style.underlineKind === 'doubleAccounting';
+        const metrics = ctx.measureText(seg.text);
+        const descent = Math.max(seg.font.size * 0.14, metrics.actualBoundingBoxDescent + thickness);
+        const underlineY = Math.min(
+          bottomLimit - thickness,
+          segY + descent + (seg.style.underlineKind ? seg.font.size * 0.14 : 0),
+        );
+        ctx.fillRect(cursorX, underlineY, seg.width, thickness);
+        if (double) {
+          ctx.fillRect(cursorX, underlineY - 2 * thickness, seg.width, thickness);
+        }
+      }
+    }
+    cursorX += seg.width;
+  }
+}
+
+function drawRichAlignedText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  style: CellStyle | undefined,
+  fallback: string,
+  scale: number,
+  box: TextBox,
+  valueKind: string,
+  richText: RichTextDrawOptions,
+): void {
+  const align = style?.alignment ?? (valueKind === 'number' || style?.readingOrder === 'rtl' ? 'right' :
+    valueKind === 'boolean' || valueKind === 'error' ? 'center' : 'left');
+  const vertical = style?.verticalAlignment ?? 'bottom';
+  const normal = cellFont(style, fallback, scale);
+  const padding = 3 * scale;
+  const indent = (style?.indent ?? 0) * normal.size * 1.5;
+  const left = box.x + padding + (style?.alignment === 'left' || align === 'distributed' ? indent : 0);
+  const right = box.x + box.width - padding - (style?.alignment === 'right' || align === 'distributed' ? indent : 0);
+  const top = box.y + padding;
+  const bottom = box.y + box.height - padding;
+  const width = right - left;
+  const height = bottom - top;
+  if (width <= 0 || height <= 0) return;
+
+  const stacked = style?.textRotation === 255;
+  const angle = stacked ? 0 : -(style?.textRotation ?? 0) * Math.PI / 180;
+  const wrap = !stacked && !angle && (style?.wrap || align === 'justify' || align === 'distributed' ||
+    vertical === 'justify' || vertical === 'distributed');
+  const horizontal = align === 'right' ? 'right' :
+    ['center', 'centerContinuous', 'distributed'].includes(align) ? 'center' : 'left';
+  const dir: CanvasDirection = style?.readingOrder === 'rtl' ? 'rtl' : style?.readingOrder === 'ltr' ? 'ltr' :
+    /^\s*[\u0590-\u08ff]/u.test(text) ? 'rtl' : 'ltr';
+
+  ctx.save();
+  if (dir !== ctx.direction) ctx.direction = dir;
+
+  let lines = layoutRichLines(
+    ctx,
+    richText.runs,
+    style,
+    fallback,
+    scale,
+    width,
+    wrap,
+    stacked,
+    richText.defaultColor,
+    richText.forcedColors,
+  );
+
+  const needsShrink = !stacked && !wrap && !!style?.shrinkToFit && align !== 'fill';
+  const cos = angle ? Math.abs(Math.cos(angle)) : 1;
+  const sin = angle ? Math.abs(Math.sin(angle)) : 0;
+  const maxLineWidth = lines.reduce((m, l) => Math.max(m, l.width), 0);
+  const totalHeight = lines.reduce((sum, l) => sum + l.height, 0);
+  const projectedWidth = angle ? maxLineWidth * cos + totalHeight * sin : maxLineWidth;
+  if (needsShrink && projectedWidth > width && projectedWidth > 0) {
+    const shrunkScale = scale * (width / projectedWidth);
+    lines = layoutRichLines(
+      ctx,
+      richText.runs,
+      style,
+      fallback,
+      shrunkScale,
+      width,
+      false,
+      false,
+      richText.defaultColor,
+      richText.forcedColors,
+    );
+  }
+
+  const finalHeight = lines.reduce((sum, l) => sum + l.height, 0);
+  const finalMaxWidth = lines.reduce((m, l) => Math.max(m, l.width), 0);
+  const verticalOrigin = (size: number) => {
+    const extra = Math.max(0, height - size);
+    return top + (vertical === 'top' || vertical === 'justify' ? 0 :
+      vertical === 'center' || vertical === 'distributed' ? extra / 2 : extra);
+  };
+
+  if (angle) {
+    const rotatedWidth = finalMaxWidth * cos + finalHeight * sin;
+    const rotatedHeight = finalMaxWidth * sin + finalHeight * cos;
+    const anchorX = horizontal === 'right' ? right : horizontal === 'center' ? left + width / 2 : left;
+    const centerX = horizontal === 'right' ? anchorX - rotatedWidth / 2 : horizontal === 'left' ? anchorX + rotatedWidth / 2 : anchorX;
+    ctx.translate(centerX, verticalOrigin(rotatedHeight) + rotatedHeight / 2);
+    ctx.rotate(angle);
+    let yOffset = -finalHeight / 2;
+    for (const line of lines) {
+      paintRichLine(ctx, line, -line.width / 2, yOffset, finalHeight / 2 + line.height);
+      yOffset += line.height;
+    }
+    ctx.restore();
+    return;
+  }
+
+  const extra = Math.max(0, height - finalHeight);
+  const gap = vertical === 'distributed' ? extra / lines.length :
+    vertical === 'justify' && lines.length > 1 ? extra / (lines.length - 1) : 0;
+  let lineTop = vertical === 'distributed' ? top + gap / 2 : verticalOrigin(finalHeight);
+
+  for (const line of lines) {
+    const startX =
+      stacked
+        ? (horizontal === 'right' ? right - line.width : horizontal === 'center' ? left + (width - line.width) / 2 : left)
+        : horizontal === 'right'
+          ? right - line.width
+          : horizontal === 'center'
+            ? left + (width - line.width) / 2
+            : left;
+    paintRichLine(ctx, line, startX, lineTop, bottom);
+    lineTop += line.height + gap;
+  }
+  ctx.restore();
+}
+
+/**
+ * Measures rich-text width and wrapped height in CSS pixels at 100% zoom for AutoFit.
+ */
+export function measureRichTextDimensions(
+  ctx: CanvasRenderingContext2D,
+  runs: readonly CellTextRun[],
+  baseStyle: CellStyle | undefined,
+  fallback: string,
+  maxWidth: number,
+  wrap: boolean,
+): { readonly maxLineWidth: number; readonly totalHeight: number } {
+  const lines = layoutRichLines(ctx, runs, baseStyle, fallback, 1, maxWidth, wrap, false, '#ffffff', false);
+  return {
+    maxLineWidth: lines.reduce((max, line) => Math.max(max, line.width), 0),
+    totalHeight: lines.reduce((sum, line) => sum + line.height, 0),
+  };
 }
 
 function wrapText(text: string, width: number, measure: (line: string) => number): string[] {

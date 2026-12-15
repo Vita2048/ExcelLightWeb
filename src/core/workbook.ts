@@ -235,6 +235,7 @@ import type { DrawingObject, MediaAsset } from './drawing';
 import type { CellHyperlink } from './hyperlink';
 import type { InkStroke } from './ink';
 import type { PivotTableDocument } from './pivot';
+import type { CellTextRun } from './rich-text';
 import type { SparklineGroup } from './sparkline';
 
 export type SpillKind = 'python' | 'formula' | 'pivot';
@@ -250,6 +251,7 @@ export interface CellDocument extends Coordinate {
   readonly id: DocumentId;
   readonly content: CellContent;
   readonly style?: CellStyle;
+  readonly richText?: readonly CellTextRun[];
   readonly cache?: CellCache;
   readonly requiresExternalCalculation?: boolean;
   readonly spillOwner?: DocumentId;

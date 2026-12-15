@@ -8,7 +8,10 @@ import { mergeAt } from '../application/border-commands';
 import { cellBorders, type BorderSegment } from '../core/formats/borders';
 import { displayCellValue } from '../core/formats/cell-format';
 import { drawBorder } from './border-rendering';
-import { applyConditionalFormatStyle, cellFont, drawCellFill, drawAlignedText, effectiveCellStyle, usesLightPaper } from './cell-appearance';
+import {
+  applyConditionalFormatStyle, cellFont, drawCellFill, drawAlignedText, effectiveCellStyle,
+  usesLightPaper, type RichTextDrawOptions,
+} from './cell-appearance';
 import { drawConditionalIcon, drawDataBar } from './conditional-format-rendering';
 import { drawSparkline } from './sparkline-rendering';
 import {
@@ -436,14 +439,18 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
         target.fillStyle = forced
           ? (selected && !active ? 'HighlightText' : hasDefaultHyperlinkLook ? 'LinkText' : textColor)
           : authoredColor ? '#' + authoredColor : usesLightPaper(renderStyle) ? '#1b1b1b' : textColor;
+        const richOptions: RichTextDrawOptions | undefined =
+          !frame.showFormulas && cell.content.kind === 'text' && cell.richText?.length && label === cell.content.value
+            ? { runs: cell.richText, defaultColor: String(target.fillStyle), forcedColors: forced }
+            : undefined;
         if (renderStyle?.textRotation) {
           target.save();
           drawAlignedText(target, label, renderStyle, fontFamily, scale,
-            textBox, value?.kind ?? 'blank', defaultFont, 'ltr');
+            textBox, value?.kind ?? 'blank', defaultFont, 'ltr', richOptions);
           target.restore();
         } else {
           drawAlignedText(target, label, renderStyle, fontFamily, scale,
-            textBox, value?.kind ?? 'blank', defaultFont, 'ltr');
+            textBox, value?.kind ?? 'blank', defaultFont, 'ltr', richOptions);
         }
       }
       if (frame.calculatingCells.has(cell.id)) {

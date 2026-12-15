@@ -137,6 +137,7 @@ interface RibbonProps {
   readonly onReapplyFilter: () => void;
   readonly onFlashFill?: () => void;
   readonly onRemoveDuplicates?: () => void;
+  readonly onTextToColumns?: () => void;
   readonly outline?: OutlineRibbonProps;
   readonly onFind: () => void;
   readonly onReplace: () => void;
@@ -385,7 +386,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
   onCalculationMode, onCalculate, pythonOpen, onPython, recentFunctions, onInsertFunction, onOpenInsertFunctionDialog, cell, style = cell?.style, onNumberFormat, onAppearance, onStepFontSize, onAppearanceError, onFormatDialog, painter, onPainter, borders, conditionalFormatting,
   activeTable, onTableRename, onTableResize, onTableChangeDesign, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onInsertPictureFile, onSelectShapeTool, activeShapeToolId, onRecommendedCharts, onAllCharts, onInsertSparkline, onInsertHyperlink, sparklineRibbon, chartRibbon, pictureRibbon, shapeRibbon, drawRibbon, onExitDrawTab, selectionPaneOpen, onToggleSelectionPane, selectObjectsMode, onToggleSelectObjects, pivotRibbon,
   definedNames, activeSheetId, onNameManagerClick, onDefineNameClick, onApplyNamesClick, onUseInFormula, onPasteNamesClick, onCreateFromSelectionClick,
-  filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter, onFlashFill, onRemoveDuplicates, outline, onFind, onReplace, dataValidation, comments, auditing }: RibbonProps) {
+  filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter, onFlashFill, onRemoveDuplicates, onTextToColumns, outline, onFind, onReplace, dataValidation, comments, auditing }: RibbonProps) {
   const [active, setActive] = useState<string>('Home');
   const [trackedTableId, setTrackedTableId] = useState<string | undefined>(undefined);
   const [knownTables, setKnownTables] = useState<ReadonlySet<string>>(() => new Set());
@@ -1081,6 +1082,9 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
               onClearFilter={onClearFilter} onReapplyFilter={onReapplyFilter} />
             <fieldset>
               <legend>Data Tools</legend>
+              <button type="button" className="ribbon-command ribbon-large" onClick={onTextToColumns}>
+                <RibbonGlyph name="Text to Columns" size={32} />Text to<br />Columns
+              </button>
               <button type="button" className="ribbon-command ribbon-large" title="Flash Fill (Ctrl+E)" onClick={onFlashFill}>
                 <RibbonGlyph name="Flash Fill" size={32} />Flash<br />Fill
               </button>

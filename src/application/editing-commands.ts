@@ -24,6 +24,11 @@ import {
   type SparklineGroup,
   type SparklineItem,
 } from '../core/sparkline';
+import {
+  normalizeCellTextRuns,
+  propagateCellFontStyleToRuns,
+  type CellTextRun,
+} from '../core/rich-text';
 import { cellKey, defaultPythonSource, documentLimits as limits, findCell, findColumnStyle, findRowStyle, ownDto, resolvedCellStyle, worksheetViewport,
   type AxisDimension, type CellContent, type CellDocument, type CellExtent, type CellReference, type CellStyle, type Coordinate, type PythonBlock, type SheetDocument,
 } from '../core/workbook';
@@ -497,13 +502,27 @@ function pasteContentForCell(
   operation: PasteOperation,
   transfer: Transfer,
   spillAnchorCaptured: boolean,
-): { readonly content: CellContent; readonly style?: CellStyle; readonly preserveStyle: boolean; readonly resetCache: boolean } | undefined {
+): {
+  readonly content: CellContent;
+  readonly style?: CellStyle;
+  readonly preserveStyle: boolean;
+  readonly richText?: readonly CellTextRun[];
+  readonly preserveRichText?: boolean;
+  readonly resetCache: boolean;
+} | undefined {
   if (mode === 'formats') {
     const reconciled = reconcileClearedStyle(sourceStyle, destInheritedStyle);
+    const nextRichText = existing?.content.kind === 'text' && existing.richText?.length
+      ? propagateCellFontStyleToRuns(existing.richText, existing.style, reconciled)
+      : undefined;
     return {
       content: existing?.content ?? blank,
       ...(reconciled !== undefined && { style: reconciled }),
       preserveStyle: false,
+      ...(existing?.richText?.length ? {
+        preserveRichText: false,
+        ...(nextRichText !== undefined && { richText: nextRichText }),
+      } : {}),
       resetCache: false,
     };
   }
@@ -522,22 +541,36 @@ function pasteContentForCell(
     if (operated === undefined) return undefined;
     content = operated;
   }
+  const copiedRichText =
+    !valuesOnly && operation === 'none' && content.kind === 'text' && original?.content.kind === 'text' && original.richText?.length
+      ? original.richText
+      : undefined;
   if (mode === 'all' || mode === 'valuesAndSourceFormatting') {
     const reconciled = reconcileClearedStyle(sourceStyle, destInheritedStyle);
+    const normalizedRichText = copiedRichText
+      ? normalizeCellTextRuns(copiedRichText, reconciled ?? destInheritedStyle)
+      : undefined;
     return {
       content,
       ...(reconciled !== undefined && { style: reconciled }),
       preserveStyle: false,
+      preserveRichText: false,
+      ...(normalizedRichText !== undefined && { richText: normalizedRichText }),
       resetCache: true,
     };
   }
   if (mode === 'allExceptBorders') {
     const stripped = stripAllBorders(sourceStyle);
     const reconciled = reconcileClearedStyle(stripped, destInheritedStyle);
+    const normalizedRichText = copiedRichText
+      ? normalizeCellTextRuns(copiedRichText, reconciled ?? destInheritedStyle)
+      : undefined;
     return {
       content,
       ...(reconciled !== undefined && { style: reconciled }),
       preserveStyle: false,
+      preserveRichText: false,
+      ...(normalizedRichText !== undefined && { richText: normalizedRichText }),
       resetCache: true,
     };
   }
@@ -548,12 +581,16 @@ function pasteContentForCell(
       content,
       ...(reconciled !== undefined && { style: reconciled }),
       preserveStyle: false,
+      preserveRichText: false,
+      ...(copiedRichText !== undefined && { richText: copiedRichText }),
       resetCache: true,
     };
   }
   return {
     content,
     preserveStyle: true,
+    preserveRichText: false,
+    ...(copiedRichText !== undefined && { richText: copiedRichText }),
     resetCache: true,
   };
 }
@@ -660,6 +697,8 @@ export function pasteBlock(basis: WorkbookSnapshot, target: EditRange, block: Cl
           content: prepared.content,
           preserveStyle: prepared.preserveStyle,
           resetCache: prepared.resetCache,
+          ...(prepared.preserveRichText !== undefined && { preserveRichText: prepared.preserveRichText }),
+          ...(prepared.richText !== undefined && { richText: prepared.richText }),
           ...(prepared.style !== undefined && { style: prepared.style }),
           ...(transfer.cut && original && { cellId: original.id }),
           ...(prepared.content.kind === 'formula' && original?.requiresExternalCalculation && { requiresExternalCalculation: true }),
@@ -790,6 +829,8 @@ export function fill(basis: WorkbookSnapshot, range: EditRange, direction: FillD
         content: prepared.content,
         preserveStyle: prepared.preserveStyle,
         resetCache: prepared.resetCache,
+        ...(prepared.preserveRichText !== undefined && { preserveRichText: prepared.preserveRichText }),
+        ...(prepared.richText !== undefined && { richText: prepared.richText }),
         ...(prepared.style !== undefined && { style: prepared.style }),
         ...(prepared.content.kind === 'formula' && original?.requiresExternalCalculation && { requiresExternalCalculation: true }),
       });
@@ -936,8 +977,13 @@ export function clear(basis: WorkbookSnapshot, selections: readonly EditRange[],
           } else {
             const inherited = findRowStyle(sheet, cell.row) ?? findColumnStyle(sheet, cell.column);
             const keepEmptyOverride = Boolean(inherited || hyperlinkKeys?.has(cellKey(cell)));
-            edits.push({ target, content: mode === 'formats' ? cell.content : blank, preserveStyle: false,
-              ...(keepEmptyOverride && { style: {} }) });
+            edits.push({
+              target,
+              content: mode === 'formats' ? cell.content : blank,
+              preserveStyle: false,
+              preserveRichText: false,
+              ...(keepEmptyOverride && { style: {} }),
+            });
           }
         } else if (mode !== 'contents') {
           const effective = resolvedCellStyle(sheet, cell, cell);
@@ -1775,4 +1821,31 @@ function updateHyperlinksForPaste(
     }
   }
   return updates;
+}
+
+/**
+ * Sets a cell's text content and inline rich-text runs in one atomic transaction,
+ * normalizing runs against the cell's effective base style.
+ */
+export function setCellRichText(
+  basis: WorkbookSnapshot,
+  target: CellReference,
+  text: string,
+  runs: readonly CellTextRun[] | undefined,
+  label = 'Format Text',
+): SetCellsCommand {
+  const sheet = checkedSheet(basis, { ...target, rows: 1, columns: 1 });
+  const existing = findCell(sheet, target);
+  const baseStyle = resolvedCellStyle(sheet, target, existing);
+  const content: CellContent = text === '' ? blank : { kind: 'text', value: text };
+  const normalized = content.kind === 'text' && runs?.length ? normalizeCellTextRuns(runs, baseStyle) : undefined;
+  return command(label, [
+    {
+      target,
+      content,
+      preserveStyle: true,
+      preserveRichText: false,
+      ...(normalized !== undefined && { richText: normalized }),
+    },
+  ]);
 }

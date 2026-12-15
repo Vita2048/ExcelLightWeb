@@ -32,6 +32,12 @@ import {
   type InkStroke,
 } from './ink';
 import {
+  cellRunStyleKeys,
+  richTextLimits,
+  type CellRunStyle,
+  type CellTextRun,
+} from './rich-text';
+import {
   pivotAggregations, pivotReportLayouts, pivotShowValuesAsModes, pivotStyles, pivotSubtotalPositions,
 } from './pivot';
 import {
@@ -857,9 +863,58 @@ function validateSheets(document: WorkbookDocument, addId: (id: DocumentId) => v
       requireDocument(cell.content.kind !== 'blank' || cell.style !== undefined || cell.cache !== undefined || cell.spillOwner !== undefined,
         'Blank cells are omitted unless they carry a style, cache or spill ownership.');
       if (cell.style !== undefined) validateStyle(cell.style);
+      if (cell.richText !== undefined) validateCellRichText(cell);
       if (cell.cache !== undefined) validateCellValue(cell.cache, true);
     }
   }
+}
+
+const allowedRunStyleKeys = new Set<string>(cellRunStyleKeys);
+
+function validateRunStyle(style: CellRunStyle): void {
+  requireDocument(style && typeof style === 'object' && !Array.isArray(style), 'Invalid rich text run style.');
+  for (const key of Object.keys(style)) {
+    requireDocument(allowedRunStyleKeys.has(key), `Unsupported rich text style property "${key}".`);
+  }
+  requireDocument(!style.doubleUnderline || style.underline !== false, 'Double underline requires underline.');
+  requireDocument(style.script === undefined || ['superscript', 'subscript'].includes(style.script), 'Invalid font script.');
+  requireDocument(
+    style.underlineKind === undefined ||
+      (style.underline !== false && ['singleAccounting', 'doubleAccounting'].includes(style.underlineKind)),
+    'Invalid underline style.',
+  );
+  requireDocument(
+    style.fontFamily === undefined || (typeof style.fontFamily === 'string' && isFontFamily(style.fontFamily)),
+    'Invalid font family.',
+  );
+  requireDocument(
+    style.fontSize === undefined || (Number.isFinite(style.fontSize) && style.fontSize >= 6 && style.fontSize <= 72),
+    'Font size must be 6 to 72 points.',
+  );
+  requireDocument(validColor(style.textRgb), 'Colors must be six uppercase hex digits.');
+  for (const flag of [style.bold, style.italic, style.underline, style.doubleUnderline, style.strikethrough]) {
+    requireDocument(flag === undefined || typeof flag === 'boolean', 'Invalid rich text boolean style flag.');
+  }
+}
+
+function validateCellRichText(cell: CellDocument): void {
+  requireDocument(cell.content.kind === 'text', 'Rich text is only valid on text cells.');
+  const runs = cell.richText;
+  requireDocument(
+    Array.isArray(runs) && runs.length >= 1 && runs.length <= richTextLimits.maxRunsPerCell,
+    `Cell rich text must contain 1 to ${richTextLimits.maxRunsPerCell} runs.`,
+  );
+  let joined = '';
+  for (const run of runs) {
+    requireDocument(run && typeof run === 'object' && !Array.isArray(run), 'Invalid rich text run.');
+    for (const key of Object.keys(run)) {
+      requireDocument(key === 'text' || key === 'style', `Unsupported rich text run property "${key}".`);
+    }
+    requireDocument(typeof run.text === 'string' && run.text.length > 0, 'Rich text runs must be non-empty strings.');
+    joined += run.text;
+    if (run.style !== undefined) validateRunStyle(run.style);
+  }
+  requireDocument(joined === cell.content.value, 'Rich text runs must match cell text.');
 }
 
 function validateNames(document: WorkbookDocument, addId: (id: DocumentId) => void): void {

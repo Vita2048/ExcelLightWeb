@@ -35,6 +35,7 @@ test('splits names from Data → Data Tools → Flash Fill and undoes atomically
   await expect(flashFillBtn).toHaveAttribute('title', 'Flash Fill (Ctrl+E)');
   await expect(flashFillBtn.locator('svg.ribbon-glyph')).toBeVisible();
   await expect(dataTools.locator('> button, > .ribbon-flyout-wrap > button')).toHaveText([
+    /Text to\s*Columns/,
     /Flash\s*Fill/,
     /Remove\s*Duplicates/,
     /Data\s*Validation/,

@@ -10,15 +10,26 @@ import { columnLetters, copyReferences } from '../core/formula-references';
 import { columnColors, evaluateFilterMask } from '../core/filter-eval';
 import { RowMask } from '../core/row-mask';
 import { compactCommentsForDeletedRows, remapCommentsForSort } from '../core/comment';
-import { compactHyperlinksForDeletedRows, remapHyperlinksForSort } from '../core/hyperlink';
+import {
+  compactHyperlinksForDeletedRows,
+  parseCellReferenceOrRange,
+  remapHyperlinksForSort,
+  splitLocationSheetAndRef,
+} from '../core/hyperlink';
+import {
+  convertTextToColumnsCell,
+  splitTextToColumnsPreview,
+  type TextToColumnsColumnFormat,
+  type TextToColumnsOptions,
+} from '../core/text-to-columns';
 import {
   rewriteSparklineFormula,
   withSparklineGroups,
   type SparklineGroup,
 } from '../core/sparkline';
 import { cellKey, documentLimits, findCell, resolvedCellStyle, worksheetViewport, type CellContent, type CellDocument, type CellExtent,
-  type IdFactory, type SheetDocument, type SheetFilter, type SortLevel, type WorkbookDocument, type WorkbookName } from '../core/workbook';
-import { extentContains, lastColumn, lastRow, ownsTableFilter, tableDesign, tableInputExtent } from '../core/workbook-names';
+  type CellStyle, type IdFactory, type SheetDocument, type SheetFilter, type SortLevel, type WorkbookDocument, type WorkbookName } from '../core/workbook';
+import { extentContains, lastColumn, lastRow, ownsTableFilter, tableDesign, tableInputExtent, tablesOnSheet } from '../core/workbook-names';
 import { overlaps, requireDocument, validateExtent } from '../core/workbook-validation';
 import { rewritePythonContent } from '../python/references';
 import { parseEntry } from './editing-commands';
@@ -1145,5 +1156,279 @@ export function flashFill(
     command: { kind: 'structure', label: 'Flash Fill', document: replaceSheet(basis.document, updated) },
     filledCount,
     range: targetExtent,
+  };
+}
+
+export interface TextToColumnsSource {
+  readonly sheetId: string;
+  readonly extent: CellExtent;
+  readonly lines: readonly string[];
+}
+
+export interface TextToColumnsDestination {
+  readonly sheetId: string;
+  readonly row: number;
+  readonly column: number;
+}
+
+export interface TextToColumnsInspection {
+  readonly outputExtent: CellExtent;
+  readonly activeColumnIndices: readonly number[];
+  readonly willOverwrite: boolean;
+}
+
+export interface TextToColumnsResult {
+  readonly command: StructureCommand;
+  readonly outputExtent: CellExtent;
+  readonly writtenCount: number;
+}
+
+/**
+ * Resolves a single-column source selection for Text to Columns, trimming full-column or
+ * trailing-blank selections to a bounded row range and validating that data is present.
+ */
+export function resolveTextToColumnsSource(
+  document: WorkbookDocument,
+  sheetId: string,
+  selection: CellExtent,
+): TextToColumnsSource {
+  validateExtent(selection);
+  requireDocument(
+    selection.columns === 1,
+    'You can only convert one column at a time. The range can be many rows tall, but no more than one column wide.',
+  );
+  const sheet = sheetById(document, sheetId);
+  requireDocument(sheet, 'The worksheet no longer exists.');
+
+  const selTop = selection.row;
+  const selBottom = lastRow(selection);
+  const populatedInColumn = sheet.cells.filter(
+    cell => cell.column === selection.column && cell.row >= selTop && cell.row <= selBottom && isPopulated(cell),
+  );
+  requireDocument(populatedInColumn.length > 0, 'No data was selected to parse.');
+
+  let minRow = selBottom;
+  let maxRow = selTop;
+  for (const cell of populatedInColumn) {
+    if (cell.row < minRow) minRow = cell.row;
+    if (cell.row > maxRow) maxRow = cell.row;
+  }
+
+  const topRow = selection.rows === worksheetViewport.rows ? minRow : selTop;
+  const bottomRow = maxRow;
+  const rowCount = bottomRow - topRow + 1;
+  requireDocument(rowCount <= documentLimits.cells, 'Selected Text to Columns range exceeds cell limit.');
+
+  const located = new Map(populatedInColumn.map(cell => [cell.row, cell]));
+  const lines: string[] = [];
+  for (let row = topRow; row <= bottomRow; row++) {
+    const cell = located.get(row);
+    if (!cell) {
+      lines.push('');
+    } else if (cell.content.kind === 'text') {
+      lines.push(cell.content.value);
+    } else {
+      lines.push(filterKey(cell, resolvedCellStyle(sheet, { row, column: selection.column }, cell)?.numberFormat));
+    }
+  }
+
+  return {
+    sheetId,
+    extent: { row: topRow, column: selection.column, rows: rowCount, columns: 1 },
+    lines,
+  };
+}
+
+/**
+ * Parses a destination reference (e.g. `$B$1`, `=B1`, `Sheet2!A1`, or `'My Sheet'!$C$3`)
+ * into a top-left worksheet coordinate on an existing sheet.
+ */
+export function parseTextToColumnsDestination(
+  text: string,
+  document: WorkbookDocument,
+  defaultSheetId: string,
+): TextToColumnsDestination {
+  const trimmed = text.trim();
+  const normalized = trimmed.startsWith('=') ? trimmed.slice(1).trim() : trimmed;
+  const parts = splitLocationSheetAndRef(normalized);
+  requireDocument(parts !== undefined, 'Enter a valid destination cell reference (for example, $B$1).');
+
+  let targetSheetId = defaultSheetId;
+  if (parts.sheetName !== undefined) {
+    const targetSheet = document.sheets.find(s => s.name.toLowerCase() === parts.sheetName!.toLowerCase());
+    requireDocument(targetSheet, `Worksheet "${parts.sheetName}" does not exist.`);
+    targetSheetId = targetSheet.id;
+  } else {
+    requireDocument(sheetById(document, defaultSheetId), 'The worksheet no longer exists.');
+  }
+
+  const parsed = parseCellReferenceOrRange(parts.ref);
+  requireDocument(parsed !== undefined, 'Enter a valid destination cell reference (for example, $B$1).');
+  requireDocument(
+    parsed.row >= 1 &&
+      parsed.row <= worksheetViewport.rows &&
+      parsed.column >= 1 &&
+      parsed.column <= worksheetViewport.columns,
+    'Destination cell is outside worksheet bounds.',
+  );
+
+  return { sheetId: targetSheetId, row: parsed.row, column: parsed.column };
+}
+
+function activeTextToColumnsIndices(columnCount: number, formats: readonly TextToColumnsColumnFormat[]): number[] {
+  const indices: number[] = [];
+  for (let i = 0; i < columnCount; i++) {
+    const fmt = formats[i];
+    if (!fmt || fmt.kind !== 'skip') indices.push(i);
+  }
+  return indices;
+}
+
+/**
+ * Inspects the split output geometry and checks whether non-empty target cells outside
+ * the source column would be overwritten.
+ */
+export function inspectTextToColumnsDestination(
+  document: WorkbookDocument,
+  source: TextToColumnsSource,
+  destination: TextToColumnsDestination,
+  options: TextToColumnsOptions,
+): TextToColumnsInspection {
+  const destSheet = sheetById(document, destination.sheetId);
+  requireDocument(destSheet, 'Destination worksheet no longer exists.');
+
+  const preview = splitTextToColumnsPreview(source.lines, options);
+  const activeColumnIndices = activeTextToColumnsIndices(preview.columnCount, options.columnFormats);
+  requireDocument(activeColumnIndices.length > 0, 'Select at least one column to import.');
+
+  const outputExtent: CellExtent = {
+    row: destination.row,
+    column: destination.column,
+    rows: source.lines.length,
+    columns: activeColumnIndices.length,
+  };
+  requireDocument(
+    lastRow(outputExtent) <= worksheetViewport.rows && lastColumn(outputExtent) <= worksheetViewport.columns,
+    'Destination range exceeds worksheet bounds.',
+  );
+  requireDocument(
+    outputExtent.rows * outputExtent.columns <= documentLimits.cells,
+    'Text to Columns output exceeds cell limit.',
+  );
+
+  const willOverwrite = destSheet.cells.some(cell => {
+    if (!isPopulated(cell) || !extentContains(outputExtent, cell)) return false;
+    if (destination.sheetId !== source.sheetId) return true;
+    return !extentContains(source.extent, cell);
+  });
+
+  return { outputExtent, activeColumnIndices, willOverwrite };
+}
+
+function mergeTextToColumnsCellStyle(
+  priorStyle: CellStyle | undefined,
+  content: CellContent,
+  numberFormat: string | undefined,
+): CellStyle | undefined {
+  if (numberFormat !== undefined) {
+    return { ...priorStyle, numberFormat };
+  }
+  if (priorStyle?.numberFormat === '@' && content.kind !== 'text' && content.kind !== 'blank') {
+    const { numberFormat: _cleared, ...rest } = priorStyle;
+    return Object.keys(rest).length > 0 ? rest : undefined;
+  }
+  return priorStyle;
+}
+
+/**
+ * Splits a single-column source range into delimited or fixed-width columns and writes
+ * converted cell values to the target destination in one atomic Undo/Redo command.
+ */
+export function textToColumns(
+  basis: WorkbookSnapshot,
+  source: TextToColumnsSource,
+  destination: TextToColumnsDestination,
+  options: TextToColumnsOptions,
+  makeId: IdFactory,
+  locale?: string,
+): TextToColumnsResult {
+  const destSheet = sheetById(basis.document, destination.sheetId);
+  requireDocument(destSheet, 'Destination worksheet no longer exists.');
+
+  const preview = splitTextToColumnsPreview(source.lines, options);
+  const { outputExtent, activeColumnIndices } = inspectTextToColumnsDestination(
+    basis.document,
+    source,
+    destination,
+    options,
+  );
+
+  requireDocument(
+    !destSheet.merges.some(merge => overlaps(merge, outputExtent)),
+    'Unmerge cells in the destination range before using Text to Columns.',
+  );
+  requireDocument(
+    !destSheet.cells.some(
+      cell =>
+        extentContains(outputExtent, cell) &&
+        (cell.spillOwner || cell.spillExtent || (cell.content.kind === 'python' && cell.content.block?.spillActive)),
+    ),
+    'Cannot overwrite a spill or PivotTable range with Text to Columns.',
+  );
+  for (const table of tablesOnSheet(basis.document, destination.sheetId)) {
+    if (!overlaps(table.area, outputExtent)) continue;
+    const design = tableDesign(table);
+    const dataTop = table.area.row + Number(design.headerRow);
+    const dataBottom = lastRow(table.area) - Number(design.totalRow);
+    const insideTableData =
+      outputExtent.row >= dataTop &&
+      lastRow(outputExtent) <= dataBottom &&
+      outputExtent.column >= table.area.column &&
+      lastColumn(outputExtent) <= lastColumn(table.area);
+    requireDocument(insideTableData, 'Cannot split text across a Table boundary.');
+  }
+
+  const nextMap = new Map(destSheet.cells.map(cell => [cellKey(cell), cell]));
+  let writtenCount = 0;
+
+  for (let rowOffset = 0; rowOffset < source.lines.length; rowOffset++) {
+    const targetRow = destination.row + rowOffset;
+    const splitRow = preview.rows[rowOffset] ?? [];
+
+    for (let outColOffset = 0; outColOffset < activeColumnIndices.length; outColOffset++) {
+      const srcColIdx = activeColumnIndices[outColOffset]!;
+      const targetCol = destination.column + outColOffset;
+      const raw = splitRow[srcColIdx] ?? '';
+      const format = options.columnFormats[srcColIdx] ?? { kind: 'general' };
+      const parsed = convertTextToColumnsCell(raw, format, options.numericOptions, locale);
+
+      const key = cellKey({ row: targetRow, column: targetCol });
+      const prior = nextMap.get(key);
+      const nextStyle = mergeTextToColumnsCellStyle(prior?.style, parsed.content, parsed.numberFormat);
+
+      if (parsed.content.kind === 'blank' && (!nextStyle || Object.keys(nextStyle).length === 0)) {
+        nextMap.delete(key);
+      } else {
+        const nextCell: CellDocument = {
+          id: prior?.id ?? makeId(),
+          row: targetRow,
+          column: targetCol,
+          content: parsed.content,
+          ...(nextStyle !== undefined ? { style: nextStyle } : {}),
+        };
+        nextMap.set(key, nextCell);
+      }
+
+      if (parsed.content.kind !== 'blank') {
+        writtenCount++;
+      }
+    }
+  }
+
+  const updated: SheetDocument = { ...destSheet, cells: [...nextMap.values()] };
+  return {
+    command: { kind: 'structure', label: 'Text to Columns', document: replaceSheet(basis.document, updated) },
+    outputExtent,
+    writtenCount,
   };
 }

@@ -1,4 +1,5 @@
 import { isDimensionEmpty } from '../core/outline';
+import { propagateCellFontStyleToRuns } from '../core/rich-text';
 import { cellKey, documentLimits, findCell, findColumnStyle, findRowStyle, ownDto, resolvedCellStyle,
   type AxisDimension, type CellDocument, type CellStyle, type SheetDocument,
 } from '../core/workbook';
@@ -27,7 +28,7 @@ function reconcileCellStyle(style: CellStyle | undefined, inherited: CellStyle |
 
 export function changeStyles(basis: WorkbookSnapshot, ranges: readonly EditRange[], label: string,
   update: (style: CellStyle | undefined, row: number, column: number, area: EditRange) => CellStyle | undefined,
-  includeMerges = true): WorkbookCommand {
+  includeMerges = true, clearRichText = false): WorkbookCommand {
   const hasAxisRange = ranges.some(range => {
     checkedSheet(basis, range);
     return rangeSpanKind(range) !== 'cells';
@@ -54,9 +55,22 @@ export function changeStyles(basis: WorkbookSnapshot, ranges: readonly EditRange
           const changed = update(current, row, column, area);
           const inherited = findRowStyle(sheet, row) ?? findColumnStyle(sheet, column);
           const style = reconcileCellStyle(changed, inherited);
-          if (equalDto(style, cell?.style)) continue;
-          edits.push({ target, content: cell?.content ?? { kind: 'blank' }, preserveStyle: false,
-            ...(style !== undefined && { style }) });
+          const nextRichText = clearRichText
+            ? undefined
+            : cell?.content.kind === 'text' && cell.richText?.length
+              ? propagateCellFontStyleToRuns(cell.richText, current, changed)
+              : cell?.richText;
+          if (equalDto(style, cell?.style) && equalDto(nextRichText, cell?.richText)) continue;
+          edits.push({
+            target,
+            content: cell?.content ?? { kind: 'blank' },
+            preserveStyle: false,
+            ...(style !== undefined && { style }),
+            ...((clearRichText || cell?.richText?.length) && {
+              preserveRichText: false,
+              ...(nextRichText !== undefined && { richText: nextRichText }),
+            }),
+          });
         }
       }
     }
@@ -189,12 +203,22 @@ export function changeStyles(basis: WorkbookSnapshot, ranges: readonly EditRange
     for (const { row, column, prior, style: rawStyle } of pending.values()) {
       const inherited = rowDims.get(row)?.style ?? colDims.get(column)?.style;
       const style = reconcileCellStyle(rawStyle, inherited);
-      if (equalDto(style, prior?.style)) continue;
+      const priorResolved = resolvedCellStyle(sheet, { row, column }, prior);
+      const nextRichText = clearRichText
+        ? undefined
+        : prior?.content.kind === 'text' && prior.richText?.length
+          ? propagateCellFontStyleToRuns(prior.richText, priorResolved, rawStyle)
+          : prior?.richText;
+      if (equalDto(style, prior?.style) && equalDto(nextRichText, prior?.richText)) continue;
       allEdits.push({
         target: { sheetId, row, column },
         content: prior?.content ?? { kind: 'blank' },
         preserveStyle: false,
         ...(style !== undefined && { style }),
+        ...((clearRichText || prior?.richText?.length) && {
+          preserveRichText: false,
+          ...(nextRichText !== undefined && { richText: nextRichText }),
+        }),
       });
     }
 
@@ -279,12 +303,14 @@ export function formatStyles(basis: WorkbookSnapshot, ranges: readonly EditRange
         if (edit.content.kind === 'blank' && edit.style === undefined) cellMap.delete(key);
         else {
           const prior = cellMap.get(key);
+          const nextRichText = edit.preserveRichText === false ? edit.richText : prior?.richText;
           cellMap.set(key, {
             id: prior?.id ?? `pending-${key}`,
             row: edit.target.row,
             column: edit.target.column,
             content: edit.content,
             ...(edit.style !== undefined && { style: edit.style }),
+            ...(nextRichText !== undefined && edit.content.kind === 'text' && { richText: nextRichText }),
           });
         }
       }
@@ -305,10 +331,23 @@ export function formatStyles(basis: WorkbookSnapshot, ranges: readonly EditRange
       const mapKey = `${sheetId}:${cellKey(edit.target)}`;
       const orig = findCell(origSheet, edit.target);
       const nextStyle = edit.style;
-      if (equalDto(orig?.style, nextStyle) && equalDto(orig?.content ?? { kind: 'blank' }, edit.content)) {
+      const baseEdit = finalEdits.get(mapKey);
+      const mergedEdit: CellEdit = baseEdit?.preserveRichText === false
+        ? {
+            ...edit,
+            preserveRichText: false,
+            ...(baseEdit.richText !== undefined && { richText: baseEdit.richText }),
+          }
+        : edit;
+      const nextRichText = mergedEdit.preserveRichText === false ? mergedEdit.richText : orig?.richText;
+      if (
+        equalDto(orig?.style, nextStyle) &&
+        equalDto(orig?.content ?? { kind: 'blank' }, mergedEdit.content) &&
+        equalDto(orig?.richText, nextRichText)
+      ) {
         finalEdits.delete(mapKey);
       } else {
-        finalEdits.set(mapKey, edit);
+        finalEdits.set(mapKey, mergedEdit);
       }
     }
   }
@@ -365,18 +404,18 @@ export function paintStyles(basis: WorkbookSnapshot, target: EditRange, brush: F
   if (targetSpan === 'columns') {
     requireDocument(brush.rows === 1, 'Format selection is too large.');
     return changeStyles(basis, [target], 'Format Painter', (_style, _row, column) =>
-      brush.styles[(column - target.column) % brush.columns] ?? undefined, false);
+      brush.styles[(column - target.column) % brush.columns] ?? undefined, false, true);
   }
   if (targetSpan === 'rows') {
     requireDocument(brush.columns === 1, 'Format selection is too large.');
     return changeStyles(basis, [target], 'Format Painter', (_style, row) =>
-      brush.styles[((row - target.row) % brush.rows) * brush.columns] ?? undefined, false);
+      brush.styles[((row - target.row) % brush.rows) * brush.columns] ?? undefined, false, true);
   }
   if (targetSpan === 'sheet') {
     requireDocument(brush.rows === 1 && brush.columns === 1, 'Format selection is too large.');
-    return changeStyles(basis, [target], 'Format Painter', () => brush.styles[0] ?? undefined, false);
+    return changeStyles(basis, [target], 'Format Painter', () => brush.styles[0] ?? undefined, false, true);
   }
   const range = target.rows === 1 && target.columns === 1 ? { ...target, rows: brush.rows, columns: brush.columns } : target;
   return changeStyles(basis, [range], 'Format Painter', (_style, row, column) =>
-    brush.styles[((row - range.row) % brush.rows) * brush.columns + (column - range.column) % brush.columns] ?? undefined, false);
+    brush.styles[((row - range.row) % brush.rows) * brush.columns + (column - range.column) % brush.columns] ?? undefined, false, true);
 }

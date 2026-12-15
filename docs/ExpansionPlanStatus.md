@@ -1,8 +1,17 @@
 # Expansion Plan Status
 
-Live status tracker for [ExpansionPlan.md](ExpansionPlan.md). Update after every sprint with exact verification counts and active risks. Completed work (`F01`–`F42`, the 504-function Phase 2 formula wave, OOXML Dynamic Arrays, workbook theme/indexed color resolution, and per-sheet default dimensions) is documented in [Features.md](Features.md) and [Architecture.md](Architecture.md).
+Live status tracker for [ExpansionPlan.md](ExpansionPlan.md). Update after every sprint with exact verification counts and active risks. Completed work (`F01`–`F49`, the 504-function Phase 2 formula wave, OOXML Dynamic Arrays, OOXML `xl/drawings/` + `xl/media/*` interchange, workbook theme/indexed color resolution, and per-sheet default dimensions) is documented in [Features.md](Features.md) and [Architecture.md](Architecture.md).
 
-## Active Sprint Matrix — Tier 2 (Visual Objects: Illustrations & Draw)
+## Active Sprint Matrix — Tier 3 (Data Analysis & Cell Content)
+
+| Sprint | Scope | Status | Verification | Date |
+| --- | --- | --- | --- | --- |
+| **3.1** | Text to Columns (`Data → Data Tools` Wizard & Engine) | Done | `typecheck` exit 0; `vitest run` (`101/101` files, `2832` passed, `2` skipped, `0` failed); `npm run build` exit 0 (`73` files); Chromium E2E `text-to-columns`+`flash-fill`+`ribbon-parity` (`10/10` passed) | 2026-12-15 |
+| **3.2** | Cell Rich Text Model, Commands, `.exlt` v1 Persistence & Canvas 2D Rendering | Done | `typecheck` exit 0; `vitest run` (`103/103` files, `2840` passed, `2` skipped, `0` failed); `npm run build` exit 0 (`73` files); Chromium E2E `rich-text-render`+`text-to-columns`+`appearance` (`11/11` passed) | 2026-12-15 |
+| **3.3** | Inline & Formula Bar Rich-Text Editing, Ribbon & `Format Cells` Sub-Range Formatting | Planned | — | — |
+| **3.4** | OOXML Rich Text (`sharedStrings.xml` `<r>`/`<rPr>` & `inlineStr`) + Tier 3 Completion Gate | Planned | — | — |
+
+## Completed Sprint Matrix — Tier 2 (Visual Objects: Illustrations & Draw)
 
 | Sprint | Scope | Status | Verification | Date |
 | --- | --- | --- | --- | --- |
@@ -24,15 +33,15 @@ Live status tracker for [ExpansionPlan.md](ExpansionPlan.md). Update after every
 
 ## Completed Baseline Verification Ledger
 
-- **Date**: 2026-12-15 (Tier 2 Final UI & Shape Polish — Expanded `Picture Styles` Headerless Grid, Auto-Focused Alt Text Description Box Across All Right Panes, and Excel Cloud / Cloud Callout / Vertical & Horizontal Scroll Shapes)
+- **Date**: 2026-12-15 (Sprint 3.2 — Cell Rich Text Model, Commands, `.exlt` v1 Persistence & Canvas 2D Rendering, plus Text to Columns wizard layering behind sub-dialogs)
 - **Commands Run**:
   - `npm run typecheck` (`tsc --noEmit -p tsconfig.model.json && tsc --noEmit`) -> exit 0.
-  - `node C:/Temp/ExcelLightWeb/node_modules/vitest/vitest.mjs run` -> exit 0 (`99/99` files: `2823` passed, `2` pre-existing skipped in `tests/parity/native-formulas.test.ts`, `0` failed).
-  - `npm run build` -> exit 0 (`73` files, `46.50 MiB` uncompressed / `34.23 MiB` gzip).
-  - `npx playwright test tests/e2e/ink.spec.ts tests/e2e/pictures.spec.ts tests/e2e/shapes.spec.ts tests/e2e/shape-format.spec.ts tests/e2e/charts.spec.ts --project=chromium` -> exit 0 (`17/17` passed).
-  - *Not re-run in this pass*: `tests/e2e/drawings-xlsx.spec.ts`, `tests/e2e/ribbon-parity.spec.ts` (passed in prior `23/23` pass), `vitest.performance.config.ts`, `npm run test:worksheet`, Firefox Playwright E2E suites (local Firefox fails to launch on this Windows machine per [Known-Issues.md](Known-Issues.md)), and WebKit suites.
+  - `node C:/Temp/ExcelLightWeb/node_modules/vitest/vitest.mjs run` -> exit 0 (`103/103` files: `2840` passed, `2` pre-existing skipped in `tests/parity/native-formulas.test.ts`, `0` failed).
+  - `npm run build` -> exit 0 (`73` files, `46.54 MiB` uncompressed / `34.25 MiB` gzip).
+  - `npx playwright test tests/e2e/rich-text-render.spec.ts tests/e2e/text-to-columns.spec.ts tests/e2e/appearance.spec.ts --project=chromium` -> exit 0 (`11/11` passed).
+  - *Not re-run in this pass*: remaining Playwright E2E specs outside `rich-text-render`/`text-to-columns`/`appearance`, `vitest.performance.config.ts`, `npm run test:worksheet`, Firefox Playwright E2E suites (local Firefox fails to launch on this Windows machine per [Known-Issues.md](Known-Issues.md)), and WebKit suites.
 - **Completed Capabilities Summary**:
-  - Core grid, native formula engine (`504` functions synced against Excel `16.0` build `17932` COM oracle), Pyodide `=PY` runtime, Excel Tables, PivotTables & PivotCharts, 39 chart subtypes, Conditional Formatting (`F37`), Sparklines (`F38`), Data Validation (`F39`), Flash Fill & Remove Duplicates, Classic Cell Comments + `File → Account` author (`F40`), Native Cell Hyperlinks (`F41`), Formula Auditing (`F42`), Row/Column Grouping, Outlining & `Subtotal...` (`F43`), Embedded Pictures & Shared Floating Layer (`F44`), Shapes, Lines, Arrows & Text Boxes (`F45`), Contextual `Shape Format` Ribbon, Multi-Object Arrange, `Select Objects` Marquee & Docked `Selection Pane` (`F46`), OOXML `xl/drawings/` + `xl/media/*` Import & Export (Sprint 2.4), `Draw` Tab Freehand Ink & Annotation, Ink Context Menu, Docked `Format Ink` Pane & Contextual `Shape Format` Ink Integration (`F47`), Multi-level Sort & AutoFilter enhancements (Sprint 1.1), Paste Special dialog & operations (Sprint 1.3), OOXML `xl/theme/theme1.xml` + indexed color resolution, and custom `<sheetFormatPr>` sheet default dimensions.
+  - Core grid, native formula engine (`504` functions synced against Excel `16.0` build `17932` COM oracle), Pyodide `=PY` runtime, Excel Tables, PivotTables & PivotCharts, 39 chart subtypes, Conditional Formatting (`F37`), Sparklines (`F38`), Data Validation (`F39`), Flash Fill & Remove Duplicates, Text to Columns (`F48`), Cell Rich Text model/commands/`.exlt` v1 persistence/Canvas 2D rendering & AutoFit (`F49`), Classic Cell Comments + `File → Account` author (`F40`), Native Cell Hyperlinks (`F41`), Formula Auditing (`F42`), Row/Column Grouping, Outlining & `Subtotal...` (`F43`), Embedded Pictures & Shared Floating Layer (`F44`), Shapes, Lines, Arrows & Text Boxes (`F45`), Contextual `Shape Format` Ribbon, Multi-Object Arrange, `Select Objects` Marquee & Docked `Selection Pane` (`F46`), OOXML `xl/drawings/` + `xl/media/*` Import & Export (Sprint 2.4), `Draw` Tab Freehand Ink & Annotation, Ink Context Menu, Docked `Format Ink` Pane & Contextual `Shape Format` Ink Integration (`F47`), Multi-level Sort & AutoFilter enhancements (Sprint 1.1), Paste Special dialog & operations (Sprint 1.3), OOXML `xl/theme/theme1.xml` + indexed color resolution, and custom `<sheetFormatPr>` sheet default dimensions.
 
 ## Open Risks
 

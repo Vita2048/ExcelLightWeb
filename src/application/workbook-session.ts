@@ -3,6 +3,7 @@ import { type ConditionalFormatRule } from '../core/conditional-format';
 import { type DataValidationRule } from '../core/data-validation';
 import { type CellHyperlink } from '../core/hyperlink';
 import { type InkStroke } from '../core/ink';
+import { type CellTextRun } from '../core/rich-text';
 import { type SparklineGroup } from '../core/sparkline';
 import {
   applyCellChanges, applyDelta, diffWorkbook, equalDto, estimateDtoBytes, invertDelta,
@@ -29,6 +30,9 @@ export interface CellEdit {
   readonly style?: CellStyle;
   /** Preserve by default. Set false to replace style or remove it by omitting style. */
   readonly preserveStyle?: boolean;
+  readonly richText?: readonly CellTextRun[];
+  /** Preserve by default on matching text content. Set false to replace or clear richText. */
+  readonly preserveRichText?: boolean;
   readonly cellId?: DocumentId;
   readonly requiresExternalCalculation?: boolean;
   readonly resetCache?: boolean;
@@ -407,6 +411,16 @@ export class WorkbookSession {
           : 'Generated cell is read-only; edit its Python anchor instead.');
       const style = edit.preserveStyle === false ? edit.style : prior?.style;
       const sameContent = equalDto(content, prior?.content);
+      const richText =
+        content.kind !== 'text'
+          ? undefined
+          : edit.preserveRichText === false
+            ? (edit.richText?.length ? edit.richText : undefined)
+            : edit.richText !== undefined
+              ? (edit.richText.length ? edit.richText : undefined)
+              : sameContent
+                ? prior?.richText
+                : undefined;
       const external = edit.requiresExternalCalculation || sameContent && prior?.requiresExternalCalculation;
       requireDocument(!external || content.kind === 'formula', 'External calculation requires a formula.');
       const cache = !edit.resetCache && (sameContent || content.kind === 'formula') ? prior?.cache : undefined;
@@ -416,7 +430,9 @@ export class WorkbookSession {
       }
       const after = {
         id: edit.cellId ?? prior?.id ?? this.#makeId(), row: target.row, column: target.column, content,
-        ...(style !== undefined && { style }), ...(cache && { cache }),
+        ...(style !== undefined && { style }),
+        ...(richText !== undefined && { richText }),
+        ...(cache && { cache }),
         ...(external && { requiresExternalCalculation: true }),
         ...(sameContent && !edit.resetCache && prior?.spillExtent && { spillExtent: prior.spillExtent }),
       };

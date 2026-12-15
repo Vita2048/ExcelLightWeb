@@ -417,7 +417,11 @@ test('supports Excel Chart Chrome: Insert launcher parity, contextual Chart Desi
   const menuBox = (await ctxMenu.boundingBox())!;
   expect(menuBox.y).toBeGreaterThanOrEqual(0);
   expect(menuBox.y + menuBox.height).toBeLessThanOrEqual(tightHeight);
-  await expect(ctxMenu.getByRole('menuitem', { name: 'Delete Chart', exact: true })).toBeInViewport();
+  // The menu is capped to the viewport and scrolls internally when its items are taller than the window
+  // (WebKit lays the ~18 rows out taller than Chromium), so reach the last item by scrolling the menu itself.
+  const deleteItem = ctxMenu.getByRole('menuitem', { name: 'Delete Chart', exact: true });
+  await deleteItem.scrollIntoViewIfNeeded();
+  await expect(deleteItem).toBeInViewport();
   await ctxMenu.getByRole('menuitem', { name: 'Change Chart Type...', exact: true }).click();
   const ctxChangeDialog = page.getByRole('dialog', { name: 'Change Chart Type' });
   await expect(ctxChangeDialog).toBeVisible();
