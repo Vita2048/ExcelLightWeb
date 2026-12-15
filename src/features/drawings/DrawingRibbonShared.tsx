@@ -156,6 +156,29 @@ export function AltTextIcon() {
   );
 }
 
+export function PagerChevronIcon({ kind }: { readonly kind: 'up' | 'down' | 'more' }) {
+  if (kind === 'up') {
+    return (
+      <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
+        <path d="M2.5 7.5 L6 4 L9.5 7.5" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+  if (kind === 'down') {
+    return (
+      <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
+        <path d="M2.5 4.2 L6 7.7 L9.5 4.2" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+  return (
+    <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
+      <line x1="2" y1="2.6" x2="10" y2="2.6" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" />
+      <path d="M2.5 5.4 L6 8.8 L9.5 5.4" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 export function SelectionPaneIcon() {
   return (
     <svg className="ribbon-glyph" width={28} height={28} viewBox="0 0 24 24" aria-hidden="true">
@@ -400,6 +423,7 @@ export function DrawingArrangeGroup({
   canGroup,
   canRegroup,
   canUngroup,
+  canRotate = true,
   selectionPaneOpen,
   onToggleSelectionPane,
   onReorder,
@@ -420,6 +444,7 @@ export function DrawingArrangeGroup({
   readonly canGroup: boolean;
   readonly canRegroup: boolean;
   readonly canUngroup: boolean;
+  readonly canRotate?: boolean;
   readonly selectionPaneOpen: boolean;
   readonly onToggleSelectionPane: () => void;
   readonly onReorder: (action: DrawingReorderAction) => void;
@@ -523,6 +548,7 @@ export function DrawingArrangeGroup({
         caption="Rotate"
         iconNode={<RotateIcon />}
         large
+        disabled={!canRotate}
         preserveFocus
         items={[
           { label: 'Rotate Right 90°', iconNode: <RotateMenuItemIcon kind="right90" />, select: () => onRotate('right90') },

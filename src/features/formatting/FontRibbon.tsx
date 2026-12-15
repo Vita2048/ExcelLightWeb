@@ -24,10 +24,11 @@ function FontInput({ label, value, choices, onCommit }: {
   </div>;
 }
 
-export const FontRibbon = memo(function FontRibbon({ style, onApply, onDialog, onInvalid, borders }: {
+export const FontRibbon = memo(function FontRibbon({ style, onApply, onStepFontSize, onDialog, onInvalid, borders }: {
   style: CellStyle | undefined;
   borders: ReactNode;
   onApply: (patch: AppearancePatch, focus?: boolean) => void;
+  onStepFontSize?: ((direction: 1 | -1) => void) | undefined;
   onDialog: () => void;
   onInvalid: (message: string, focus: boolean) => void;
 }) {
@@ -37,7 +38,11 @@ export const FontRibbon = memo(function FontRibbon({ style, onApply, onDialog, o
   const family = style?.fontFamily ?? 'Segoe UI';
   const size = style?.fontSize ?? 11;
   const underline = underlineOf(style);
-  function changeSize(direction: number) {
+  function changeSize(direction: 1 | -1) {
+    if (onStepFontSize) {
+      onStepFontSize(direction);
+      return;
+    }
     const next = direction > 0 ? fontSizes.find(value => value > size) ?? 72 : [...fontSizes].reverse().find(value => value < size) ?? 6;
     onApply({ fontSize: next });
   }

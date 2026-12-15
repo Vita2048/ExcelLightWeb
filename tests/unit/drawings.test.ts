@@ -285,6 +285,11 @@ describe('workbook drawing validation and geometry helpers', () => {
       }
     }
 
+    expect(buildShapeSvgPaths('cloud', 160, 100).paths.filter(p => p.noFill).length).toBe(6);
+    expect(buildShapeSvgPaths('cloudCallout', 180, 140).paths.length).toBe(10);
+    expect(buildShapeSvgPaths('verticalScroll', 120, 180).paths.filter(p => p.shade === 'darken').length).toBe(2);
+    expect(buildShapeSvgPaths('horizontalScroll', 220, 120).paths.filter(p => p.shade === 'darken').length).toBe(2);
+
     expect(buildConnectorSvgPath('straight', 0, 0, 100, 50)).toContain('L 100 50');
     expect(buildConnectorSvgPath('elbow', 0, 0, 100, 50)).toContain('L 50 0 L 50 50 L 100 50');
     expect(buildConnectorSvgPath('curved', 0, 0, 100, 50)).toContain('C ');

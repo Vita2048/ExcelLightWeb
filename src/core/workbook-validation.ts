@@ -26,6 +26,12 @@ import {
   type CellHyperlink,
 } from './hyperlink';
 import {
+  inkLimits,
+  isValidInkEffect,
+  isValidInkTool,
+  type InkStroke,
+} from './ink';
+import {
   pivotAggregations, pivotReportLayouts, pivotShowValuesAsModes, pivotStyles, pivotSubtotalPositions,
 } from './pivot';
 import {
@@ -622,6 +628,88 @@ function validateHyperlinks(hyperlinks: readonly CellHyperlink[] | undefined): v
   }
 }
 
+function validateInkStrokes(
+  strokes: readonly InkStroke[] | undefined,
+  addId: (id: DocumentId) => void,
+): void {
+  if (strokes === undefined) return;
+  requireDocument(Array.isArray(strokes) && strokes.length <= inkLimits.maxStrokesPerSheet,
+    `A worksheet may contain at most ${inkLimits.maxStrokesPerSheet} ink strokes.`);
+  let totalPoints = 0;
+  for (const stroke of strokes) {
+    requireDocument(stroke && typeof stroke === 'object', 'Invalid ink stroke.');
+    addId(stroke.id);
+    requireDocument(isValidInkTool(stroke.tool), 'Invalid ink tool.');
+    requireDocument(typeof stroke.colorRgb === 'string' && validColor(stroke.colorRgb),
+      'Ink stroke color must be six uppercase hex digits.');
+    if (stroke.effect !== undefined) {
+      requireDocument(isValidInkEffect(stroke.effect), 'Invalid ink effect.');
+    }
+    requireDocument(
+      typeof stroke.width === 'number' && Number.isFinite(stroke.width) &&
+      stroke.width >= inkLimits.minWidth && stroke.width <= inkLimits.maxWidth,
+      `Ink stroke width must be between ${inkLimits.minWidth} and ${inkLimits.maxWidth}.`,
+    );
+    requireDocument(
+      typeof stroke.opacity === 'number' && Number.isFinite(stroke.opacity) &&
+      stroke.opacity >= inkLimits.minOpacity && stroke.opacity <= inkLimits.maxOpacity,
+      `Ink stroke opacity must be between ${inkLimits.minOpacity} and ${inkLimits.maxOpacity}.`,
+    );
+    if (stroke.dash !== undefined) {
+      requireDocument(isValidDrawingLineDash(stroke.dash), 'Invalid ink line dash.');
+    }
+    if (stroke.name !== undefined) {
+      requireDocument(typeof stroke.name === 'string' && validText(stroke.name, inkLimits.maxNameLength),
+        'Invalid ink stroke name.');
+    }
+    if (stroke.zIndex !== undefined) {
+      requireDocument(typeof stroke.zIndex === 'number' && Number.isFinite(stroke.zIndex),
+        'Invalid ink stroke zIndex.');
+    }
+    if (stroke.rotation !== undefined) {
+      requireDocument(
+        typeof stroke.rotation === 'number' && Number.isFinite(stroke.rotation) && stroke.rotation >= -360 && stroke.rotation <= 360,
+        'Invalid ink stroke rotation.',
+      );
+    }
+    if (stroke.groupId !== undefined) {
+      validateId(stroke.groupId);
+    }
+    for (const flag of [stroke.hidden, stroke.lockAspectRatio, stroke.decorative]) {
+      requireDocument(flag === undefined || typeof flag === 'boolean', 'Invalid ink boolean flag.');
+    }
+    if (stroke.altText !== undefined) {
+      requireDocument(typeof stroke.altText === 'string' && validText(stroke.altText, inkLimits.maxAltTextLength),
+        'Invalid ink stroke alt text.');
+    }
+    requireDocument(
+      Array.isArray(stroke.points) && stroke.points.length >= 1 &&
+      stroke.points.length <= inkLimits.maxPointsPerStroke,
+      `Ink stroke must contain between 1 and ${inkLimits.maxPointsPerStroke} points.`,
+    );
+    totalPoints += stroke.points.length;
+    requireDocument(totalPoints <= inkLimits.maxTotalPointsPerSheet,
+      `A worksheet may contain at most ${inkLimits.maxTotalPointsPerSheet} ink points.`);
+    for (const point of stroke.points) {
+      requireDocument(
+        point && typeof point === 'object' &&
+        typeof point.x === 'number' && Number.isFinite(point.x) &&
+        point.x >= 0 && point.x <= inkLimits.maxCoordinate &&
+        typeof point.y === 'number' && Number.isFinite(point.y) &&
+        point.y >= 0 && point.y <= inkLimits.maxCoordinate,
+        'Invalid ink point coordinates.',
+      );
+      if (point.pressure !== undefined) {
+        requireDocument(
+          typeof point.pressure === 'number' && Number.isFinite(point.pressure) &&
+          point.pressure >= 0 && point.pressure <= 1,
+          'Ink point pressure must be between 0 and 1.',
+        );
+      }
+    }
+  }
+}
+
 function validateDataValidations(
   rules: readonly DataValidationRule[] | undefined,
   addId: (id: DocumentId) => void,
@@ -701,6 +789,7 @@ function validateSheets(document: WorkbookDocument, addId: (id: DocumentId) => v
     validateDataValidations(sheet.dataValidations, addId);
     validateComments(sheet.comments);
     validateHyperlinks(sheet.hyperlinks);
+    validateInkStrokes(sheet.inkStrokes, addId);
     if (sheet.defaultRowHeight !== undefined) {
       requireDocument(Number.isFinite(sheet.defaultRowHeight) && inRange(sheet.defaultRowHeight, 4, 4096),
         'Default row height must be between 4 and 4096.');
@@ -1180,6 +1269,15 @@ function validateCharts(document: WorkbookDocument, addId: (id: DocumentId) => v
     requireDocument(typeof chart.showHiddenCells === 'boolean', 'Invalid chart showHiddenCells flag.');
     if (chart.showFieldButtons !== undefined) {
       requireDocument(typeof chart.showFieldButtons === 'boolean', 'Invalid chart showFieldButtons flag.');
+    }
+    if (chart.altText !== undefined) {
+      requireDocument(typeof chart.altText === 'string' && chart.altText.length <= 4000, 'Invalid chart alt text.');
+    }
+    if (chart.decorative !== undefined) {
+      requireDocument(typeof chart.decorative === 'boolean', 'Invalid chart decorative flag.');
+    }
+    if (chart.groupId !== undefined) {
+      validateId(chart.groupId);
     }
     requireDocument(inRange(chart.styleId, 1, 48), 'Invalid chart style id.');
     requireDocument(typeof chart.paletteId === 'string' && chart.paletteId.length > 0 && validText(chart.paletteId, 64),

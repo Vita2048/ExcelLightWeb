@@ -10,7 +10,7 @@ Live status tracker for [ExpansionPlan.md](ExpansionPlan.md). Update after every
 | **2.2** | Shapes, Lines, Arrows & Text Boxes | Done | `typecheck` exit 0; `vitest run` (`95/95` files, `2789` passed, `2` skipped, `0` failed); `npm run build` exit 0; Chromium E2E `shapes`+`pictures` (`3/3` passed); WebKit E2E `shapes` (`2/2` passed); `ribbon-parity`+`alignment` Chromium (`12/12` passed prior to final drag/z-order fix) | 2026-12-14 |
 | **2.3** | Multi-Object Selection, Grouping, Alignment & `Shape Format` Contextual Ribbon | Done | `typecheck` exit 0; `vitest run` (`95/95` files, `2796` passed, `2` skipped, `0` failed); `npm run build` exit 0; Chromium E2E `shape-format`+`shapes`+`pictures`+`ribbon-parity` (`12/12` passed); WebKit E2E `shape-format` (`3/3` passed) | 2026-12-14 |
 | **2.4** | OOXML Drawings & Media Interchange (`xl/drawings/` + `xl/media/*`) | Done | `typecheck` exit 0; `vitest run` (`96/96` files, `2809` passed, `2` skipped, `0` failed); `npm run build` exit 0; Chromium E2E `drawings-xlsx`+`xlsx-files` (`3/3` passed) | 2026-12-14 |
-| **2.5** | `Draw` Tab (Freehand Ink & Annotation) + Tier 2 Completion Gate | Pending | — | — |
+| **2.5** | `Draw` Tab (Freehand Ink & Annotation) + Tier 2 Completion Gate & UX/Perf/Parity Polish | Done | `typecheck` exit 0; `vitest run` (`99/99` files, `2823` passed, `2` skipped, `0` failed); `npm run build` exit 0 (`73` files); Chromium E2E `ink`+`pictures`+`shapes`+`shape-format`+`charts` (`17/17` passed) + prior `drawings-xlsx`+`ribbon-parity` | 2026-12-15 |
 
 ## Completed Sprint Matrix — Tier 1 (Everyday Worksheet & Editing Parity)
 
@@ -24,15 +24,15 @@ Live status tracker for [ExpansionPlan.md](ExpansionPlan.md). Update after every
 
 ## Completed Baseline Verification Ledger
 
-- **Date**: 2026-12-14 (Sprint 2.4 — OOXML Drawings & Media Interchange `xl/drawings/` + `xl/media/*`)
+- **Date**: 2026-12-15 (Tier 2 Final UI & Shape Polish — Expanded `Picture Styles` Headerless Grid, Auto-Focused Alt Text Description Box Across All Right Panes, and Excel Cloud / Cloud Callout / Vertical & Horizontal Scroll Shapes)
 - **Commands Run**:
   - `npm run typecheck` (`tsc --noEmit -p tsconfig.model.json && tsc --noEmit`) -> exit 0.
-  - `node C:/Temp/ExcelLightWeb/node_modules/vitest/vitest.mjs run` -> exit 0 (`96/96` files: `2809` passed, `2` pre-existing skipped in `tests/parity/native-formulas.test.ts`, `0` failed).
-  - `npm run build` -> exit 0 (`73` files, `46.38 MiB` uncompressed / `34.21 MiB` gzip).
-  - `npx playwright test tests/e2e/drawings-xlsx.spec.ts tests/e2e/xlsx-files.spec.ts --project=chromium` -> exit 0 (`3/3` passed).
-  - *Earlier in Sprint 2.3 (2026-12-14)*: Chromium E2E `shape-format`, `shapes`, `pictures`, `ribbon-parity` (`12/12`) and WebKit E2E `shape-format` (`3/3`) passed; *Earlier in Tier 1 Gate (2026-12-13)*: Chromium E2E `outline`, `data-sort-filter`, `names-tables`, `editing`, `vitest.performance.config.ts` (`8/8`), and `test:worksheet` Chromium+WebKit (`8/8`) passed; *not re-run in this pass*: Firefox Playwright suites (local Firefox fails to launch on this Windows machine per [Known-Issues.md](Known-Issues.md)), WebKit E2E suites, and remaining `tests/e2e/*.spec.ts` files.
+  - `node C:/Temp/ExcelLightWeb/node_modules/vitest/vitest.mjs run` -> exit 0 (`99/99` files: `2823` passed, `2` pre-existing skipped in `tests/parity/native-formulas.test.ts`, `0` failed).
+  - `npm run build` -> exit 0 (`73` files, `46.50 MiB` uncompressed / `34.23 MiB` gzip).
+  - `npx playwright test tests/e2e/ink.spec.ts tests/e2e/pictures.spec.ts tests/e2e/shapes.spec.ts tests/e2e/shape-format.spec.ts tests/e2e/charts.spec.ts --project=chromium` -> exit 0 (`17/17` passed).
+  - *Not re-run in this pass*: `tests/e2e/drawings-xlsx.spec.ts`, `tests/e2e/ribbon-parity.spec.ts` (passed in prior `23/23` pass), `vitest.performance.config.ts`, `npm run test:worksheet`, Firefox Playwright E2E suites (local Firefox fails to launch on this Windows machine per [Known-Issues.md](Known-Issues.md)), and WebKit suites.
 - **Completed Capabilities Summary**:
-  - Core grid, native formula engine (`504` functions synced against Excel `16.0` build `17932` COM oracle), Pyodide `=PY` runtime, Excel Tables, PivotTables & PivotCharts, 39 chart subtypes, Conditional Formatting (`F37`), Sparklines (`F38`), Data Validation (`F39`), Flash Fill & Remove Duplicates, Classic Cell Comments + `File → Account` author (`F40`), Native Cell Hyperlinks (`F41`), Formula Auditing (`F42`), Row/Column Grouping, Outlining & `Subtotal...` (`F43`), Embedded Pictures & Shared Floating Layer (`F44`), Shapes, Lines, Arrows & Text Boxes (`F45`), Contextual `Shape Format` Ribbon, Multi-Object Arrange, `Select Objects` Marquee & Docked `Selection Pane` (`F46`), OOXML `xl/drawings/` + `xl/media/*` Import & Export (Sprint 2.4), Multi-level Sort & AutoFilter enhancements (Sprint 1.1), Paste Special dialog & operations (Sprint 1.3), OOXML `xl/theme/theme1.xml` + indexed color resolution, and custom `<sheetFormatPr>` sheet default dimensions.
+  - Core grid, native formula engine (`504` functions synced against Excel `16.0` build `17932` COM oracle), Pyodide `=PY` runtime, Excel Tables, PivotTables & PivotCharts, 39 chart subtypes, Conditional Formatting (`F37`), Sparklines (`F38`), Data Validation (`F39`), Flash Fill & Remove Duplicates, Classic Cell Comments + `File → Account` author (`F40`), Native Cell Hyperlinks (`F41`), Formula Auditing (`F42`), Row/Column Grouping, Outlining & `Subtotal...` (`F43`), Embedded Pictures & Shared Floating Layer (`F44`), Shapes, Lines, Arrows & Text Boxes (`F45`), Contextual `Shape Format` Ribbon, Multi-Object Arrange, `Select Objects` Marquee & Docked `Selection Pane` (`F46`), OOXML `xl/drawings/` + `xl/media/*` Import & Export (Sprint 2.4), `Draw` Tab Freehand Ink & Annotation, Ink Context Menu, Docked `Format Ink` Pane & Contextual `Shape Format` Ink Integration (`F47`), Multi-level Sort & AutoFilter enhancements (Sprint 1.1), Paste Special dialog & operations (Sprint 1.3), OOXML `xl/theme/theme1.xml` + indexed color resolution, and custom `<sheetFormatPr>` sheet default dimensions.
 
 ## Open Risks
 

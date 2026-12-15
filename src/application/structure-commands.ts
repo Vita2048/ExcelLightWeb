@@ -25,7 +25,7 @@ import {
 import { intersection, rewriteSheetReferences, sameSheet, shiftReferences, type ReferenceBox } from '../core/formula-references';
 import { isDimensionEmpty } from '../core/outline';
 import { documentLimits, emptySheet, type AxisDimension, type CellDocument, type CellExtent,
-  type IdFactory, type SheetDocument, type WorkbookName } from '../core/workbook';
+  type DocumentId, type IdFactory, type SheetDocument, type WorkbookName } from '../core/workbook';
 import { ordinalNameKey, requireDocument } from '../core/workbook-validation';
 import { lastColumn, lastRow, ownsTableFilter, tableDesign, tablesOnSheet } from '../core/workbook-names';
 import { rewritePythonContent } from '../python/references';
@@ -165,9 +165,30 @@ export function changeSheet(basis: WorkbookSnapshot, id: string, change: SheetCh
       const copiedSparklines = cloneSparklineGroupsForSheetCopy(target.sparklineGroups, target.name, name, makeId);
       const copiedValidations = cloneDataValidationsForSheetCopy(target.dataValidations, target.name, name, makeId);
       const copiedHyperlinks = rewriteHyperlinksForSheetRename(target.hyperlinks, target.name, name);
-      const { hidden: _copyHidden, hyperlinks: _origHyperlinks, ...copyVisible } = copy;
+      const copiedInk = target.inkStrokes?.length
+        ? (() => {
+            const groupMap = new Map<DocumentId, DocumentId>();
+            return target.inkStrokes.map(stroke => {
+              let nextGroupId: DocumentId | undefined;
+              if (stroke.groupId) {
+                nextGroupId = groupMap.get(stroke.groupId);
+                if (!nextGroupId) {
+                  nextGroupId = makeId();
+                  groupMap.set(stroke.groupId, nextGroupId);
+                }
+              }
+              const { groupId: _prevGroup, ...restStroke } = stroke;
+              return {
+                ...restStroke,
+                id: makeId(),
+                ...(nextGroupId ? { groupId: nextGroupId } : {}),
+              };
+            });
+          })()
+        : undefined;
+      const { hidden: _copyHidden, hyperlinks: _origHyperlinks, inkStrokes: _origInk, ...copyVisible } = copy;
       next = withDataValidations(withSparklineGroups(
-        withConditionalFormats({ ...copyVisible, id: active, name, ...(copiedHyperlinks?.length ? { hyperlinks: copiedHyperlinks } : {}), cells: copy.cells.map(cell => {
+        withConditionalFormats({ ...copyVisible, id: active, name, ...(copiedHyperlinks?.length ? { hyperlinks: copiedHyperlinks } : {}), ...(copiedInk?.length ? { inkStrokes: copiedInk } : {}), cells: copy.cells.map(cell => {
           if (cell.spillKind === 'pivot') {
             const { spillOwner: _owner, spillKind: _kind, ...rest } = cell;
             return { ...rest, id: makeId() };

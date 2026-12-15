@@ -144,13 +144,17 @@ test('Shape Format contextual ribbon, marquee Select Objects, Align/Group/Rotate
   await widthInput.press('Enter');
   expect(Math.round((await shape1.boundingBox())!.width)).toBe(180);
 
-  // 5. Update Alt Text via Accessibility -> Alt Text
+  // 5. Update Alt Text via Accessibility -> Alt Text opens right-side Format Shape pane
   await page.getByRole('button', { name: /Alt Text/i }).click();
-  const altDialog = page.getByRole('dialog', { name: 'Alt Text' });
-  await expect(altDialog).toBeVisible();
-  await altDialog.getByLabel('Description (Alt Text)').fill('Primary hero shape');
-  await altDialog.getByRole('button', { name: 'OK', exact: true }).click();
-  await expect(altDialog).toHaveCount(0);
+  const altPane = page.getByRole('complementary', { name: 'Format Shape' });
+  await expect(altPane).toBeVisible();
+  const shapeAltDesc = altPane.getByLabel('Shape Alt Description', { exact: true });
+  await expect(shapeAltDesc).toBeVisible();
+  await expect(shapeAltDesc).toBeFocused();
+  await shapeAltDesc.fill('Primary hero shape');
+  await shapeAltDesc.blur();
+  await altPane.getByRole('button', { name: 'Close Format Shape', exact: true }).click();
+  await expect(altPane).toHaveCount(0);
 
   // 6. Insert a second shape using Shape Format's mini Insert Shapes gallery
   await page.locator('.shape-format-mini-grid').getByRole('button', { name: 'Triangle: Isosceles', exact: true }).first().click();
@@ -513,4 +517,43 @@ test('gallery pager More button fits, double-click selects single word for selec
   await ctxMenu.getByRole('menuitem', { name: 'Format Shape...', exact: true }).click();
   await expect(formatShapePane).toBeVisible();
   await expect(formatShapePane.getByRole('button', { name: 'Shape Pane Arrows', exact: true })).toBeVisible();
+  await formatShapePane.getByRole('button', { name: 'Close Format Shape', exact: true }).click();
+
+  // 7. Increase Font Size on a shape with mixed font sizes steps each size group independently
+  await page.getByRole('tab', { name: 'Insert', exact: true }).click();
+  await page.getByRole('button', { name: 'Text Box', exact: true }).click();
+  await page.mouse.move(gridBox.x + 120, gridBox.y + 360);
+  await page.mouse.down();
+  await page.mouse.move(gridBox.x + 320, gridBox.y + 440, { steps: 4 });
+  await page.mouse.up();
+  const mixedBox = page.locator('.drawing-object[aria-label="TextBox 1"]');
+  await expect(mixedBox).toBeVisible();
+  const mixedEditor = mixedBox.locator('[contenteditable="true"]');
+  await expect(mixedEditor).toBeVisible();
+  await page.keyboard.type('Alpha Beta');
+  await mixedEditor.evaluate(el => {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const node = walker.nextNode();
+    if (!node) return;
+    const range = document.createRange();
+    range.setStart(node, 6);
+    range.setEnd(node, 10);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+  });
+  await mixedEditor.dispatchEvent('mouseup');
+  const mixedMiniToolbar = page.getByRole('toolbar', { name: 'Shape text formatting' });
+  await mixedMiniToolbar.getByRole('combobox', { name: 'Shape font size' }).selectOption('20');
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('tab', { name: 'Home', exact: true }).click();
+  await page.getByRole('button', { name: 'Increase Font Size', exact: true }).click();
+  await expect(mixedBox).toContainText('Alpha');
+  const runSizes = await mixedBox.locator('.drawing-shape-text > span > span').evaluateAll(nodes =>
+    nodes.map(n => getComputedStyle(n).fontSize),
+  );
+  expect(runSizes.length).toBeGreaterThanOrEqual(2);
+  expect(parseFloat(runSizes[0]!)).toBeGreaterThan(14.5);
+  expect(parseFloat(runSizes[1]!)).toBeGreaterThan(27);
 });

@@ -1,6 +1,7 @@
 import { useState, type KeyboardEvent } from 'react';
 import type { ChartDocument } from '../../core/chart';
 import type { DrawingObject } from '../../core/drawing';
+import type { InkStroke } from '../../core/ink';
 import type { DocumentId } from '../../core/workbook';
 
 export type SelectionPaneEntry =
@@ -14,6 +15,14 @@ export type SelectionPaneEntry =
     readonly drawingKind: DrawingObject['kind'];
   }
   | {
+    readonly kind: 'ink';
+    readonly id: DocumentId;
+    readonly name: string;
+    readonly zIndex: number;
+    readonly order: number;
+    readonly hidden: boolean;
+  }
+  | {
     readonly kind: 'chart';
     readonly id: DocumentId;
     readonly name: string;
@@ -25,39 +34,53 @@ export type SelectionPaneEntry =
 export function SelectionPane({
   width,
   drawings,
+  inkStrokes = [],
   charts,
   selectedDrawingIds,
-  selectedChartId,
+  selectedInkIds = [],
+  selectedChartIds = [],
   onSelectDrawing,
+  onSelectInk,
   onSelectChart,
   onRenameDrawing,
+  onRenameInk,
   onRenameChart,
   onToggleDrawingHidden,
+  onToggleInkHidden,
   onShowAll,
   onHideAll,
   onReorderDrawing,
+  onReorderInk,
   onReorderChart,
   onClose,
 }: {
   readonly width: number;
   readonly drawings: readonly DrawingObject[];
+  readonly inkStrokes?: readonly InkStroke[];
   readonly charts: readonly ChartDocument[];
   readonly selectedDrawingIds: readonly DocumentId[];
-  readonly selectedChartId?: DocumentId | undefined;
+  readonly selectedInkIds?: readonly DocumentId[];
+  readonly selectedChartIds?: readonly DocumentId[];
   readonly onSelectDrawing: (drawingId: DocumentId, additive: boolean) => void;
-  readonly onSelectChart: (chartId: DocumentId) => void;
+  readonly onSelectInk?: (inkId: DocumentId, additive: boolean) => void;
+  readonly onSelectChart: (chartId: DocumentId, additive?: boolean) => void;
   readonly onRenameDrawing: (drawingId: DocumentId, name: string) => void;
+  readonly onRenameInk?: (inkId: DocumentId, name: string) => void;
   readonly onRenameChart: (chartId: DocumentId, name: string) => void;
   readonly onToggleDrawingHidden: (drawingId: DocumentId, hidden: boolean) => void;
+  readonly onToggleInkHidden?: (inkId: DocumentId, hidden: boolean) => void;
   readonly onShowAll: () => void;
   readonly onHideAll: () => void;
   readonly onReorderDrawing: (drawingId: DocumentId, action: 'bringForward' | 'sendBackward') => void;
+  readonly onReorderInk?: (inkId: DocumentId, action: 'bringForward' | 'sendBackward') => void;
   readonly onReorderChart: (chartId: DocumentId, action: 'bringForward' | 'sendBackward') => void;
   readonly onClose: () => void;
 }) {
   const [editingId, setEditingId] = useState<DocumentId | undefined>(undefined);
   const [nameDraft, setNameDraft] = useState<string>('');
   const selectedDrawingSet = new Set(selectedDrawingIds);
+  const selectedInkSet = new Set(selectedInkIds);
+  const selectedChartSet = new Set(selectedChartIds);
 
   const items: SelectionPaneEntry[] = [
     ...charts.map((chart, idx) => ({
@@ -79,9 +102,17 @@ export function SelectionPane({
         hidden: drawing.hidden === true,
         drawingKind: drawing.kind,
       })),
+    ...inkStrokes.map((stroke, idx) => ({
+      kind: 'ink' as const,
+      id: stroke.id,
+      name: stroke.name ?? `Ink ${idx + 1}`,
+      zIndex: stroke.zIndex ?? charts.length + drawings.length + idx + 1,
+      order: charts.length + drawings.length + idx,
+      hidden: stroke.hidden === true,
+    })),
   ].sort((a, b) => b.zIndex - a.zIndex || b.order - a.order);
 
-  const primarySelectedId = selectedDrawingIds.at(-1) ?? selectedChartId;
+  const primarySelectedId = selectedDrawingIds.at(-1) ?? selectedInkIds.at(-1) ?? selectedChartIds.at(-1);
   const primaryEntry = items.find(item => item.id === primarySelectedId);
 
   function startRename(entry: SelectionPaneEntry) {
@@ -94,6 +125,7 @@ export function SelectionPane({
     setEditingId(undefined);
     if (!trimmed || trimmed === entry.name) return;
     if (entry.kind === 'drawing') onRenameDrawing(entry.id, trimmed);
+    else if (entry.kind === 'ink') onRenameInk?.(entry.id, trimmed);
     else onRenameChart(entry.id, trimmed);
   }
 
@@ -108,8 +140,8 @@ export function SelectionPane({
     }
   }
 
-  const hasHiddenDrawings = items.some(item => item.kind === 'drawing' && item.hidden);
-  const hasVisibleDrawings = items.some(item => item.kind === 'drawing' && !item.hidden);
+  const hasHiddenDrawings = items.some(item => (item.kind === 'drawing' || item.kind === 'ink') && item.hidden);
+  const hasVisibleDrawings = items.some(item => (item.kind === 'drawing' || item.kind === 'ink') && !item.hidden);
 
   return (
     <aside
@@ -160,6 +192,7 @@ export function SelectionPane({
             onClick={() => {
               if (!primaryEntry) return;
               if (primaryEntry.kind === 'drawing') onReorderDrawing(primaryEntry.id, 'bringForward');
+              else if (primaryEntry.kind === 'ink') onReorderInk?.(primaryEntry.id, 'bringForward');
               else onReorderChart(primaryEntry.id, 'bringForward');
             }}
           >
@@ -174,6 +207,7 @@ export function SelectionPane({
             onClick={() => {
               if (!primaryEntry) return;
               if (primaryEntry.kind === 'drawing') onReorderDrawing(primaryEntry.id, 'sendBackward');
+              else if (primaryEntry.kind === 'ink') onReorderInk?.(primaryEntry.id, 'sendBackward');
               else onReorderChart(primaryEntry.id, 'sendBackward');
             }}
           >
@@ -188,7 +222,9 @@ export function SelectionPane({
         ) : items.map(entry => {
           const isSelected = entry.kind === 'drawing'
             ? selectedDrawingSet.has(entry.id)
-            : selectedChartId === entry.id;
+            : entry.kind === 'ink'
+              ? selectedInkSet.has(entry.id)
+              : selectedChartSet.has(entry.id);
           const isEditing = editingId === entry.id;
           return (
             <div
@@ -215,12 +251,13 @@ export function SelectionPane({
                   aria-pressed={isSelected}
                   onClick={event => {
                     if (entry.kind === 'drawing') onSelectDrawing(entry.id, event.ctrlKey || event.metaKey || event.shiftKey);
-                    else onSelectChart(entry.id);
+                    else if (entry.kind === 'ink') onSelectInk?.(entry.id, event.ctrlKey || event.metaKey || event.shiftKey);
+                    else onSelectChart(entry.id, event.ctrlKey || event.metaKey || event.shiftKey);
                   }}
                   onDoubleClick={() => startRename(entry)}
                 >
                   <span className="selection-pane-kind" aria-hidden="true">
-                    {entry.kind === 'chart' ? 'Ch' : entry.drawingKind === 'picture' ? 'Pic' : entry.drawingKind === 'connector' ? 'Ln' : 'Sh'}
+                    {entry.kind === 'chart' ? 'Ch' : entry.kind === 'ink' ? 'Ink' : entry.drawingKind === 'picture' ? 'Pic' : entry.drawingKind === 'connector' ? 'Ln' : 'Sh'}
                   </span>
                   <span className="selection-pane-name">{entry.name}</span>
                 </button>
@@ -236,14 +273,17 @@ export function SelectionPane({
                   ✎
                 </button>
               )}
-              {entry.kind === 'drawing' && (
+              {(entry.kind === 'drawing' || entry.kind === 'ink') && (
                 <button
                   type="button"
                   className="selection-pane-eye-btn"
                   aria-label={entry.hidden ? `Show ${entry.name}` : `Hide ${entry.name}`}
                   aria-pressed={!entry.hidden}
                   title={entry.hidden ? 'Show object' : 'Hide object'}
-                  onClick={() => onToggleDrawingHidden(entry.id, !entry.hidden)}
+                  onClick={() => {
+                    if (entry.kind === 'drawing') onToggleDrawingHidden(entry.id, !entry.hidden);
+                    else onToggleInkHidden?.(entry.id, !entry.hidden);
+                  }}
                 >
                   {entry.hidden ? (
                     <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">

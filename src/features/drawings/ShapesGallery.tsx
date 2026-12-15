@@ -89,7 +89,7 @@ export function ShapeGalleryGlyph({ item }: { readonly item: ShapeGalleryItem })
         <path
           key={idx}
           d={seg.d}
-          fill={seg.noFill ? 'none' : 'rgba(255, 255, 255, 0.05)'}
+          fill={seg.noFill ? 'none' : seg.shade === 'darken' ? 'rgba(0, 0, 0, 0.28)' : 'rgba(255, 255, 255, 0.05)'}
           fillRule={seg.fillRule}
           stroke="currentColor"
           strokeWidth={seg.noStroke ? 0.9 : 1.15}

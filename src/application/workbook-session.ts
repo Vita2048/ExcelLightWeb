@@ -2,6 +2,7 @@ import { type CellComment } from '../core/comment';
 import { type ConditionalFormatRule } from '../core/conditional-format';
 import { type DataValidationRule } from '../core/data-validation';
 import { type CellHyperlink } from '../core/hyperlink';
+import { type InkStroke } from '../core/ink';
 import { type SparklineGroup } from '../core/sparkline';
 import {
   applyCellChanges, applyDelta, diffWorkbook, equalDto, estimateDtoBytes, invertDelta,
@@ -43,6 +44,7 @@ export interface SetCellsCommand {
   readonly dataValidations?: readonly { readonly sheetId: DocumentId; readonly rules: readonly DataValidationRule[] }[];
   readonly comments?: readonly { readonly sheetId: DocumentId; readonly comments: readonly CellComment[] }[];
   readonly hyperlinks?: readonly { readonly sheetId: DocumentId; readonly hyperlinks: readonly CellHyperlink[] }[];
+  readonly inkStrokes?: readonly { readonly sheetId: DocumentId; readonly inkStrokes: readonly InkStroke[] }[];
 }
 export interface StructureCommand {
   readonly kind: 'structure';
@@ -175,13 +177,14 @@ export class WorkbookSession {
         break;
       case 'set-cells':
         candidate = this.#editCells(command.edits);
-        if (command.names || command.merges || command.conditionalFormats || command.sparklineGroups || command.dataValidations || command.comments || command.hyperlinks) {
+        if (command.names || command.merges || command.conditionalFormats || command.sparklineGroups || command.dataValidations || command.comments || command.hyperlinks || command.inkStrokes) {
           const merges = new Map(command.merges?.map(item => [item.sheetId, item.ranges]));
           const cfs = new Map(command.conditionalFormats?.map(item => [item.sheetId, item.rules]));
           const sparklines = new Map(command.sparklineGroups?.map(item => [item.sheetId, item.groups]));
           const validations = new Map(command.dataValidations?.map(item => [item.sheetId, item.rules]));
           const sheetComments = new Map(command.comments?.map(item => [item.sheetId, item.comments]));
           const sheetHyperlinks = new Map(command.hyperlinks?.map(item => [item.sheetId, item.hyperlinks]));
+          const sheetInkStrokes = new Map(command.inkStrokes?.map(item => [item.sheetId, item.inkStrokes]));
           requireDocument(merges.size === (command.merges?.length ?? 0) &&
             [...merges.keys()].every(id => candidate.sheets.some(sheet => sheet.id === id)), 'Invalid merge update sheets.');
           requireDocument(cfs.size === (command.conditionalFormats?.length ?? 0) &&
@@ -194,6 +197,8 @@ export class WorkbookSession {
             [...sheetComments.keys()].every(id => candidate.sheets.some(sheet => sheet.id === id)), 'Invalid comment update sheets.');
           requireDocument(sheetHyperlinks.size === (command.hyperlinks?.length ?? 0) &&
             [...sheetHyperlinks.keys()].every(id => candidate.sheets.some(sheet => sheet.id === id)), 'Invalid hyperlink update sheets.');
+          requireDocument(sheetInkStrokes.size === (command.inkStrokes?.length ?? 0) &&
+            [...sheetInkStrokes.keys()].every(id => candidate.sheets.some(sheet => sheet.id === id)), 'Invalid ink update sheets.');
           candidate = ownDto({
             ...candidate,
             names: command.names ?? candidate.names,
@@ -223,6 +228,11 @@ export class WorkbookSession {
                 const items = sheetHyperlinks.get(sheet.id)!;
                 const { hyperlinks: _prev, ...rest } = next;
                 next = items.length > 0 ? { ...rest, hyperlinks: items } : rest;
+              }
+              if (sheetInkStrokes.has(sheet.id)) {
+                const items = sheetInkStrokes.get(sheet.id)!;
+                const { inkStrokes: _prev, ...rest } = next;
+                next = items.length > 0 ? { ...rest, inkStrokes: items } : rest;
               }
               return next;
             }),

@@ -233,6 +233,7 @@ import type { ConditionalFormatRule } from './conditional-format';
 import type { DataValidationRule } from './data-validation';
 import type { DrawingObject, MediaAsset } from './drawing';
 import type { CellHyperlink } from './hyperlink';
+import type { InkStroke } from './ink';
 import type { PivotTableDocument } from './pivot';
 import type { SparklineGroup } from './sparkline';
 
@@ -271,6 +272,7 @@ export interface SheetDocument {
   readonly dataValidations?: readonly DataValidationRule[];
   readonly comments?: readonly CellComment[];
   readonly hyperlinks?: readonly CellHyperlink[];
+  readonly inkStrokes?: readonly InkStroke[];
   readonly defaultRowHeight?: number;
   readonly defaultColumnWidth?: number;
   readonly hidden?: boolean;

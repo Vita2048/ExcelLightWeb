@@ -6,6 +6,7 @@
     "File",
     "Home",
     "Insert",
+    "Draw",
     "Formulas",
     "Data",
     "Review",
@@ -28,6 +29,9 @@
       "Sparklines",
       "Links",
       "Text"
+    ],
+    "Draw": [
+      "Drawing Tools"
     ],
     "Formulas": [
       "Function Library",

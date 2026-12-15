@@ -16,6 +16,7 @@ export const exchangeCodes = Object.freeze({
   macros: 'macros',
   charts: 'charts',
   drawings: 'drawings',
+  ink: 'ink',
   comments: 'comments',
   externalLinks: 'external-links',
   hiddenSheet: 'hidden-sheet',

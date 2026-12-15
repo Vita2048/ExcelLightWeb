@@ -31,6 +31,7 @@ import {
   DrawingEffectsFlyout,
   outlineDashes,
   outlineWeights,
+  PagerChevronIcon,
   type DrawingAlignAction,
   type DrawingRotateAction,
 } from './DrawingRibbonShared';
@@ -229,12 +230,52 @@ export function PictureFormatRibbon({
   const [borderSub, setBorderSub] = useState<'weight' | 'dashes' | undefined>(undefined);
   const [borderCustomOpen, setBorderCustomOpen] = useState(false);
   const [recentBorderColors, setRecentBorderColors] = useState<string[]>([]);
+  const [stylePage, setStylePage] = useState(0);
+  const [stylesMoreOpen, setStylesMoreOpen] = useState(false);
+  const stylesMoreId = useId();
+  const stylesBoxRef = useRef<HTMLDivElement>(null);
+  const stylesMoreTriggerRef = useRef<HTMLButtonElement>(null);
+  const stylesMoreMenuRef = useRef<HTMLDivElement>(null);
   const borderId = useId();
   const borderTrigger = useRef<HTMLButtonElement>(null);
   const borderMenu = useRef<HTMLDivElement>(null);
   const weightTrigger = useRef<HTMLButtonElement>(null);
   const dashesTrigger = useRef<HTMLButtonElement>(null);
   const borderSubMenu = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    if (!stylesMoreOpen) return;
+    const menu = stylesMoreMenuRef.current;
+    const box = stylesBoxRef.current;
+    const trigger = stylesMoreTriggerRef.current;
+    if (!menu || !box) return;
+    const position = () => {
+      const rect = box.getBoundingClientRect();
+      menu.style.maxHeight = `${Math.max(120, window.innerHeight - rect.top - 8)}px`;
+      const left = Math.max(4, Math.min(rect.left, window.innerWidth - menu.offsetWidth - 4));
+      const top = Math.max(4, Math.min(rect.top, window.innerHeight - menu.offsetHeight - 4));
+      menu.style.left = `${left}px`;
+      menu.style.top = `${top}px`;
+    };
+    const dismiss = (event: Event) => {
+      const target = event.target as Node;
+      if (!menu.contains(target) && !trigger?.contains(target)) {
+        setStylesMoreOpen(false);
+      }
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setStylesMoreOpen(false);
+    };
+    position();
+    window.addEventListener('pointerdown', dismiss, true);
+    window.addEventListener('resize', position);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', dismiss, true);
+      window.removeEventListener('resize', position);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [stylesMoreOpen]);
 
   useEffect(() => {
     setWidthDraft(String(Math.round(picture.placement.width)));
@@ -866,8 +907,15 @@ export function PictureFormatRibbon({
 
       <fieldset>
         <legend>Picture Styles</legend>
-        <div className="picture-styles-gallery" role="listbox" aria-label="Picture Styles">
-          {pictureStylePresets.map(stylePreset => {
+        {(() => {
+          const pageSize = 7;
+          const stylePageCount = Math.max(1, Math.ceil(pictureStylePresets.length / pageSize));
+          const clampedStylePage = Math.min(stylePage, stylePageCount - 1);
+          const visibleStyles = pictureStylePresets.slice(
+            clampedStylePage * pageSize,
+            (clampedStylePage + 1) * pageSize,
+          );
+          const renderStyleCard = (stylePreset: (typeof pictureStylePresets)[number], expanded: boolean) => {
             const active = fx.preset === stylePreset.id;
             const previewFx = buildPictureVisualStyles({ effects: stylePreset.effects });
             return (
@@ -884,6 +932,7 @@ export function PictureFormatRibbon({
                     border: stylePreset.border ?? null,
                     effects: stylePreset.effects,
                   });
+                  if (expanded) setStylesMoreOpen(false);
                 }}
               >
                 <span
@@ -895,7 +944,7 @@ export function PictureFormatRibbon({
                     } : {}),
                   }}
                 >
-                  <svg width="28" height="20" viewBox="0 0 28 20" aria-hidden="true">
+                  <svg width={expanded ? 34 : 25} height={expanded ? 24 : 22} viewBox="0 0 28 20" aria-hidden="true">
                     <rect width="28" height="20" fill="#d7e8f7" />
                     <path d="M0 15 Q7 9 14 14 T28 12 V20 H0 Z" fill="#1e8e5a" />
                     <circle cx="8" cy="6" r="2.2" fill="#f3c14b" />
@@ -903,8 +952,64 @@ export function PictureFormatRibbon({
                 </span>
               </button>
             );
-          })}
-        </div>
+          };
+          return (
+            <>
+              <div ref={stylesBoxRef} className="shape-format-styles-box">
+                <div className="picture-styles-gallery" role="listbox" aria-label="Picture Styles">
+                  {visibleStyles.map(stylePreset => renderStyleCard(stylePreset, false))}
+                </div>
+                <div className="shape-format-gallery-pager" aria-label="Picture Styles navigation">
+                  <button
+                    type="button"
+                    className="shape-format-pager-btn"
+                    aria-label="Previous picture styles"
+                    disabled={clampedStylePage === 0}
+                    onClick={() => setStylePage(p => Math.max(0, p - 1))}
+                  >
+                    <PagerChevronIcon kind="up" />
+                  </button>
+                  <button
+                    type="button"
+                    className="shape-format-pager-btn"
+                    aria-label="Next picture styles"
+                    disabled={clampedStylePage >= stylePageCount - 1}
+                    onClick={() => setStylePage(p => Math.min(stylePageCount - 1, p + 1))}
+                  >
+                    <PagerChevronIcon kind="down" />
+                  </button>
+                  <button
+                    ref={stylesMoreTriggerRef}
+                    type="button"
+                    className="shape-format-pager-btn"
+                    aria-label="More picture styles"
+                    aria-haspopup="menu"
+                    aria-expanded={stylesMoreOpen}
+                    aria-controls={stylesMoreOpen ? stylesMoreId : undefined}
+                    onClick={() => setStylesMoreOpen(open => !open)}
+                  >
+                    <PagerChevronIcon kind="more" />
+                  </button>
+                </div>
+              </div>
+              {stylesMoreOpen && createPortal(
+                <div
+                  ref={stylesMoreMenuRef}
+                  id={stylesMoreId}
+                  role="menu"
+                  aria-label="All Picture Styles"
+                  className="ribbon-flyout ribbon-palette shape-styles-more-popover picture-styles-more-popover"
+                  onPointerDown={event => event.stopPropagation()}
+                >
+                  <div className="picture-thumb-grid cols-12" role="listbox" aria-label="All Picture Styles grid">
+                    {pictureStylePresets.map(stylePreset => renderStyleCard(stylePreset, true))}
+                  </div>
+                </div>,
+                document.body,
+              )}
+            </>
+          );
+        })()}
 
         <div className="ribbon-stack picture-styles-stack">
           <div className="ribbon-menu-anchor">

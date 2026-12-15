@@ -3,6 +3,12 @@ import type { CellStyle } from '../workbook';
 export const fontFamilies = ['Segoe UI', 'Aptos', 'Arial', 'Calibri', 'Cambria', 'Consolas', 'Courier New',
   'Georgia', 'Helvetica', 'Tahoma', 'Times New Roman', 'Trebuchet MS', 'Verdana'] as const;
 export const fontSizes = [6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72] as const;
+
+export function stepFontSizeValue(current: number, direction: 1 | -1): number {
+  return direction > 0
+    ? fontSizes.find(v => v > current) ?? 72
+    : [...fontSizes].reverse().find(v => v < current) ?? 6;
+}
 export const fillPatterns = {
   none: 'None', darkGray: 'Dark gray', mediumGray: 'Medium gray', lightGray: 'Light gray', gray125: '12.5% gray',
   gray0625: '6.25% gray', darkHorizontal: 'Dark horizontal', darkVertical: 'Dark vertical', darkDown: 'Dark diagonal down',

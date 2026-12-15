@@ -32,6 +32,7 @@ import { InsertIllustrationsRibbon, type PictureInsertMode } from '../drawings/I
 import { SelectObjectsMenuItemIcon, SelectionPaneMenuItemIcon } from '../drawings/DrawingRibbonShared';
 import { PictureFormatRibbon, type PictureFormatRibbonProps } from '../drawings/PictureFormatRibbon';
 import { ShapeFormatRibbon, type ShapeFormatRibbonProps } from '../drawings/ShapeFormatRibbon';
+import { DrawRibbon, type DrawRibbonProps } from '../draw/DrawRibbon';
 import { InsertSparklinesRibbon } from '../sparklines/InsertSparklinesRibbon';
 import { SparklineRibbon, type SparklineRibbonProps } from '../sparklines/SparklineRibbon';
 import { ChartDesignRibbon, type ChartDesignRibbonProps } from '../charts/ChartDesignRibbon';
@@ -45,7 +46,7 @@ import { DataSortFilterRibbon, SortFilterHomeMenu, type FilterCommands } from '.
 import { OutlineRibbon, type OutlineRibbonProps } from '../data/OutlineRibbon';
 import { ReviewCommentsRibbon, type ReviewCommentsRibbonProps } from '../comments/ReviewCommentsRibbon';
 
-const families = ['File', 'Home', 'Insert', 'Formulas', 'Data', 'Review', 'View'] as const;
+const families = ['File', 'Home', 'Insert', 'Draw', 'Formulas', 'Data', 'Review', 'View'] as const;
 type Family = typeof families[number];
 
 export interface SheetView {
@@ -78,6 +79,7 @@ interface RibbonProps {
   readonly style?: CellStyle | undefined;
   readonly borders: BorderRibbonProps;
   readonly onAppearance: (patch: AppearancePatch, focus?: boolean) => void;
+  readonly onStepFontSize?: ((direction: 1 | -1) => void) | undefined;
   readonly onAppearanceError: (error: string, focus: boolean) => void;
   readonly onFormatDialog: (tab: FormatTab) => void;
   readonly painter: 'single' | 'locked' | undefined;
@@ -111,6 +113,8 @@ interface RibbonProps {
   readonly chartRibbon?: Omit<ChartDesignRibbonProps, never> & Omit<ChartFormatRibbonProps, never>;
   readonly pictureRibbon?: PictureFormatRibbonProps;
   readonly shapeRibbon?: ShapeFormatRibbonProps;
+  readonly drawRibbon?: DrawRibbonProps;
+  readonly onExitDrawTab?: () => void;
   readonly selectionPaneOpen?: boolean;
   readonly onToggleSelectionPane?: () => void;
   readonly selectObjectsMode?: boolean;
@@ -378,8 +382,8 @@ function AutoSum({ onEdit }: { onEdit: RibbonProps['onEdit'] }) {
 }
 
 export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBackstage, onFocusGrid, onAlign, onMerge, merged, view, onView, onZoomToSelection, onZoomDialog, frozen, onFreeze, onEdit, hasRichClipboard = false, canPaste = true, onPasteSpecial, onStructure, calculationMode,
-  onCalculationMode, onCalculate, pythonOpen, onPython, recentFunctions, onInsertFunction, onOpenInsertFunctionDialog, cell, style = cell?.style, onNumberFormat, onAppearance, onAppearanceError, onFormatDialog, painter, onPainter, borders, conditionalFormatting,
-  activeTable, onTableRename, onTableResize, onTableChangeDesign, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onInsertPictureFile, onSelectShapeTool, activeShapeToolId, onRecommendedCharts, onAllCharts, onInsertSparkline, onInsertHyperlink, sparklineRibbon, chartRibbon, pictureRibbon, shapeRibbon, selectionPaneOpen, onToggleSelectionPane, selectObjectsMode, onToggleSelectObjects, pivotRibbon,
+  onCalculationMode, onCalculate, pythonOpen, onPython, recentFunctions, onInsertFunction, onOpenInsertFunctionDialog, cell, style = cell?.style, onNumberFormat, onAppearance, onStepFontSize, onAppearanceError, onFormatDialog, painter, onPainter, borders, conditionalFormatting,
+  activeTable, onTableRename, onTableResize, onTableChangeDesign, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onInsertPictureFile, onSelectShapeTool, activeShapeToolId, onRecommendedCharts, onAllCharts, onInsertSparkline, onInsertHyperlink, sparklineRibbon, chartRibbon, pictureRibbon, shapeRibbon, drawRibbon, onExitDrawTab, selectionPaneOpen, onToggleSelectionPane, selectObjectsMode, onToggleSelectObjects, pivotRibbon,
   definedNames, activeSheetId, onNameManagerClick, onDefineNameClick, onApplyNamesClick, onUseInFormula, onPasteNamesClick, onCreateFromSelectionClick,
   filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter, onFlashFill, onRemoveDuplicates, outline, onFind, onReplace, dataValidation, comments, auditing }: RibbonProps) {
   const [active, setActive] = useState<string>('Home');
@@ -423,7 +427,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
   const currentChartId = chartRibbon?.chart.id;
   const currentSparklineId = sparklineRibbon?.group.id;
   const currentPictureId = pictureRibbon?.picture.id;
-  const currentShapeId = shapeRibbon?.primaryDrawing.id;
+  const currentShapeId = shapeRibbon?.primaryId ?? shapeRibbon?.primaryDrawing?.id ?? shapeRibbon?.activeInk?.id;
   // Switch contextual tabs during render so the panel never paints one frame hidden and shifts the grid.
   let nextActive = active;
   if (currentId !== trackedTableId) {
@@ -595,10 +599,14 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
       pictureTabWasActive.current.set(pictureRibbon.picture.id, name === 'Picture Format');
     }
     if (shapeRibbon) {
-      shapeTabWasActive.current.set(shapeRibbon.primaryDrawing.id, name === 'Shape Format');
+      const shapeKey = shapeRibbon.primaryId ?? shapeRibbon.primaryDrawing?.id ?? shapeRibbon.activeInk?.id;
+      if (shapeKey) shapeTabWasActive.current.set(shapeKey, name === 'Shape Format');
     }
     if (sparklineRibbon) {
       sparklineTabWasActive.current.set(sparklineRibbon.group.id, name === 'Sparkline');
+    }
+    if (name !== 'Draw' && name !== 'Shape Format') {
+      onExitDrawTab?.();
     }
     setActive(name);
   }
@@ -751,6 +759,8 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
             <PictureFormatRibbon {...pictureRibbon} />
           ) : name === 'Shape Format' && shapeRibbon ? (
             <ShapeFormatRibbon {...shapeRibbon} />
+          ) : name === 'Draw' && drawRibbon ? (
+            <DrawRibbon {...drawRibbon} />
           ) : name === 'Sparkline' && sparklineRibbon ? (
             <SparklineRibbon {...sparklineRibbon} />
           ) : name === 'Insert' ? (
@@ -860,7 +870,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
                 </div>
               </div>
             </fieldset>
-            <FontRibbon style={style} onApply={onAppearance} onInvalid={onAppearanceError} borders={borderRibbonNode}
+            <FontRibbon style={style} onApply={onAppearance} onStepFontSize={onStepFontSize} onInvalid={onAppearanceError} borders={borderRibbonNode}
               onDialog={onFontDialog} />
             <AlignmentRibbon style={style} merged={merged} onAlign={onAlign} onMerge={onMerge} onDialog={onAlignmentDialog} />
             <NumberRibbon cell={cell} style={style} onFormat={onNumberFormat} onDialog={() => onStructure('format-cells')} />

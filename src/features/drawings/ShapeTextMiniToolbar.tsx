@@ -14,6 +14,7 @@ export function ShapeTextMiniToolbar({
   textStyle,
   isTextBox,
   onUpdateTextStyle,
+  onStepFontSize,
   onReturnEditorFocus,
   onToolbarBlur,
 }: {
@@ -21,6 +22,7 @@ export function ShapeTextMiniToolbar({
   readonly textStyle: DrawingTextStyle | undefined;
   readonly isTextBox: boolean;
   readonly onUpdateTextStyle: (patch: DrawingTextStylePatch) => void;
+  readonly onStepFontSize?: ((direction: 1 | -1) => void) | undefined;
   readonly onReturnEditorFocus: () => void;
   readonly onToolbarBlur: (relatedTarget: EventTarget | null) => void;
 }) {
@@ -71,10 +73,14 @@ export function ShapeTextMiniToolbar({
   }, [colorMenuOpen]);
 
   function stepFontSize(direction: 1 | -1) {
-    const next = direction > 0
-      ? fontSizes.find(v => v > size) ?? 72
-      : [...fontSizes].reverse().find(v => v < size) ?? 6;
-    onUpdateTextStyle({ fontSize: next });
+    if (onStepFontSize) {
+      onStepFontSize(direction);
+    } else {
+      const next = direction > 0
+        ? fontSizes.find(v => v > size) ?? 72
+        : [...fontSizes].reverse().find(v => v < size) ?? 6;
+      onUpdateTextStyle({ fontSize: next });
+    }
     onReturnEditorFocus();
   }
 

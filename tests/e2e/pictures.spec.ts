@@ -148,9 +148,25 @@ test('insert PNG and SVG pictures, format via Picture Format ribbon, crop, move,
   await expect(pic1.locator('.drawing-visual-surface')).toHaveCSS('opacity', '1');
   await expect(pic1.locator('.drawing-picture-viewport img')).toHaveCSS('filter', 'none');
 
-  // Picture Styles gallery + Picture Border + Picture Effects
-  await page.getByRole('option', { name: 'Simple Frame, White' }).click();
+  // Picture Styles gallery (Shape Styles box size + pager + More expanded 28-item grid) + Picture Border + Picture Effects
+  const simpleWhiteOption = page.getByRole('option', { name: 'Simple Frame, White' });
+  const optionBox = (await simpleWhiteOption.boundingBox())!;
+  expect(Math.round(optionBox.width)).toBe(33);
+  expect(Math.round(optionBox.height)).toBe(36);
+  await simpleWhiteOption.click();
   await expect(pic1.locator('.drawing-border-svg rect')).toHaveCount(1);
+
+  await page.getByRole('button', { name: 'Next picture styles', exact: true }).click();
+  await expect(page.getByRole('option', { name: 'Simple Frame, Black' })).toBeVisible();
+  await page.getByRole('button', { name: 'More picture styles', exact: true }).click();
+  const expandedPicStyles = page.getByRole('menu', { name: 'All Picture Styles', exact: true });
+  await expect(expandedPicStyles).toBeVisible();
+  await expect(expandedPicStyles.locator('.shape-styles-more-bar')).toHaveCount(0);
+  await expect(expandedPicStyles.getByRole('option')).toHaveCount(28);
+  await expandedPicStyles.getByRole('option', { name: 'Metal Oval', exact: true }).click();
+  await expect(expandedPicStyles).toHaveCount(0);
+  await page.getByRole('button', { name: 'Previous picture styles', exact: true }).click();
+  await simpleWhiteOption.click();
 
   await page.getByRole('button', { name: 'Picture Border', exact: true }).click();
   await page.locator('.chart-shape-palette .color-swatch').first().click();
@@ -221,19 +237,22 @@ test('insert PNG and SVG pictures, format via Picture Format ribbon, crop, move,
   await expect(pic1).toHaveCSS('outline-style', 'none');
   await expect(pic1.locator('.drawing-selection-frame')).toHaveCSS('outline-style', 'solid');
 
-  // Alt Text dialog: Mark as decorative disables Description textarea, unchecking re-enables it
+  // Alt Text opens right-side Format Picture pane: Mark as decorative disables Description textarea, unchecking re-enables it
   await page.getByRole('button', { name: 'Alt Text', exact: true }).click();
-  const altDialog = page.getByRole('dialog', { name: 'Alt Text' });
-  await expect(altDialog).toBeVisible();
-  const descBox = altDialog.getByLabel('Description (Alt Text)');
-  const decorativeCheck = altDialog.getByLabel('Mark as decorative');
+  const picFormatPane = page.getByRole('complementary', { name: 'Format Picture' });
+  await expect(picFormatPane).toBeVisible();
+  const descBox = picFormatPane.getByLabel('Picture Alt Text Description', { exact: true });
+  await expect(descBox).toBeFocused();
+  const decorativeCheck = picFormatPane.getByLabel('Mark as decorative');
   await decorativeCheck.check();
   await expect(descBox).toBeDisabled();
   await decorativeCheck.uncheck();
   await expect(descBox).toBeEnabled();
-  await altDialog.getByLabel('Name').fill('Hero Logo');
+  await picFormatPane.getByLabel('Picture Name', { exact: true }).fill('Hero Logo');
+  await picFormatPane.getByLabel('Picture Name', { exact: true }).blur();
   await descBox.fill('Blue sample graphic');
-  await altDialog.getByRole('button', { name: 'OK', exact: true }).click();
+  await descBox.blur();
+  await picFormatPane.getByRole('button', { name: 'Close Format Picture', exact: true }).click();
   const renamedPic = page.locator('.drawing-object[aria-label="Hero Logo"]');
   await expect(renamedPic).toBeVisible();
   await expect(renamedPic.locator('img')).toHaveAttribute('alt', 'Blue sample graphic');

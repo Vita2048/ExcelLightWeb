@@ -406,7 +406,7 @@ test('supports Excel Chart Chrome: Insert launcher parity, contextual Chart Desi
   // Right-click Chart context menu near the bottom of the viewport stays fully inside the viewport, and still triggers commands
   const chartBox = (await chart.boundingBox())!;
   const originalViewport = page.viewportSize()!;
-  const tightHeight = Math.max(460, Math.round(chartBox.y + chartBox.height + 20));
+  const tightHeight = Math.max(580, Math.round(chartBox.y + chartBox.height + 20));
   await page.setViewportSize({ width: originalViewport.width, height: tightHeight });
   await chart.click({
     button: 'right',

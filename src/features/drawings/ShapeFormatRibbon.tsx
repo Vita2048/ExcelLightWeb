@@ -11,6 +11,8 @@ import type {
   PictureEffects,
   ShapeObject,
 } from '../../core/drawing';
+import type { InkStroke } from '../../core/ink';
+import type { DocumentId } from '../../core/workbook';
 import {
   allShapeGalleryItems,
   defaultRecentShapeIds,
@@ -32,6 +34,7 @@ import {
   outlineDashes,
   outlineSketches,
   outlineWeights,
+  PagerChevronIcon,
   type DrawingAlignAction,
   type DrawingRotateAction,
 } from './DrawingRibbonShared';
@@ -45,9 +48,12 @@ import { ShapeGalleryGlyph, ShapesGallery } from './ShapesGallery';
 import { TextEffectsFlyout } from './TextEffectsFlyout';
 
 export interface ShapeFormatRibbonProps {
-  readonly primaryDrawing: DrawingObject;
+  readonly primaryId?: DocumentId;
+  readonly primarySize?: { readonly width: number; readonly height: number };
+  readonly primaryDrawing?: DrawingObject | undefined;
   readonly activeShape?: ShapeObject | undefined;
   readonly activeConnector?: ConnectorObject | undefined;
+  readonly activeInk?: InkStroke | undefined;
   readonly hasShapeSelected: boolean;
   readonly hasConnectorSelected: boolean;
   readonly selectedCount: number;
@@ -57,6 +63,7 @@ export interface ShapeFormatRibbonProps {
   readonly canGroup: boolean;
   readonly canRegroup: boolean;
   readonly canUngroup: boolean;
+  readonly canRotate?: boolean;
   readonly selectionPaneOpen: boolean;
   readonly editPointsActive: boolean;
   readonly recentShapeIds?: readonly string[];
@@ -67,6 +74,7 @@ export interface ShapeFormatRibbonProps {
   readonly onSetShapePictureFill: (file: File) => void;
   readonly onUpdateShapeStyle: (patch: ShapeStylePatch) => void;
   readonly onUpdateConnector: (patch: ConnectorPatch) => void;
+  readonly onUpdateInkOutline?: (patch: { readonly colorRgb?: string; readonly width?: number; readonly dash?: DrawingLineDash }) => void;
   readonly onUpdatePlacement: (patch: Partial<DrawingPlacement>) => void;
   readonly onReorderDrawing: (action: DrawingReorderAction) => void;
   readonly onToggleSelectionPane: () => void;
@@ -271,29 +279,6 @@ function RerouteConnectorsIcon() {
   );
 }
 
-function PagerChevronIcon({ kind }: { readonly kind: 'up' | 'down' | 'more' }) {
-  if (kind === 'up') {
-    return (
-      <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
-        <path d="M2.5 7.5 L6 4 L9.5 7.5" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-    );
-  }
-  if (kind === 'down') {
-    return (
-      <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
-        <path d="M2.5 4.2 L6 7.7 L9.5 4.2" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-    );
-  }
-  return (
-    <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
-      <line x1="2" y1="2.6" x2="10" y2="2.6" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" />
-      <path d="M2.5 5.4 L6 8.8 L9.5 5.4" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
 function SmallTextBoxIcon() {
   return (
     <svg className="ribbon-glyph" width={16} height={16} viewBox="0 0 24 24" aria-hidden="true">
@@ -414,9 +399,12 @@ function OutlineSubMenuIcon({ kind }: { readonly kind: OutlineSubKind }) {
 }
 
 export function ShapeFormatRibbon({
+  primaryId,
+  primarySize,
   primaryDrawing,
   activeShape,
   activeConnector,
+  activeInk,
   hasShapeSelected,
   hasConnectorSelected,
   selectedCount,
@@ -426,6 +414,7 @@ export function ShapeFormatRibbon({
   canGroup,
   canRegroup,
   canUngroup,
+  canRotate = true,
   selectionPaneOpen,
   editPointsActive,
   recentShapeIds,
@@ -436,6 +425,7 @@ export function ShapeFormatRibbon({
   onSetShapePictureFill,
   onUpdateShapeStyle,
   onUpdateConnector,
+  onUpdateInkOutline,
   onUpdatePlacement,
   onReorderDrawing,
   onToggleSelectionPane,
@@ -460,8 +450,12 @@ export function ShapeFormatRibbon({
   const [customColorTarget, setCustomColorTarget] = useState<'fill' | 'outline' | 'textFill' | 'textOutline' | undefined>(undefined);
   const [recentCustomColors, setRecentCustomColors] = useState<string[]>([]);
 
-  const [widthDraft, setWidthDraft] = useState(String(Math.round(primaryDrawing.placement.width)));
-  const [heightDraft, setHeightDraft] = useState(String(Math.round(primaryDrawing.placement.height)));
+  const resolvedId = primaryId ?? primaryDrawing?.id ?? activeInk?.id ?? '';
+  const resolvedWidth = primarySize?.width ?? primaryDrawing?.placement.width ?? 24;
+  const resolvedHeight = primarySize?.height ?? primaryDrawing?.placement.height ?? 24;
+
+  const [widthDraft, setWidthDraft] = useState(String(Math.round(resolvedWidth)));
+  const [heightDraft, setHeightDraft] = useState(String(Math.round(resolvedHeight)));
 
   const miniBoxRef = useRef<HTMLDivElement>(null);
   const stylesBoxRef = useRef<HTMLDivElement>(null);
@@ -475,9 +469,9 @@ export function ShapeFormatRibbon({
   const popupMenuId = useId();
 
   useEffect(() => {
-    setWidthDraft(String(Math.round(primaryDrawing.placement.width)));
-    setHeightDraft(String(Math.round(primaryDrawing.placement.height)));
-  }, [primaryDrawing.id, primaryDrawing.placement.width, primaryDrawing.placement.height]);
+    setWidthDraft(String(Math.round(resolvedWidth)));
+    setHeightDraft(String(Math.round(resolvedHeight)));
+  }, [resolvedId, resolvedWidth, resolvedHeight]);
 
   useLayoutEffect(() => {
     if (!popup) {
@@ -565,15 +559,20 @@ export function ShapeFormatRibbon({
   const clampedWordArtPage = Math.max(0, Math.min(wordArtPage, wordArtPageCount - 1));
   const visibleWordArt = wordArtPresets.slice(clampedWordArtPage * 3, clampedWordArtPage * 3 + 3);
 
+  const isInkSelected = Boolean(activeInk && !hasShapeSelected && !hasConnectorSelected);
   const currentFillHex = activeShape?.fill?.kind === 'solid' || activeShape?.fill?.kind === 'gradient'
     ? (activeShape.fill.colorRgb ?? '4472C4')
     : undefined;
-  const currentOutline = activeShape?.outline ?? activeConnector?.outline;
+  const currentOutline = activeShape?.outline ?? activeConnector?.outline ?? (
+    activeInk
+      ? { colorRgb: activeInk.colorRgb, width: activeInk.width, dash: activeInk.dash ?? 'solid' }
+      : undefined
+  );
   const currentOutlineHex = currentOutline?.colorRgb;
   const currentOutlineWidth = currentOutline?.width ?? 1.5;
   const currentOutlineDash = currentOutline?.dash ?? 'solid';
   const currentOutlineSketch: DrawingLineSketch = currentOutline?.sketch ?? 'none';
-  const canSketchOutline = Boolean(currentOutline) &&
+  const canSketchOutline = !isInkSelected && Boolean(currentOutline) &&
     !(activeShape && (activeShape.preset === 'curve' || activeShape.preset === 'freeformShape' || activeShape.preset === 'scribble'));
   const canArrowOutline = hasConnectorSelected;
   const currentTextFillHex = activeShape?.textStyle?.colorRgb;
@@ -586,6 +585,14 @@ export function ShapeFormatRibbon({
   }
 
   function applyOutlinePatch(patch: Partial<{ colorRgb: string; width: number; dash: DrawingLineDash; sketch: DrawingLineSketch }>) {
+    if (isInkSelected) {
+      onUpdateInkOutline?.({
+        ...(patch.colorRgb !== undefined ? { colorRgb: patch.colorRgb } : {}),
+        ...(patch.width !== undefined ? { width: patch.width } : {}),
+        ...(patch.dash !== undefined ? { dash: patch.dash } : {}),
+      });
+      return;
+    }
     const nextColor = patch.colorRgb ?? currentOutlineHex ?? '5B9BD5';
     const nextWidth = patch.width ?? currentOutlineWidth;
     const nextDash = patch.dash ?? currentOutlineDash;
@@ -670,14 +677,15 @@ export function ShapeFormatRibbon({
   function commitDimension(axis: 'width' | 'height') {
     const raw = axis === 'width' ? widthDraft : heightDraft;
     const parsed = Math.round(Number(raw));
-    if (!Number.isFinite(parsed) || parsed < 16 || parsed > 4096) {
-      setWidthDraft(String(Math.round(primaryDrawing.placement.width)));
-      setHeightDraft(String(Math.round(primaryDrawing.placement.height)));
+    const minDim = isInkSelected ? 12 : 16;
+    if (!Number.isFinite(parsed) || parsed < minDim || parsed > 4096) {
+      setWidthDraft(String(Math.round(resolvedWidth)));
+      setHeightDraft(String(Math.round(resolvedHeight)));
       return;
     }
-    if (axis === 'width' && parsed !== Math.round(primaryDrawing.placement.width)) {
+    if (axis === 'width' && parsed !== Math.round(resolvedWidth)) {
       onUpdatePlacement({ width: parsed });
-    } else if (axis === 'height' && parsed !== Math.round(primaryDrawing.placement.height)) {
+    } else if (axis === 'height' && parsed !== Math.round(resolvedHeight)) {
       onUpdatePlacement({ height: parsed });
     }
   }
@@ -996,6 +1004,7 @@ export function ShapeFormatRibbon({
         canGroup={canGroup}
         canRegroup={canRegroup}
         canUngroup={canUngroup}
+        canRotate={canRotate}
         selectionPaneOpen={selectionPaneOpen}
         onToggleSelectionPane={onToggleSelectionPane}
         onReorder={onReorderDrawing}
@@ -1016,7 +1025,7 @@ export function ShapeFormatRibbon({
             <span>Height:</span>
             <input
               type="number"
-              min={16}
+              min={isInkSelected ? 12 : 16}
               max={4096}
               aria-label="Shape Height"
               value={heightDraft}
@@ -1030,7 +1039,7 @@ export function ShapeFormatRibbon({
             <span>Width:</span>
             <input
               type="number"
-              min={16}
+              min={isInkSelected ? 12 : 16}
               max={4096}
               aria-label="Shape Width"
               value={widthDraft}
@@ -1402,16 +1411,18 @@ export function ShapeFormatRibbon({
                 }}
               />
             </fieldset>
-            <button
-              type="button"
-              className="ribbon-palette-action"
-              onClick={() => {
-                onUpdateShapeStyle({ outline: null });
-                setPopup(undefined);
-              }}
-            >
-              No Outline
-            </button>
+            {!isInkSelected && (
+              <button
+                type="button"
+                className="ribbon-palette-action"
+                onClick={() => {
+                  onUpdateShapeStyle({ outline: null });
+                  setPopup(undefined);
+                }}
+              >
+                No Outline
+              </button>
+            )}
             <button
               type="button"
               className="ribbon-palette-action"

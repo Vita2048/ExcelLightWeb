@@ -43,6 +43,8 @@ import {
   applyStyleToTextRange,
   clearRunKeysForWholeShapePatch,
   getEffectiveStyleAtRange,
+  stepFontSizeInTextRange,
+  stepWholeShapeFontSize,
   updateTextPreservingRuns,
 } from '../../core/shape-text-runs';
 import {
@@ -340,6 +342,7 @@ type DrawingDragState =
       readonly pointerId: number;
       readonly drawingId: DocumentId;
       readonly mode: 'move' | 'resize' | 'crop';
+      readonly groupMove?: boolean;
       readonly edge?: DrawingEdge;
       readonly start: { readonly x: number; readonly y: number };
       readonly initialRect: FigureRect;
@@ -434,7 +437,7 @@ function snapToOtherEdges(
   return snapped;
 }
 
-type DrawingContextIconKind =
+export type DrawingContextIconKind =
   | 'cut'
   | 'copy'
   | 'paste'
@@ -458,7 +461,7 @@ type DrawingContextIconKind =
   | 'format'
   | 'delete';
 
-function DrawingContextIcon({ kind }: { readonly kind: DrawingContextIconKind }) {
+export function DrawingContextIcon({ kind }: { readonly kind: DrawingContextIconKind }) {
   if (kind === 'bringToFront') return <BringToFrontIcon size={16} />;
   if (kind === 'bringForward') return <BringForwardIcon size={16} />;
   if (kind === 'sendToBack') return <SendToBackIcon size={16} />;
@@ -700,6 +703,9 @@ export function DrawingOverlay({
   canRegroup = false,
   canUngroup = false,
   hasClipboardDrawing = false,
+  suppressGroupFrame = false,
+  drawingBoxOverrides,
+  drawingRotationOverrides,
   rangePicking = false,
   rows,
   columns,
@@ -739,6 +745,8 @@ export function DrawingOverlay({
   onActivateDrawingHyperlink,
   onRemoveDrawingHyperlink,
   onOpenFormatShapePane,
+  onMixedContextMenu,
+  onDragFloatingMove,
   onFocusGrid,
 }: {
   readonly drawings: readonly DrawingObject[];
@@ -757,6 +765,9 @@ export function DrawingOverlay({
   readonly canRegroup?: boolean;
   readonly canUngroup?: boolean;
   readonly hasClipboardDrawing?: boolean;
+  readonly suppressGroupFrame?: boolean;
+  readonly drawingBoxOverrides?: ReadonlyMap<DocumentId, FigureRect> | undefined;
+  readonly drawingRotationOverrides?: ReadonlyMap<DocumentId, number> | undefined;
   readonly rangePicking?: boolean;
   readonly rows: GridAxis;
   readonly columns: GridAxis;
@@ -801,6 +812,8 @@ export function DrawingOverlay({
   readonly onActivateDrawingHyperlink?: (drawingId: DocumentId) => void;
   readonly onRemoveDrawingHyperlink?: (drawingId: DocumentId) => void;
   readonly onOpenFormatShapePane?: (drawingId: DocumentId, category: FormatShapeCategory, section?: FormatShapeSection) => void;
+  readonly onMixedContextMenu?: ((x: number, y: number) => void) | undefined;
+  readonly onDragFloatingMove?: ((dx: number, dy: number, commit: boolean) => void) | undefined;
   readonly onFocusGrid: () => void;
 }) {
   const dragRef = useRef<DrawingDragState | null>(null);
@@ -1444,10 +1457,12 @@ export function DrawingOverlay({
         ? drawing.lockAspectRatio === true
         : false;
 
+    const useGroupMove = mode === 'move' && alreadySelected && Boolean(onDragFloatingMove);
     dragRef.current = {
       pointerId: event.pointerId,
       drawingId: drawing.id,
       mode,
+      ...(useGroupMove && { groupMove: true }),
       ...(edge && { edge }),
       start,
       initialRect,
@@ -1457,6 +1472,8 @@ export function DrawingOverlay({
     };
     if (mode === 'crop') {
       setCropDraft({ drawingId: drawing.id, crop: initialCrop });
+    } else if (useGroupMove) {
+      // Handled via live floating group move delta.
     } else if (multiMap.size > 1) {
       setMultiBoxDraft(multiMap);
     } else {
@@ -1631,6 +1648,8 @@ export function DrawingOverlay({
     }
     if (active.mode === 'crop') {
       setCropDraft({ drawingId: active.drawingId, crop: cropForPoint(active, pt) });
+    } else if (active.mode === 'move' && active.groupMove && onDragFloatingMove) {
+      onDragFloatingMove(pt.x - active.start.x, pt.y - active.start.y, false);
     } else if (active.mode === 'move' && active.multiInitialRects && active.multiInitialRects.size > 1) {
       setMultiBoxDraft(multiBoxesForPoint(active.multiInitialRects, pt.x - active.start.x, pt.y - active.start.y));
     } else {
@@ -1751,6 +1770,19 @@ export function DrawingOverlay({
       const nextCrop = cropForPoint(active, pt);
       onUpdateStyle(active.drawingId, { crop: isZeroCrop(nextCrop) ? null : nextCrop });
       setCropDraft(undefined);
+    } else if (active.mode === 'move' && active.groupMove && onDragFloatingMove) {
+      const dx = pt.x - active.start.x;
+      const dy = pt.y - active.start.y;
+      dragRef.current = null;
+      if (Math.hypot(dx, dy) >= 1) {
+        onDragFloatingMove(dx, dy, true);
+      } else {
+        onDragFloatingMove(0, 0, false);
+        if (Math.hypot(dx, dy) < 2) {
+          onSelectDrawing(active.drawingId, false);
+        }
+      }
+      return;
     } else if (active.mode === 'move' && active.multiInitialRects && active.multiInitialRects.size > 1) {
       const latestMap = multiBoxesForPoint(active.multiInitialRects, pt.x - active.start.x, pt.y - active.start.y);
       const firstOrig = active.multiInitialRects.get(active.drawingId);
@@ -2006,7 +2038,7 @@ export function DrawingOverlay({
         const activeConnectorDraft = drawing.kind === 'connector' && connectorDraft?.drawingId === drawing.id
           ? connectorDraft
           : undefined;
-        const multiDraftRect = multiBoxDraft?.get(drawing.id);
+        const multiDraftRect = multiBoxDraft?.get(drawing.id) ?? drawingBoxOverrides?.get(drawing.id);
         const isBoxDraft = boxDraft?.drawingId === drawing.id;
         const displayPlacement: DrawingPlacement = activeConnectorDraft
           ? { ...drawing.placement, ...drawingPlacementFromRect(activeConnectorDraft.rect, rows, columns, scale) }
@@ -2052,7 +2084,7 @@ export function DrawingOverlay({
         const drawingOpacity = drawing.opacity ?? 1;
         const activeRotation = rotationDraft?.drawingId === drawing.id
           ? rotationDraft.rotation
-          : (multiRotationDraft?.get(drawing.id) ?? (drawing.placement.rotation ?? 0));
+          : (multiRotationDraft?.get(drawing.id) ?? drawingRotationOverrides?.get(drawing.id) ?? (drawing.placement.rotation ?? 0));
         const flipParts = [
           ...(drawing.placement.flipH ? ['scaleX(-1)'] : []),
           ...(drawing.placement.flipV ? ['scaleY(-1)'] : []),
@@ -2225,6 +2257,9 @@ export function DrawingOverlay({
               event.stopPropagation();
               if (!selectedSet.has(drawing.id)) {
                 onSelectDrawing(drawing.id, false);
+              } else if (onMixedContextMenu) {
+                onMixedContextMenu(event.clientX, event.clientY);
+                return;
               }
               setContextMenu({ drawing, x: event.clientX, y: event.clientY });
             }}
@@ -2335,17 +2370,21 @@ export function DrawingOverlay({
                     {shapeFilterSpec.active && <ShapeSvgFilterDefs id={shapeFilterId} spec={shapeFilterSpec} />}
                     <g filter={shapeFilterSpec.active ? `url(#${shapeFilterId})` : undefined}>
                       {shapePathsToRender.map((seg, idx) => (
-                        <path
-                          key={idx}
-                          d={seg.d}
-                          fill={seg.noFill ? 'none' : shapeFill}
-                          fillRule={seg.fillRule}
-                          stroke={seg.noStroke ? 'none' : shapeStrokeColor}
-                          strokeWidth={seg.noStroke ? 0 : shapeStrokeWidth}
-                          strokeDasharray={shapeStrokeDash}
-                          strokeLinejoin="round"
-                          strokeLinecap="round"
-                        />
+                        <g key={idx}>
+                          <path
+                            d={seg.d}
+                            fill={seg.noFill ? 'none' : shapeFill}
+                            fillRule={seg.fillRule}
+                            stroke={seg.noStroke ? 'none' : shapeStrokeColor}
+                            strokeWidth={seg.noStroke ? 0 : shapeStrokeWidth}
+                            strokeDasharray={shapeStrokeDash}
+                            strokeLinejoin="round"
+                            strokeLinecap="round"
+                          />
+                          {seg.shade === 'darken' && !seg.noFill && shapeFill !== 'none' && (
+                            <path d={seg.d} fill="rgba(0, 0, 0, 0.22)" fillRule={seg.fillRule} stroke="none" />
+                          )}
+                        </g>
                       ))}
                     </g>
                   </svg>
@@ -2439,6 +2478,25 @@ export function DrawingOverlay({
                             setEditingDraftRuns(clearedRuns);
                             setEditorSyncTick(t => t + 1);
                             onUpdateShapeStyle?.(drawing.id, { textStyle: patch });
+                          }
+                          void editingSelectionTick;
+                        }}
+                        onStepFontSize={direction => {
+                          const sel = editingSelectionRef.current;
+                          const curText = editingDraftTextRef.current;
+                          if (sel.start < sel.end && curText.length > 0) {
+                            const baseSize = drawing.textStyle?.fontSize ?? 11;
+                            const nextRuns = stepFontSizeInTextRange(curText, editingDraftRuns, baseSize, sel.start, sel.end, direction);
+                            lastExternalRunsSigRef.current = JSON.stringify(nextRuns);
+                            setEditingDraftRuns(nextRuns);
+                            setEditorSyncTick(t => t + 1);
+                            onUpdateShapeStyle?.(drawing.id, { text: curText, textRuns: nextRuns });
+                          } else {
+                            const stepped = stepWholeShapeFontSize(curText, editingDraftRuns, drawing.textStyle, direction);
+                            lastExternalRunsSigRef.current = JSON.stringify(stepped.textRuns ?? null);
+                            setEditingDraftRuns(stepped.textRuns);
+                            setEditorSyncTick(t => t + 1);
+                            onUpdateShapeStyle?.(drawing.id, { textStyle: stepped.textStyle, textRuns: stepped.textRuns ?? null });
                           }
                           void editingSelectionTick;
                         }}
@@ -2592,14 +2650,18 @@ export function DrawingOverlay({
                   viewBox={`0 0 ${Math.max(1, bounds.width)} ${Math.max(1, bounds.height)}`}
                 >
                   {shapePathsToRender.map((seg, idx) => (
-                    <path
-                      key={idx}
-                      d={seg.d}
-                      fill={seg.noFill ? 'none' : shapeFill}
-                      fillRule={seg.fillRule}
-                      stroke={seg.noStroke ? 'none' : shapeStrokeColor}
-                      strokeWidth={seg.noStroke ? 0 : shapeStrokeWidth}
-                    />
+                    <g key={idx}>
+                      <path
+                        d={seg.d}
+                        fill={seg.noFill ? 'none' : shapeFill}
+                        fillRule={seg.fillRule}
+                        stroke={seg.noStroke ? 'none' : shapeStrokeColor}
+                        strokeWidth={seg.noStroke ? 0 : shapeStrokeWidth}
+                      />
+                      {seg.shade === 'darken' && !seg.noFill && shapeFill !== 'none' && (
+                        <path d={seg.d} fill="rgba(0, 0, 0, 0.22)" fillRule={seg.fillRule} stroke="none" />
+                      )}
+                    </g>
                   ))}
                 </svg>
               </div>
@@ -2774,7 +2836,7 @@ export function DrawingOverlay({
 
       {(() => {
         const selectedVisible = visibleDrawings.filter(d => selectedSet.has(d.id));
-        const isSingleGroup = !rangePicking && selectedVisible.length >= 2 &&
+        const isSingleGroup = !suppressGroupFrame && !rangePicking && selectedVisible.length >= 2 &&
           selectedVisible.every(d => d.groupId !== undefined && d.groupId === selectedVisible[0]?.groupId);
         if (!isSingleGroup) return null;
         const memberRects = selectedVisible

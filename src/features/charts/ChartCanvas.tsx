@@ -1,4 +1,4 @@
-import { useMemo, useState, type MouseEvent } from 'react';
+import { memo, useMemo, useState, type MouseEvent } from 'react';
 import { chartCategoryOf, type ChartDataLabelsConfig, type ChartDocument } from '../../core/chart';
 import type { ResolvedChartData } from '../../charts/chart-data';
 import { computeChartLayout } from '../../charts/layout/advanced-layout';
@@ -37,18 +37,7 @@ function formatDataLabel(
   return parts.join(cfg.separator ?? ', ');
 }
 
-export function ChartCanvas({
-  chart,
-  data,
-  width,
-  height,
-  svgRef,
-  interactive = true,
-  selectedElement,
-  editingTitle = false,
-  onSelectElement,
-  onStartTitleEdit,
-}: {
+export interface ChartCanvasProps {
   readonly chart: ChartDocument;
   readonly data: ResolvedChartData;
   readonly width: number;
@@ -59,7 +48,20 @@ export function ChartCanvas({
   readonly editingTitle?: boolean;
   readonly onSelectElement?: ((el: ChartSelectedElement) => void) | undefined;
   readonly onStartTitleEdit?: (() => void) | undefined;
-}) {
+}
+
+export const ChartCanvas = memo(function ChartCanvas({
+  chart,
+  data,
+  width,
+  height,
+  svgRef,
+  interactive = true,
+  selectedElement,
+  editingTitle = false,
+  onSelectElement,
+  onStartTitleEdit,
+}: ChartCanvasProps) {
   const showDataTable = !!chart.elements.dataTable?.show && data.categories.length > 0 && data.series.some(s => !s.hidden);
   const dataTableRows = useMemo(
     () => (showDataTable ? data.series.filter(s => !s.hidden).slice(0, 6) : []),
@@ -910,7 +912,18 @@ export function ChartCanvas({
       )}
     </div>
   );
-}
+}, (prev, next) => (
+  prev.chart === next.chart &&
+  prev.data === next.data &&
+  prev.width === next.width &&
+  prev.height === next.height &&
+  prev.interactive === next.interactive &&
+  prev.editingTitle === next.editingTitle &&
+  (prev.selectedElement === next.selectedElement ||
+    (prev.selectedElement !== undefined &&
+      next.selectedElement !== undefined &&
+      elementMatches(prev.selectedElement, next.selectedElement)))
+));
 
 function triggerDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);

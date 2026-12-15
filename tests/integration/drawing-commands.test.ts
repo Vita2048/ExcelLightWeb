@@ -16,6 +16,7 @@ import {
   setAllDrawingsHidden,
   setPictureInCell,
   setShapePictureFill,
+  stepShapesFontSize,
   ungroupDrawings,
   updateConnector,
   updateDrawingMeta,
@@ -35,7 +36,7 @@ import {
   extractCustomPathsFromPreset,
   moveCustomPathVertex,
 } from '../../src/core/shape-geometry';
-import { applyStyleToTextRange, updateTextPreservingRuns } from '../../src/core/shape-text-runs';
+import { applyStyleToTextRange, stepFontSizeInTextRange, updateTextPreservingRuns } from '../../src/core/shape-text-runs';
 import { newWorkbook, type CellDocument, type WorkbookDocument } from '../../src/core/workbook';
 import { sameAuthoredWorkbook } from '../../src/core/workbook-delta';
 import { loadNativePackage, saveNativePackage } from '../../src/persistence/native/native-package';
@@ -914,5 +915,39 @@ describe('drawing commands, structural edits, native .exlt media persistence, an
 
     session.execute(updateConnector(session.capture(), connId, { effects: null }));
     expect((session.active.drawings![0] as ConnectorObject).effects).toBeUndefined();
+  });
+
+  it('steps font sizes per size group independently for mixed-size shapes and partial text ranges', () => {
+    const { doc, makeId } = buildWorkbook();
+    const sheetId = doc.sheets[0]!.id;
+    const session = new WorkbookSession(doc, { makeId });
+
+    session.execute(insertShape(session.capture(), {
+      preset: 'rect',
+      placement: { sheetId, row: 1, column: 1, width: 160, height: 80 },
+      text: 'Small Large',
+    }, makeId));
+    const shapeId = session.active.drawings![0]!.id;
+    // Set "Large" (6..11) to 20pt while "Small " inherits 11pt base
+    const runs = applyStyleToTextRange('Small Large', undefined, 6, 11, { fontSize: 20 });
+    session.execute(updateShapeStyle(session.capture(), shapeId, { text: 'Small Large', textRuns: runs }));
+
+    // Whole-shape Increase Font Size -> 11pt -> 12pt and 20pt -> 22pt
+    session.execute(stepShapesFontSize(session.capture(), [shapeId], 1));
+    let shape = session.active.drawings![0] as ShapeObject;
+    expect(shape.textStyle?.fontSize).toBe(12);
+    expect(shape.textRuns).toEqual([
+      { text: 'Small ' },
+      { text: 'Large', style: { fontSize: 22 } },
+    ]);
+
+    // Partial selection covering "ll La" (3..8) steps 12->14 and 22->24 independently
+    const partial = stepFontSizeInTextRange('Small Large', shape.textRuns, shape.textStyle?.fontSize ?? 11, 3, 8, 1);
+    expect(partial).toEqual([
+      { text: 'Sma' },
+      { text: 'll ', style: { fontSize: 14 } },
+      { text: 'La', style: { fontSize: 24 } },
+      { text: 'rge', style: { fontSize: 22 } },
+    ]);
   });
 });

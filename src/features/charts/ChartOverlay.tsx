@@ -17,6 +17,78 @@ import { ChartCanvas, downloadChartPng, downloadChartSvg } from './ChartCanvas';
 import { ChartQuickButtons } from './ChartQuickButtons';
 import { PivotChartFieldButtons } from './PivotChartFieldButtons';
 import { formatElementTitle, type ChartSelectedElement } from './chart-chrome';
+import { DrawingContextIcon } from '../drawings/DrawingOverlay';
+import { ArrangeContextSection, useFloatingArrangeSubmenu } from '../drawings/FloatingArrangeContext';
+
+type ChartContextIconKind =
+  | 'cut'
+  | 'copy'
+  | 'paste'
+  | 'resetStyle'
+  | 'changeType'
+  | 'selectData'
+  | 'moveChart'
+  | 'bringToFront'
+  | 'sendToBack'
+  | 'save'
+  | 'altText'
+  | 'format'
+  | 'fieldButtons'
+  | 'delete';
+
+function ChartContextIcon({ kind }: { readonly kind: ChartContextIconKind }) {
+  if (
+    kind === 'cut' ||
+    kind === 'copy' ||
+    kind === 'paste' ||
+    kind === 'bringToFront' ||
+    kind === 'sendToBack' ||
+    kind === 'save' ||
+    kind === 'altText' ||
+    kind === 'format' ||
+    kind === 'delete'
+  ) {
+    return <DrawingContextIcon kind={kind} />;
+  }
+  return (
+    <svg className="ribbon-glyph" width={16} height={16} viewBox="0 0 24 24" aria-hidden="true">
+      {kind === 'resetStyle' && (
+        <>
+          <rect x="4" y="4" width="12" height="14" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.4" />
+          <path d="M13 13 L19 13 M15.5 10.5 L13 13 L15.5 15.5" fill="none" stroke="#4ea1ff" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+        </>
+      )}
+      {kind === 'changeType' && (
+        <>
+          <rect x="3" y="12" width="4" height="8" fill="#4ea1ff" />
+          <rect x="9.5" y="7" width="4" height="13" fill="#9ca3af" />
+          <rect x="16" y="4" width="4" height="16" fill="#4ea1ff" />
+        </>
+      )}
+      {kind === 'selectData' && (
+        <>
+          <rect x="3" y="4" width="14" height="12" fill="none" stroke="currentColor" strokeWidth="1.4" />
+          <path d="M3 8.5 H17 M8 4 V16" stroke="currentColor" strokeWidth="1.2" />
+          <rect x="12" y="11" width="9" height="9" rx="1" fill="#18202c" stroke="#4ea1ff" strokeWidth="1.4" />
+          <path d="M14 17.5 V14.5 M16.5 17.5 V13 M19 17.5 V15.5" stroke="#4ea1ff" strokeWidth="1.4" />
+        </>
+      )}
+      {kind === 'moveChart' && (
+        <>
+          <rect x="3" y="5" width="12" height="12" rx="1" fill="none" stroke="currentColor" strokeWidth="1.4" />
+          <path d="M13 13 L20 13 M17.5 10.5 L20 13 L17.5 15.5" fill="none" stroke="#4ea1ff" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+        </>
+      )}
+      {kind === 'fieldButtons' && (
+        <>
+          <rect x="3" y="4" width="18" height="16" rx="1.4" fill="none" stroke="currentColor" strokeWidth="1.4" />
+          <path d="M3 10 H21 M10 10 V20" stroke="currentColor" strokeWidth="1.2" />
+          <rect x="13" y="13" width="5" height="4" fill="#4ea1ff" />
+        </>
+      )}
+    </svg>
+  );
+}
 
 export interface WorksheetChartItem {
   readonly chart: ChartDocument;
@@ -38,6 +110,7 @@ interface ChartDragState {
   readonly pointerId: number;
   readonly chartId: DocumentId;
   readonly mode: 'move' | 'resize';
+  readonly groupDrag?: boolean;
   readonly edge?: ChartEdge;
   readonly start: { readonly x: number; readonly y: number };
   readonly initial: FigureRect;
@@ -52,9 +125,15 @@ interface RangeDragState {
 export function ChartOverlay({
   workbook,
   charts,
-  selectedChartId,
+  selectedChartIds = [],
   selectedElement,
   rangePicking = false,
+  canGroup = false,
+  canRegroup = false,
+  canUngroup = false,
+  hasClipboardFloating = false,
+  suppressSelectionChrome = false,
+  chartBoxOverrides,
   rows,
   columns,
   scale,
@@ -72,20 +151,35 @@ export function ChartOverlay({
   onChartPlacement,
   onUpdateChart,
   onReorderChart,
+  onGroup,
+  onRegroup,
+  onUngroup,
+  onCutChart,
+  onCopyChart,
+  onPasteFloating,
+  onMixedContextMenu,
+  onDragFloatingMove,
   onChartDelete,
   onResetToStyle,
   onOpenSelectData,
   onOpenChangeChartType,
   onOpenMoveChart,
+  onOpenAltText,
   onOpenFormatPane,
   onPivotFilter,
   onFocusGrid,
 }: {
   readonly workbook?: WorkbookDocument | undefined;
   readonly charts: readonly WorksheetChartItem[];
-  readonly selectedChartId?: DocumentId | undefined;
+  readonly selectedChartIds?: readonly DocumentId[] | undefined;
   readonly selectedElement?: ChartSelectedElement | undefined;
   readonly rangePicking?: boolean;
+  readonly canGroup?: boolean;
+  readonly canRegroup?: boolean;
+  readonly canUngroup?: boolean;
+  readonly hasClipboardFloating?: boolean;
+  readonly suppressSelectionChrome?: boolean;
+  readonly chartBoxOverrides?: ReadonlyMap<DocumentId, FigureRect> | undefined;
   readonly rows: GridAxis;
   readonly columns: GridAxis;
   readonly scale: number;
@@ -98,16 +192,25 @@ export function ChartOverlay({
   readonly cellBounds: (row: number, column: number) => { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number } | undefined;
   readonly pointAt: (x: number, y: number) => { readonly row: number; readonly column: number } | undefined;
   readonly chartRangeHandle?: ChartRangeHandleConfig | undefined;
-  readonly onSelectChart?: ((chartId: DocumentId | undefined) => void) | undefined;
+  readonly onSelectChart?: ((chartId: DocumentId | undefined, additive?: boolean) => void) | undefined;
   readonly onSelectElement?: ((el: ChartSelectedElement) => void) | undefined;
   readonly onChartPlacement?: ((chartId: DocumentId, placement: Partial<ChartPlacement>) => void) | undefined;
   readonly onUpdateChart?: ((chartId: DocumentId, patch: ChartUpdatePatch) => void) | undefined;
   readonly onReorderChart?: ((chartId: DocumentId, action: ChartReorderAction) => void) | undefined;
+  readonly onGroup?: (() => void) | undefined;
+  readonly onRegroup?: (() => void) | undefined;
+  readonly onUngroup?: (() => void) | undefined;
+  readonly onCutChart?: ((chartId: DocumentId) => void) | undefined;
+  readonly onCopyChart?: ((chartId: DocumentId) => void) | undefined;
+  readonly onPasteFloating?: (() => void) | undefined;
+  readonly onMixedContextMenu?: ((x: number, y: number) => void) | undefined;
+  readonly onDragFloatingMove?: ((dx: number, dy: number, commit: boolean) => void) | undefined;
   readonly onChartDelete?: ((chartId: DocumentId) => void) | undefined;
   readonly onResetToStyle?: ((chartId: DocumentId) => void) | undefined;
   readonly onOpenSelectData?: ((chartId: DocumentId) => void) | undefined;
   readonly onOpenChangeChartType?: ((chartId: DocumentId) => void) | undefined;
   readonly onOpenMoveChart?: ((chartId: DocumentId) => void) | undefined;
+  readonly onOpenAltText?: ((chartId: DocumentId) => void) | undefined;
   readonly onOpenFormatPane?: ((chartId: DocumentId, el?: ChartSelectedElement) => void) | undefined;
   readonly onPivotFilter?: ((
     pivotId: DocumentId,
@@ -137,6 +240,8 @@ export function ChartOverlay({
     readonly top: number;
     readonly maxHeight: number;
   } | undefined>(undefined);
+  const arrangeSub = useFloatingArrangeSubmenu(contextMenu !== undefined);
+  const selectedSet = new Set(selectedChartIds);
 
   useLayoutEffect(() => {
     if (!contextMenu) {
@@ -169,11 +274,20 @@ export function ChartOverlay({
   useEffect(() => {
     if (!contextMenu) return;
     const dismiss = (event: Event) => {
-      if (event.type === 'pointerdown' && contextMenuRef.current?.contains(event.target as Node)) return;
+      const target = event.target as Node | null;
+      if (
+        event.type === 'pointerdown' &&
+        (contextMenuRef.current?.contains(target) || arrangeSub.containsSubmenuTarget(target))
+      ) {
+        return;
+      }
       setContextMenu(undefined);
     };
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') setContextMenu(undefined);
+      if (event.key === 'Escape') {
+        if (arrangeSub.submenu) arrangeSub.closeSubmenuImmediate();
+        else setContextMenu(undefined);
+      }
     };
     window.addEventListener('pointerdown', dismiss, true);
     window.addEventListener('blur', dismiss);
@@ -183,13 +297,13 @@ export function ChartOverlay({
       window.removeEventListener('blur', dismiss);
       window.removeEventListener('keydown', onKey);
     };
-  }, [contextMenu]);
+  }, [contextMenu, arrangeSub]);
 
   useEffect(() => {
-    if (editingTitleChartId && selectedChartId !== editingTitleChartId) {
+    if (editingTitleChartId && !selectedSet.has(editingTitleChartId)) {
       setEditingTitleChartId(undefined);
     }
-  }, [editingTitleChartId, selectedChartId]);
+  }, [editingTitleChartId, selectedChartIds]);
 
   function logicalFromPointer(clientX: number, clientY: number) {
     const node = scrollContainer();
@@ -240,16 +354,24 @@ export function ChartOverlay({
     const initial = chartLogicalRect(chart.placement, rows, columns, scale);
     if (!initial) return;
     const start = logicalFromPointer(event.clientX, event.clientY);
+    const additive = event.ctrlKey || event.metaKey || event.shiftKey;
+    const currentlySelected = selectedSet.has(chart.id);
+    const useGroupDrag = mode === 'move' && !additive && currentlySelected && Boolean(onDragFloatingMove);
     dragRef.current = {
       pointerId: event.pointerId,
       chartId: chart.id,
       mode,
+      ...(useGroupDrag && { groupDrag: true }),
       ...(edge && { edge }),
       start,
       initial,
     };
-    onSelectChart?.(chart.id);
-    setDraft({ chartId: chart.id, box: initial });
+    if (!currentlySelected || additive) {
+      onSelectChart?.(chart.id, additive);
+    }
+    if (!useGroupDrag) {
+      setDraft({ chartId: chart.id, box: initial });
+    }
     event.currentTarget.setPointerCapture(event.pointerId);
     event.currentTarget.focus({ preventScroll: true });
   }
@@ -257,14 +379,34 @@ export function ChartOverlay({
   function updateDrag(event: PointerEvent<HTMLDivElement>) {
     const active = dragRef.current;
     if (!active || active.pointerId !== event.pointerId) return;
-    const box = boxForPoint(active, logicalFromPointer(event.clientX, event.clientY));
+    const pt = logicalFromPointer(event.clientX, event.clientY);
+    if (active.groupDrag && onDragFloatingMove) {
+      onDragFloatingMove(pt.x - active.start.x, pt.y - active.start.y, false);
+      return;
+    }
+    const box = boxForPoint(active, pt);
     setDraft({ chartId: active.chartId, box });
   }
 
   function finishDrag(event: PointerEvent<HTMLDivElement>) {
     const active = dragRef.current;
     if (!active || active.pointerId !== event.pointerId) return;
-    const latest = boxForPoint(active, logicalFromPointer(event.clientX, event.clientY));
+    const pt = logicalFromPointer(event.clientX, event.clientY);
+    if (active.groupDrag && onDragFloatingMove) {
+      const dx = pt.x - active.start.x;
+      const dy = pt.y - active.start.y;
+      dragRef.current = null;
+      if (Math.hypot(dx, dy) >= 1) {
+        onDragFloatingMove(dx, dy, true);
+      } else {
+        onDragFloatingMove(0, 0, false);
+        if (Math.hypot(dx, dy) < 2) {
+          onSelectChart?.(active.chartId, false);
+        }
+      }
+      return;
+    }
+    const latest = boxForPoint(active, pt);
     const moved = active.mode !== 'move' || Math.hypot(latest.x - active.initial.x, latest.y - active.initial.y) >= 1;
     const resized = active.mode !== 'resize' || Math.hypot(latest.width - active.initial.width, latest.height - active.initial.height) >= 1;
     if (moved && resized) {
@@ -297,6 +439,10 @@ export function ChartOverlay({
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
+      if (contextMenu) {
+        setContextMenu(undefined);
+        return;
+      }
       onSelectChart?.(undefined);
       onFocusGrid();
       return;
@@ -365,10 +511,13 @@ export function ChartOverlay({
   return (
     <div className="worksheet-chart-layer" role="group" aria-label="Worksheet charts">
       {sortedCharts.map(({ chart, data }) => {
-        const isDraft = draft?.chartId === chart.id;
-        const displayPlacement: ChartPlacement = isDraft
+        const overrideBox = chartBoxOverrides?.get(chart.id);
+        const isDraft = draft?.chartId === chart.id || overrideBox !== undefined;
+        const displayPlacement: ChartPlacement = draft?.chartId === chart.id
           ? { ...chart.placement, ...chartPlacementFromRect(draft.box, rows, columns, scale) }
-          : chart.placement;
+          : overrideBox !== undefined
+            ? { ...chart.placement, ...chartPlacementFromRect(overrideBox, rows, columns, scale) }
+            : chart.placement;
         const bounds = chartScreenRect(
           displayPlacement,
           rows,
@@ -380,7 +529,8 @@ export function ChartOverlay({
           headerTop,
         );
         if (!bounds) return null;
-        const selected = selectedChartId === chart.id;
+        const selected = selectedSet.has(chart.id);
+        const singleSelected = selected && selectedChartIds.length === 1 && !suppressSelectionChrome;
         const flipLeft = bounds.x + bounds.width + 260 > viewportW;
         const isEditingTitle = editingTitleChartId === chart.id;
 
@@ -414,7 +564,12 @@ export function ChartOverlay({
               if (rangePicking) return;
               event.preventDefault();
               event.stopPropagation();
-              onSelectChart?.(chart.id);
+              if (!selected) {
+                onSelectChart?.(chart.id, false);
+              } else if (onMixedContextMenu) {
+                onMixedContextMenu(event.clientX, event.clientY);
+                return;
+              }
               setContextMenu({
                 chart,
                 width: Math.round(chart.placement.width),
@@ -437,11 +592,9 @@ export function ChartOverlay({
               selectedElement={selected ? selectedElement : undefined}
               editingTitle={isEditingTitle}
               onSelectElement={el => {
-                onSelectChart?.(chart.id);
                 onSelectElement?.(el);
               }}
               onStartTitleEdit={() => {
-                onSelectChart?.(chart.id);
                 onSelectElement?.({ kind: 'title' });
                 setTitleDraft(chart.elements.title?.formulaRef ?? chart.elements.title?.text ?? data.title ?? 'Chart Title');
                 setEditingTitleChartId(chart.id);
@@ -480,18 +633,18 @@ export function ChartOverlay({
               />
             )}
 
-            {selected && !rangePicking && chartEdges.map(edge => (
+            {singleSelected && !rangePicking && chartEdges.map(edge => (
               <button
                 key={edge}
                 type="button"
                 className={'figure-handle ' + edge}
                 data-chart-edge={edge}
                 aria-label={`Resize ${chart.name} ${edge.replace('-', ' ')}`}
-                title={`Resize ${edge.replace('-', ' ')}`}
+                title={`Resize ${chart.name} ${edge.replace('-', ' ')}`}
               />
             ))}
 
-            {selected && !rangePicking && !isDraft && onUpdateChart && (
+            {singleSelected && !rangePicking && !isDraft && onUpdateChart && (
               <ChartQuickButtons
                 chart={chart}
                 data={data}
@@ -594,13 +747,54 @@ export function ChartOverlay({
           <button
             type="button"
             role="menuitem"
+            onMouseEnter={arrangeSub.closeSubmenuImmediate}
             onClick={() => {
-              onResetToStyle?.(contextMenu.chart.id);
+              onCutChart?.(contextMenu.chart.id);
               setContextMenu(undefined);
             }}
           >
-            Reset to Match Style
+            <span className="ribbon-flyout-glyph" aria-hidden="true"><ChartContextIcon kind="cut" /></span>
+            <span className="ribbon-flyout-label">Cut</span>
           </button>
+          <button
+            type="button"
+            role="menuitem"
+            onMouseEnter={arrangeSub.closeSubmenuImmediate}
+            onClick={() => {
+              onCopyChart?.(contextMenu.chart.id);
+              setContextMenu(undefined);
+            }}
+          >
+            <span className="ribbon-flyout-glyph" aria-hidden="true"><ChartContextIcon kind="copy" /></span>
+            <span className="ribbon-flyout-label">Copy</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!hasClipboardFloating}
+            onMouseEnter={arrangeSub.closeSubmenuImmediate}
+            onClick={() => {
+              onPasteFloating?.();
+              setContextMenu(undefined);
+            }}
+          >
+            <span className="ribbon-flyout-glyph" aria-hidden="true"><ChartContextIcon kind="paste" /></span>
+            <span className="ribbon-flyout-label">Paste</span>
+          </button>
+          <div className="ribbon-flyout-divider" role="none">
+            <button
+              type="button"
+              role="menuitem"
+              onMouseEnter={arrangeSub.closeSubmenuImmediate}
+              onClick={() => {
+                onResetToStyle?.(contextMenu.chart.id);
+                setContextMenu(undefined);
+              }}
+            >
+              <span className="ribbon-flyout-glyph" aria-hidden="true"><ChartContextIcon kind="resetStyle" /></span>
+              <span className="ribbon-flyout-label">Reset to Match Style</span>
+            </button>
+          </div>
           <div className="ribbon-flyout-divider" role="none">
             <button
               type="button"
@@ -610,7 +804,8 @@ export function ChartOverlay({
                 setContextMenu(undefined);
               }}
             >
-              Change Chart Type...
+              <span className="ribbon-flyout-glyph" aria-hidden="true"><ChartContextIcon kind="changeType" /></span>
+              <span className="ribbon-flyout-label">Change Chart Type...</span>
             </button>
             <button
               type="button"
@@ -620,7 +815,8 @@ export function ChartOverlay({
                 setContextMenu(undefined);
               }}
             >
-              Select Data...
+              <span className="ribbon-flyout-glyph" aria-hidden="true"><ChartContextIcon kind="selectData" /></span>
+              <span className="ribbon-flyout-label">Select Data...</span>
             </button>
             <button
               type="button"
@@ -630,31 +826,21 @@ export function ChartOverlay({
                 setContextMenu(undefined);
               }}
             >
-              Move Chart...
+              <span className="ribbon-flyout-glyph" aria-hidden="true"><ChartContextIcon kind="moveChart" /></span>
+              <span className="ribbon-flyout-label">Move Chart...</span>
             </button>
           </div>
-          <div className="ribbon-flyout-divider" role="none">
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                onReorderChart?.(contextMenu.chart.id, 'bringToFront');
-                setContextMenu(undefined);
-              }}
-            >
-              Bring to Front
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                onReorderChart?.(contextMenu.chart.id, 'sendToBack');
-                setContextMenu(undefined);
-              }}
-            >
-              Send to Back
-            </button>
-          </div>
+          <ArrangeContextSection
+            controller={arrangeSub}
+            canGroup={canGroup}
+            canRegroup={canRegroup}
+            canUngroup={canUngroup}
+            onGroup={onGroup}
+            onRegroup={onRegroup}
+            onUngroup={onUngroup}
+            onReorder={action => onReorderChart?.(contextMenu.chart.id, action)}
+            onCloseMenu={() => setContextMenu(undefined)}
+          />
           <div className="ribbon-flyout-divider" role="none">
             <button
               type="button"
@@ -665,7 +851,8 @@ export function ChartOverlay({
                 setContextMenu(undefined);
               }}
             >
-              Save as Picture (PNG)...
+              <span className="ribbon-flyout-glyph" aria-hidden="true"><ChartContextIcon kind="save" /></span>
+              <span className="ribbon-flyout-label">Save as Picture (PNG)...</span>
             </button>
             <button
               type="button"
@@ -676,10 +863,22 @@ export function ChartOverlay({
                 setContextMenu(undefined);
               }}
             >
-              Save as Picture (SVG)...
+              <span className="ribbon-flyout-glyph" aria-hidden="true"><ChartContextIcon kind="save" /></span>
+              <span className="ribbon-flyout-label">Save as Picture (SVG)...</span>
             </button>
           </div>
           <div className="ribbon-flyout-divider" role="none">
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onOpenAltText?.(contextMenu.chart.id);
+                setContextMenu(undefined);
+              }}
+            >
+              <span className="ribbon-flyout-glyph" aria-hidden="true"><ChartContextIcon kind="altText" /></span>
+              <span className="ribbon-flyout-label">View Alt Text...</span>
+            </button>
             <button
               type="button"
               role="menuitem"
@@ -688,7 +887,8 @@ export function ChartOverlay({
                 setContextMenu(undefined);
               }}
             >
-              {`${formatElementTitle(selectedElement ?? { kind: 'chartArea' }, contextMenu.chart)}...`}
+              <span className="ribbon-flyout-glyph" aria-hidden="true"><ChartContextIcon kind="format" /></span>
+              <span className="ribbon-flyout-label">{`${formatElementTitle(selectedElement ?? { kind: 'chartArea' }, contextMenu.chart)}...`}</span>
             </button>
             {contextMenu.chart.source.kind === 'pivot' && (
               <button
@@ -699,7 +899,8 @@ export function ChartOverlay({
                   setContextMenu(undefined);
                 }}
               >
-                {contextMenu.chart.showFieldButtons === false ? 'Show Field Buttons' : 'Hide Field Buttons'}
+                <span className="ribbon-flyout-glyph" aria-hidden="true"><ChartContextIcon kind="fieldButtons" /></span>
+                <span className="ribbon-flyout-label">{contextMenu.chart.showFieldButtons === false ? 'Show Field Buttons' : 'Hide Field Buttons'}</span>
               </button>
             )}
             <button
@@ -710,7 +911,8 @@ export function ChartOverlay({
                 setContextMenu(undefined);
               }}
             >
-              Delete Chart
+              <span className="ribbon-flyout-glyph" aria-hidden="true"><ChartContextIcon kind="delete" /></span>
+              <span className="ribbon-flyout-label">Delete Chart</span>
             </button>
           </div>
         </div>,

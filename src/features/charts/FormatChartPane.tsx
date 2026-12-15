@@ -196,11 +196,17 @@ function OptionsBarsIcon() {
   );
 }
 
+export type FormatChartPaneTab = 'fillLine' | 'sizeProps' | 'options';
+export type FormatChartPaneSection = 'size' | 'properties' | 'altText';
+
 export function FormatChartPane({
   width,
   chart,
   data,
   selectedElement,
+  initialTab,
+  initialSection,
+  requestSeq,
   onSelectElement,
   onUpdateChart,
   onMoveResizeChart,
@@ -210,6 +216,9 @@ export function FormatChartPane({
   readonly chart: ChartDocument;
   readonly data: ResolvedChartData;
   readonly selectedElement: ChartSelectedElement;
+  readonly initialTab?: FormatChartPaneTab | undefined;
+  readonly initialSection?: FormatChartPaneSection | undefined;
+  readonly requestSeq?: number | undefined;
   readonly onSelectElement: (el: ChartSelectedElement) => void;
   readonly onUpdateChart: (patch: ChartUpdatePatch) => void;
   readonly onMoveResizeChart: (placement: Partial<ChartPlacement>) => void;
@@ -228,7 +237,31 @@ export function FormatChartPane({
     selectedElement.kind === 'legend' ||
     selectedElement.kind === 'trendline';
 
-  const [tab, setTab] = useState<PaneTab>('fillLine');
+  const [tab, setTab] = useState<PaneTab>(initialTab ?? 'fillLine');
+  const [nameDraft, setNameDraft] = useState(chart.name);
+  const [altDraft, setAltDraft] = useState(chart.altText ?? '');
+  const altDescRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (initialTab) setTab(initialTab);
+  }, [initialTab, initialSection, requestSeq, chart.id]);
+
+  useEffect(() => {
+    if (initialSection !== 'altText') return;
+    const raf = window.requestAnimationFrame(() => {
+      const el = altDescRef.current;
+      if (!el || el.disabled) return;
+      el.focus({ preventScroll: false });
+      const len = el.value.length;
+      el.setSelectionRange(len, len);
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [initialSection, requestSeq, chart.id]);
+
+  useEffect(() => {
+    setNameDraft(chart.name);
+    setAltDraft(chart.altText ?? '');
+  }, [chart.id, chart.name, chart.altText]);
 
   useEffect(() => {
     if (tab === 'fillLine' && !supportsFillLine) {
@@ -239,6 +272,22 @@ export function FormatChartPane({
       setTab('fillLine');
     }
   }, [tab, supportsFillLine, supportsSizeProps, supportsOptions]);
+
+  function commitAltName() {
+    const trimmed = nameDraft.trim();
+    if (trimmed && trimmed !== chart.name) {
+      onUpdateChart({ name: trimmed });
+    } else {
+      setNameDraft(chart.name);
+    }
+  }
+
+  function commitAltDesc() {
+    const trimmed = altDraft.trim();
+    if (trimmed !== (chart.altText ?? '')) {
+      onUpdateChart({ altText: trimmed || null });
+    }
+  }
 
   const choices = listChartElements(chart, data);
   const selectedKey = serializeSelectedElementKey(selectedElement);
@@ -597,6 +646,47 @@ export function FormatChartPane({
                     {label}
                   </label>
                 ))}
+              </div>
+            </details>
+
+            <details
+              key={initialSection === 'altText' ? `altText-${requestSeq ?? 0}` : 'altText'}
+              className="format-chart-section"
+              open={initialSection === 'altText'}
+            >
+              <summary>Alt Text</summary>
+              <div className="format-chart-group">
+                <label className="format-chart-field-row">
+                  <span>Name</span>
+                  <input
+                    type="text"
+                    aria-label="Chart Name"
+                    value={nameDraft}
+                    onChange={e => setNameDraft(e.currentTarget.value)}
+                    onBlur={commitAltName}
+                    onKeyDown={e => { if (e.key === 'Enter') commitAltName(); }}
+                  />
+                </label>
+                <label className="format-picture-textarea-wrap">
+                  <span>Description</span>
+                  <textarea
+                    ref={altDescRef}
+                    rows={3}
+                    aria-label="Chart Alt Text Description"
+                    value={altDraft}
+                    disabled={chart.decorative === true}
+                    onChange={e => setAltDraft(e.currentTarget.value)}
+                    onBlur={commitAltDesc}
+                  />
+                </label>
+                <label className="format-chart-check">
+                  <input
+                    type="checkbox"
+                    checked={chart.decorative === true}
+                    onChange={e => onUpdateChart({ decorative: e.currentTarget.checked || null })}
+                  />
+                  <span>Mark as decorative</span>
+                </label>
               </div>
             </details>
           </>

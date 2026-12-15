@@ -31,8 +31,13 @@ import type { ConnectorArrowHead, ConnectorRouting, ShapePreset } from '../core/
 import {
   clearRunKeysForWholeShapePatch,
   normalizeTextRuns,
+  stepWholeShapeFontSize,
   updateTextPreservingRuns,
 } from '../core/shape-text-runs';
+import {
+  inkStrokeBounds,
+  type InkStroke,
+} from '../core/ink';
 import type { AxisDimension, DocumentId, IdFactory, SheetDocument, WorkbookDocument } from '../core/workbook';
 import { ordinalNameKey, requireDocument } from '../core/workbook-validation';
 import type { WorkbookSnapshot } from './workbook-protocol';
@@ -112,6 +117,12 @@ export function nextSheetFloatingZIndex(document: WorkbookDocument, sheetId: Doc
   for (const drawing of document.drawings ?? []) {
     if (drawing.placement.sheetId === sheetId && isFloatingDrawing(drawing)) {
       maxZ = Math.max(maxZ, drawing.placement.zIndex ?? 0);
+    }
+  }
+  const sheet = document.sheets.find(s => s.id === sheetId);
+  for (const stroke of sheet?.inkStrokes ?? []) {
+    if (!stroke.hidden) {
+      maxZ = Math.max(maxZ, stroke.zIndex ?? 0);
     }
   }
   return maxZ + 1;
@@ -431,8 +442,8 @@ function rectsOverlap(a: FloatingBox, b: FloatingBox): boolean {
   return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
 }
 
-interface FloatingRef {
-  readonly kind: 'chart' | 'drawing';
+export interface FloatingRef {
+  readonly kind: 'chart' | 'drawing' | 'ink';
   readonly id: DocumentId;
   readonly groupId?: DocumentId;
   readonly zIndex: number;
@@ -455,7 +466,7 @@ function unionFloatingBoxes(boxes: readonly FloatingBox[]): FloatingBox {
   return { x: minX, y: minY, width: Math.max(1, maxX - minX), height: Math.max(1, maxY - minY) };
 }
 
-function collectSheetFloatingRefs(
+export function collectSheetFloatingRefs(
   document: WorkbookDocument,
   sheetId: DocumentId,
   includeDrawingId?: DocumentId,
@@ -463,12 +474,14 @@ function collectSheetFloatingRefs(
   const existingDrawings = document.drawings ?? [];
   const existingCharts = document.charts ?? [];
   const sheet = document.sheets.find(item => item.id === sheetId);
+  const existingInk = sheet?.inkStrokes ?? [];
   const combined: FloatingRef[] = [];
   existingCharts.forEach((chart, idx) => {
     if (chart.placement.sheetId === sheetId) {
       combined.push({
         kind: 'chart',
         id: chart.id,
+        ...(chart.groupId !== undefined && { groupId: chart.groupId }),
         zIndex: chart.placement.zIndex ?? idx + 1,
         order: idx,
         rect: floatingRectForPlacement(sheet, chart.placement),
@@ -487,53 +500,74 @@ function collectSheetFloatingRefs(
       });
     }
   });
+  existingInk.forEach((stroke, idx) => {
+    if (!stroke.hidden) {
+      const b = inkStrokeBounds(stroke);
+      combined.push({
+        kind: 'ink',
+        id: stroke.id,
+        ...(stroke.groupId !== undefined && { groupId: stroke.groupId }),
+        zIndex: stroke.zIndex ?? existingCharts.length + existingDrawings.length + idx + 1,
+        order: existingCharts.length + existingDrawings.length + idx,
+        rect: { x: b.x, y: b.y, width: Math.max(1, b.width), height: Math.max(1, b.height) },
+      });
+    }
+  });
   combined.sort((a, b) => a.zIndex - b.zIndex || a.order - b.order);
   return combined;
 }
 
-function applyOrderedZIndices(
-  existingCharts: readonly ChartDocument[],
-  existingDrawings: readonly DrawingObject[],
+export function applyOrderedZIndices(
+  document: WorkbookDocument,
+  sheetId: DocumentId,
   orderedIds: readonly FloatingRef[],
-): { readonly charts: readonly ChartDocument[]; readonly drawings: readonly DrawingObject[] } {
+): WorkbookDocument {
+  const existingCharts = document.charts ?? [];
+  const existingDrawings = document.drawings ?? [];
   const chartZ = new Map<DocumentId, number>();
   const drawingZ = new Map<DocumentId, number>();
+  const inkZ = new Map<DocumentId, number>();
   orderedIds.forEach((entry, idx) => {
     if (entry.kind === 'chart') chartZ.set(entry.id, idx + 1);
-    else drawingZ.set(entry.id, idx + 1);
+    else if (entry.kind === 'drawing') drawingZ.set(entry.id, idx + 1);
+    else inkZ.set(entry.id, idx + 1);
   });
-  return {
-    charts: existingCharts.map(chart => {
-      const z = chartZ.get(chart.id);
-      if (z === undefined || z === chart.placement.zIndex) return chart;
-      return { ...chart, placement: { ...chart.placement, zIndex: z } };
-    }),
-    drawings: existingDrawings.map(drawing => {
-      const z = drawingZ.get(drawing.id);
-      if (z === undefined || z === drawing.placement.zIndex) return drawing;
-      return { ...drawing, placement: { ...drawing.placement, zIndex: z } };
-    }),
-  };
+
+  const nextCharts = existingCharts.map(chart => {
+    const z = chartZ.get(chart.id);
+    if (z === undefined || z === chart.placement.zIndex) return chart;
+    return { ...chart, placement: { ...chart.placement, zIndex: z } };
+  });
+  const nextDrawings = existingDrawings.map(drawing => {
+    const z = drawingZ.get(drawing.id);
+    if (z === undefined || z === drawing.placement.zIndex) return drawing;
+    return { ...drawing, placement: { ...drawing.placement, zIndex: z } };
+  });
+
+  let inkChanged = false;
+  const nextSheets = document.sheets.map(s => {
+    if (s.id !== sheetId || !s.inkStrokes?.length) return s;
+    const nextInk: InkStroke[] = s.inkStrokes.map(stroke => {
+      const z = inkZ.get(stroke.id);
+      if (z === undefined || z === stroke.zIndex) return stroke;
+      inkChanged = true;
+      return { ...stroke, zIndex: z };
+    });
+    return inkChanged ? { ...s, inkStrokes: nextInk } : s;
+  });
+
+  const baseDoc = inkChanged ? { ...document, sheets: nextSheets } : document;
+  return replaceDrawingsAndMedia(baseDoc, nextDrawings, document.media, nextCharts);
 }
 
-export function reorderDrawing(
-  basis: WorkbookSnapshot,
-  drawingId: DocumentId,
+export function reorderSheetFloating(
+  document: WorkbookDocument,
+  sheetId: DocumentId,
+  isUnit: (entry: FloatingRef) => boolean,
   action: DrawingReorderAction,
-): StructureCommand {
-  const existingDrawings = basis.document.drawings ?? [];
-  const existingCharts = basis.document.charts ?? [];
-  const current = existingDrawings.find(item => item.id === drawingId);
-  requireDocument(current, 'Drawing no longer exists.');
-  const sheetId = current.placement.sheetId;
-
-  const combined = collectSheetFloatingRefs(basis.document, sheetId, drawingId);
-  const unitIdSet = new Set<DocumentId>(
-    current.groupId
-      ? combined.filter(e => e.kind === 'drawing' && e.groupId === current.groupId).map(e => e.id)
-      : [drawingId],
-  );
-  const isUnit = (entry: FloatingRef) => entry.kind === 'drawing' && unitIdSet.has(entry.id);
+  includeDrawingId?: DocumentId,
+): WorkbookDocument {
+  const combined = collectSheetFloatingRefs(document, sheetId, includeDrawingId);
   const unitEntries = combined.filter(isUnit);
   const rest = combined.filter(entry => !isUnit(entry));
 
@@ -589,12 +623,35 @@ export function reorderDrawing(
     }
   }
 
-  const { charts: nextCharts, drawings: nextDrawings } = applyOrderedZIndices(existingCharts, existingDrawings, ordered);
+  return applyOrderedZIndices(document, sheetId, ordered);
+}
 
+export function reorderDrawing(
+  basis: WorkbookSnapshot,
+  drawingId: DocumentId,
+  action: DrawingReorderAction,
+): StructureCommand {
+  const existingDrawings = basis.document.drawings ?? [];
+  const current = existingDrawings.find(item => item.id === drawingId);
+  requireDocument(current, 'Drawing no longer exists.');
+  const sheetId = current.placement.sheetId;
+  const combined = collectSheetFloatingRefs(basis.document, sheetId, drawingId);
+  const unitIdSet = new Set<DocumentId>(
+    current.groupId
+      ? combined.filter(e => e.kind === 'drawing' && e.groupId === current.groupId).map(e => e.id)
+      : [drawingId],
+  );
+  const nextDoc = reorderSheetFloating(
+    basis.document,
+    sheetId,
+    entry => entry.kind === 'drawing' && unitIdSet.has(entry.id),
+    action,
+    drawingId,
+  );
   return {
     kind: 'structure',
     label: 'Reorder Drawing',
-    document: replaceDrawingsAndMedia(basis.document, nextDrawings, basis.document.media, nextCharts),
+    document: nextDoc,
   };
 }
 
@@ -1096,6 +1153,35 @@ export function updateShapesTextStyle(
   };
 }
 
+export function stepShapesFontSize(
+  basis: WorkbookSnapshot,
+  drawingIds: readonly DocumentId[],
+  direction: 1 | -1,
+): StructureCommand {
+  let currentDoc = basis.document;
+  for (const drawingId of drawingIds) {
+    const shape = (currentDoc.drawings ?? []).find(
+      (item): item is ShapeObject => item.id === drawingId && item.kind === 'shape',
+    );
+    if (!shape) continue;
+    const stepped = stepWholeShapeFontSize(
+      shape.text ?? '',
+      shape.textRuns,
+      shape.textStyle,
+      direction,
+    );
+    currentDoc = updateShapeStyle({ ...basis, document: currentDoc }, drawingId, {
+      textStyle: stepped.textStyle,
+      textRuns: stepped.textRuns ?? null,
+    }).document;
+  }
+  return {
+    kind: 'structure',
+    label: direction > 0 ? 'Increase Font Size' : 'Decrease Font Size',
+    document: currentDoc,
+  };
+}
+
 export function updateShapeText(
   basis: WorkbookSnapshot,
   drawingId: DocumentId,
@@ -1554,12 +1640,13 @@ export function groupDrawings(
   const rest = combined.filter(entry => !isTarget(entry));
   const insertAt = combined.slice(0, lastTargetIdx + 1).filter(entry => !isTarget(entry)).length;
   const ordered = [...rest.slice(0, insertAt), ...unitEntries, ...rest.slice(insertAt)];
-  const { charts: nextCharts, drawings: nextDrawings } = applyOrderedZIndices(existingCharts, groupedDrawings, ordered);
+  const docWithGroups = replaceDrawingsAndMedia(basis.document, groupedDrawings, basis.document.media, existingCharts);
+  const nextDoc = applyOrderedZIndices(docWithGroups, sheetId, ordered);
 
   return {
     kind: 'structure',
     label: 'Group Objects',
-    document: replaceDrawingsAndMedia(basis.document, nextDrawings, basis.document.media, nextCharts),
+    document: nextDoc,
   };
 }
 

@@ -1,4 +1,5 @@
 import type { DrawingTextRun, DrawingTextStyle } from './drawing';
+import { stepFontSizeValue } from './formats/appearance';
 
 export type DrawingTextStylePatchMap = {
   readonly [K in keyof DrawingTextStyle]?: DrawingTextStyle[K] | undefined;
@@ -194,6 +195,90 @@ export function updateTextPreservingRuns(
     });
   }
   return normalizeTextRuns(nextRuns);
+}
+
+export function stepFontSizeInTextRange(
+  text: string,
+  existingRuns: readonly DrawingTextRun[] | undefined,
+  baseSize: number,
+  rawStart: number,
+  rawEnd: number,
+  direction: 1 | -1,
+): DrawingTextRun[] {
+  const start = Math.max(0, Math.min(text.length, Math.min(rawStart, rawEnd)));
+  const end = Math.max(0, Math.min(text.length, Math.max(rawStart, rawEnd)));
+  const runs = resolvedTextRuns(text, existingRuns);
+  if (start >= end || runs.length === 0) return runs;
+
+  const result: DrawingTextRun[] = [];
+  let cursor = 0;
+  for (const run of runs) {
+    const runStart = cursor;
+    const runEnd = cursor + run.text.length;
+    cursor = runEnd;
+
+    if (runEnd <= start || runStart >= end) {
+      result.push(run);
+      continue;
+    }
+
+    if (runStart < start) {
+      result.push({
+        text: run.text.slice(0, start - runStart),
+        ...(run.style ? { style: run.style } : {}),
+      });
+    }
+
+    const overlapStart = Math.max(0, start - runStart);
+    const overlapEnd = Math.min(run.text.length, end - runStart);
+    const currentSize = run.style?.fontSize ?? baseSize;
+    const nextSize = stepFontSizeValue(currentSize, direction);
+    const nextStyle = cleanStyle({ ...run.style, fontSize: nextSize });
+    result.push({
+      text: run.text.slice(overlapStart, overlapEnd),
+      ...(nextStyle ? { style: nextStyle } : {}),
+    });
+
+    if (runEnd > end) {
+      result.push({
+        text: run.text.slice(end - runStart),
+        ...(run.style ? { style: run.style } : {}),
+      });
+    }
+  }
+  return normalizeTextRuns(result);
+}
+
+export function stepWholeShapeFontSize(
+  _text: string,
+  existingRuns: readonly DrawingTextRun[] | undefined,
+  baseStyle: DrawingTextStyle | undefined,
+  direction: 1 | -1,
+): { readonly textStyle: DrawingTextStyle; readonly textRuns: DrawingTextRun[] | undefined } {
+  const baseSize = baseStyle?.fontSize ?? 11;
+  const nextBaseSize = stepFontSizeValue(baseSize, direction);
+  const nextTextStyle: DrawingTextStyle = { ...baseStyle, fontSize: nextBaseSize };
+  if (!existingRuns || existingRuns.length === 0) {
+    return { textStyle: nextTextStyle, textRuns: undefined };
+  }
+
+  const mapped = existingRuns.map(run => {
+    const explicitSize = run.style?.fontSize;
+    if (explicitSize === undefined) return run;
+    const stepped = stepFontSizeValue(explicitSize, direction);
+    if (stepped === nextBaseSize) {
+      const { fontSize: _drop, ...restStyle } = run.style ?? {};
+      const cleaned = cleanStyle(restStyle as DrawingTextStyle);
+      return cleaned ? { text: run.text, style: cleaned } : { text: run.text };
+    }
+    return { text: run.text, style: { ...run.style, fontSize: stepped } };
+  });
+  const normalized = normalizeTextRuns(mapped);
+  const hasAnyRunStyle = normalized.some(r => r.style && Object.keys(r.style).length > 0);
+  return {
+    textStyle: nextTextStyle,
+    textRuns: hasAnyRunStyle ? normalized : undefined,
+  };
 }
 
 export function getEffectiveStyleAtRange(

@@ -65,7 +65,7 @@ test('ribbon tabs, groups and flyout commands follow the captured desktop order'
   for (const [tab, groups] of Object.entries(ribbon.panels)) {
     const panel = await openTab(page, tab);
     await expect(panel.locator('> fieldset > legend')).toHaveText(groups);
-    expect(await panel.locator('.ribbon-command .ribbon-glyph').count()).toBeGreaterThan(0);
+    expect(await panel.locator('.ribbon-command .ribbon-glyph, .draw-ribbon-tool svg').count()).toBeGreaterThan(0);
     // Every flyout trigger is named, carries the disclosure chevron and opens a menu.
     for (const trigger of await panel.locator('button[aria-haspopup="menu"]').evaluateAll(nodes =>
       nodes.map(node => ({ label: node.getAttribute('aria-label') ?? '', chevron: !!node.querySelector('.ribbon-chevron') })))) {

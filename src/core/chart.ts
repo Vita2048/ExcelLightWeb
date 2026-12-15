@@ -288,6 +288,9 @@ export interface ChartDocument {
   readonly paletteId: string;
   readonly chartAreaStyle?: ChartShapeStyle;
   readonly plotAreaStyle?: ChartShapeStyle;
+  readonly altText?: string;
+  readonly decorative?: boolean;
+  readonly groupId?: DocumentId;
 }
 
 const chartTypeSet: ReadonlySet<string> = new Set(chartTypes);

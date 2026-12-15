@@ -299,10 +299,28 @@ export const pictureStylePresets: readonly PictureStyleGalleryItem[] = [
     effects: { preset: 'soft-edge-rect', softEdges: 10 },
   },
   {
+    id: 'double-frame-black',
+    label: 'Double Frame, Black',
+    border: { colorRgb: '0F172A', width: 4 },
+    effects: { preset: 'double-frame-black', bevel: 'circle', shadow: 'outer-br' },
+  },
+  {
+    id: 'thick-matte-black',
+    label: 'Thick Matte, Black',
+    border: { colorRgb: '000000', width: 7 },
+    effects: { preset: 'thick-matte-black', shadow: 'outer-br' },
+  },
+  {
     id: 'simple-frame-black',
     label: 'Simple Frame, Black',
     border: { colorRgb: '111827', width: 4 },
     effects: { preset: 'simple-frame-black', shadow: 'outer-br' },
+  },
+  {
+    id: 'bevel-oval-black',
+    label: 'Bevel Oval, Black',
+    border: { colorRgb: '111827', width: 4 },
+    effects: { preset: 'bevel-oval-black', borderRadius: '9999px', bevel: 'circle', shadow: 'persp-below' },
   },
   {
     id: 'compound-frame-black',
@@ -317,10 +335,27 @@ export const pictureStylePresets: readonly PictureStyleGalleryItem[] = [
     effects: { preset: 'moderate-frame-black', shadow: 'persp-below' },
   },
   {
-    id: 'metal-oval',
-    label: 'Metal Oval',
-    border: { colorRgb: '9CA3AF', width: 4 },
-    effects: { preset: 'metal-oval', borderRadius: '9999px', bevel: 'circle', shadow: 'persp-below' },
+    id: 'center-shadow-rect',
+    label: 'Center Shadow Rectangle',
+    effects: { preset: 'center-shadow-rect', shadow: 'outer-center' },
+  },
+  {
+    id: 'rounded-diagonal-white',
+    label: 'Rounded Diagonal Corner, White',
+    border: { colorRgb: 'FFFFFF', width: 4 },
+    effects: { preset: 'rounded-diagonal-white', borderRadius: '10px 0 10px 0', shadow: 'outer-br' },
+  },
+  {
+    id: 'snip-diagonal-white',
+    label: 'Snip Diagonal Corner, White',
+    border: { colorRgb: 'FFFFFF', width: 4 },
+    effects: { preset: 'snip-diagonal-white', bevel: 'cross', shadow: 'outer-br' },
+  },
+  {
+    id: 'relaxed-perspective-white',
+    label: 'Relaxed Perspective, White',
+    border: { colorRgb: 'FFFFFF', width: 4 },
+    effects: { preset: 'relaxed-perspective-white', rotation3d: 'persp-relaxed', shadow: 'persp-lr' },
   },
   {
     id: 'rotated-white',
@@ -333,6 +368,64 @@ export const pictureStylePresets: readonly PictureStyleGalleryItem[] = [
     label: 'Perspective Shadow, White',
     border: { colorRgb: 'F3F4F6', width: 3 },
     effects: { preset: 'bevel-perspective', bevel: 'soft-round', shadow: 'persp-lr' },
+  },
+  {
+    id: 'perspective-contrasted-white',
+    label: 'Perspective Contrasted, White',
+    border: { colorRgb: 'FFFFFF', width: 4 },
+    effects: { preset: 'perspective-contrasted-white', rotation3d: 'persp-contrasted-l', shadow: 'persp-ul' },
+  },
+  {
+    id: 'metal-oval',
+    label: 'Metal Oval',
+    border: { colorRgb: '9CA3AF', width: 4 },
+    effects: { preset: 'metal-oval', borderRadius: '9999px', bevel: 'circle', shadow: 'persp-below' },
+  },
+  {
+    id: 'bevel-rectangle',
+    label: 'Bevel Rectangle',
+    effects: { preset: 'bevel-rectangle', bevel: 'relaxed-inset', shadow: 'outer-br' },
+  },
+  {
+    id: 'rotated-black',
+    label: 'Rotated, Black',
+    border: { colorRgb: '111827', width: 4 },
+    effects: { preset: 'rotated-black', rotation3d: 'persp-moderately-l', shadow: 'outer-br' },
+  },
+  {
+    id: 'reflected-bevel-white',
+    label: 'Reflected Bevel, White',
+    border: { colorRgb: 'FFFFFF', width: 3 },
+    effects: { preset: 'reflected-bevel-white', bevel: 'soft-round', reflection: 'tight-touch' },
+  },
+  {
+    id: 'rotated-perspective-white',
+    label: 'Rotated Perspective, White',
+    border: { colorRgb: 'FFFFFF', width: 4 },
+    effects: { preset: 'rotated-perspective-white', rotation3d: 'persp-front', shadow: 'persp-lr' },
+  },
+  {
+    id: 'reflected-bevel-black',
+    label: 'Reflected Bevel, Black',
+    border: { colorRgb: '111827', width: 4 },
+    effects: { preset: 'reflected-bevel-black', bevel: 'hard-edge', reflection: 'half-touch' },
+  },
+  {
+    id: 'reflected-rounded-black',
+    label: 'Reflected Rounded, Black',
+    border: { colorRgb: '1F2937', width: 4 },
+    effects: { preset: 'reflected-rounded-black', borderRadius: '10px', reflection: 'tight-touch' },
+  },
+  {
+    id: 'soft-edge-oval',
+    label: 'Soft Edge Oval',
+    effects: { preset: 'soft-edge-oval', borderRadius: '9999px', softEdges: 12 },
+  },
+  {
+    id: 'glow-oval-black',
+    label: 'Soft Matte Oval, Black',
+    border: { colorRgb: '374151', width: 5 },
+    effects: { preset: 'glow-oval-black', borderRadius: '9999px', shadow: 'outer-center' },
   },
 ];
 

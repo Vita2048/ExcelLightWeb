@@ -30,7 +30,7 @@ import {
 } from '../features/formatting/QuickConditionalFormatDialog';
 import { FormatCellsDialog, type FormatTab } from '../features/formatting/FormatCellsDialog';
 import { activeFormatBrush, captureFormatBrush, formatStyles, paintStyles, type FormatBrush } from '../application/style-commands';
-import { underlinePatch, updateAppearance, type AppearancePatch } from '../core/formats/appearance';
+import { stepFontSizeValue, underlinePatch, updateAppearance, type AppearancePatch } from '../core/formats/appearance';
 import { changeDimensions, changeSheet, editAxis } from '../application/structure-commands';
 import type { FilterComparisonOp, FilterCondition } from '../core/workbook';
 import {
@@ -169,10 +169,8 @@ import {
 import type { SparklineRibbonProps } from '../features/sparklines/SparklineRibbon';
 import {
   createChart,
-  deleteChart,
   moveChartToSheet,
   moveResizeChart,
-  reorderChart,
   updateChart,
   type ChartReorderAction,
   type ChartUpdatePatch,
@@ -183,9 +181,7 @@ import {
   compressPictures,
   convertShapePreset,
   deleteDrawing,
-  deleteDrawings,
   duplicateDrawing,
-  groupDrawings,
   insertConnector,
   insertPicture,
   insertShape,
@@ -195,11 +191,10 @@ import {
   setAllDrawingsHidden,
   setPictureInCell,
   setShapePictureFill,
-  ungroupDrawings,
+  stepShapesFontSize,
   updateConnector,
   updateDrawingMeta,
   updateDrawingPlacement,
-  updateDrawingsPlacement,
   updatePictureStyle,
   updateShapeStyle,
   updateShapesStyle,
@@ -213,8 +208,24 @@ import {
   type PictureStylePatch,
   type ShapeStylePatch,
 } from '../application/drawing-commands';
+import {
+  canRotateFloatingSelection,
+  deleteFloatingObjects,
+  expandFloatingGroupRefs,
+  groupFloatingObjects,
+  pasteFloatingObjects,
+  reorderFloatingObjects,
+  ungroupFloatingObjects,
+  updateFloatingPlacements,
+  type FloatingClipboardPayload,
+  type FloatingObjectRef,
+} from '../application/floating-commands';
 import type { PictureInsertMode } from '../features/drawings/InsertIllustrationsRibbon';
-import { applyStyleToTextRange, getEffectiveStyleAtRange } from '../core/shape-text-runs';
+import {
+  applyStyleToTextRange,
+  getEffectiveStyleAtRange,
+  stepFontSizeInTextRange,
+} from '../core/shape-text-runs';
 import { readPictureFile } from '../features/drawings/picture-file';
 import { compressPictureAsset } from '../features/drawings/picture-compress';
 import { CompressPicturesDialog, type CompressPicturesSubmit } from '../features/drawings/CompressPicturesDialog';
@@ -228,15 +239,44 @@ import {
   type FormatShapeCategory,
   type FormatShapeSection,
 } from '../features/drawings/FormatShapePane';
-import { PictureAltTextDialog } from '../features/drawings/PictureAltTextDialog';
 import type { DrawingAlignAction, DrawingRotateAction, PictureFormatRibbonProps } from '../features/drawings/PictureFormatRibbon';
 import type { ShapeFormatRibbonProps } from '../features/drawings/ShapeFormatRibbon';
 import { SelectionPane } from '../features/drawings/SelectionPane';
+import {
+  flipStrokeAboutCenter,
+  inkSelectionBounds,
+  inkStrokeBounds,
+  rotateStrokeAboutCenter,
+  scaleInkPoints,
+  type InkBounds,
+  type InkPoint,
+  type InkStroke,
+} from '../core/ink';
+import {
+  addInkStroke,
+  duplicateInkStrokes,
+  eraseInkStrokes,
+  reorderInkStrokes,
+  updateInkStrokes,
+  type InkReorderAction,
+  type InkStrokePatch,
+} from '../application/ink-commands';
+import { defaultDrawPenSlots, type DrawPenSlot, type DrawToolMode } from '../features/draw/draw-presets';
+import type { DrawRibbonProps } from '../features/draw/DrawRibbon';
+import {
+  FormatInkPane,
+  type FormatInkCategory,
+  type FormatInkSection,
+} from '../features/draw/FormatInkPane';
 import { formatAbsoluteAreaRef, inferChartSeriesFromSource, resolveChartData, resolveFormulaExtent, transposeChartSeries } from '../charts/chart-data';
 import { chartRangeHighlights } from '../charts/chart-highlights';
 import { buildComboPresetOverrides, InsertChartDialog, type ComboSeriesOverride } from '../features/charts/InsertChartDialog';
 import { MoveChartDialog, SelectDataDialog, type SelectDataPickTarget } from '../features/charts/ChartDialogs';
-import { FormatChartPane } from '../features/charts/FormatChartPane';
+import {
+  FormatChartPane,
+  type FormatChartPaneSection,
+  type FormatChartPaneTab,
+} from '../features/charts/FormatChartPane';
 import { resetChartToStyle, type ChartSelectedElement } from '../features/charts/chart-chrome';
 import type { ComboPresetId, CoreChartCategoryTab } from '../features/charts/chart-catalog';
 import {
@@ -470,10 +510,10 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const [workspaceToRemove, setWorkspaceToRemove] = useState<LocalWorkspaceRecord>();
   const [fileMessage, setFileMessage] = useState<{ title: string; message: string }>();
   const [xlsxReport, setXlsxReport] = useState<{ title: string; issues: readonly ExchangeIssue[] }>();
-  const [selectedChartId, setSelectedChartId] = useState<DocumentId | undefined>(undefined);
+  const [selectedChartIds, setSelectedChartIds] = useState<readonly DocumentId[]>([]);
   const [selectedChartElement, setSelectedChartElement] = useState<ChartSelectedElement>({ kind: 'chartArea' });
   const [selectedDrawingIds, setSelectedDrawingIds] = useState<readonly DocumentId[]>([]);
-  const [lastUngroupedIds, setLastUngroupedIds] = useState<readonly DocumentId[]>([]);
+  const [lastUngroupedRefs, setLastUngroupedRefs] = useState<readonly FloatingObjectRef[]>([]);
   const [drawingCropMode, setDrawingCropMode] = useState(false);
   const [editPointsDrawingId, setEditPointsDrawingId] = useState<DocumentId | undefined>(undefined);
   const [shapeTextSelection, setShapeTextSelection] = useState<{
@@ -488,23 +528,37 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const [autoEditDrawingId, setAutoEditDrawingId] = useState<DocumentId | undefined>(undefined);
   const [drawingSnapToGrid, setDrawingSnapToGrid] = useState(false);
   const [drawingSnapToShape, setDrawingSnapToShape] = useState(false);
-  const [altTextDrawingId, setAltTextDrawingId] = useState<DocumentId | undefined>(undefined);
+  const paneRequestSeqRef = useRef(0);
   const [compressDialogDrawingId, setCompressDialogDrawingId] = useState<DocumentId | undefined>(undefined);
   const [formatPicturePane, setFormatPicturePane] = useState<{
     readonly category: FormatPictureCategory;
     readonly section?: FormatPictureSection;
+    readonly seq?: number;
   } | undefined>(undefined);
   const [formatShapePane, setFormatShapePane] = useState<{
     readonly category: FormatShapeCategory;
     readonly section?: FormatShapeSection;
+    readonly seq?: number;
+  } | undefined>(undefined);
+  const [drawTool, setDrawTool] = useState<DrawToolMode>('select');
+  const [penSlots, setPenSlots] = useState<readonly DrawPenSlot[]>(defaultDrawPenSlots);
+  const [activePenSlotId, setActivePenSlotId] = useState<string>('pen-primary');
+  const [selectedInkIds, setSelectedInkIds] = useState<readonly DocumentId[]>([]);
+  const [formatInkPane, setFormatInkPane] = useState<{
+    readonly category: FormatInkCategory;
+    readonly section?: FormatInkSection;
+    readonly seq?: number;
   } | undefined>(undefined);
   const [drawingHyperlinkId, setDrawingHyperlinkId] = useState<DocumentId | undefined>(undefined);
-  const [drawingClipboard, setDrawingClipboard] = useState<{
-    readonly mode: 'copy' | 'cut';
-    readonly drawing: DrawingObject;
-    readonly media?: MediaAsset;
-  } | undefined>(undefined);
+  const [floatingClipboard, setFloatingClipboard] = useState<
+    ({ readonly mode: 'copy' | 'cut' } & FloatingClipboardPayload) | undefined
+  >(undefined);
   const [formatChartPaneOpen, setFormatChartPaneOpen] = useState(false);
+  const [formatChartPaneNav, setFormatChartPaneNav] = useState<{
+    readonly tab?: FormatChartPaneTab;
+    readonly section?: FormatChartPaneSection;
+    readonly seq?: number;
+  } | undefined>(undefined);
   const [formatChartPaneWidth, setFormatChartPaneWidth] = useState(300);
   const formatChartResize = useRef<{ readonly id: number; readonly startX: number; readonly startWidth: number } | undefined>(undefined);
   const [selectDataModal, setSelectDataModal] = useState<{
@@ -1092,18 +1146,23 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     setValidationCircleSheets(new Set());
     setValidationDialogDraft(undefined);
     setValidationViolation(undefined);
-    setSelectedChartId(undefined);
+    setSelectedChartIds([]);
     setSelectedDrawingIds([]);
-    setLastUngroupedIds([]);
+    setLastUngroupedRefs([]);
     setDrawingCropMode(false);
     setPendingDrawTool(undefined);
     setSelectObjectsMode(false);
     setSelectionPaneOpen(false);
     setAutoEditDrawingId(undefined);
-    setAltTextDrawingId(undefined);
     setCompressDialogDrawingId(undefined);
     setFormatPicturePane(undefined);
-    setDrawingClipboard(undefined);
+    setFormatShapePane(undefined);
+    setFormatInkPane(undefined);
+    setFormatChartPaneOpen(false);
+    setFormatChartPaneNav(undefined);
+    setSelectedInkIds([]);
+    setDrawTool('select');
+    setFloatingClipboard(undefined);
     setAuditArrows([]);
     setWatchEntries([]);
     setEvaluateFormulaTarget(undefined);
@@ -1617,8 +1676,11 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     }
     editing.selectionChanged();
     setBorderTool(undefined);
-    setSelectedChartId(undefined);
+    setSelectedChartIds([]);
     setSelectedDrawingIds([]);
+    setSelectedInkIds([]);
+    setFormatInkPane(undefined);
+    setDrawTool('select');
     setDrawingCropMode(false);
     setPendingDrawTool(undefined);
     setSelectObjectsMode(false);
@@ -1659,8 +1721,11 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   function goTo(value: string) {
     const point = parseAddress(value);
     if (!point || !worksheet.current?.goTo(point)) return false;
-    setSelectedChartId(undefined);
+    setSelectedChartIds([]);
     setSelectedDrawingIds([]);
+    setSelectedInkIds([]);
+    setFormatInkPane(undefined);
+    setDrawTool('select');
     setDrawingCropMode(false);
     setPendingDrawTool(undefined);
     setSelectObjectsMode(false);
@@ -2063,7 +2128,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     }, makeId);
     applyStructure(basis, cmd);
     const inserted = cmd.document.charts?.[prevCount];
-    if (inserted) setSelectedChartId(inserted.id);
+    if (inserted) setSelectedChartIds([inserted.id]);
     setInsertChartDraft(undefined);
   }
 
@@ -2083,11 +2148,12 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   function handleChartDelete(chartId: DocumentId) {
     if (!editing.commit()) return;
     const basis = session.capture();
-    applyStructure(basis, deleteChart(basis, chartId));
-    if (selectedChartId === chartId) {
-      setSelectedChartId(undefined);
-      setFormatChartPaneOpen(false);
-    }
+    const chartSet = new Set(selectedChartIds);
+    const refsToDelete: readonly FloatingObjectRef[] = chartSet.has(chartId) && selectedFloatingRefs.length > 1
+      ? selectedFloatingRefs
+      : expandRefsToList(expandFloatingGroupRefs(basis.document, sheet.id, [{ kind: 'chart', id: chartId }]));
+    applyStructure(basis, deleteFloatingObjects(basis, sheet.id, refsToDelete));
+    clearDeletedSelection(refsToDelete);
   }
 
   function handleUpdateChart(chartId: DocumentId, patch: ChartUpdatePatch) {
@@ -2099,7 +2165,11 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   function handleReorderChart(chartId: DocumentId, action: ChartReorderAction) {
     if (!editing.commit()) return;
     const basis = session.capture();
-    applyStructure(basis, reorderChart(basis, chartId, action));
+    const chartSet = new Set(selectedChartIds);
+    const refs: readonly FloatingObjectRef[] = chartSet.has(chartId) && selectedFloatingRefs.length > 1
+      ? selectedFloatingRefs
+      : [{ kind: 'chart', id: chartId }];
+    applyStructure(basis, reorderFloatingObjects(basis, sheet.id, refs, action));
   }
 
   function handleResetChartToStyle(chartId: DocumentId) {
@@ -2139,7 +2209,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         setDrawingCropMode(false);
         focusGrid();
       } else if (inserted) {
-        setSelectedChartId(undefined);
+        setSelectedChartIds([]);
         setFormatChartPaneOpen(false);
         setSelectedDrawingIds([inserted.id]);
         setDrawingCropMode(false);
@@ -2161,61 +2231,141 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     applyStructure(basis, updatePictureStyle(basis, drawingId, patch), undefined, true);
   }
 
-  function handleUpdateDrawingsPlacement(
-    updates: readonly { readonly id: DocumentId; readonly patch: Partial<DrawingPlacement> }[],
-    label?: string,
+  function expandRefsToList(expanded: {
+    readonly drawingIds: ReadonlySet<DocumentId>;
+    readonly chartIds: ReadonlySet<DocumentId>;
+    readonly inkIds: ReadonlySet<DocumentId>;
+  }): FloatingObjectRef[] {
+    return [
+      ...[...expanded.drawingIds].map(id => ({ kind: 'drawing' as const, id })),
+      ...[...expanded.chartIds].map(id => ({ kind: 'chart' as const, id })),
+      ...[...expanded.inkIds].map(id => ({ kind: 'ink' as const, id })),
+    ];
+  }
+
+  function clearDeletedSelection(refs: readonly FloatingObjectRef[]) {
+    const dDel = new Set(refs.filter(r => r.kind === 'drawing').map(r => r.id));
+    const cDel = new Set(refs.filter(r => r.kind === 'chart').map(r => r.id));
+    const iDel = new Set(refs.filter(r => r.kind === 'ink').map(r => r.id));
+    if (dDel.size > 0) {
+      setSelectedDrawingIds(cur => cur.filter(id => !dDel.has(id)));
+      setDrawingCropMode(false);
+    }
+    if (cDel.size > 0) {
+      setSelectedChartIds(cur => {
+        const next = cur.filter(id => !cDel.has(id));
+        if (next.length !== 1) setFormatChartPaneOpen(false);
+        return next;
+      });
+    }
+    if (iDel.size > 0) {
+      setSelectedInkIds(cur => cur.filter(id => !iDel.has(id)));
+    }
+  }
+
+  function handleUpdateFloatingPlacements(
+    updates: {
+      readonly drawings?: readonly { readonly id: DocumentId; readonly patch: Partial<DrawingPlacement> }[];
+      readonly charts?: readonly { readonly id: DocumentId; readonly patch: Partial<ChartPlacement> }[];
+      readonly ink?: readonly { readonly id: DocumentId; readonly points: readonly InkPoint[] }[];
+    },
+    label = 'Move/Resize Objects',
   ) {
-    if (updates.length === 0 || !editing.commit()) return;
+    const count = (updates.drawings?.length ?? 0) + (updates.charts?.length ?? 0) + (updates.ink?.length ?? 0);
+    if (count === 0 || !editing.commit()) return;
     const basis = session.capture();
-    applyStructure(basis, updateDrawingsPlacement(basis, updates, label), undefined, true);
+    applyStructure(basis, updateFloatingPlacements(basis, sheet.id, updates, label), undefined, true);
   }
 
   function handleAlignDrawings(alignment: DrawingAlignAction) {
-    if (selectedDrawings.length < 2) return;
-    const updates = worksheet.current?.alignDrawingsPlacement(selectedDrawings, alignment);
-    if (updates && updates.length > 0) {
-      handleUpdateDrawingsPlacement(updates, 'Align Objects');
+    if (selectedFloatingRefs.length < 2) return;
+    const result = worksheet.current?.alignFloatingObjects(
+      selectedDrawings,
+      selectedChartsOnSheet,
+      selectedInkStrokes,
+      alignment,
+    );
+    if (result && (result.drawings.length > 0 || result.charts.length > 0 || result.ink.length > 0)) {
+      handleUpdateFloatingPlacements(result, 'Align Objects');
     }
   }
 
   function handleRotateDrawings(action: DrawingRotateAction) {
-    if (selectedDrawings.length === 0) return;
-    const isSingleGroup = selectedDrawings.length >= 2 &&
-      selectedDrawings.every(p => p.groupId !== undefined && p.groupId === selectedDrawings[0]?.groupId);
-    const updates = worksheet.current?.rotateDrawingsPlacement(selectedDrawings, action, isSingleGroup);
-    if (updates && updates.length > 0) {
-      handleUpdateDrawingsPlacement(updates, 'Rotate Objects');
+    if (!canRotateFloating || selectedFloatingRefs.length === 0) return;
+    const result = worksheet.current?.rotateFloatingObjects(
+      selectedDrawings,
+      selectedInkStrokes,
+      action,
+      isSingleFloatingGroup,
+    );
+    if (result && (result.drawings.length > 0 || result.ink.length > 0)) {
+      handleUpdateFloatingPlacements(result, 'Rotate Objects');
     }
   }
 
-  function handleGroupPictures() {
-    if (!canGroupPictures || !editing.commit()) return;
+  function handleGroupFloating() {
+    if (!canGroupFloating || !editing.commit()) return;
     const basis = session.capture();
-    const ids = selectedDrawings.map(p => p.id);
-    applyStructure(basis, groupDrawings(basis, ids, makeId), undefined, true);
-    setLastUngroupedIds([]);
+    applyStructure(basis, groupFloatingObjects(basis, sheet.id, selectedFloatingRefs, makeId), undefined, true);
+    setLastUngroupedRefs([]);
   }
 
-  function handleUngroupPictures() {
-    const groupIds = [...new Set(selectedDrawings.map(p => p.groupId).filter((g): g is DocumentId => g !== undefined))];
-    if (groupIds.length === 0 || !editing.commit()) return;
+  function handleUngroupFloating() {
+    if (floatingGroupIds.length === 0 || !editing.commit()) return;
     const basis = session.capture();
-    const memberIds = sheetDrawings
-      .filter(p => p.groupId !== undefined && groupIds.includes(p.groupId) && !(p.kind === 'picture' && p.inCell) && !p.hidden)
-      .map(p => p.id);
-    applyStructure(basis, ungroupDrawings(basis, groupIds), undefined, true);
-    setLastUngroupedIds(memberIds);
+    const targetGroups = new Set(floatingGroupIds);
+    const memberRefs: FloatingObjectRef[] = [
+      ...sheetDrawings
+        .filter(d => d.groupId && targetGroups.has(d.groupId) && !(d.kind === 'picture' && d.inCell) && !d.hidden)
+        .map(d => ({ kind: 'drawing' as const, id: d.id })),
+      ...sheetCharts
+        .map(c => c.chart)
+        .filter(c => c.groupId && targetGroups.has(c.groupId))
+        .map(c => ({ kind: 'chart' as const, id: c.id })),
+      ...sheetInkStrokes
+        .filter(s => s.groupId && targetGroups.has(s.groupId) && !s.hidden)
+        .map(s => ({ kind: 'ink' as const, id: s.id })),
+    ];
+    applyStructure(basis, ungroupFloatingObjects(basis, sheet.id, floatingGroupIds), undefined, true);
+    setLastUngroupedRefs(memberRefs);
   }
 
-  function handleRegroupPictures() {
-    const validIds = lastUngroupedIds.filter(id =>
-      sheetDrawings.some(p => p.id === id && !(p.kind === 'picture' && p.inCell) && !p.hidden),
-    );
-    if (validIds.length < 2 || !editing.commit()) return;
+  function handleRegroupFloating() {
+    if (!canRegroupFloating || !editing.commit()) return;
+    const validDrawings = lastUngroupedRefs
+      .filter(r => r.kind === 'drawing' && sheetDrawings.some(d => d.id === r.id && !(d.kind === 'picture' && d.inCell) && !d.hidden))
+      .map(r => r.id);
+    const validCharts = lastUngroupedRefs
+      .filter(r => r.kind === 'chart' && sheetCharts.some(c => c.chart.id === r.id))
+      .map(r => r.id);
+    const validInk = lastUngroupedRefs
+      .filter(r => r.kind === 'ink' && sheetInkStrokes.some(s => s.id === r.id && !s.hidden))
+      .map(r => r.id);
+    const validRefs: FloatingObjectRef[] = [
+      ...validDrawings.map(id => ({ kind: 'drawing' as const, id })),
+      ...validCharts.map(id => ({ kind: 'chart' as const, id })),
+      ...validInk.map(id => ({ kind: 'ink' as const, id })),
+    ];
+    if (validRefs.length < 2) return;
     const basis = session.capture();
-    applyStructure(basis, groupDrawings(basis, validIds, makeId), undefined, true);
-    setSelectedDrawingIds(validIds);
-    setLastUngroupedIds([]);
+    applyStructure(basis, groupFloatingObjects(basis, sheet.id, validRefs, makeId), undefined, true);
+    setSelectedDrawingIds(validDrawings);
+    setSelectedChartIds(validCharts);
+    setSelectedInkIds(validInk);
+    setLastUngroupedRefs([]);
+  }
+
+  function handleReorderFloating(action: DrawingReorderAction, refs: readonly FloatingObjectRef[] = selectedFloatingRefs) {
+    if (refs.length === 0 || !editing.commit()) return;
+    const basis = session.capture();
+    applyStructure(basis, reorderFloatingObjects(basis, sheet.id, refs, action), undefined, true);
+  }
+
+  function handleDeleteFloating(refs: readonly FloatingObjectRef[] = selectedFloatingRefs) {
+    if (refs.length === 0 || !editing.commit()) return;
+    const basis = session.capture();
+    applyStructure(basis, deleteFloatingObjects(basis, sheet.id, refs));
+    clearDeletedSelection(refs);
   }
 
   function handleResetPicture(drawingId: DocumentId, resetSize = false) {
@@ -2228,6 +2378,15 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   function handleReorderDrawing(drawingId: DocumentId, action: DrawingReorderAction) {
     if (!editing.commit()) return;
     const basis = session.capture();
+    if (selectedDrawingSet.has(drawingId) && selectedFloatingRefs.length > 1) {
+      applyStructure(basis, reorderFloatingObjects(basis, sheet.id, selectedFloatingRefs, action), undefined, true);
+      return;
+    }
+    const current = basis.document.drawings?.find(d => d.id === drawingId);
+    if (current?.groupId) {
+      applyStructure(basis, reorderFloatingObjects(basis, sheet.id, [{ kind: 'drawing', id: drawingId }], action), undefined, true);
+      return;
+    }
     applyStructure(basis, reorderDrawing(basis, drawingId, action), undefined, true);
   }
 
@@ -2241,7 +2400,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       setDrawingCropMode(false);
       focusGrid();
     } else {
-      setSelectedChartId(undefined);
+      setSelectedChartIds([]);
       setFormatChartPaneOpen(false);
       setSelectedDrawingIds([drawingId]);
       setDrawingCropMode(false);
@@ -2307,20 +2466,24 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   function handleDeleteDrawing(drawingId: DocumentId) {
     if (!editing.commit()) return;
     const basis = session.capture();
+    const refs: readonly FloatingObjectRef[] = selectedDrawingSet.has(drawingId) && selectedFloatingRefs.length > 1
+      ? selectedFloatingRefs
+      : expandRefsToList(expandFloatingGroupRefs(basis.document, sheet.id, [{ kind: 'drawing', id: drawingId }]));
+    if (refs.length > 1) {
+      applyStructure(basis, deleteFloatingObjects(basis, sheet.id, refs));
+      clearDeletedSelection(refs);
+      return;
+    }
     applyStructure(basis, deleteDrawing(basis, drawingId));
-    setSelectedDrawingIds(current => current.filter(id => id !== drawingId));
-    setDrawingCropMode(false);
-    if (altTextDrawingId === drawingId) setAltTextDrawingId(undefined);
+    clearDeletedSelection([{ kind: 'drawing', id: drawingId }]);
   }
 
   function handleDeleteDrawings(drawingIds: readonly DocumentId[]) {
     if (drawingIds.length === 0 || !editing.commit()) return;
-    const basis = session.capture();
-    applyStructure(basis, deleteDrawings(basis, drawingIds));
-    const remove = new Set(drawingIds);
-    setSelectedDrawingIds(current => current.filter(id => !remove.has(id)));
-    setDrawingCropMode(false);
-    if (altTextDrawingId && remove.has(altTextDrawingId)) setAltTextDrawingId(undefined);
+    const refs: readonly FloatingObjectRef[] = selectedFloatingRefs.length > drawingIds.length
+      ? selectedFloatingRefs
+      : drawingIds.map(id => ({ kind: 'drawing' as const, id }));
+    handleDeleteFloating(refs);
   }
 
   function handleDuplicateDrawing(drawingId: DocumentId) {
@@ -2330,140 +2493,104 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     const cloned = command.document.drawings?.at(-1);
     applyStructure(basis, command, undefined, true);
     if (cloned) {
-      setSelectedChartId(undefined);
+      setSelectedChartIds([]);
       setFormatChartPaneOpen(false);
       setSelectedDrawingIds([cloned.id]);
+      setSelectedInkIds([]);
       setDrawingCropMode(false);
     }
+  }
+
+  function captureFloatingPayload(refs: readonly FloatingObjectRef[]): FloatingClipboardPayload | undefined {
+    if (refs.length === 0) return undefined;
+    const expanded = expandFloatingGroupRefs(snapshot.document, sheet.id, refs);
+    const drawings = (snapshot.document.drawings ?? []).filter(d => expanded.drawingIds.has(d.id));
+    const charts = (snapshot.document.charts ?? []).filter(c => expanded.chartIds.has(c.id));
+    const inkStrokes = sheetInkStrokes.filter(s => expanded.inkIds.has(s.id));
+    if (drawings.length + charts.length + inkStrokes.length === 0) return undefined;
+    const usedMediaIds = new Set<DocumentId>();
+    for (const d of drawings) {
+      if (d.kind === 'picture') usedMediaIds.add(d.mediaId);
+      else if (d.kind === 'shape' && d.fill?.kind === 'picture' && d.fill.mediaId) usedMediaIds.add(d.fill.mediaId);
+    }
+    const media = (snapshot.document.media ?? []).filter(m => usedMediaIds.has(m.id));
+    return { drawings, media, charts, inkStrokes };
+  }
+
+  function handleCopyFloating(refs: readonly FloatingObjectRef[] = selectedFloatingRefs) {
+    const payload = captureFloatingPayload(refs);
+    if (!payload) return;
+    editing.clearClipboard();
+    setFloatingClipboard({ mode: 'copy', ...payload });
+  }
+
+  function handleCutFloating(refs: readonly FloatingObjectRef[] = selectedFloatingRefs) {
+    const payload = captureFloatingPayload(refs);
+    if (!payload || !editing.commit()) return;
+    editing.clearClipboard();
+    setFloatingClipboard({ mode: 'cut', ...payload });
+    const expanded = expandFloatingGroupRefs(snapshot.document, sheet.id, refs);
+    const expandedRefs = expandRefsToList(expanded);
+    const basis = session.capture();
+    applyStructure(basis, deleteFloatingObjects(basis, sheet.id, expandedRefs));
+    clearDeletedSelection(expandedRefs);
   }
 
   function handleCopyDrawing(drawingId: DocumentId) {
-    const target = snapshot.document.drawings?.find(d => d.id === drawingId);
-    if (!target) return;
-    const asset = target.kind === 'picture'
-      ? snapshot.document.media?.find(m => m.id === target.mediaId)
-      : undefined;
-    if (target.kind === 'picture' && !asset) return;
-    editing.clearClipboard();
-    setDrawingClipboard({ mode: 'copy', drawing: target, ...(asset && { media: asset }) });
+    const refs: readonly FloatingObjectRef[] = selectedDrawingSet.has(drawingId) && selectedFloatingRefs.length > 1
+      ? selectedFloatingRefs
+      : [{ kind: 'drawing', id: drawingId }];
+    handleCopyFloating(refs);
   }
 
   function handleCutDrawing(drawingId: DocumentId) {
-    const target = snapshot.document.drawings?.find(d => d.id === drawingId);
-    if (!target) return;
-    const asset = target.kind === 'picture'
-      ? snapshot.document.media?.find(m => m.id === target.mediaId)
-      : undefined;
-    if (target.kind === 'picture' && !asset) return;
-    editing.clearClipboard();
-    setDrawingClipboard({ mode: 'cut', drawing: target, ...(asset && { media: asset }) });
-    handleDeleteDrawing(drawingId);
+    const refs: readonly FloatingObjectRef[] = selectedDrawingSet.has(drawingId) && selectedFloatingRefs.length > 1
+      ? selectedFloatingRefs
+      : [{ kind: 'drawing', id: drawingId }];
+    handleCutFloating(refs);
   }
 
-  function handlePasteDrawing() {
-    if (!drawingClipboard) return;
+  function handleCopyChart(chartId: DocumentId) {
+    const refs: readonly FloatingObjectRef[] = selectedChartIds.includes(chartId) && selectedFloatingRefs.length > 1
+      ? selectedFloatingRefs
+      : [{ kind: 'chart', id: chartId }];
+    handleCopyFloating(refs);
+  }
+
+  function handleCutChart(chartId: DocumentId) {
+    const refs: readonly FloatingObjectRef[] = selectedChartIds.includes(chartId) && selectedFloatingRefs.length > 1
+      ? selectedFloatingRefs
+      : [{ kind: 'chart', id: chartId }];
+    handleCutFloating(refs);
+  }
+
+  function handlePasteFloating() {
+    if (!floatingClipboard) return;
     if (!editing.commit()) return;
     const basis = session.capture();
-    const anchor = selection.anchor;
-    const source = drawingClipboard.drawing;
-    const placement = {
-      sheetId: sheet.id,
-      row: anchor.row,
-      column: anchor.column,
-      offsetX: source.placement.sheetId === sheet.id ? Math.min(4096, source.placement.offsetX + 18) : 0,
-      offsetY: source.placement.sheetId === sheet.id ? Math.min(4096, source.placement.offsetY + 18) : 0,
-      width: source.placement.width,
-      height: source.placement.height,
-      ...(source.placement.mode !== undefined && { mode: source.placement.mode }),
-      ...(source.placement.rotation !== undefined && { rotation: source.placement.rotation }),
-      ...(source.placement.flipH !== undefined && { flipH: source.placement.flipH }),
-      ...(source.placement.flipV !== undefined && { flipV: source.placement.flipV }),
-    };
-
-    let finalCommand: StructureCommand;
-    if (source.kind === 'picture') {
-      const asset = drawingClipboard.media;
-      if (!asset) return;
-      const command = insertPicture(basis, {
-        media: {
-          id: asset.id,
-          mimeType: asset.mimeType,
-          dataBase64: asset.dataBase64,
-          width: asset.width,
-          height: asset.height,
-          ...(asset.fileName ? { fileName: asset.fileName } : {}),
-        },
-        placement,
-        lockAspectRatio: source.lockAspectRatio ?? true,
-        ...(source.altText ? { altText: source.altText } : {}),
-      }, makeId);
-      const inserted = command.document.drawings?.at(-1);
-      finalCommand = command;
-      if (inserted && (source.crop || source.border || source.opacity !== undefined)) {
-        const nextBasis = { ...basis, document: command.document };
-        finalCommand = {
-          ...updatePictureStyle(nextBasis, inserted.id, {
-            ...(source.crop && { crop: source.crop }),
-            ...(source.border && { border: source.border }),
-            ...(source.opacity !== undefined && { opacity: source.opacity }),
-          }),
-          label: 'Paste Picture',
-        };
-      }
-    } else if (source.kind === 'shape') {
-      finalCommand = {
-        ...insertShape(basis, {
-          preset: source.preset,
-          placement,
-          ...(source.fill && { fill: source.fill }),
-          ...(source.outline && { outline: source.outline }),
-          ...(source.opacity !== undefined && { opacity: source.opacity }),
-          ...(source.adjustments && { adjustments: source.adjustments }),
-          ...(source.text && { text: source.text }),
-          ...(source.textStyle && { textStyle: source.textStyle }),
-          ...(source.lockAspectRatio !== undefined && { lockAspectRatio: source.lockAspectRatio }),
-          ...(source.altText && { altText: source.altText }),
-        }, makeId),
-        label: 'Paste Shape',
-      };
-    } else {
-      finalCommand = {
-        ...insertConnector(basis, {
-          routing: source.routing,
-          placement,
-          startPoint: source.startPoint,
-          endPoint: source.endPoint,
-          ...(source.startArrow && { startArrow: source.startArrow }),
-          ...(source.endArrow && { endArrow: source.endArrow }),
-          ...(source.outline && { outline: source.outline }),
-          ...(source.opacity !== undefined && { opacity: source.opacity }),
-          ...(source.adjustments && { adjustments: source.adjustments }),
-          ...(source.altText && { altText: source.altText }),
-        }, makeId),
-        label: 'Paste Connector',
-      };
+    const res = pasteFloatingObjects(basis, sheet.id, floatingClipboard, makeId);
+    applyStructure(basis, res.command, undefined, true);
+    setSelectedDrawingIds(res.createdDrawingIds);
+    setSelectedChartIds(res.createdChartIds);
+    setSelectedInkIds(res.createdInkIds);
+    setDrawingCropMode(false);
+    if (res.createdChartIds.length !== 1) setFormatChartPaneOpen(false);
+    if (floatingClipboard.mode === 'cut') {
+      setFloatingClipboard(undefined);
     }
-
-    const pasted = finalCommand.document.drawings?.at(-1);
-    applyStructure(basis, finalCommand, undefined, true);
-    if (pasted) {
-      setSelectedChartId(undefined);
-      setFormatChartPaneOpen(false);
-      setSelectedDrawingIds([pasted.id]);
-      setDrawingCropMode(false);
-    }
-    if (drawingClipboard.mode === 'cut') {
-      setDrawingClipboard(undefined);
-    }
+    focusGrid();
   }
 
   function handleSelectShapeTool(item: ShapeGalleryItem) {
     setBorderTool(undefined);
     setBrush(undefined);
     setSelectObjectsMode(false);
-    setSelectedChartId(undefined);
+    setSelectedChartIds([]);
     setFormatChartPaneOpen(false);
     setSelectedDrawingIds([]);
+    setSelectedInkIds([]);
+    setFormatInkPane(undefined);
+    setDrawTool('select');
     setDrawingCropMode(false);
     setPendingDrawTool(item);
     focusGrid();
@@ -2483,6 +2610,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       if (next) {
         setFormatPicturePane(undefined);
         setFormatShapePane(undefined);
+        setFormatInkPane(undefined);
         setFormatChartPaneOpen(false);
         setPivotFieldListOpen(false);
       }
@@ -2503,9 +2631,372 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     if (!editing.commit()) return;
     const basis = session.capture();
     applyStructure(basis, setAllDrawingsHidden(basis, sheet.id, hidden), undefined, true);
+    if (sheetInkStrokes.length > 0) {
+      updateInkStrokes(
+        session,
+        sheet.id,
+        sheetInkStrokes.map(s => ({ id: s.id, patch: { hidden: hidden || null } })),
+        hidden ? 'Hide All Ink' : 'Show All Ink',
+      );
+      workbookChanged(true);
+    }
     if (hidden) {
       setSelectedDrawingIds([]);
+      setSelectedInkIds([]);
     }
+  }
+
+  function runInkMutation(fn: () => boolean) {
+    if (!editing.commit()) return;
+    const rev = session.revision;
+    if (fn() && session.revision !== rev) {
+      editing.selectionChanged();
+      editing.clearCut();
+      workbookChanged(true);
+    }
+  }
+
+  function handleSelectInk(inkIds: readonly DocumentId[], additive = false) {
+    if (inkIds.length === 0) {
+      setSelectedInkIds([]);
+      setFormatInkPane(undefined);
+      return;
+    }
+    if (!additive) {
+      const expanded = expandFloatingGroupRefs(
+        snapshot.document,
+        sheet.id,
+        inkIds.map(id => ({ kind: 'ink' as const, id })),
+      );
+      setSelectedInkIds([...expanded.inkIds]);
+      setSelectedDrawingIds([...expanded.drawingIds]);
+      setSelectedChartIds([...expanded.chartIds]);
+      if (expanded.chartIds.size === 0) setFormatChartPaneOpen(false);
+      if (expanded.drawingIds.size === 0) {
+        setFormatPicturePane(undefined);
+        setFormatShapePane(undefined);
+      }
+      setDrawingCropMode(false);
+      setPendingDrawTool(undefined);
+      return;
+    }
+    const nextInkSet = new Set(inkIds);
+    const prevInkSet = new Set(selectedInkIds);
+    const added = inkIds.filter(id => !prevInkSet.has(id));
+    const removed = selectedInkIds.filter(id => !nextInkSet.has(id));
+    let nextDrawings = selectedDrawingIds;
+    let nextCharts = selectedChartIds;
+    let finalInk = [...inkIds];
+
+    if (added.length > 0) {
+      const exp = expandFloatingGroupRefs(
+        snapshot.document,
+        sheet.id,
+        added.map(id => ({ kind: 'ink' as const, id })),
+      );
+      finalInk = [...new Set([...finalInk, ...exp.inkIds])];
+      nextDrawings = [...new Set([...nextDrawings, ...exp.drawingIds])];
+      nextCharts = [...new Set([...nextCharts, ...exp.chartIds])];
+    }
+    if (removed.length > 0) {
+      const exp = expandFloatingGroupRefs(
+        snapshot.document,
+        sheet.id,
+        removed.map(id => ({ kind: 'ink' as const, id })),
+      );
+      finalInk = finalInk.filter(id => !exp.inkIds.has(id));
+      nextDrawings = nextDrawings.filter(id => !exp.drawingIds.has(id));
+      nextCharts = nextCharts.filter(id => !exp.chartIds.has(id));
+    }
+    if (finalInk.length === 0 && nextDrawings.length === 0 && nextCharts.length === 0) return;
+    setSelectedInkIds(finalInk);
+    setSelectedDrawingIds(nextDrawings);
+    setSelectedChartIds(nextCharts);
+    setDrawingCropMode(false);
+    setPendingDrawTool(undefined);
+  }
+
+  function handleSelectChart(id: DocumentId | undefined, additive = false) {
+    if (id === undefined) {
+      setSelectedChartIds([]);
+      setFormatChartPaneOpen(false);
+      return;
+    }
+    const expanded = expandFloatingGroupRefs(snapshot.document, sheet.id, [{ kind: 'chart', id }]);
+    if (additive) {
+      const dSet = new Set(selectedDrawingIds);
+      const cSet = new Set(selectedChartIds);
+      const iSet = new Set(selectedInkIds);
+      const allPresent =
+        [...expanded.drawingIds].every(did => dSet.has(did)) &&
+        [...expanded.chartIds].every(cid => cSet.has(cid)) &&
+        [...expanded.inkIds].every(iid => iSet.has(iid));
+      const nextDrawings = allPresent
+        ? selectedDrawingIds.filter(did => !expanded.drawingIds.has(did))
+        : [...selectedDrawingIds, ...[...expanded.drawingIds].filter(did => !dSet.has(did))];
+      const nextCharts = allPresent
+        ? selectedChartIds.filter(cid => !expanded.chartIds.has(cid))
+        : [...selectedChartIds, ...[...expanded.chartIds].filter(cid => !cSet.has(cid))];
+      const nextInk = allPresent
+        ? selectedInkIds.filter(iid => !expanded.inkIds.has(iid))
+        : [...selectedInkIds, ...[...expanded.inkIds].filter(iid => !iSet.has(iid))];
+      if (nextDrawings.length + nextCharts.length + nextInk.length === 0) return;
+      setSelectedDrawingIds(nextDrawings);
+      setSelectedChartIds(nextCharts);
+      setSelectedInkIds(nextInk);
+      setDrawingCropMode(false);
+      setPendingDrawTool(undefined);
+      return;
+    }
+    setSelectedChartIds([...expanded.chartIds]);
+    setSelectedDrawingIds([...expanded.drawingIds]);
+    setSelectedInkIds([...expanded.inkIds]);
+    if (expanded.inkIds.size === 0) setFormatInkPane(undefined);
+    if (expanded.drawingIds.size === 0) {
+      setFormatPicturePane(undefined);
+      setFormatShapePane(undefined);
+    }
+    setDrawingCropMode(false);
+    setPendingDrawTool(undefined);
+  }
+
+  function handleCommitInkStroke(points: readonly InkPoint[]) {
+    runInkMutation(() => {
+      addInkStroke(session, sheet.id, {
+        tool: activePenSlot.tool,
+        colorRgb: activePenSlot.colorRgb,
+        ...(activePenSlot.effect ? { effect: activePenSlot.effect } : {}),
+        width: activePenSlot.width,
+        opacity: activePenSlot.opacity,
+        points,
+      }, makeId);
+      return true;
+    });
+  }
+
+  function handleEraseInkStrokes(inkIds: readonly DocumentId[]) {
+    const removeSet = new Set(inkIds);
+    runInkMutation(() => eraseInkStrokes(session, sheet.id, inkIds));
+    setSelectedInkIds(cur => cur.filter(id => !removeSet.has(id)));
+  }
+
+  function handleUpdateInkStrokes(
+    updates: readonly { readonly id: DocumentId; readonly patch: InkStrokePatch }[],
+    label = 'Format Ink',
+  ) {
+    runInkMutation(() => updateInkStrokes(session, sheet.id, updates, label));
+  }
+
+  function handleReorderInk(inkIds: readonly DocumentId[], action: InkReorderAction) {
+    if (inkIds.length === 0 || !editing.commit()) return;
+    const basis = session.capture();
+    const refs: readonly FloatingObjectRef[] = selectedFloatingRefs.length > inkIds.length && inkIds.some(id => selectedInkSet.has(id))
+      ? selectedFloatingRefs
+      : inkIds.map(id => ({ kind: 'ink' as const, id }));
+    applyStructure(basis, reorderFloatingObjects(basis, sheet.id, refs, action), undefined, true);
+  }
+
+  function handleGroupInk(inkIds: readonly DocumentId[]) {
+    if (!editing.commit()) return;
+    const refs: readonly FloatingObjectRef[] = selectedFloatingRefs.length > inkIds.length
+      ? selectedFloatingRefs
+      : inkIds.map(id => ({ kind: 'ink' as const, id }));
+    if (refs.length < 2) return;
+    const basis = session.capture();
+    applyStructure(basis, groupFloatingObjects(basis, sheet.id, refs, makeId), undefined, true);
+    setLastUngroupedRefs([]);
+  }
+
+  function handleUngroupInk(inkIds: readonly DocumentId[]) {
+    const idsSet = new Set(inkIds);
+    const groupIds = [
+      ...new Set(
+        sheetInkStrokes
+          .filter(s => idsSet.has(s.id) && s.groupId)
+          .map(s => s.groupId!),
+      ),
+    ];
+    if (groupIds.length === 0 || !editing.commit()) return;
+    const basis = session.capture();
+    applyStructure(basis, ungroupFloatingObjects(basis, sheet.id, groupIds), undefined, true);
+  }
+
+  function handleCopyInk(inkIds: readonly DocumentId[]) {
+    const refs: readonly FloatingObjectRef[] = selectedFloatingRefs.length > inkIds.length && inkIds.some(id => selectedInkSet.has(id))
+      ? selectedFloatingRefs
+      : inkIds.map(id => ({ kind: 'ink' as const, id }));
+    handleCopyFloating(refs);
+  }
+
+  function handleCutInk(inkIds: readonly DocumentId[]) {
+    const refs: readonly FloatingObjectRef[] = selectedFloatingRefs.length > inkIds.length && inkIds.some(id => selectedInkSet.has(id))
+      ? selectedFloatingRefs
+      : inkIds.map(id => ({ kind: 'ink' as const, id }));
+    handleCutFloating(refs);
+  }
+
+  function handlePasteInk() {
+    handlePasteFloating();
+  }
+
+  function handleDuplicateInk(inkIds: readonly DocumentId[]) {
+    runInkMutation(() => {
+      const created = duplicateInkStrokes(session, sheet.id, inkIds, makeId);
+      if (created.length > 0) {
+        setSelectedInkIds(created.map(s => s.id));
+      }
+      return created.length > 0;
+    });
+  }
+
+  function handleDeleteInk(inkIds: readonly DocumentId[]) {
+    const refs: readonly FloatingObjectRef[] = selectedFloatingRefs.length > inkIds.length && inkIds.some(id => selectedInkSet.has(id))
+      ? selectedFloatingRefs
+      : expandRefsToList(expandFloatingGroupRefs(snapshot.document, sheet.id, inkIds.map(id => ({ kind: 'ink' as const, id }))));
+    handleDeleteFloating(refs);
+  }
+
+  function handleOpenFormatPicturePane(category: FormatPictureCategory, section?: FormatPictureSection) {
+    setFormatShapePane(undefined);
+    setFormatInkPane(undefined);
+    setFormatChartPaneOpen(false);
+    setSelectionPaneOpen(false);
+    setPivotFieldListOpen(false);
+    const seq = ++paneRequestSeqRef.current;
+    setFormatPicturePane(section ? { category, section, seq } : { category, seq });
+  }
+
+  function handleOpenFormatShapePane(category: FormatShapeCategory, section?: FormatShapeSection) {
+    setFormatPicturePane(undefined);
+    setFormatInkPane(undefined);
+    setFormatChartPaneOpen(false);
+    setSelectionPaneOpen(false);
+    setPivotFieldListOpen(false);
+    const seq = ++paneRequestSeqRef.current;
+    setFormatShapePane(section ? { category, section, seq } : { category, seq });
+  }
+
+  function handleOpenFormatInkPane(category: FormatInkCategory, section?: FormatInkSection) {
+    setFormatPicturePane(undefined);
+    setFormatShapePane(undefined);
+    setFormatChartPaneOpen(false);
+    setSelectionPaneOpen(false);
+    setPivotFieldListOpen(false);
+    const seq = ++paneRequestSeqRef.current;
+    setFormatInkPane(section ? { category, section, seq } : { category, seq });
+  }
+
+  function handleOpenFormatChartPane(tab?: FormatChartPaneTab, section?: FormatChartPaneSection) {
+    setFormatPicturePane(undefined);
+    setFormatShapePane(undefined);
+    setFormatInkPane(undefined);
+    setSelectionPaneOpen(false);
+    setPivotFieldListOpen(false);
+    const seq = ++paneRequestSeqRef.current;
+    setFormatChartPaneOpen(true);
+    setFormatChartPaneNav({
+      ...(tab ? { tab } : {}),
+      ...(section ? { section } : {}),
+      seq,
+    });
+  }
+
+  function handleAlignInk(alignment: DrawingAlignAction) {
+    if (selectedInkStrokes.length < 2) return;
+    const outer = inkSelectionBounds(selectedInkStrokes);
+    if (!outer) return;
+    const items = selectedInkStrokes.map(s => ({ stroke: s, b: inkStrokeBounds(s) }));
+    const updates: { readonly id: DocumentId; readonly patch: InkStrokePatch }[] = [];
+    if (alignment === 'distributeH' && items.length >= 3) {
+      const sorted = [...items].sort((a, b) => a.b.x - b.b.x);
+      const first = sorted[0]!;
+      const last = sorted[sorted.length - 1]!;
+      const span = (last.b.x + last.b.width / 2) - (first.b.x + first.b.width / 2);
+      const step = span / (sorted.length - 1);
+      sorted.forEach((item, idx) => {
+        const targetCx = first.b.x + first.b.width / 2 + idx * step;
+        const dx = targetCx - (item.b.x + item.b.width / 2);
+        if (Math.abs(dx) > 0.01) {
+          updates.push({
+            id: item.stroke.id,
+            patch: { points: item.stroke.points.map(p => ({ ...p, x: Math.max(0, p.x + dx) })) },
+          });
+        }
+      });
+    } else if (alignment === 'distributeV' && items.length >= 3) {
+      const sorted = [...items].sort((a, b) => a.b.y - b.b.y);
+      const first = sorted[0]!;
+      const last = sorted[sorted.length - 1]!;
+      const span = (last.b.y + last.b.height / 2) - (first.b.y + first.b.height / 2);
+      const step = span / (sorted.length - 1);
+      sorted.forEach((item, idx) => {
+        const targetCy = first.b.y + first.b.height / 2 + idx * step;
+        const dy = targetCy - (item.b.y + item.b.height / 2);
+        if (Math.abs(dy) > 0.01) {
+          updates.push({
+            id: item.stroke.id,
+            patch: { points: item.stroke.points.map(p => ({ ...p, y: Math.max(0, p.y + dy) })) },
+          });
+        }
+      });
+    } else {
+      for (const { stroke, b } of items) {
+        let dx = 0;
+        let dy = 0;
+        if (alignment === 'left') dx = outer.x - b.x;
+        else if (alignment === 'center') dx = (outer.x + outer.width / 2) - (b.x + b.width / 2);
+        else if (alignment === 'right') dx = (outer.x + outer.width) - (b.x + b.width);
+        else if (alignment === 'top') dy = outer.y - b.y;
+        else if (alignment === 'middle') dy = (outer.y + outer.height / 2) - (b.y + b.height / 2);
+        else if (alignment === 'bottom') dy = (outer.y + outer.height) - (b.y + b.height);
+        if (Math.abs(dx) > 0.01 || Math.abs(dy) > 0.01) {
+          updates.push({
+            id: stroke.id,
+            patch: {
+              points: stroke.points.map(p => ({
+                ...p,
+                x: Math.max(0, p.x + dx),
+                y: Math.max(0, p.y + dy),
+              })),
+            },
+          });
+        }
+      }
+    }
+    if (updates.length > 0) handleUpdateInkStrokes(updates, 'Align Ink');
+  }
+
+  function handleRotateInk(action: DrawingRotateAction) {
+    const bounds = inkSelectionBounds(selectedInkStrokes);
+    if (!bounds) return;
+    const cx = bounds.x + bounds.width / 2;
+    const cy = bounds.y + bounds.height / 2;
+    const updates = selectedInkStrokes.map(s => ({
+      id: s.id,
+      patch:
+        action === 'right90'
+          ? rotateStrokeAboutCenter(s, cx, cy, 90)
+          : action === 'left90'
+            ? rotateStrokeAboutCenter(s, cx, cy, -90)
+            : flipStrokeAboutCenter(s, cx, cy, action === 'flipH' ? 'horizontal' : 'vertical'),
+    }));
+    handleUpdateInkStrokes(updates, 'Rotate Ink');
+  }
+
+  function handleResizeInkFromRibbon(patch: Partial<DrawingPlacement>) {
+    const bounds = inkSelectionBounds(selectedInkStrokes);
+    if (!bounds) return;
+    const target: InkBounds = {
+      x: bounds.x,
+      y: bounds.y,
+      width: patch.width ?? bounds.width,
+      height: patch.height ?? bounds.height,
+    };
+    const updates = selectedInkStrokes.map(s => ({
+      id: s.id,
+      patch: { points: scaleInkPoints(s.points, bounds, target, 4) },
+    }));
+    handleUpdateInkStrokes(updates, 'Resize Ink');
   }
 
   function handleCommitDrawTool(
@@ -2532,9 +3023,10 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     const inserted = command.document.drawings?.at(-1);
     applyStructure(basis, command, undefined, true);
     if (inserted) {
-      setSelectedChartId(undefined);
+      setSelectedChartIds([]);
       setFormatChartPaneOpen(false);
       setSelectedDrawingIds([inserted.id]);
+      setSelectedInkIds([]);
       setDrawingCropMode(false);
       if (inserted.kind === 'shape' && inserted.preset === 'textBox') {
         setAutoEditDrawingId(inserted.id);
@@ -2690,7 +3182,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     if (!editing.commit()) return;
     const basis = session.capture();
     applyStructure(basis, moveChartToSheet(basis, chartId, targetSheetId), targetSheetId);
-    setSelectedChartId(chartId);
+    setSelectedChartIds([chartId]);
     setMoveChartId(undefined);
   }
 
@@ -2727,7 +3219,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     }, makeId);
     applyStructure(basis, cmd, targetPivot.target.sheetId, true);
     const inserted = cmd.document.charts?.[prevCount];
-    if (inserted) setSelectedChartId(inserted.id);
+    if (inserted) setSelectedChartIds([inserted.id]);
   }
 
   function openCreatePivotDialog(withPivotChart = false) {
@@ -2840,7 +3332,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         }, makeId);
         applyStructure(nextBasis, chartCmd, created.sheetId, true);
         const inserted = chartCmd.document.charts?.[prevCount];
-        if (inserted) setSelectedChartId(inserted.id);
+        if (inserted) setSelectedChartIds([inserted.id]);
       }
       return undefined;
     } catch (err: unknown) {
@@ -5050,6 +5542,57 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     if (focus) scheduleFocusGrid();
   }
 
+  function runStepFontSize(direction: 1 | -1) {
+    if (!editing.commit()) return;
+    try {
+      const basis = session.capture();
+      if (selectedDrawingIds.length > 0) {
+        const selectedSet = new Set(selectedDrawingIds);
+        const shapeIds = (basis.document.drawings ?? [])
+          .filter((item): item is ShapeObject =>
+            item.kind === 'shape' &&
+            item.placement.sheetId === sheet.id &&
+            selectedSet.has(item.id) &&
+            item.hidden !== true)
+          .map(item => item.id);
+        if (shapeIds.length > 0) {
+          if (
+            shapeTextSelection &&
+            shapeTextSelection.start < shapeTextSelection.end &&
+            selectedSet.has(shapeTextSelection.drawingId)
+          ) {
+            const targetShape = (basis.document.drawings ?? []).find(
+              (item): item is ShapeObject => item.kind === 'shape' && item.id === shapeTextSelection.drawingId,
+            );
+            if (targetShape) {
+              const baseSize = targetShape.textStyle?.fontSize ?? 11;
+              const nextRuns = stepFontSizeInTextRange(
+                shapeTextSelection.text,
+                targetShape.textRuns,
+                baseSize,
+                shapeTextSelection.start,
+                shapeTextSelection.end,
+                direction,
+              );
+              applyStructure(
+                basis,
+                updateShapeStyle(basis, targetShape.id, { text: shapeTextSelection.text, textRuns: nextRuns }),
+                undefined,
+                true,
+              );
+              return;
+            }
+          }
+          applyStructure(basis, stepShapesFontSize(basis, shapeIds, direction), undefined, true);
+          return;
+        }
+      }
+      const nextSize = stepFontSizeValue(activeStyle?.fontSize ?? 11, direction);
+      applyStyleCommand(formatStyles(basis, ranges(), { fontSize: nextSize }));
+      scheduleFocusGrid();
+    } catch (error) { editing.reject(error); }
+  }
+
   function armPainter(locked: boolean) {
     if (!editing.commit()) return;
     setBorderTool(undefined);
@@ -5600,12 +6143,17 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
 
   function clipboardEvent(event: ClipboardEvent<HTMLDivElement>, kind: 'copy' | 'cut' | 'paste') {
     event.preventDefault();
-    if (kind === 'paste' && drawingClipboard) {
-      handlePasteDrawing();
+    if (kind === 'paste' && floatingClipboard) {
+      handlePasteFloating();
       return;
     }
     if (kind === 'copy' || kind === 'cut') {
-      setDrawingClipboard(undefined);
+      if (selectedFloatingRefs.length > 0) {
+        if (kind === 'copy') handleCopyFloating();
+        else handleCutFloating();
+        return;
+      }
+      setFloatingClipboard(undefined);
     }
     run(kind === 'paste' ? { kind, mode: 'all' } : { kind }, event.clipboardData);
   }
@@ -5665,6 +6213,10 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       handle = () => run({ kind: 'autosum', aggregate: 'SUM' });
     } else if (!control && key === 'delete') {
       handle = () => {
+        if (selectedFloatingRefs.length > 0) {
+          handleDeleteFloating();
+          return;
+        }
         if (!editing.commit()) return;
         const basis = session.capture();
         const selectionRanges = ranges();
@@ -5696,7 +6248,13 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         }
       };
     } else if (!control && key === 'backspace') {
-      handle = () => run({ kind: 'clear', mode: 'contents' });
+      handle = () => {
+        if (selectedFloatingRefs.length > 0) {
+          handleDeleteFloating();
+          return;
+        }
+        run({ kind: 'clear', mode: 'contents' });
+      };
     } else if (!control && event.shiftKey && key === 'f2') {
       handle = () => handleInsertOrEditComment();
     } else if (!control && !event.shiftKey && key === 'f2') {
@@ -5748,21 +6306,25 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     () => (selectedPicture ? snapshot.document.media?.find(m => m.id === selectedPicture.mediaId) : undefined),
     [selectedPicture, snapshot.document.media],
   );
-  const canGroupPictures = selectedDrawings.length >= 2 &&
-    !(selectedDrawings.every(p => p.groupId !== undefined && p.groupId === selectedDrawings[0]?.groupId));
-  const canUngroupPictures = selectedDrawings.some(p => p.groupId !== undefined);
-  const canRegroupPictures = !canUngroupPictures &&
-    lastUngroupedIds.filter(id => sheetDrawings.some(p =>
-      p.id === id && !(p.kind === 'picture' && p.inCell) && !p.hidden)).length >= 2;
   useEffect(() => {
     if (!selectedPicture) {
       setDrawingCropMode(false);
       setFormatPicturePane(undefined);
     }
   }, [selectedPicture]);
-  const altTextDrawing = altTextDrawingId
-    ? snapshot.document.drawings?.find(item => item.id === altTextDrawingId)
-    : undefined;
+  const sheetInkStrokes = sheet.inkStrokes ?? [];
+  const selectedInkSet = useMemo(() => new Set(selectedInkIds), [selectedInkIds]);
+  const selectedInkStrokes = useMemo(
+    () => sheetInkStrokes.filter(s => selectedInkSet.has(s.id) && s.hidden !== true),
+    [sheetInkStrokes, selectedInkSet],
+  );
+  const activePenSlot = useMemo(
+    () => penSlots.find(s => s.id === activePenSlotId) ?? penSlots[0]!,
+    [penSlots, activePenSlotId],
+  );
+  useEffect(() => {
+    if (selectedInkStrokes.length === 0) setFormatInkPane(undefined);
+  }, [selectedInkStrokes.length]);
 
   const sheetCharts = useMemo(
     () => (snapshot.document.charts ?? [])
@@ -5770,14 +6332,61 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       .map(chart => ({ chart, data: resolveChartData(snapshot.document, chart) })),
     [snapshot.document, sheet.id],
   );
-  const selectedChart = useMemo(
-    () => (selectedChartId ? snapshot.document.charts?.find(c => c.id === selectedChartId && c.placement.sheetId === sheet.id) : undefined),
-    [snapshot.document.charts, selectedChartId, sheet.id],
+  const selectedChartSet = useMemo(() => new Set(selectedChartIds), [selectedChartIds]);
+  const selectedChartsOnSheet = useMemo(
+    () => sheetCharts.filter(c => selectedChartSet.has(c.chart.id)).map(c => c.chart),
+    [sheetCharts, selectedChartSet],
   );
+  const selectedChart = selectedChartsOnSheet.length === 1 ? selectedChartsOnSheet[0] : undefined;
+  const selectedFloatingRefs = useMemo<readonly FloatingObjectRef[]>(
+    () => [
+      ...selectedDrawings.map(d => ({ kind: 'drawing' as const, id: d.id })),
+      ...selectedChartsOnSheet.map(c => ({ kind: 'chart' as const, id: c.id })),
+      ...selectedInkStrokes.map(s => ({ kind: 'ink' as const, id: s.id })),
+    ],
+    [selectedDrawings, selectedChartsOnSheet, selectedInkStrokes],
+  );
+  const floatingGroupIds = useMemo(
+    () => [
+      ...new Set(
+        [
+          ...selectedDrawings.map(d => d.groupId),
+          ...selectedChartsOnSheet.map(c => c.groupId),
+          ...selectedInkStrokes.map(s => s.groupId),
+        ].filter((g): g is DocumentId => g !== undefined),
+      ),
+    ],
+    [selectedDrawings, selectedChartsOnSheet, selectedInkStrokes],
+  );
+  const isSingleFloatingGroup =
+    selectedFloatingRefs.length >= 2 &&
+    floatingGroupIds.length === 1 &&
+    selectedDrawings.every(d => d.groupId === floatingGroupIds[0]) &&
+    selectedChartsOnSheet.every(c => c.groupId === floatingGroupIds[0]) &&
+    selectedInkStrokes.every(s => s.groupId === floatingGroupIds[0]);
+  const isSingleMixedGroup =
+    isSingleFloatingGroup &&
+    (
+      Number(selectedDrawings.length > 0) +
+      Number(selectedChartsOnSheet.length > 0) +
+      Number(selectedInkStrokes.length > 0) >= 2 ||
+      selectedChartsOnSheet.length >= 2
+    );
+  const canGroupFloating = selectedFloatingRefs.length >= 2 && !isSingleFloatingGroup;
+  const canUngroupFloating = floatingGroupIds.length > 0;
+  const canRegroupFloating = !canUngroupFloating &&
+    lastUngroupedRefs.filter(ref =>
+      ref.kind === 'drawing'
+        ? sheetDrawings.some(p => p.id === ref.id && !(p.kind === 'picture' && p.inCell) && !p.hidden)
+        : ref.kind === 'chart'
+          ? sheetCharts.some(c => c.chart.id === ref.id)
+          : sheetInkStrokes.some(s => s.id === ref.id && !s.hidden),
+    ).length >= 2;
+  const canRotateFloating = canRotateFloatingSelection(selectedFloatingRefs, isSingleFloatingGroup);
   useEffect(() => {
     setSelectedChartElement({ kind: 'chartArea' });
-    if (!selectedChartId) setFormatChartPaneOpen(false);
-  }, [selectedChartId]);
+    if (!selectedChart) setFormatChartPaneOpen(false);
+  }, [selectedChart?.id]);
 
   const selectDataChart = selectDataModal
     ? snapshot.document.charts?.find(c => c.id === selectDataModal.chartId)
@@ -5940,6 +6549,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onBorderDialog: () => {},
     onNumberFormat: runNumberFormat,
     onAppearance: runAppearance,
+    onStepFontSize: (_direction: 1 | -1) => {},
     onAppearanceError: (_error: string, _focus: boolean) => {},
     onFormatDialog: (_tab: FormatTab) => {},
     onPainter: armPainter,
@@ -6002,6 +6612,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onBorderDialog: () => openStructure('format-cells', undefined, 'Border'),
     onNumberFormat: runNumberFormat,
     onAppearance: runAppearance,
+    onStepFontSize: runStepFontSize,
     onAppearanceError: (error, focus) => { editing.reject(new Error(error)); if (focus) scheduleFocusGrid(); },
     onFormatDialog: tab => openStructure('format-cells', undefined, tab),
     onPainter: armPainter,
@@ -6089,6 +6700,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onBorderDialog: () => ribbonLatest.current.onBorderDialog(),
     onNumberFormat: (change: NumberFormatChange) => ribbonLatest.current.onNumberFormat(change),
     onAppearance: (patch: AppearancePatch, focus?: boolean) => ribbonLatest.current.onAppearance(patch, focus),
+    onStepFontSize: (direction: 1 | -1) => ribbonLatest.current.onStepFontSize(direction),
     onAppearanceError: (error: string, focus: boolean) => ribbonLatest.current.onAppearanceError(error, focus),
     onFormatDialog: (tab: FormatTab) => ribbonLatest.current.onFormatDialog(tab),
     onPainter: (locked: boolean) => ribbonLatest.current.onPainter(locked),
@@ -6578,8 +7190,15 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onOpenFormatPane: (el?: ChartSelectedElement) => chartLatest.current.onOpenFormatPane(el),
     onResetToStyle: () => chartLatest.current.onResetToStyle(),
   }), []);
+  const distinctSelectedKinds =
+    Number(selectedChartsOnSheet.length > 0) +
+    Number(selectedPictures.length > 0) +
+    Number(selectedShapes.length > 0 || selectedConnectors.length > 0) +
+    Number(selectedInkStrokes.length > 0);
+  const isMixedSelection = distinctSelectedKinds >= 2 || selectedChartsOnSheet.length >= 2;
+
   const chartRibbonProps = useMemo(() => (
-    selectedChart && selectedChartData
+    selectedChart && selectedChartData && !isMixedSelection
       ? {
         chart: selectedChart,
         data: selectedChartData,
@@ -6587,7 +7206,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         ...chartRibbonCallbacks,
       }
       : undefined
-  ), [selectedChart, selectedChartData, selectedChartElement, chartRibbonCallbacks]);
+  ), [selectedChart, selectedChartData, selectedChartElement, chartRibbonCallbacks, isMixedSelection]);
   function handleSelectDrawing(id: DocumentId | undefined, additive = false) {
     if (id === undefined) {
       setSelectedDrawingIds([]);
@@ -6595,25 +7214,36 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       setFormatPicturePane(undefined);
       return;
     }
-    setSelectedChartId(undefined);
-    setFormatChartPaneOpen(false);
-    const clicked = sheetDrawings.find(d => d.id === id);
-    const unitIds = clicked?.groupId
-      ? sheetDrawings.filter(d => d.groupId === clicked.groupId && !(d.kind === 'picture' && d.inCell) && !d.hidden).map(d => d.id)
-      : [id];
+    const expanded = expandFloatingGroupRefs(snapshot.document, sheet.id, [{ kind: 'drawing', id }]);
     if (additive) {
-      setSelectedDrawingIds(current => {
-        const allPresent = unitIds.every(uid => current.includes(uid));
-        if (allPresent) {
-          const remaining = current.filter(cid => !unitIds.includes(cid));
-          return remaining.length > 0 ? remaining : current;
-        }
-        return [...current, ...unitIds.filter(uid => !current.includes(uid))];
-      });
+      const dSet = new Set(selectedDrawingIds);
+      const cSet = new Set(selectedChartIds);
+      const iSet = new Set(selectedInkIds);
+      const allPresent =
+        [...expanded.drawingIds].every(did => dSet.has(did)) &&
+        [...expanded.chartIds].every(cid => cSet.has(cid)) &&
+        [...expanded.inkIds].every(iid => iSet.has(iid));
+      const nextDrawings = allPresent
+        ? selectedDrawingIds.filter(did => !expanded.drawingIds.has(did))
+        : [...selectedDrawingIds, ...[...expanded.drawingIds].filter(did => !dSet.has(did))];
+      const nextCharts = allPresent
+        ? selectedChartIds.filter(cid => !expanded.chartIds.has(cid))
+        : [...selectedChartIds, ...[...expanded.chartIds].filter(cid => !cSet.has(cid))];
+      const nextInk = allPresent
+        ? selectedInkIds.filter(iid => !expanded.inkIds.has(iid))
+        : [...selectedInkIds, ...[...expanded.inkIds].filter(iid => !iSet.has(iid))];
+      if (nextDrawings.length + nextCharts.length + nextInk.length === 0) return;
+      setSelectedDrawingIds(nextDrawings);
+      setSelectedChartIds(nextCharts);
+      setSelectedInkIds(nextInk);
       setDrawingCropMode(false);
       return;
     }
-    setSelectedDrawingIds(unitIds);
+    setSelectedDrawingIds([...expanded.drawingIds]);
+    setSelectedChartIds([...expanded.chartIds]);
+    setSelectedInkIds([...expanded.inkIds]);
+    if (expanded.chartIds.size === 0) setFormatChartPaneOpen(false);
+    if (expanded.inkIds.size === 0) setFormatInkPane(undefined);
     if (!selectedDrawingSet.has(id)) setDrawingCropMode(false);
   }
 
@@ -6643,18 +7273,18 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onToggleGridlines: () => { onView({ gridlines: !view.gridlines }); },
     onAlignPicture: (alignment: DrawingAlignAction) => { handleAlignDrawings(alignment); },
     onRotatePictures: (action: DrawingRotateAction) => { handleRotateDrawings(action); },
-    onGroupPictures: () => { handleGroupPictures(); },
-    onRegroupPictures: () => { handleRegroupPictures(); },
-    onUngroupPictures: () => { handleUngroupPictures(); },
+    onGroupPictures: () => { handleGroupFloating(); },
+    onRegroupPictures: () => { handleRegroupFloating(); },
+    onUngroupPictures: () => { handleUngroupFloating(); },
     onUpdateStyle: (patch: PictureStylePatch) => { if (selectedPicture) handleUpdatePictureStyle(selectedPicture.id, patch); },
     onUpdatePlacement: (patch: Partial<DrawingPlacement>) => { if (selectedPicture) handleDrawingPlacement(selectedPicture.id, patch); },
     onResetPicture: (resetSize?: boolean) => { if (selectedPicture) handleResetPicture(selectedPicture.id, resetSize); },
     onReorderPicture: (action: DrawingReorderAction) => { if (selectedPicture) handleReorderDrawing(selectedPicture.id, action); },
-    onOpenAltText: () => { if (selectedPicture) setAltTextDrawingId(selectedPicture.id); },
+    onOpenAltText: () => { if (selectedPicture) handleOpenFormatPicturePane('sizeProps', 'altText'); },
     onChangePictureFile: (file: File) => { if (selectedPicture) void handleChangePictureFile(selectedPicture.id, file); },
     onOpenCompressDialog: () => { if (selectedPicture) setCompressDialogDrawingId(selectedPicture.id); },
     onOpenFormatPane: (category: FormatPictureCategory, section?: FormatPictureSection) => {
-      if (selectedPicture) setFormatPicturePane(section ? { category, section } : { category });
+      if (selectedPicture) handleOpenFormatPicturePane(category, section);
     },
   };
   const pictureRibbonCallbacks = useMemo(() => ({
@@ -6678,7 +7308,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       pictureLatest.current.onOpenFormatPane(category, section),
   }), []);
   const pictureRibbonProps = useMemo<PictureFormatRibbonProps | undefined>(() => (
-    selectedPicture
+    selectedPicture && !isMixedSelection
       ? {
         picture: selectedPicture,
         mediaAsset: selectedPictureAsset,
@@ -6687,9 +7317,9 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         snapToGrid: drawingSnapToGrid,
         snapToShape: drawingSnapToShape,
         showGridlines: view.gridlines,
-        canGroup: canGroupPictures,
-        canRegroup: canRegroupPictures,
-        canUngroup: canUngroupPictures,
+        canGroup: canGroupFloating,
+        canRegroup: canRegroupFloating,
+        canUngroup: canUngroupFloating,
         selectionPaneOpen,
         onToggleSelectionPane: handleToggleSelectionPane,
         ...pictureRibbonCallbacks,
@@ -6697,15 +7327,16 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       : undefined
   ), [
     selectedPicture,
+    isMixedSelection,
     selectedPictureAsset,
     selectedPictures.length,
     drawingCropMode,
     drawingSnapToGrid,
     drawingSnapToShape,
     view.gridlines,
-    canGroupPictures,
-    canRegroupPictures,
-    canUngroupPictures,
+    canGroupFloating,
+    canRegroupFloating,
+    canUngroupFloating,
     selectionPaneOpen,
     pictureRibbonCallbacks,
   ]);
@@ -6762,10 +7393,10 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onToggleGridlines: () => onView({ gridlines: !view.gridlines }),
     onAlignDrawings: alignment => handleAlignDrawings(alignment),
     onRotateDrawings: action => handleRotateDrawings(action),
-    onGroupDrawings: () => handleGroupPictures(),
-    onRegroupDrawings: () => handleRegroupPictures(),
-    onUngroupDrawings: () => handleUngroupPictures(),
-    onOpenAltText: () => { if (primaryShapeDrawing) setAltTextDrawingId(primaryShapeDrawing.id); },
+    onGroupDrawings: () => handleGroupFloating(),
+    onRegroupDrawings: () => handleRegroupFloating(),
+    onUngroupDrawings: () => handleUngroupFloating(),
+    onOpenAltText: () => { if (primaryShapeDrawing) handleOpenFormatShapePane('sizeProps', 'altText'); },
   };
   const shapeRibbonCallbacks = useMemo(() => ({
     onSelectShapeTool: (item: ShapeGalleryItem) => shapeLatest.current.onSelectShapeTool(item),
@@ -6787,9 +7418,83 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onUngroupDrawings: () => shapeLatest.current.onUngroupDrawings(),
     onOpenAltText: () => shapeLatest.current.onOpenAltText(),
   }), []);
-  const shapeRibbonProps = useMemo<ShapeFormatRibbonProps | undefined>(() => (
-    primaryShapeDrawing
-      ? {
+  const primaryInkForRibbon = selectedInkStrokes.at(-1);
+  const primaryInkBounds = useMemo(
+    () => (primaryInkForRibbon ? inkSelectionBounds(selectedInkStrokes) : undefined),
+    [primaryInkForRibbon, selectedInkStrokes],
+  );
+  const shapeRibbonProps = useMemo<ShapeFormatRibbonProps | undefined>(() => {
+    if (isMixedSelection) {
+      const mixedPrimarySize = primaryShapeDrawing
+        ? { width: primaryShapeDrawing.placement.width, height: primaryShapeDrawing.placement.height }
+        : primaryInkBounds
+          ? { width: primaryInkBounds.width, height: primaryInkBounds.height }
+          : selectedChartsOnSheet[0]
+            ? { width: selectedChartsOnSheet[0].placement.width, height: selectedChartsOnSheet[0].placement.height }
+            : { width: 100, height: 100 };
+      const mixedId = 'mixed:' + [
+        ...selectedChartsOnSheet.map(c => c.id),
+        ...selectedDrawings.map(d => d.id),
+        ...selectedInkIds,
+      ].join(',');
+      return {
+        primaryId: mixedId,
+        primarySize: mixedPrimarySize,
+        hasShapeSelected: false,
+        hasConnectorSelected: false,
+        selectedCount: selectedFloatingRefs.length,
+        snapToGrid: drawingSnapToGrid,
+        snapToShape: drawingSnapToShape,
+        showGridlines: view.gridlines,
+        canGroup: canGroupFloating,
+        canRegroup: canRegroupFloating,
+        canUngroup: canUngroupFloating,
+        canRotate: canRotateFloating,
+        selectionPaneOpen,
+        editPointsActive: false,
+        ...(pendingDrawTool && { activeShapeToolId: pendingDrawTool.id }),
+        onSelectShapeTool: item => handleSelectShapeTool(item),
+        onChangeShapePreset: () => {},
+        onToggleEditPoints: () => {},
+        onSetShapePictureFill: () => {},
+        onUpdateShapeStyle: () => {},
+        onUpdateConnector: () => {},
+        onUpdatePlacement: patch => {
+          if (primaryShapeDrawing) handleDrawingPlacement(primaryShapeDrawing.id, patch);
+          else if (primaryInkBounds) handleResizeInkFromRibbon(patch);
+          else if (selectedChartsOnSheet[0]) handleChartPlacement(selectedChartsOnSheet[0].id, patch);
+        },
+        onReorderDrawing: action => handleReorderFloating(action),
+        onToggleSelectionPane: handleToggleSelectionPane,
+        onToggleSnapToGrid: () => setDrawingSnapToGrid(c => !c),
+        onToggleSnapToShape: () => setDrawingSnapToShape(c => !c),
+        onToggleGridlines: () => onView({ gridlines: !view.gridlines }),
+        onAlignDrawings: alignment => handleAlignDrawings(alignment),
+        onRotateDrawings: action => handleRotateDrawings(action),
+        onGroupDrawings: () => handleGroupFloating(),
+        onRegroupDrawings: () => handleRegroupFloating(),
+        onUngroupDrawings: () => handleUngroupFloating(),
+        onOpenAltText: () => {
+          if (selectedPictures.length > 0 && !activeShapeForRibbon && !activeConnectorForRibbon) {
+            handleOpenFormatPicturePane('sizeProps', 'altText');
+          } else if (activeShapeForRibbon || activeConnectorForRibbon) {
+            handleOpenFormatShapePane('sizeProps', 'altText');
+          } else if (primaryInkForRibbon) {
+            handleOpenFormatInkPane('sizeProps', 'altText');
+          } else if (selectedChartsOnSheet.length > 0) {
+            setSelectedChartElement({ kind: 'chartArea' });
+            handleOpenFormatChartPane('sizeProps', 'altText');
+          }
+        },
+      };
+    }
+    if (primaryShapeDrawing) {
+      return {
+        primaryId: primaryShapeDrawing.id,
+        primarySize: {
+          width: primaryShapeDrawing.placement.width,
+          height: primaryShapeDrawing.placement.height,
+        },
         primaryDrawing: primaryShapeDrawing,
         activeShape: activeShapeForRibbon,
         activeConnector: activeConnectorForRibbon,
@@ -6799,16 +7504,69 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         snapToGrid: drawingSnapToGrid,
         snapToShape: drawingSnapToShape,
         showGridlines: view.gridlines,
-        canGroup: canGroupPictures,
-        canRegroup: canRegroupPictures,
-        canUngroup: canUngroupPictures,
+        canGroup: canGroupFloating,
+        canRegroup: canRegroupFloating,
+        canUngroup: canUngroupFloating,
+        canRotate: canRotateFloating,
         selectionPaneOpen,
         editPointsActive: Boolean(editPointsDrawingId && activeShapeForRibbon?.id === editPointsDrawingId),
         ...(pendingDrawTool && { activeShapeToolId: pendingDrawTool.id }),
         ...shapeRibbonCallbacks,
-      }
-      : undefined
-  ), [
+      };
+    }
+    if (primaryInkForRibbon && primaryInkBounds) {
+      return {
+        primaryId: primaryInkForRibbon.id,
+        primarySize: { width: primaryInkBounds.width, height: primaryInkBounds.height },
+        activeInk: primaryInkForRibbon,
+        hasShapeSelected: false,
+        hasConnectorSelected: false,
+        selectedCount: selectedInkStrokes.length,
+        snapToGrid: drawingSnapToGrid,
+        snapToShape: drawingSnapToShape,
+        showGridlines: view.gridlines,
+        canGroup: canGroupFloating,
+        canRegroup: canRegroupFloating,
+        canUngroup: canUngroupFloating,
+        canRotate: canRotateFloating,
+        selectionPaneOpen,
+        editPointsActive: false,
+        ...(pendingDrawTool && { activeShapeToolId: pendingDrawTool.id }),
+        onSelectShapeTool: item => handleSelectShapeTool(item),
+        onChangeShapePreset: () => {},
+        onToggleEditPoints: () => {},
+        onSetShapePictureFill: () => {},
+        onUpdateShapeStyle: () => {},
+        onUpdateConnector: () => {},
+        onUpdateInkOutline: patch => {
+          handleUpdateInkStrokes(
+            selectedInkStrokes.map(s => ({
+              id: s.id,
+              patch: {
+                ...(patch.colorRgb !== undefined ? { colorRgb: patch.colorRgb, effect: 'solid' as const } : {}),
+                ...(patch.width !== undefined ? { width: patch.width } : {}),
+                ...(patch.dash !== undefined ? { dash: patch.dash } : {}),
+              },
+            })),
+            'Format Ink Outline',
+          );
+        },
+        onUpdatePlacement: patch => handleResizeInkFromRibbon(patch),
+        onReorderDrawing: action => handleReorderInk(selectedInkIds, action),
+        onToggleSelectionPane: handleToggleSelectionPane,
+        onToggleSnapToGrid: () => setDrawingSnapToGrid(c => !c),
+        onToggleSnapToShape: () => setDrawingSnapToShape(c => !c),
+        onToggleGridlines: () => onView({ gridlines: !view.gridlines }),
+        onAlignDrawings: alignment => handleAlignInk(alignment),
+        onRotateDrawings: action => handleRotateInk(action),
+        onGroupDrawings: () => handleGroupFloating(),
+        onRegroupDrawings: () => handleRegroupFloating(),
+        onUngroupDrawings: () => handleUngroupFloating(),
+        onOpenAltText: () => handleOpenFormatInkPane('sizeProps', 'altText'),
+      };
+    }
+    return undefined;
+  }, [
     primaryShapeDrawing,
     activeShapeForRibbon,
     activeConnectorForRibbon,
@@ -6818,14 +7576,52 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     drawingSnapToGrid,
     drawingSnapToShape,
     view.gridlines,
-    canGroupPictures,
-    canRegroupPictures,
-    canUngroupPictures,
+    canGroupFloating,
+    canRegroupFloating,
+    canUngroupFloating,
+    canRotateFloating,
     selectionPaneOpen,
     editPointsDrawingId,
     pendingDrawTool,
     shapeRibbonCallbacks,
+    primaryInkForRibbon,
+    primaryInkBounds,
+    selectedInkStrokes,
+    selectedInkIds,
+    isMixedSelection,
+    selectedChartsOnSheet,
+    selectedDrawings,
+    selectedFloatingRefs.length,
   ]);
+  const drawRibbonProps: DrawRibbonProps = {
+    activeTool: drawTool,
+    activePenSlotId,
+    penSlots,
+    onSelectTool: tool => {
+      setPendingDrawTool(undefined);
+      setSelectObjectsMode(false);
+      if (tool !== 'select') {
+        setSelectedInkIds([]);
+        setSelectedDrawingIds([]);
+        setSelectedChartIds([]);
+      }
+      setDrawTool(tool);
+    },
+    onSelectPenSlot: slotId => {
+      const slot = penSlots.find(s => s.id === slotId);
+      if (!slot) return;
+      setPendingDrawTool(undefined);
+      setSelectObjectsMode(false);
+      setSelectedInkIds([]);
+      setSelectedDrawingIds([]);
+      setSelectedChartIds([]);
+      setActivePenSlotId(slotId);
+      setDrawTool(slot.tool);
+    },
+    onUpdatePenSlot: (slotId, patch) => {
+      setPenSlots(cur => cur.map(s => (s.id === slotId ? { ...s, ...patch } : s)));
+    },
+  };
   const activeCell = findCell(sheet, selection.anchor);
   const activeStyle = resolvedCellStyle(sheet, selection.anchor, activeCell);
   const ribbonStyle = useMemo(() => {
@@ -6901,7 +7697,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       <Ribbon inert={backstageOpen || !!workspaceConflict} fileBackstageOpen={backstageOpen} onFileBackstage={ribbonHandlers.onFileBackstage} onFocusGrid={ribbonHandlers.onFocusGrid}
         onAlign={ribbonHandlers.onAlign} onMerge={ribbonHandlers.onMerge} merged={activeMerged} borders={ribbonBorders}
         cell={activeCell} style={ribbonStyle} onNumberFormat={ribbonHandlers.onNumberFormat} onAppearance={ribbonHandlers.onAppearance}
-        onAppearanceError={ribbonHandlers.onAppearanceError} onFormatDialog={ribbonHandlers.onFormatDialog}
+        onStepFontSize={ribbonHandlers.onStepFontSize} onAppearanceError={ribbonHandlers.onAppearanceError} onFormatDialog={ribbonHandlers.onFormatDialog}
         painter={painterMode} onPainter={ribbonHandlers.onPainter} view={view} onView={ribbonHandlers.onView}
         onEdit={ribbonHandlers.onEdit} hasRichClipboard={editing.clipboardRange !== null} canPaste={editing.canPaste} onPasteSpecial={ribbonHandlers.onPasteSpecial} onStructure={ribbonHandlers.onStructure}
         calculationMode={calculation.mode} onCalculationMode={ribbonHandlers.onCalculationMode} pythonOpen={pythonOpen}
@@ -6926,6 +7722,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         {...(chartRibbonProps && { chartRibbon: chartRibbonProps })}
         {...(pictureRibbonProps && { pictureRibbon: pictureRibbonProps })}
         {...(shapeRibbonProps && { shapeRibbon: shapeRibbonProps })}
+        drawRibbon={drawRibbonProps}
+        onExitDrawTab={() => setDrawTool('select')}
         selectionPaneOpen={selectionPaneOpen}
         onToggleSelectionPane={handleToggleSelectionPane}
         selectObjectsMode={selectObjectsMode}
@@ -7015,33 +7813,49 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             onFigureCancel={() => setPendingFigureOwner(undefined)}
             document={snapshot.document}
             charts={sheetCharts}
-            {...(selectedChartId !== undefined && { selectedChartId })}
+            selectedChartIds={selectedChartIds}
             selectedChartElement={selectedChartElement}
+            isMixedSelection={isMixedSelection}
+            isSingleMixedGroup={isSingleMixedGroup}
+            canRotateFloating={canRotateFloating}
+            hasClipboardFloating={floatingClipboard !== undefined}
             {...(chartRangeHandle !== undefined && { chartRangeHandle })}
-            onSelectChart={id => {
-              setSelectedChartId(id);
-              if (id !== undefined) {
-                setSelectedDrawingIds([]);
-                setDrawingCropMode(false);
-                setFormatPicturePane(undefined);
-              }
-            }}
+            onSelectChart={handleSelectChart}
             onSelectChartElement={setSelectedChartElement}
             onChartPlacement={handleChartPlacement}
             onUpdateChart={handleUpdateChart}
             onReorderChart={handleReorderChart}
+            onCutChart={handleCutChart}
+            onCopyChart={handleCopyChart}
+            onCutFloating={() => handleCutFloating()}
+            onCopyFloating={() => handleCopyFloating()}
+            onPasteFloating={handlePasteFloating}
+            onGroupFloating={handleGroupFloating}
+            onRegroupFloating={handleRegroupFloating}
+            onUngroupFloating={handleUngroupFloating}
+            onReorderFloating={action => handleReorderFloating(action)}
+            onDeleteFloating={() => handleDeleteFloating()}
+            onUpdateFloatingPlacements={handleUpdateFloatingPlacements}
             onChartDelete={handleChartDelete}
             onResetChartToStyle={handleResetChartToStyle}
             onOpenSelectData={id => setSelectDataModal({ chartId: id })}
             onOpenChangeChartType={id => setChangeTypeChartId(id)}
             onOpenMoveChart={id => setMoveChartId(id)}
-            onOpenFormatChartPane={(id, el) => {
-              setSelectedChartId(id);
+            onOpenChartAltText={id => {
+              setSelectedChartIds([id]);
               setSelectedDrawingIds([]);
+              setSelectedInkIds([]);
               setDrawingCropMode(false);
-              setFormatPicturePane(undefined);
+              setSelectedChartElement({ kind: 'chartArea' });
+              handleOpenFormatChartPane('sizeProps', 'altText');
+            }}
+            onOpenFormatChartPane={(id, el) => {
+              setSelectedChartIds([id]);
+              setSelectedDrawingIds([]);
+              setSelectedInkIds([]);
+              setDrawingCropMode(false);
               if (el) setSelectedChartElement(el);
-              setFormatChartPaneOpen(true);
+              handleOpenFormatChartPane(el && el.kind !== 'chartArea' ? undefined : 'fillLine');
             }}
             drawings={sheetDrawings}
             media={snapshot.document.media ?? []}
@@ -7054,7 +7868,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             {...(pendingDrawTool && { pendingDrawTool })}
             selectObjectsMode={selectObjectsMode}
             onSelectDrawings={ids => {
-              setSelectedChartId(undefined);
+              setSelectedChartIds([]);
               setFormatChartPaneOpen(false);
               setSelectedDrawingIds(ids);
               setSelectObjectsMode(false);
@@ -7064,14 +7878,14 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             onCancelDrawTool={() => { setPendingDrawTool(undefined); focusGrid(); }}
             drawingSnapToGrid={drawingSnapToGrid}
             drawingSnapToShape={drawingSnapToShape}
-            canGroupDrawings={canGroupPictures}
-            canRegroupDrawings={canRegroupPictures}
-            canUngroupDrawings={canUngroupPictures}
-            hasClipboardDrawing={drawingClipboard !== undefined}
+            canGroupDrawings={canGroupFloating}
+            canRegroupDrawings={canRegroupFloating}
+            canUngroupDrawings={canUngroupFloating}
+            hasClipboardDrawing={floatingClipboard !== undefined}
             onSelectDrawing={handleSelectDrawing}
             onToggleDrawingCropMode={next => setDrawingCropMode(cur => (next !== undefined ? next : !cur))}
             onDrawingPlacement={handleDrawingPlacement}
-            onUpdateDrawingsPlacement={(updates) => handleUpdateDrawingsPlacement(updates)}
+            onUpdateDrawingsPlacement={(updates) => handleUpdateFloatingPlacements({ drawings: updates })}
             onUpdatePictureStyle={handleUpdatePictureStyle}
             onUpdateShapeStyle={handleUpdateShapeStyle}
             onUpdateShapeText={handleUpdateShapeText}
@@ -7081,21 +7895,25 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             onReorderDrawing={handleReorderDrawing}
             onSetPictureInCell={handleSetPictureInCell}
             onChangePictureFile={(id, file) => { void handleChangePictureFile(id, file); }}
-            onGroupDrawings={handleGroupPictures}
-            onRegroupDrawings={handleRegroupPictures}
-            onUngroupDrawings={handleUngroupPictures}
+            onGroupDrawings={handleGroupFloating}
+            onRegroupDrawings={handleRegroupFloating}
+            onUngroupDrawings={handleUngroupFloating}
             onCopyDrawing={handleCopyDrawing}
             onCutDrawing={handleCutDrawing}
-            onPasteDrawing={handlePasteDrawing}
+            onPasteDrawing={handlePasteFloating}
             onDuplicateDrawing={handleDuplicateDrawing}
             onDeleteDrawing={handleDeleteDrawing}
             onDeleteDrawings={handleDeleteDrawings}
-            onOpenPictureAltText={id => setAltTextDrawingId(id)}
+            onOpenPictureAltText={id => {
+              const target = (snapshot.document.drawings ?? []).find(item => item.id === id);
+              if (!target) return;
+              if (!selectedDrawingSet.has(id) || selectedDrawingIds.length !== 1) handleSelectDrawing(id, false);
+              if (target.kind === 'picture') handleOpenFormatPicturePane('sizeProps', 'altText');
+              else handleOpenFormatShapePane('sizeProps', 'altText');
+            }}
             onOpenPictureFormatPane={(id, category, section) => {
               if (!selectedDrawingSet.has(id)) handleSelectDrawing(id, false);
-              setFormatShapePane(undefined);
-              setSelectionPaneOpen(false);
-              setFormatPicturePane(section ? { category, section } : { category });
+              handleOpenFormatPicturePane(category, section);
             }}
             onEditPoints={id => {
               if (!selectedDrawingSet.has(id) || selectedDrawingIds.length !== 1) handleSelectDrawing(id, false);
@@ -7110,10 +7928,27 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             onRemoveDrawingHyperlink={id => handleUpdateDrawingMeta(id, { hyperlink: null })}
             onOpenShapeFormatPane={(id, category, section) => {
               if (!selectedDrawingSet.has(id) || selectedDrawingIds.length !== 1) handleSelectDrawing(id, false);
-              setFormatPicturePane(undefined);
-              setSelectionPaneOpen(false);
-              setFormatShapePane(section ? { category, section } : { category });
+              handleOpenFormatShapePane(category, section);
             }}
+            inkStrokes={sheetInkStrokes}
+            inkActiveTool={drawTool}
+            inkActivePenSlot={activePenSlot}
+            selectedInkIds={selectedInkIds}
+            hasClipboardInk={floatingClipboard !== undefined}
+            onSelectInk={handleSelectInk}
+            onCommitInkStroke={handleCommitInkStroke}
+            onEraseInkStrokes={handleEraseInkStrokes}
+            onUpdateInkStrokes={handleUpdateInkStrokes}
+            onReorderInk={handleReorderInk}
+            onGroupInk={handleGroupInk}
+            onUngroupInk={handleUngroupInk}
+            onCopyInk={handleCopyInk}
+            onCutInk={handleCutInk}
+            onPasteInk={handlePasteInk}
+            onDuplicateInk={handleDuplicateInk}
+            onDeleteInk={handleDeleteInk}
+            onOpenFormatInkPane={handleOpenFormatInkPane}
+            onExitInkTool={() => { setDrawTool('select'); focusGrid(); }}
             onHeaderFit={(axis, index) => openStructure(`fit-${axis}`, targetHeader(axis, index))}
             onHeaderResize={(axis, index) => {
               if (!python.barrier() || !editing.commit()) return;
@@ -7210,10 +8045,13 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
               chart={selectedChart}
               data={selectedChartData}
               selectedElement={selectedChartElement}
+              {...(formatChartPaneNav?.tab && { initialTab: formatChartPaneNav.tab })}
+              {...(formatChartPaneNav?.section && { initialSection: formatChartPaneNav.section })}
+              {...(formatChartPaneNav?.seq !== undefined && { requestSeq: formatChartPaneNav.seq })}
               onSelectElement={setSelectedChartElement}
               onUpdateChart={patch => handleUpdateChart(selectedChart.id, patch)}
               onMoveResizeChart={placement => handleChartPlacement(selectedChart.id, placement)}
-              onClose={() => { setFormatChartPaneOpen(false); scheduleFocusGrid(); }}
+              onClose={() => { setFormatChartPaneOpen(false); setFormatChartPaneNav(undefined); scheduleFocusGrid(); }}
             />
           </>}
           {formatPicturePane && selectedPicture && !formatChartPaneOpen && !pivotOpen && <>
@@ -7226,13 +8064,14 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
               picture={selectedPicture}
               initialCategory={formatPicturePane.category}
               {...(formatPicturePane.section && { initialSection: formatPicturePane.section })}
+              {...(formatPicturePane.seq !== undefined && { requestSeq: formatPicturePane.seq })}
               onUpdateStyle={patch => handleUpdatePictureStyle(selectedPicture.id, patch)}
               onUpdatePlacement={patch => handleDrawingPlacement(selectedPicture.id, patch)}
               onResetPicture={resetSize => handleResetPicture(selectedPicture.id, resetSize)}
               onClose={() => { setFormatPicturePane(undefined); scheduleFocusGrid(); }}
             />
           </>}
-          {formatShapePane && formatShapeTarget && !formatPicturePane && !formatChartPaneOpen && !pivotOpen && <>
+          {formatShapePane && formatShapeTarget && !formatPicturePane && !formatInkPane && !formatChartPaneOpen && !pivotOpen && <>
             <div className="python-divider pivot-divider" role="separator" aria-label="Resize Format Shape pane"
               aria-orientation="vertical" aria-valuemin={260} aria-valuemax={520} aria-valuenow={formatChartPaneWidth}
               tabIndex={0} onPointerDown={beginFormatChartResize} onPointerMove={moveFormatChartResize}
@@ -7242,6 +8081,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
               drawing={formatShapeTarget}
               initialCategory={formatShapePane.category}
               {...(formatShapePane.section && { initialSection: formatShapePane.section })}
+              {...(formatShapePane.seq !== undefined && { requestSeq: formatShapePane.seq })}
               onUpdateStyle={patch => handleUpdateShapeStyle(formatShapeTarget.id, patch)}
               onUpdateConnector={patch => handleUpdateConnector(formatShapeTarget.id, patch)}
               onUpdatePlacement={patch => handleDrawingPlacement(formatShapeTarget.id, patch)}
@@ -7249,7 +8089,22 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
               onClose={() => { setFormatShapePane(undefined); scheduleFocusGrid(); }}
             />
           </>}
-          {selectionPaneOpen && !formatPicturePane && !formatShapePane && !formatChartPaneOpen && !pivotOpen && <>
+          {formatInkPane && selectedInkStrokes.length > 0 && !formatShapePane && !formatPicturePane && !formatChartPaneOpen && !pivotOpen && <>
+            <div className="python-divider pivot-divider" role="separator" aria-label="Resize Format Ink pane"
+              aria-orientation="vertical" aria-valuemin={260} aria-valuemax={520} aria-valuenow={formatChartPaneWidth}
+              tabIndex={0} onPointerDown={beginFormatChartResize} onPointerMove={moveFormatChartResize}
+              onPointerUp={endFormatChartResize} onPointerCancel={endFormatChartResize} onKeyDown={resizeFormatChartKeys} />
+            <FormatInkPane
+              width={formatChartPaneWidth}
+              strokes={selectedInkStrokes}
+              initialCategory={formatInkPane.category}
+              {...(formatInkPane.section && { initialSection: formatInkPane.section })}
+              {...(formatInkPane.seq !== undefined && { requestSeq: formatInkPane.seq })}
+              onUpdateStrokes={handleUpdateInkStrokes}
+              onClose={() => { setFormatInkPane(undefined); scheduleFocusGrid(); }}
+            />
+          </>}
+          {selectionPaneOpen && !formatPicturePane && !formatShapePane && !formatInkPane && !formatChartPaneOpen && !pivotOpen && <>
             <div className="python-divider pivot-divider" role="separator" aria-label="Resize Selection pane"
               aria-orientation="vertical" aria-valuemin={260} aria-valuemax={520} aria-valuenow={formatChartPaneWidth}
               tabIndex={0} onPointerDown={beginFormatChartResize} onPointerMove={moveFormatChartResize}
@@ -7257,21 +8112,37 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             <SelectionPane
               width={formatChartPaneWidth}
               drawings={sheetDrawings}
+              inkStrokes={sheetInkStrokes}
               charts={sheetCharts.map(item => item.chart)}
               selectedDrawingIds={selectedDrawingIds}
-              {...(selectedChartId !== undefined && { selectedChartId })}
+              selectedInkIds={selectedInkIds}
+              selectedChartIds={selectedChartIds}
               onSelectDrawing={handleSelectDrawing}
-              onSelectChart={id => {
-                setSelectedChartId(id);
-                setSelectedDrawingIds([]);
-                setDrawingCropMode(false);
+              onSelectInk={(id, additive) => {
+                if (additive) {
+                  handleSelectInk(
+                    selectedInkSet.has(id)
+                      ? selectedInkIds.filter(i => i !== id)
+                      : [...selectedInkIds, id],
+                    true,
+                  );
+                } else {
+                  handleSelectInk([id], false);
+                }
               }}
+              onSelectChart={handleSelectChart}
               onRenameDrawing={(id, name) => handleUpdateDrawingMeta(id, { name })}
+              onRenameInk={(id, name) => handleUpdateInkStrokes([{ id, patch: { name } }], 'Rename Ink')}
               onRenameChart={(id, name) => handleUpdateChart(id, { name })}
               onToggleDrawingHidden={(id, hidden) => handleUpdateDrawingMeta(id, { hidden })}
+              onToggleInkHidden={(id, hidden) => {
+                handleUpdateInkStrokes([{ id, patch: { hidden: hidden || null } }], hidden ? 'Hide Ink' : 'Show Ink');
+                if (hidden) setSelectedInkIds(cur => cur.filter(i => i !== id));
+              }}
               onShowAll={() => handleSetAllDrawingsHidden(false)}
               onHideAll={() => handleSetAllDrawingsHidden(true)}
               onReorderDrawing={handleReorderDrawing}
+              onReorderInk={(id, action) => handleReorderInk([id], action)}
               onReorderChart={handleReorderChart}
               onClose={() => { setSelectionPaneOpen(false); scheduleFocusGrid(); }}
             />
@@ -7856,16 +8727,6 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         chart={moveChart}
         onSubmit={targetSheetId => handleMoveChartSubmit(moveChart.id, targetSheetId)}
         onCancel={() => setMoveChartId(undefined)}
-      />}
-      {altTextDrawing && <PictureAltTextDialog
-        initialName={altTextDrawing.name}
-        initialAltText={altTextDrawing.altText ?? ''}
-        initialDecorative={altTextDrawing.decorative === true}
-        onSubmit={({ name, altText, decorative }) => {
-          handleUpdateDrawingMeta(altTextDrawing.id, { name, altText, decorative });
-          setAltTextDrawingId(undefined);
-        }}
-        onCancel={() => setAltTextDrawingId(undefined)}
       />}
       {compressDialogDrawingId && <CompressPicturesDialog
         onSubmit={payload => { void handleCompressPicturesSubmit(compressDialogDrawingId, payload); }}

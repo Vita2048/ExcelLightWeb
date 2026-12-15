@@ -76,6 +76,10 @@ export function inspectXlsxExport(document: WorkbookDocument): XlsxReport {
     report.add(exchangeCodes.charts,
       'Charts are omitted from XLSX export. Native .exlt retains live charts.');
   }
+  if (document.sheets.some(sheet => (sheet.inkStrokes?.length ?? 0) > 0)) {
+    report.add(exchangeCodes.ink,
+      'Freehand ink annotations are omitted from XLSX export. Native .exlt retains all ink strokes.');
+  }
   if (document.sheets.some(sheet => sheet.cells.some(cell => cell.requiresExternalCalculation))) {
     report.add(exchangeCodes.unsupportedFormulas,
       'Unsupported/legacy array formula sources and caches are retained without evaluation; native .exlt retains external-calculation metadata.');

@@ -37,7 +37,22 @@ import type { ChartDocument, ChartPlacement } from '../core/chart';
 import type { ChartReorderAction, ChartUpdatePatch } from '../application/chart-commands';
 import type { ChartSelectedElement } from '../features/charts/chart-chrome';
 import type { ConnectorPoint, DrawingObject, DrawingPlacement, MediaAsset } from '../core/drawing';
+import {
+  flipInkPoints,
+  inkSelectionBounds,
+  inkStrokeBounds,
+  scaleInkPoints,
+  translateInkPoints,
+  type InkBounds,
+  type InkPoint,
+  type InkStroke,
+} from '../core/ink';
+import type { InkReorderAction, InkStrokePatch } from '../application/ink-commands';
+import { MixedFloatingContextMenu } from '../features/drawings/FloatingArrangeContext';
 import type { ConnectorPatch, DrawingReorderAction, PictureStylePatch, ShapeStylePatch } from '../application/drawing-commands';
+import type { DrawPenSlot, DrawToolMode } from '../features/draw/draw-presets';
+import type { FormatInkCategory, FormatInkSection } from '../features/draw/FormatInkPane';
+import { InkOverlay } from '../features/draw/InkOverlay';
 import {
   buildConnectorSvgPath,
   buildShapeSvgPaths,
@@ -56,7 +71,7 @@ import {
   type WorksheetChartItem,
 } from '../features/charts/ChartOverlay';
 import {
-  chartLogicalRect, drawingLogicalRect, drawingPlacementFromRect, drawingScreenRect, figureLogicalRect, figurePlacementFromRect,
+  chartLogicalRect, chartPlacementFromRect, chartScreenRect, drawingLogicalRect, drawingPlacementFromRect, drawingScreenRect, figureLogicalRect, figurePlacementFromRect,
   figureScreenRect, logicalPoint, type FigureRect,
 } from './figure-geometry';
 import drawBorderCursor from './cursors/draw-border.svg';
@@ -87,6 +102,25 @@ export interface WorksheetHandle {
     action: DrawingRotateAction,
     asGroup: boolean,
   ): readonly { readonly id: DocumentId; readonly patch: Partial<DrawingPlacement> }[];
+  alignFloatingObjects(
+    drawings: readonly DrawingObject[],
+    charts: readonly ChartDocument[],
+    inkStrokes: readonly InkStroke[],
+    alignment: DrawingAlignAction,
+  ): {
+    readonly drawings: readonly { readonly id: DocumentId; readonly patch: Partial<DrawingPlacement> }[];
+    readonly charts: readonly { readonly id: DocumentId; readonly patch: Partial<ChartPlacement> }[];
+    readonly ink: readonly { readonly id: DocumentId; readonly points: readonly InkPoint[] }[];
+  };
+  rotateFloatingObjects(
+    drawings: readonly DrawingObject[],
+    inkStrokes: readonly InkStroke[],
+    action: DrawingRotateAction,
+    asGroup: boolean,
+  ): {
+    readonly drawings: readonly { readonly id: DocumentId; readonly patch: Partial<DrawingPlacement> }[];
+    readonly ink: readonly { readonly id: DocumentId; readonly points: readonly InkPoint[] }[];
+  };
 }
 
 interface WorksheetProps {
@@ -142,19 +176,42 @@ interface WorksheetProps {
   readonly onFigureDelete?: (placementId: string) => void;
   readonly onFigureCancel?: () => void;
   readonly charts?: readonly WorksheetChartItem[];
-  readonly selectedChartId?: DocumentId;
+  readonly selectedChartIds?: readonly DocumentId[];
   readonly selectedChartElement?: ChartSelectedElement;
+  readonly isMixedSelection?: boolean;
+  readonly isSingleMixedGroup?: boolean;
+  readonly canRotateFloating?: boolean;
+  readonly hasClipboardFloating?: boolean;
   readonly chartRangeHandle?: ChartRangeHandleConfig;
-  readonly onSelectChart?: (chartId: DocumentId | undefined) => void;
+  readonly onSelectChart?: (chartId: DocumentId | undefined, additive?: boolean) => void;
   readonly onSelectChartElement?: (el: ChartSelectedElement) => void;
   readonly onChartPlacement?: (chartId: DocumentId, placement: Partial<ChartPlacement>) => void;
   readonly onUpdateChart?: (chartId: DocumentId, patch: ChartUpdatePatch) => void;
   readonly onReorderChart?: (chartId: DocumentId, action: ChartReorderAction) => void;
+  readonly onCutChart?: (chartId: DocumentId) => void;
+  readonly onCopyChart?: (chartId: DocumentId) => void;
+  readonly onCutFloating?: () => void;
+  readonly onCopyFloating?: () => void;
+  readonly onPasteFloating?: () => void;
+  readonly onGroupFloating?: () => void;
+  readonly onRegroupFloating?: () => void;
+  readonly onUngroupFloating?: () => void;
+  readonly onReorderFloating?: (action: DrawingReorderAction) => void;
+  readonly onDeleteFloating?: () => void;
+  readonly onUpdateFloatingPlacements?: (
+    updates: {
+      readonly drawings?: readonly { readonly id: DocumentId; readonly patch: Partial<DrawingPlacement> }[];
+      readonly charts?: readonly { readonly id: DocumentId; readonly patch: Partial<ChartPlacement> }[];
+      readonly ink?: readonly { readonly id: DocumentId; readonly points: readonly InkPoint[] }[];
+    },
+    label?: string,
+  ) => void;
   readonly onChartDelete?: (chartId: DocumentId) => void;
   readonly onResetChartToStyle?: (chartId: DocumentId) => void;
   readonly onOpenSelectData?: (chartId: DocumentId) => void;
   readonly onOpenChangeChartType?: (chartId: DocumentId) => void;
   readonly onOpenMoveChart?: (chartId: DocumentId) => void;
+  readonly onOpenChartAltText?: (chartId: DocumentId) => void;
   readonly onOpenFormatChartPane?: (chartId: DocumentId, el?: ChartSelectedElement) => void;
   readonly drawings?: readonly DrawingObject[];
   readonly media?: readonly MediaAsset[];
@@ -224,6 +281,28 @@ interface WorksheetProps {
     category: FormatShapeCategory,
     section?: FormatShapeSection,
   ) => void;
+  readonly inkStrokes?: readonly InkStroke[];
+  readonly inkActiveTool?: DrawToolMode;
+  readonly inkActivePenSlot?: DrawPenSlot;
+  readonly selectedInkIds?: readonly DocumentId[];
+  readonly hasClipboardInk?: boolean;
+  readonly onSelectInk?: (inkIds: readonly DocumentId[], additive?: boolean) => void;
+  readonly onCommitInkStroke?: (points: readonly InkPoint[]) => void;
+  readonly onEraseInkStrokes?: (inkIds: readonly DocumentId[]) => void;
+  readonly onUpdateInkStrokes?: (
+    updates: readonly { readonly id: DocumentId; readonly patch: InkStrokePatch }[],
+    label?: string,
+  ) => void;
+  readonly onReorderInk?: (inkIds: readonly DocumentId[], action: InkReorderAction) => void;
+  readonly onGroupInk?: (inkIds: readonly DocumentId[]) => void;
+  readonly onUngroupInk?: (inkIds: readonly DocumentId[]) => void;
+  readonly onCopyInk?: (inkIds: readonly DocumentId[]) => void;
+  readonly onCutInk?: (inkIds: readonly DocumentId[]) => void;
+  readonly onPasteInk?: () => void;
+  readonly onDuplicateInk?: (inkIds: readonly DocumentId[]) => void;
+  readonly onDeleteInk?: (inkIds: readonly DocumentId[]) => void;
+  readonly onOpenFormatInkPane?: (category: FormatInkCategory, section?: FormatInkSection) => void;
+  readonly onExitInkTool?: () => void;
   readonly showValidationCircles?: boolean;
   readonly onCommitValidationValue?: (point: Coordinate, value: string) => void;
   readonly showAllComments?: boolean;
@@ -424,6 +503,26 @@ export function Worksheet(props: WorksheetProps) {
     readonly startY: number;
   } | null>(null);
   const [marqueePreview, setMarqueePreview] = useState<FigureRect | undefined>(undefined);
+  const [mixedContextMenu, setMixedContextMenu] = useState<{ readonly x: number; readonly y: number } | undefined>(undefined);
+  const floatingLayerRef = useRef<HTMLDivElement>(null);
+  const [floatingPreview, setFloatingPreview] = useState<{
+    readonly drawingBoxes?: ReadonlyMap<DocumentId, FigureRect>;
+    readonly drawingRotations?: ReadonlyMap<DocumentId, number>;
+    readonly chartBoxes?: ReadonlyMap<DocumentId, FigureRect>;
+    readonly inkPoints?: ReadonlyMap<DocumentId, readonly InkPoint[]>;
+    readonly groupAngle?: number;
+  } | undefined>(undefined);
+  const mixedGroupDragRef = useRef<{
+    readonly pointerId: number;
+    readonly mode: 'resize' | 'rotate';
+    readonly edge?: 'left' | 'top' | 'right' | 'bottom' | 'top-left' | 'top-right' | 'bottom-right' | 'bottom-left';
+    readonly startLogical: { readonly x: number; readonly y: number };
+    readonly startGroupBox: FigureRect;
+    readonly centerClient: { readonly x: number; readonly y: number };
+    readonly drawings: readonly { readonly item: DrawingObject; readonly rect: FigureRect; readonly initialRotation: number }[];
+    readonly charts: readonly { readonly item: ChartDocument; readonly rect: FigureRect }[];
+    readonly ink: readonly InkStroke[];
+  } | null>(null);
   const [validationOpenSignal, setValidationOpenSignal] = useState(0);
   const [hoveredCommentCoord, setHoveredCommentCoord] = useState<Coordinate | undefined>(undefined);
   const commentKeySet = useMemo(() => {
@@ -1118,6 +1217,296 @@ export function Worksheet(props: WorksheetProps) {
         },
       }));
     },
+    alignFloatingObjects(drawings, charts, inkStrokes, alignment) {
+      const floatingDrawings = drawings
+        .filter(d => !(d.kind === 'picture' && d.inCell) && !d.hidden)
+        .map(d => ({ kind: 'drawing' as const, id: d.id, groupId: d.groupId, rect: drawingLogicalRect(d.placement, rows, columns, scale) }))
+        .filter((entry): entry is { readonly kind: 'drawing'; readonly id: DocumentId; readonly groupId: DocumentId | undefined; readonly rect: FigureRect } => entry.rect !== undefined);
+      const floatingCharts = charts
+        .map(c => ({ kind: 'chart' as const, id: c.id, groupId: c.groupId, rect: chartLogicalRect(c.placement, rows, columns, scale) }))
+        .filter((entry): entry is { readonly kind: 'chart'; readonly id: DocumentId; readonly groupId: DocumentId | undefined; readonly rect: FigureRect } => entry.rect !== undefined);
+      const visibleInk = inkStrokes.filter(s => !s.hidden);
+
+      interface AlignMember {
+        readonly kind: 'drawing' | 'chart' | 'ink';
+        readonly id: DocumentId;
+        readonly rect: FigureRect;
+        readonly stroke?: InkStroke;
+      }
+      interface AlignUnit {
+        readonly rect: FigureRect;
+        readonly members: readonly AlignMember[];
+      }
+
+      const groupedMembers = new Map<DocumentId, AlignMember[]>();
+      const ungroupedUnits: AlignUnit[] = [];
+
+      const pushMember = (groupId: DocumentId | undefined, member: AlignMember) => {
+        if (groupId) {
+          const list = groupedMembers.get(groupId) ?? [];
+          list.push(member);
+          groupedMembers.set(groupId, list);
+        } else {
+          ungroupedUnits.push({ rect: member.rect, members: [member] });
+        }
+      };
+
+      for (const d of floatingDrawings) pushMember(d.groupId, { kind: 'drawing', id: d.id, rect: d.rect });
+      for (const c of floatingCharts) pushMember(c.groupId, { kind: 'chart', id: c.id, rect: c.rect });
+      const ungroupedInk = visibleInk.filter(s => !s.groupId);
+      for (const s of visibleInk) {
+        if (s.groupId) {
+          pushMember(s.groupId, { kind: 'ink', id: s.id, rect: inkStrokeBounds(s), stroke: s });
+        }
+      }
+      if (ungroupedInk.length > 0) {
+        const inkBox = inkSelectionBounds(ungroupedInk)!;
+        ungroupedUnits.push({
+          rect: { x: inkBox.x, y: inkBox.y, width: inkBox.width, height: inkBox.height },
+          members: ungroupedInk.map(s => ({ kind: 'ink', id: s.id, rect: inkStrokeBounds(s), stroke: s })),
+        });
+      }
+
+      const units: AlignUnit[] = [
+        ...ungroupedUnits,
+        ...[...groupedMembers.values()].map(members => {
+          const minX = Math.min(...members.map(m => m.rect.x));
+          const minY = Math.min(...members.map(m => m.rect.y));
+          const maxR = Math.max(...members.map(m => m.rect.x + m.rect.width));
+          const maxB = Math.max(...members.map(m => m.rect.y + m.rect.height));
+          return {
+            rect: { x: minX, y: minY, width: Math.max(1, maxR - minX), height: Math.max(1, maxB - minY) },
+            members,
+          };
+        }),
+      ];
+
+      const drawingUpdates: { readonly id: DocumentId; readonly patch: Partial<DrawingPlacement> }[] = [];
+      const chartUpdates: { readonly id: DocumentId; readonly patch: Partial<ChartPlacement> }[] = [];
+      const inkUpdates: { readonly id: DocumentId; readonly points: readonly InkPoint[] }[] = [];
+
+      const applyDeltaToUnit = (unit: AlignUnit, dx: number, dy: number) => {
+        if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) return;
+        for (const m of unit.members) {
+          if (m.kind === 'drawing') {
+            drawingUpdates.push({
+              id: m.id,
+              patch: drawingPlacementFromRect({ ...m.rect, x: m.rect.x + dx, y: m.rect.y + dy }, rows, columns, scale),
+            });
+          } else if (m.kind === 'chart') {
+            chartUpdates.push({
+              id: m.id,
+              patch: chartPlacementFromRect({ ...m.rect, x: m.rect.x + dx, y: m.rect.y + dy }, rows, columns, scale),
+            });
+          } else if (m.stroke) {
+            inkUpdates.push({ id: m.id, points: translateInkPoints(m.stroke.points, dx, dy) });
+          }
+        }
+      };
+
+      if (alignment === 'distributeH' || alignment === 'distributeV') {
+        if (units.length < 3) return { drawings: [], charts: [], ink: [] };
+        const sorted = [...units].sort((a, b) =>
+          alignment === 'distributeH' ? a.rect.x - b.rect.x : a.rect.y - b.rect.y,
+        );
+        const first = sorted[0]!;
+        const last = sorted[sorted.length - 1]!;
+        if (alignment === 'distributeH') {
+          const totalSpan = last.rect.x + last.rect.width - first.rect.x;
+          const totalWidth = sorted.reduce((sum, u) => sum + u.rect.width, 0);
+          const gap = (totalSpan - totalWidth) / (sorted.length - 1);
+          let cursor = first.rect.x + first.rect.width + gap;
+          for (let i = 1; i < sorted.length - 1; i += 1) {
+            const u = sorted[i]!;
+            applyDeltaToUnit(u, cursor - u.rect.x, 0);
+            cursor += u.rect.width + gap;
+          }
+        } else {
+          const totalSpan = last.rect.y + last.rect.height - first.rect.y;
+          const totalHeight = sorted.reduce((sum, u) => sum + u.rect.height, 0);
+          const gap = (totalSpan - totalHeight) / (sorted.length - 1);
+          let cursor = first.rect.y + first.rect.height + gap;
+          for (let i = 1; i < sorted.length - 1; i += 1) {
+            const u = sorted[i]!;
+            applyDeltaToUnit(u, 0, cursor - u.rect.y);
+            cursor += u.rect.height + gap;
+          }
+        }
+        return { drawings: drawingUpdates, charts: chartUpdates, ink: inkUpdates };
+      }
+
+      if (units.length < 2) return { drawings: [], charts: [], ink: [] };
+      const minX = Math.min(...units.map(u => u.rect.x));
+      const maxRight = Math.max(...units.map(u => u.rect.x + u.rect.width));
+      const minY = Math.min(...units.map(u => u.rect.y));
+      const maxBottom = Math.max(...units.map(u => u.rect.y + u.rect.height));
+      const centerX = (minX + maxRight) / 2;
+      const middleY = (minY + maxBottom) / 2;
+
+      for (const u of units) {
+        let nextX = u.rect.x;
+        let nextY = u.rect.y;
+        if (alignment === 'left') nextX = minX;
+        else if (alignment === 'center') nextX = centerX - u.rect.width / 2;
+        else if (alignment === 'right') nextX = maxRight - u.rect.width;
+        else if (alignment === 'top') nextY = minY;
+        else if (alignment === 'middle') nextY = middleY - u.rect.height / 2;
+        else if (alignment === 'bottom') nextY = maxBottom - u.rect.height;
+        applyDeltaToUnit(u, nextX - u.rect.x, nextY - u.rect.y);
+      }
+      return { drawings: drawingUpdates, charts: chartUpdates, ink: inkUpdates };
+    },
+    rotateFloatingObjects(drawings, inkStrokes, action, asGroup) {
+      const drawingItems = drawings
+        .filter(d => !(d.kind === 'picture' && d.inCell) && !d.hidden)
+        .map(d => ({ picture: d, rect: drawingLogicalRect(d.placement, rows, columns, scale) }))
+        .filter((entry): entry is { readonly picture: DrawingObject; readonly rect: FigureRect } => entry.rect !== undefined);
+      const visibleInk = inkStrokes.filter(s => !s.hidden && s.points.length > 0);
+      const totalItems = drawingItems.length + visibleInk.length;
+      if (totalItems === 0) return { drawings: [], ink: [] };
+
+      if (!asGroup || drawingItems.length + (visibleInk.length > 0 ? 1 : 0) < 2) {
+        const drawingUpdates = drawingItems.map(({ picture }) => {
+          const curRot = picture.placement.rotation ?? 0;
+          if (action === 'right90') return { id: picture.id, patch: { rotation: (((curRot + 90) % 360) + 360) % 360 } };
+          if (action === 'left90') return { id: picture.id, patch: { rotation: (((curRot + 270) % 360) + 360) % 360 } };
+          if (action === 'flipV') return { id: picture.id, patch: { flipV: !(picture.placement.flipV ?? false) } };
+          return { id: picture.id, patch: { flipH: !(picture.placement.flipH ?? false) } };
+        });
+        const inkBox = inkSelectionBounds(visibleInk);
+        const inkUpdates = inkBox
+          ? visibleInk.map(s => {
+              const cx = inkBox.x + inkBox.width / 2;
+              const cy = inkBox.y + inkBox.height / 2;
+              if (action === 'flipH' || action === 'flipV') {
+                return { id: s.id, points: flipInkPoints(s.points, cx, cy, action === 'flipH' ? 'horizontal' : 'vertical') };
+              }
+              const deg = action === 'right90' ? 90 : -90;
+              const rad = (deg * Math.PI) / 180;
+              const cos = Math.cos(rad);
+              const sin = Math.sin(rad);
+              return {
+                id: s.id,
+                points: s.points.map(pt => ({
+                  x: Math.round((cx + (pt.x - cx) * cos - (pt.y - cy) * sin) * 100) / 100,
+                  y: Math.round((cy + (pt.x - cx) * sin + (pt.y - cy) * cos) * 100) / 100,
+                  ...(pt.pressure !== undefined ? { pressure: pt.pressure } : {}),
+                })),
+              };
+            })
+          : [];
+        return { drawings: drawingUpdates, ink: inkUpdates };
+      }
+
+      const inkBoundsBox = inkSelectionBounds(visibleInk);
+      const minX = Math.min(
+        ...drawingItems.map(i => i.rect.x),
+        ...(inkBoundsBox ? [inkBoundsBox.x] : []),
+      );
+      const maxRight = Math.max(
+        ...drawingItems.map(i => i.rect.x + i.rect.width),
+        ...(inkBoundsBox ? [inkBoundsBox.x + inkBoundsBox.width] : []),
+      );
+      const minY = Math.min(
+        ...drawingItems.map(i => i.rect.y),
+        ...(inkBoundsBox ? [inkBoundsBox.y] : []),
+      );
+      const maxBottom = Math.max(
+        ...drawingItems.map(i => i.rect.y + i.rect.height),
+        ...(inkBoundsBox ? [inkBoundsBox.y + inkBoundsBox.height] : []),
+      );
+      const cx = (minX + maxRight) / 2;
+      const cy = (minY + maxBottom) / 2;
+
+      const rawDrawings = drawingItems.map(({ picture, rect }) => {
+        const mx = rect.x + rect.width / 2;
+        const my = rect.y + rect.height / 2;
+        const curRot = picture.placement.rotation ?? 0;
+        let nextMx = mx;
+        let nextMy = my;
+        let nextRot = curRot;
+        let nextFlipH = picture.placement.flipH ?? false;
+        let nextFlipV = picture.placement.flipV ?? false;
+        if (action === 'right90') {
+          nextMx = cx - (my - cy);
+          nextMy = cy + (mx - cx);
+          nextRot = (((curRot + 90) % 360) + 360) % 360;
+        } else if (action === 'left90') {
+          nextMx = cx + (my - cy);
+          nextMy = cy - (mx - cx);
+          nextRot = (((curRot + 270) % 360) + 360) % 360;
+        } else if (action === 'flipH') {
+          nextMx = 2 * cx - mx;
+          nextFlipH = !nextFlipH;
+          nextRot = ((360 - curRot) % 360 + 360) % 360;
+        } else {
+          nextMy = 2 * cy - my;
+          nextFlipV = !nextFlipV;
+          nextRot = ((360 - curRot) % 360 + 360) % 360;
+        }
+        return {
+          id: picture.id,
+          x: nextMx - rect.width / 2,
+          y: nextMy - rect.height / 2,
+          width: rect.width,
+          height: rect.height,
+          rotation: nextRot,
+          flipH: nextFlipH,
+          flipV: nextFlipV,
+        };
+      });
+
+      const deg = action === 'right90' ? 90 : action === 'left90' ? -90 : 0;
+      const rad = (deg * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      const rawInk = visibleInk.map(s => ({
+        id: s.id,
+        points: s.points.map(pt => {
+          if (action === 'flipH') return { x: 2 * cx - pt.x, y: pt.y, pressure: pt.pressure };
+          if (action === 'flipV') return { x: pt.x, y: 2 * cy - pt.y, pressure: pt.pressure };
+          const dx = pt.x - cx;
+          const dy = pt.y - cy;
+          return { x: cx + dx * cos - dy * sin, y: cy + dx * sin + dy * cos, pressure: pt.pressure };
+        }),
+      }));
+
+      const allX = [
+        ...rawDrawings.map(r => r.x),
+        ...rawInk.flatMap(s => s.points.map(p => p.x)),
+      ];
+      const allY = [
+        ...rawDrawings.map(r => r.y),
+        ...rawInk.flatMap(s => s.points.map(p => p.y)),
+      ];
+      const shiftX = allX.length > 0 ? Math.max(0, -Math.min(...allX)) : 0;
+      const shiftY = allY.length > 0 ? Math.max(0, -Math.min(...allY)) : 0;
+
+      return {
+        drawings: rawDrawings.map(entry => ({
+          id: entry.id,
+          patch: {
+            ...drawingPlacementFromRect(
+              { x: entry.x + shiftX, y: entry.y + shiftY, width: entry.width, height: entry.height },
+              rows,
+              columns,
+              scale,
+            ),
+            rotation: entry.rotation,
+            flipH: entry.flipH,
+            flipV: entry.flipV,
+          },
+        })),
+        ink: rawInk.map(entry => ({
+          id: entry.id,
+          points: entry.points.map(pt => ({
+            x: Math.round((pt.x + shiftX) * 100) / 100,
+            y: Math.round((pt.y + shiftY) * 100) / 100,
+            ...(pt.pressure !== undefined ? { pressure: pt.pressure } : {}),
+          })),
+        })),
+      };
+    },
     zoomToSelection() {
       const minRow = Math.min(...areas.map(area => area.top));
       const maxRow = Math.max(...areas.map(area => area.bottom));
@@ -1481,8 +1870,9 @@ export function Worksheet(props: WorksheetProps) {
   function pointerDown(event: PointerEvent<HTMLDivElement>) {
     if (event.button !== 0 || !event.isPrimary) return;
     setSelectedFigureId(undefined);
-    props.onSelectChart?.(undefined);
-    props.onSelectDrawing?.(undefined);
+    props.onSelectChart?.(undefined, false);
+    props.onSelectDrawing?.(undefined, false);
+    props.onSelectInk?.([], false);
     const node = event.currentTarget;
     const bounds = node.getBoundingClientRect();
     const x = event.clientX - bounds.left;
@@ -1886,6 +2276,15 @@ export function Worksheet(props: WorksheetProps) {
       props.onSelectDrawing?.(undefined);
       return;
     }
+    if (event.key === 'Escape' && ((props.inkActiveTool && props.inkActiveTool !== 'select') || (props.selectedInkIds && props.selectedInkIds.length > 0))) {
+      event.preventDefault();
+      if (props.inkActiveTool && props.inkActiveTool !== 'select') {
+        props.onExitInkTool?.();
+      } else {
+        props.onSelectInk?.([]);
+      }
+      return;
+    }
     if (props.rangePicking) {
       if (event.key === 'Enter' || event.key === 'Escape') {
         event.preventDefault();
@@ -2154,6 +2553,267 @@ export function Worksheet(props: WorksheetProps) {
     scroll.current?.focus({ preventScroll: true });
   };
 
+  const selectedChartIds = props.selectedChartIds ?? [];
+  const selectedChartSet = new Set(selectedChartIds);
+  const selectedDrawingSet = new Set(props.selectedDrawingIds ?? []);
+  const selectedInkSet = new Set(props.selectedInkIds ?? []);
+  const selectedChartsOnSheet = (props.charts ?? []).filter(c => selectedChartSet.has(c.chart.id)).map(c => c.chart);
+  const selectedDrawingsOnSheet = (props.drawings ?? []).filter(
+    d => selectedDrawingSet.has(d.id) && !(d.kind === 'picture' && d.inCell) && !d.hidden,
+  );
+  const selectedInkOnSheet = (props.inkStrokes ?? []).filter(s => selectedInkSet.has(s.id) && !s.hidden);
+  const totalSelectedFloating =
+    selectedChartsOnSheet.length + selectedDrawingsOnSheet.length + selectedInkOnSheet.length;
+  const multiFloatingSelected = totalSelectedFloating >= 2;
+
+  function toFloatingScreenX(lx: number): number {
+    const track = columns.at(clamp(lx * scale, 0, Math.max(0, columns.total - 0.001))) ?? columns.last;
+    return left + (track ? columns.screen(track, view.x) + (lx * scale - track.start) : lx * scale - view.x);
+  }
+
+  function toFloatingScreenY(ly: number): number {
+    const track = rows.at(clamp(ly * scale, 0, Math.max(0, rows.total - 0.001))) ?? rows.last;
+    return top + (track ? rows.screen(track, view.y) + (ly * scale - track.start) : ly * scale - view.y);
+  }
+
+  function clearFloatingDragVars() {
+    const el = floatingLayerRef.current;
+    if (!el) return;
+    el.removeAttribute('data-floating-dragging');
+    el.style.removeProperty('--floating-drag-x');
+    el.style.removeProperty('--floating-drag-y');
+  }
+
+  function handleDragFloatingMove(dx: number, dy: number, commit: boolean) {
+    const maxW = columns.total / scale;
+    const maxH = rows.total / scale;
+    const baseDrawings = selectedDrawingsOnSheet
+      .map(d => ({ id: d.id, rect: drawingLogicalRect(d.placement, rows, columns, scale) }))
+      .filter((e): e is { readonly id: DocumentId; readonly rect: FigureRect } => e.rect !== undefined);
+    const baseCharts = selectedChartsOnSheet
+      .map(c => ({ id: c.id, rect: chartLogicalRect(c.placement, rows, columns, scale) }))
+      .filter((e): e is { readonly id: DocumentId; readonly rect: FigureRect } => e.rect !== undefined);
+    const baseInkBox = inkSelectionBounds(selectedInkOnSheet);
+    const allRects: FigureRect[] = [
+      ...baseDrawings.map(d => d.rect),
+      ...baseCharts.map(c => c.rect),
+      ...(baseInkBox ? [baseInkBox] : []),
+    ];
+    if (allRects.length === 0) return;
+
+    const minDx = Math.max(...allRects.map(r => -r.x));
+    const maxDx = Math.min(...allRects.map(r => Math.max(0, maxW - r.width) - r.x));
+    const minDy = Math.max(...allRects.map(r => -r.y));
+    const maxDy = Math.min(...allRects.map(r => Math.max(0, maxH - r.height) - r.y));
+    const cx = clamp(dx, minDx, Math.max(minDx, maxDx));
+    const cy = clamp(dy, minDy, Math.max(minDy, maxDy));
+
+    if (!commit) {
+      if (dx === 0 && dy === 0) {
+        clearFloatingDragVars();
+        setFloatingPreview(undefined);
+        return;
+      }
+      const el = floatingLayerRef.current;
+      if (el) {
+        el.setAttribute('data-floating-dragging', 'true');
+        el.style.setProperty('--floating-drag-x', `${cx * scale}px`);
+        el.style.setProperty('--floating-drag-y', `${cy * scale}px`);
+        return;
+      }
+      const drawingBoxes = new Map<DocumentId, FigureRect>();
+      for (const d of baseDrawings) drawingBoxes.set(d.id, { ...d.rect, x: d.rect.x + cx, y: d.rect.y + cy });
+      const chartBoxes = new Map<DocumentId, FigureRect>();
+      for (const c of baseCharts) chartBoxes.set(c.id, { ...c.rect, x: c.rect.x + cx, y: c.rect.y + cy });
+      const inkPoints = new Map<DocumentId, readonly InkPoint[]>();
+      for (const s of selectedInkOnSheet) inkPoints.set(s.id, translateInkPoints(s.points, cx, cy));
+      setFloatingPreview({ drawingBoxes, chartBoxes, inkPoints });
+      return;
+    }
+
+    clearFloatingDragVars();
+    setFloatingPreview(undefined);
+    props.onUpdateFloatingPlacements?.({
+      drawings: baseDrawings.map(d => ({
+        id: d.id,
+        patch: drawingPlacementFromRect({ ...d.rect, x: d.rect.x + cx, y: d.rect.y + cy }, rows, columns, scale),
+      })),
+      charts: baseCharts.map(c => ({
+        id: c.id,
+        patch: chartPlacementFromRect({ ...c.rect, x: c.rect.x + cx, y: c.rect.y + cy }, rows, columns, scale),
+      })),
+      ink: selectedInkOnSheet.map(s => ({
+        id: s.id,
+        points: translateInkPoints(s.points, cx, cy),
+      })),
+    }, 'Move Objects');
+  }
+
+  function computeMixedGroupPreview(
+    sess: NonNullable<typeof mixedGroupDragRef.current>,
+    clientX: number,
+    clientY: number,
+    shiftKey: boolean,
+  ) {
+    if (sess.mode === 'rotate') {
+      const degRaw = ((Math.atan2(clientY - sess.centerClient.y, clientX - sess.centerClient.x) * 180) / Math.PI + 90 + 360) % 360;
+      const deg = shiftKey ? Math.round(degRaw / 15) * 15 : Math.round(degRaw);
+      const rad = (deg * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      const cx = sess.startGroupBox.x + sess.startGroupBox.width / 2;
+      const cy = sess.startGroupBox.y + sess.startGroupBox.height / 2;
+      const drawingBoxes = new Map<DocumentId, FigureRect>();
+      const drawingRotations = new Map<DocumentId, number>();
+      for (const d of sess.drawings) {
+        const mx = d.rect.x + d.rect.width / 2 - cx;
+        const my = d.rect.y + d.rect.height / 2 - cy;
+        const ncx = cx + mx * cos - my * sin;
+        const ncy = cy + mx * sin + my * cos;
+        drawingBoxes.set(d.item.id, {
+          x: ncx - d.rect.width / 2,
+          y: ncy - d.rect.height / 2,
+          width: d.rect.width,
+          height: d.rect.height,
+        });
+        drawingRotations.set(d.item.id, (((d.initialRotation + deg) % 360) + 360) % 360);
+      }
+      const inkPoints = new Map<DocumentId, readonly InkPoint[]>();
+      for (const s of sess.ink) {
+        inkPoints.set(
+          s.id,
+          s.points.map(pt => {
+            const dx = pt.x - cx;
+            const dy = pt.y - cy;
+            return {
+              x: Math.round(Math.max(0, cx + dx * cos - dy * sin) * 100) / 100,
+              y: Math.round(Math.max(0, cy + dx * sin + dy * cos) * 100) / 100,
+              ...(pt.pressure !== undefined ? { pressure: pt.pressure } : {}),
+            };
+          }),
+        );
+      }
+      return { deg, drawingBoxes, drawingRotations, chartBoxes: new Map<DocumentId, FigureRect>(), inkPoints };
+    }
+
+    const node = scroll.current;
+    const nodeBounds = node?.getBoundingClientRect();
+    const origin = node ? scrollOrigin(node) : { x: view.x, y: view.y };
+    const pt = nodeBounds
+      ? {
+          x: logicalPoint(clientX - nodeBounds.left, left, columns, origin.x, scale),
+          y: logicalPoint(clientY - nodeBounds.top, top, rows, origin.y, scale),
+        }
+      : sess.startLogical;
+    const dx = pt.x - sess.startLogical.x;
+    const dy = pt.y - sess.startLogical.y;
+    const edge = sess.edge ?? 'bottom-right';
+    const maxW = columns.total / scale;
+    const maxH = rows.total / scale;
+    let x = sess.startGroupBox.x;
+    let y = sess.startGroupBox.y;
+    let right = x + sess.startGroupBox.width;
+    let bottom = y + sess.startGroupBox.height;
+    if (edge.includes('left')) x = clamp(x + dx, 0, right - 24);
+    if (edge.includes('right')) right = clamp(right + dx, x + 24, maxW);
+    if (edge.includes('top')) y = clamp(y + dy, 0, bottom - 24);
+    if (edge.includes('bottom')) bottom = clamp(bottom + dy, y + 24, maxH);
+    let nextW = Math.max(24, right - x);
+    let nextH = Math.max(24, bottom - y);
+    if (edge.includes('-') && shiftKey) {
+      const ratio = sess.startGroupBox.width / Math.max(1, sess.startGroupBox.height);
+      const sw = nextW / Math.max(1, sess.startGroupBox.width);
+      const sh = nextH / Math.max(1, sess.startGroupBox.height);
+      if (Math.abs(sw - 1) >= Math.abs(sh - 1)) nextH = Math.max(24, nextW / ratio);
+      else nextW = Math.max(24, nextH * ratio);
+      if (edge.includes('left')) x = Math.max(0, right - nextW);
+      if (edge.includes('top')) y = Math.max(0, bottom - nextH);
+    }
+
+    const sx = nextW / Math.max(1, sess.startGroupBox.width);
+    const sy = nextH / Math.max(1, sess.startGroupBox.height);
+    const drawingBoxes = new Map<DocumentId, FigureRect>();
+    for (const d of sess.drawings) {
+      drawingBoxes.set(d.item.id, {
+        x: clamp(x + (d.rect.x - sess.startGroupBox.x) * sx, 0, maxW - 24),
+        y: clamp(y + (d.rect.y - sess.startGroupBox.y) * sy, 0, maxH - 24),
+        width: clamp(d.rect.width * sx, 24, 4096),
+        height: clamp(d.rect.height * sy, 24, 4096),
+      });
+    }
+    const chartBoxes = new Map<DocumentId, FigureRect>();
+    for (const c of sess.charts) {
+      chartBoxes.set(c.item.id, {
+        x: clamp(x + (c.rect.x - sess.startGroupBox.x) * sx, 0, Math.max(0, maxW - 120)),
+        y: clamp(y + (c.rect.y - sess.startGroupBox.y) * sy, 0, Math.max(0, maxH - 90)),
+        width: clamp(c.rect.width * sx, 120, 4096),
+        height: clamp(c.rect.height * sy, 90, 4096),
+      });
+    }
+    const nextGroupBounds: InkBounds = { x, y, width: nextW, height: nextH };
+    const prevGroupBounds: InkBounds = {
+      x: sess.startGroupBox.x,
+      y: sess.startGroupBox.y,
+      width: sess.startGroupBox.width,
+      height: sess.startGroupBox.height,
+    };
+    const inkPoints = new Map<DocumentId, readonly InkPoint[]>();
+    for (const s of sess.ink) {
+      inkPoints.set(s.id, scaleInkPoints(s.points, prevGroupBounds, nextGroupBounds, 0));
+    }
+    return { deg: 0, drawingBoxes, drawingRotations: undefined, chartBoxes, inkPoints };
+  }
+
+  function handleMixedGroupPointerMove(event: PointerEvent<HTMLElement>) {
+    const sess = mixedGroupDragRef.current;
+    if (!sess || sess.pointerId !== event.pointerId) return;
+    event.preventDefault();
+    const res = computeMixedGroupPreview(sess, event.clientX, event.clientY, event.shiftKey);
+    setFloatingPreview({
+      drawingBoxes: res.drawingBoxes,
+      ...(res.drawingRotations ? { drawingRotations: res.drawingRotations } : {}),
+      chartBoxes: res.chartBoxes,
+      inkPoints: res.inkPoints,
+      ...(sess.mode === 'rotate' ? { groupAngle: res.deg } : {}),
+    });
+  }
+
+  function handleMixedGroupPointerUp(event: PointerEvent<HTMLElement>) {
+    const sess = mixedGroupDragRef.current;
+    if (!sess || sess.pointerId !== event.pointerId) return;
+    mixedGroupDragRef.current = null;
+    try {
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+    } catch {
+      // Ignore synthetic events.
+    }
+    const res = computeMixedGroupPreview(sess, event.clientX, event.clientY, event.shiftKey);
+    setFloatingPreview(undefined);
+    props.onUpdateFloatingPlacements?.({
+      drawings: sess.drawings.map(d => {
+        const box = res.drawingBoxes.get(d.item.id) ?? d.rect;
+        const rot = res.drawingRotations?.get(d.item.id);
+        return {
+          id: d.item.id,
+          patch: {
+            ...drawingPlacementFromRect(box, rows, columns, scale),
+            ...(rot !== undefined ? { rotation: rot } : {}),
+          },
+        };
+      }),
+      charts: sess.charts.map(c => ({
+        id: c.item.id,
+        patch: chartPlacementFromRect(res.chartBoxes.get(c.item.id) ?? c.rect, rows, columns, scale),
+      })),
+      ink: sess.ink.map(s => ({
+        id: s.id,
+        points: res.inkPoints.get(s.id) ?? s.points,
+      })),
+    }, sess.mode === 'rotate' ? 'Rotate Objects' : 'Resize Objects');
+  }
+
   const worksheetNode = (
     <div
       className="worksheet"
@@ -2334,15 +2994,21 @@ export function Worksheet(props: WorksheetProps) {
           </>;
         })()}
       </div>
-      {((props.charts && props.charts.length > 0) || props.chartRangeHandle || (props.drawings && props.drawings.length > 0) || drawPreview || marqueePreview) && (
-        <div className="worksheet-floating-layer">
+      {((props.charts && props.charts.length > 0) || props.chartRangeHandle || (props.drawings && props.drawings.length > 0) || drawPreview || marqueePreview || (props.inkActiveTool !== undefined && props.inkActiveTool !== 'select') || (props.inkStrokes !== undefined && props.inkStrokes.length > 0)) && (
+        <div ref={floatingLayerRef} className="worksheet-floating-layer">
           {((props.charts && props.charts.length > 0) || props.chartRangeHandle) && (
             <ChartOverlay
               workbook={props.document}
               charts={props.charts ?? []}
-              selectedChartId={props.selectedChartId}
+              selectedChartIds={selectedChartIds}
               selectedElement={props.selectedChartElement}
               rangePicking={!!props.rangePicking || !!props.pendingDrawTool}
+              canGroup={!!props.canGroupDrawings}
+              canRegroup={!!props.canRegroupDrawings}
+              canUngroup={!!props.canUngroupDrawings}
+              hasClipboardFloating={!!props.hasClipboardFloating}
+              suppressSelectionChrome={Boolean(props.isMixedSelection || selectedChartIds.length > 1)}
+              chartBoxOverrides={floatingPreview?.chartBoxes}
               rows={rows}
               columns={columns}
               scale={scale}
@@ -2360,11 +3026,20 @@ export function Worksheet(props: WorksheetProps) {
               onChartPlacement={props.onChartPlacement}
               onUpdateChart={props.onUpdateChart}
               onReorderChart={props.onReorderChart}
+              onGroup={props.onGroupFloating ?? props.onGroupDrawings}
+              onRegroup={props.onRegroupFloating ?? props.onRegroupDrawings}
+              onUngroup={props.onUngroupFloating ?? props.onUngroupDrawings}
+              onCutChart={props.onCutChart}
+              onCopyChart={props.onCopyChart}
+              onPasteFloating={props.onPasteFloating}
+              onMixedContextMenu={props.isMixedSelection ? (x, y) => setMixedContextMenu({ x, y }) : undefined}
+              onDragFloatingMove={multiFloatingSelected ? handleDragFloatingMove : undefined}
               onChartDelete={props.onChartDelete}
               onResetToStyle={props.onResetChartToStyle}
               onOpenSelectData={props.onOpenSelectData}
               onOpenChangeChartType={props.onOpenChangeChartType}
               onOpenMoveChart={props.onOpenMoveChart}
+              onOpenAltText={props.onOpenChartAltText}
               onOpenFormatPane={props.onOpenFormatChartPane}
               onPivotFilter={props.onPivotFilter}
               onFocusGrid={focus}
@@ -2387,7 +3062,10 @@ export function Worksheet(props: WorksheetProps) {
               canGroup={!!props.canGroupDrawings}
               canRegroup={!!props.canRegroupDrawings}
               canUngroup={!!props.canUngroupDrawings}
-              hasClipboardDrawing={!!props.hasClipboardDrawing}
+              hasClipboardDrawing={!!(props.hasClipboardFloating ?? props.hasClipboardDrawing)}
+              suppressGroupFrame={Boolean(props.isSingleMixedGroup)}
+              drawingBoxOverrides={floatingPreview?.drawingBoxes}
+              drawingRotationOverrides={floatingPreview?.drawingRotations}
               rangePicking={!!props.rangePicking || !!props.pendingDrawTool}
               rows={rows}
               columns={columns}
@@ -2411,12 +3089,12 @@ export function Worksheet(props: WorksheetProps) {
               onReorderDrawing={(id, action) => props.onReorderDrawing?.(id, action)}
               onSetPictureInCell={(id, inCell) => props.onSetPictureInCell?.(id, inCell)}
               onChangePictureFile={(id, file) => props.onChangePictureFile?.(id, file)}
-              onGroupDrawings={() => props.onGroupDrawings?.()}
-              onRegroupDrawings={() => props.onRegroupDrawings?.()}
-              onUngroupDrawings={() => props.onUngroupDrawings?.()}
+              onGroupDrawings={() => (props.onGroupFloating ?? props.onGroupDrawings)?.()}
+              onRegroupDrawings={() => (props.onRegroupFloating ?? props.onRegroupDrawings)?.()}
+              onUngroupDrawings={() => (props.onUngroupFloating ?? props.onUngroupDrawings)?.()}
               onCopyDrawing={id => props.onCopyDrawing?.(id)}
               onCutDrawing={id => props.onCutDrawing?.(id)}
-              onPasteDrawing={() => props.onPasteDrawing?.()}
+              onPasteDrawing={() => (props.onPasteFloating ?? props.onPasteDrawing)?.()}
               onDuplicateDrawing={id => props.onDuplicateDrawing?.(id)}
               onDeleteDrawing={id => props.onDeleteDrawing?.(id)}
               onDeleteDrawings={ids => props.onDeleteDrawings?.(ids)}
@@ -2427,7 +3105,214 @@ export function Worksheet(props: WorksheetProps) {
               onActivateDrawingHyperlink={id => props.onActivateDrawingHyperlink?.(id)}
               onRemoveDrawingHyperlink={id => props.onRemoveDrawingHyperlink?.(id)}
               onOpenFormatShapePane={(id, category, section) => props.onOpenShapeFormatPane?.(id, category, section)}
+              onMixedContextMenu={props.isMixedSelection ? (x, y) => setMixedContextMenu({ x, y }) : undefined}
+              onDragFloatingMove={multiFloatingSelected ? handleDragFloatingMove : undefined}
               onFocusGrid={focus}
+            />
+          )}
+          {((props.inkActiveTool && props.inkActiveTool !== 'select') || (props.inkStrokes && props.inkStrokes.length > 0)) && props.inkActivePenSlot && (
+            <InkOverlay
+              strokes={props.inkStrokes ?? []}
+              activeTool={props.inkActiveTool ?? 'select'}
+              activePenSlot={props.inkActivePenSlot}
+              selectedInkIds={props.selectedInkIds ?? []}
+              hasClipboardInk={!!(props.hasClipboardFloating ?? props.hasClipboardInk)}
+              inkPointsOverrides={floatingPreview?.inkPoints}
+              suppressSelectionBox={Boolean(props.isSingleMixedGroup)}
+              rangePicking={!!props.rangePicking || !!props.pendingDrawTool}
+              rows={rows}
+              columns={columns}
+              scale={scale}
+              scrollX={view.x}
+              scrollY={view.y}
+              headerLeft={left}
+              headerTop={top}
+              bodyWidth={bodyWidth}
+              bodyHeight={bodyHeight}
+              scrollContainer={() => scroll.current}
+              scrollOrigin={scrollOrigin}
+              onSelectInk={(ids, additive) => props.onSelectInk?.(ids, additive)}
+              onCommitStroke={pts => props.onCommitInkStroke?.(pts)}
+              onEraseStrokes={ids => props.onEraseInkStrokes?.(ids)}
+              onUpdateStrokes={(updates, label) => props.onUpdateInkStrokes?.(updates, label)}
+              onReorderInk={(ids, action) => props.onReorderInk?.(ids, action)}
+              onGroupInk={ids => props.onGroupInk?.(ids)}
+              onUngroupInk={ids => props.onUngroupInk?.(ids)}
+              onCopyInk={ids => props.onCopyInk?.(ids)}
+              onCutInk={ids => props.onCutInk?.(ids)}
+              onPasteInk={() => (props.onPasteFloating ?? props.onPasteInk)?.()}
+              onDuplicateInk={ids => props.onDuplicateInk?.(ids)}
+              onDeleteInk={ids => props.onDeleteInk?.(ids)}
+              onOpenFormatInkPane={(cat, sec) => props.onOpenFormatInkPane?.(cat, sec)}
+              onExitDrawTool={() => props.onExitInkTool?.()}
+              onMixedContextMenu={props.isMixedSelection ? (x, y) => setMixedContextMenu({ x, y }) : undefined}
+              onDragFloatingMove={multiFloatingSelected ? handleDragFloatingMove : undefined}
+              onFocusGrid={focus}
+            />
+          )}
+          {props.isSingleMixedGroup && !props.rangePicking && !props.pendingDrawTool && (() => {
+            const screenRects: FigureRect[] = [];
+            for (const c of selectedChartsOnSheet) {
+              const box = floatingPreview?.chartBoxes?.get(c.id);
+              const pl = box ? { ...c.placement, ...chartPlacementFromRect(box, rows, columns, scale) } : c.placement;
+              const sr = chartScreenRect(pl, rows, columns, scale, view.x, view.y, left, top);
+              if (sr) screenRects.push(sr);
+            }
+            for (const d of selectedDrawingsOnSheet) {
+              const box = floatingPreview?.drawingBoxes?.get(d.id);
+              const pl = box ? { ...d.placement, ...drawingPlacementFromRect(box, rows, columns, scale) } : d.placement;
+              const sr = drawingScreenRect(pl, rows, columns, scale, view.x, view.y, left, top);
+              if (sr) screenRects.push(sr);
+            }
+            const renderedInkList = selectedInkOnSheet.map(s => {
+              const pts = floatingPreview?.inkPoints?.get(s.id);
+              return pts ? { ...s, points: pts } : s;
+            });
+            const inkBox = inkSelectionBounds(renderedInkList);
+            if (inkBox) {
+              const x1 = toFloatingScreenX(inkBox.x);
+              const y1 = toFloatingScreenY(inkBox.y);
+              const x2 = toFloatingScreenX(inkBox.x + inkBox.width);
+              const y2 = toFloatingScreenY(inkBox.y + inkBox.height);
+              screenRects.push({ x: x1, y: y1, width: Math.max(8, x2 - x1), height: Math.max(8, y2 - y1) });
+            }
+            if (screenRects.length < 2) return null;
+            const minX = Math.min(...screenRects.map(r => r.x));
+            const minY = Math.min(...screenRects.map(r => r.y));
+            const maxR = Math.max(...screenRects.map(r => r.x + r.width));
+            const maxB = Math.max(...screenRects.map(r => r.y + r.height));
+            const groupScreen: FigureRect = { x: minX, y: minY, width: maxR - minX, height: maxB - minY };
+            const maxZ = Math.max(
+              ...selectedChartsOnSheet.map(c => 10 + (c.placement.zIndex ?? 0)),
+              ...selectedDrawingsOnSheet.map(d => 10 + (d.placement.zIndex ?? 0)),
+              ...selectedInkOnSheet.map(s => 10 + (s.zIndex ?? 0)),
+            );
+            const beginGroupHandle = (
+              event: PointerEvent<HTMLButtonElement>,
+              mode: 'resize' | 'rotate',
+              edge?: 'left' | 'top' | 'right' | 'bottom' | 'top-left' | 'top-right' | 'bottom-right' | 'bottom-left',
+            ) => {
+              if (event.button !== 0 || !event.isPrimary) return;
+              event.preventDefault();
+              event.stopPropagation();
+              const dLogical = selectedDrawingsOnSheet
+                .map(item => ({ item, rect: drawingLogicalRect(item.placement, rows, columns, scale), initialRotation: item.placement.rotation ?? 0 }))
+                .filter((e): e is { readonly item: DrawingObject; readonly rect: FigureRect; readonly initialRotation: number } => e.rect !== undefined);
+              const cLogical = selectedChartsOnSheet
+                .map(item => ({ item, rect: chartLogicalRect(item.placement, rows, columns, scale) }))
+                .filter((e): e is { readonly item: ChartDocument; readonly rect: FigureRect } => e.rect !== undefined);
+              const iLogical = inkSelectionBounds(selectedInkOnSheet);
+              const lRects: FigureRect[] = [
+                ...dLogical.map(e => e.rect),
+                ...cLogical.map(e => e.rect),
+                ...(iLogical ? [iLogical] : []),
+              ];
+              if (lRects.length === 0) return;
+              const lMinX = Math.min(...lRects.map(r => r.x));
+              const lMinY = Math.min(...lRects.map(r => r.y));
+              const lMaxR = Math.max(...lRects.map(r => r.x + r.width));
+              const lMaxB = Math.max(...lRects.map(r => r.y + r.height));
+              const node = scroll.current;
+              const nodeBounds = node?.getBoundingClientRect();
+              const origin = node ? scrollOrigin(node) : { x: view.x, y: view.y };
+              const startLogical = nodeBounds
+                ? {
+                    x: logicalPoint(event.clientX - nodeBounds.left, left, columns, origin.x, scale),
+                    y: logicalPoint(event.clientY - nodeBounds.top, top, rows, origin.y, scale),
+                  }
+                : { x: lMinX, y: lMinY };
+              const frameEl = event.currentTarget.parentElement;
+              const frameBounds = frameEl?.getBoundingClientRect();
+              const centerClient = frameBounds
+                ? { x: frameBounds.left + frameBounds.width / 2, y: frameBounds.top + frameBounds.height / 2 }
+                : { x: event.clientX, y: event.clientY };
+              mixedGroupDragRef.current = {
+                pointerId: event.pointerId,
+                mode,
+                ...(edge && { edge }),
+                startLogical,
+                startGroupBox: { x: lMinX, y: lMinY, width: Math.max(24, lMaxR - lMinX), height: Math.max(24, lMaxB - lMinY) },
+                centerClient,
+                drawings: dLogical,
+                charts: cLogical,
+                ink: selectedInkOnSheet,
+              };
+              event.currentTarget.setPointerCapture(event.pointerId);
+            };
+            const groupEdges: readonly ('top-left' | 'top' | 'top-right' | 'right' | 'bottom-right' | 'bottom' | 'bottom-left' | 'left')[] = [
+              'top-left', 'top', 'top-right', 'right', 'bottom-right', 'bottom', 'bottom-left', 'left',
+            ];
+            return (
+              <div
+                className="drawing-group-frame"
+                aria-label="Grouped objects frame"
+                style={{
+                  transform: `translate3d(${groupScreen.x}px, ${groupScreen.y}px, 0)${floatingPreview?.groupAngle ? ` rotate(${floatingPreview.groupAngle}deg)` : ''}`,
+                  width: groupScreen.width,
+                  height: groupScreen.height,
+                  zIndex: maxZ + 1,
+                }}
+              >
+                {groupEdges.map(edge => (
+                  <button
+                    key={edge}
+                    type="button"
+                    className={'figure-handle ' + edge}
+                    aria-label={`Resize group ${edge.replace('-', ' ')}`}
+                    title={`Resize group ${edge.replace('-', ' ')}`}
+                    onPointerDown={event => beginGroupHandle(event, 'resize', edge)}
+                    onPointerMove={handleMixedGroupPointerMove}
+                    onPointerUp={handleMixedGroupPointerUp}
+                    onPointerCancel={handleMixedGroupPointerUp}
+                  />
+                ))}
+                {props.canRotateFloating && (
+                  <>
+                    <span className="drawing-rotate-stem" aria-hidden="true" />
+                    <button
+                      type="button"
+                      className="drawing-rotate-handle"
+                      data-drawing-group-rotate="true"
+                      aria-label="Rotate Group"
+                      title="Rotate Group (hold Shift for 15° steps)"
+                      onPointerDown={event => beginGroupHandle(event, 'rotate')}
+                      onPointerMove={handleMixedGroupPointerMove}
+                      onPointerUp={handleMixedGroupPointerUp}
+                      onPointerCancel={handleMixedGroupPointerUp}
+                    >
+                      <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true">
+                        <path
+                          d="M12.5 5.5 A5 5 0 1 0 13 9 M10.5 5.5 H13.2 V2.8"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.5"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    </button>
+                  </>
+                )}
+              </div>
+            );
+          })()}
+          {mixedContextMenu && (
+            <MixedFloatingContextMenu
+              x={mixedContextMenu.x}
+              y={mixedContextMenu.y}
+              canGroup={!!props.canGroupDrawings}
+              canRegroup={!!props.canRegroupDrawings}
+              canUngroup={!!props.canUngroupDrawings}
+              hasClipboard={!!props.hasClipboardFloating}
+              onCut={() => props.onCutFloating?.()}
+              onCopy={() => props.onCopyFloating?.()}
+              onPaste={() => props.onPasteFloating?.()}
+              onGroup={() => (props.onGroupFloating ?? props.onGroupDrawings)?.()}
+              onRegroup={() => (props.onRegroupFloating ?? props.onRegroupDrawings)?.()}
+              onUngroup={() => (props.onUngroupFloating ?? props.onUngroupDrawings)?.()}
+              onReorder={action => props.onReorderFloating?.(action)}
+              onDelete={() => props.onDeleteFloating?.()}
+              onClose={() => setMixedContextMenu(undefined)}
             />
           )}
           {drawPreview && (

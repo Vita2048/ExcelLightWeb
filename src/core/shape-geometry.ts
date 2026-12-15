@@ -495,6 +495,35 @@ export interface ShapeSvgPathSegment {
   readonly fillRule?: 'evenodd' | 'nonzero';
   readonly noFill?: boolean;
   readonly noStroke?: boolean;
+  readonly shade?: 'darken';
+}
+
+function buildExcelCloudPaths(w: number, h: number, topY = 0, bottomY = h): ShapeSvgPathSegment[] {
+  const ch = bottomY - topY;
+  const x = (fx: number) => fmt(w * fx);
+  const y = (fy: number) => fmt(topY + ch * fy);
+  return [
+    {
+      d: [
+        `M ${x(0.11)} ${y(0.36)}`,
+        `C ${x(0.06)} ${y(0.16)} ${x(0.24)} ${y(0.04)} ${x(0.37)} ${y(0.14)}`,
+        `C ${x(0.42)} ${y(0.03)} ${x(0.56)} ${y(0.01)} ${x(0.62)} ${y(0.11)}`,
+        `C ${x(0.69)} ${y(-0.02)} ${x(0.89)} ${y(0.02)} ${x(0.91)} ${y(0.24)}`,
+        `C ${x(1.01)} ${y(0.28)} ${x(1.02)} ${y(0.49)} ${x(0.94)} ${y(0.57)}`,
+        `C ${x(0.95)} ${y(0.75)} ${x(0.81)} ${y(0.88)} ${x(0.69)} ${y(0.82)}`,
+        `C ${x(0.62)} ${y(0.98)} ${x(0.45)} ${y(1.0)} ${x(0.36)} ${y(0.88)}`,
+        `C ${x(0.24)} ${y(0.96)} ${x(0.06)} ${y(0.88)} ${x(0.08)} ${y(0.70)}`,
+        `C ${x(-0.01)} ${y(0.62)} ${x(-0.01)} ${y(0.41)} ${x(0.11)} ${y(0.36)}`,
+        'Z',
+      ].join(' '),
+    },
+    { d: `M ${x(0.11)} ${y(0.36)} Q ${x(0.15)} ${y(0.37)} ${x(0.18)} ${y(0.40)}`, noFill: true },
+    { d: `M ${x(0.08)} ${y(0.70)} Q ${x(0.12)} ${y(0.70)} ${x(0.16)} ${y(0.68)}`, noFill: true },
+    { d: `M ${x(0.36)} ${y(0.88)} Q ${x(0.39)} ${y(0.84)} ${x(0.41)} ${y(0.79)}`, noFill: true },
+    { d: `M ${x(0.69)} ${y(0.82)} Q ${x(0.69)} ${y(0.76)} ${x(0.67)} ${y(0.72)}`, noFill: true },
+    { d: `M ${x(0.94)} ${y(0.57)} Q ${x(0.89)} ${y(0.54)} ${x(0.83)} ${y(0.56)}`, noFill: true },
+    { d: `M ${x(0.91)} ${y(0.24)} Q ${x(0.87)} ${y(0.28)} ${x(0.82)} ${y(0.29)}`, noFill: true },
+  ];
 }
 
 export interface ShapeSvgGeometry {
@@ -969,9 +998,8 @@ export function buildShapeSvgPaths(
       };
     case 'cloud':
       return {
-        paths: [{
-          d: `M ${fmt(w * 0.24)} ${fmt(h * 0.85)} C ${fmt(w * 0.08)} ${fmt(h * 0.85)} 0 ${fmt(h * 0.73)} 0 ${fmt(h * 0.6)} C 0 ${fmt(h * 0.49)} ${fmt(w * 0.08)} ${fmt(h * 0.4)} ${fmt(w * 0.18)} ${fmt(h * 0.39)} C ${fmt(w * 0.19)} ${fmt(h * 0.2)} ${fmt(w * 0.34)} ${fmt(h * 0.08)} ${fmt(w * 0.5)} ${fmt(h * 0.12)} C ${fmt(w * 0.62)} ${fmt(h * 0.04)} ${fmt(w * 0.8)} ${fmt(h * 0.14)} ${fmt(w * 0.82)} ${fmt(h * 0.33)} C ${fmt(w * 0.93)} ${fmt(h * 0.36)} ${fmt(w)} ${fmt(h * 0.47)} ${fmt(w)} ${fmt(h * 0.6)} C ${fmt(w)} ${fmt(h * 0.75)} ${fmt(w * 0.89)} ${fmt(h * 0.85)} ${fmt(w * 0.76)} ${fmt(h * 0.85)} Z`,
-        }],
+        paths: buildExcelCloudPaths(w, h, 0, h),
+        textInsets: { top: h * 0.16, right: w * 0.14, bottom: h * 0.18, left: w * 0.14 },
       };
     case 'arc':
       return {
@@ -1495,18 +1523,92 @@ export function buildShapeSvgPaths(
           d: `M 0 ${fmt(h * 0.2)} Q ${fmt(w * 0.18)} 0 ${fmt(w * 0.36)} ${fmt(h * 0.2)} T ${fmt(w * 0.72)} ${fmt(h * 0.2)} T ${fmt(w)} ${fmt(h * 0.2)} V ${fmt(h * 0.8)} Q ${fmt(w * 0.82)} ${fmt(h)} ${fmt(w * 0.64)} ${fmt(h * 0.8)} T ${fmt(w * 0.28)} ${fmt(h * 0.8)} T 0 ${fmt(h * 0.8)} Z`,
         }],
       };
-    case 'verticalScroll':
+    case 'verticalScroll': {
+      const r = clampVal(Math.min(w * 0.085, h * 0.068), 2, Math.min(w * 0.2, h * 0.16));
+      const d2 = 2 * r;
+      const bodyLeft = d2;
+      const bodyRight = w - d2;
       return {
         paths: [
-          { d: `M ${fmt(w * 0.14)} ${fmt(h * 0.14)} H ${fmt(w * 0.86)} Q ${fmt(w)} ${fmt(h * 0.14)} ${fmt(w)} ${fmt(h * 0.26)} V ${fmt(h * 0.86)} H ${fmt(w * 0.14)} Q 0 ${fmt(h * 0.86)} 0 ${fmt(h * 0.74)} V ${fmt(h * 0.26)} Q 0 ${fmt(h * 0.14)} ${fmt(w * 0.14)} ${fmt(h * 0.14)} Z` },
+          // Main paper body + outer rolled cylinders
+          {
+            d: [
+              `M ${fmt(bodyLeft + r)} 0`,
+              `H ${fmt(w - r)}`,
+              `A ${fmt(r)} ${fmt(r)} 0 0 1 ${fmt(w - r)} ${fmt(d2)}`,
+              `H ${fmt(bodyRight)}`,
+              `V ${fmt(h - d2)}`,
+              `A ${fmt(d2)} ${fmt(d2)} 0 0 1 ${fmt(bodyRight - d2)} ${fmt(h)}`,
+              `H ${fmt(r)}`,
+              `A ${fmt(r)} ${fmt(r)} 0 0 1 ${fmt(r)} ${fmt(h - d2)}`,
+              `H ${fmt(bodyLeft)}`,
+              `V ${fmt(r)}`,
+              `A ${fmt(r)} ${fmt(r)} 0 0 1 ${fmt(bodyLeft + r)} 0`,
+              'Z',
+            ].join(' '),
+          },
+          // Top-left inner spiral curl pocket (shaded)
+          {
+            d: `M ${fmt(bodyLeft)} ${fmt(r)} A ${fmt(r)} ${fmt(r)} 0 0 0 ${fmt(bodyLeft + d2)} ${fmt(r)} Z`,
+            shade: 'darken',
+          },
+          // Bottom-left inner spiral curl pocket (shaded)
+          {
+            d: `M 0 ${fmt(h - r)} A ${fmt(r)} ${fmt(r)} 0 0 1 ${fmt(d2)} ${fmt(h - r)} Z`,
+            shade: 'darken',
+          },
+          // Fold crease lines
+          {
+            d: `M ${fmt(bodyLeft)} ${fmt(d2)} H ${fmt(bodyRight)} M ${fmt(bodyLeft)} ${fmt(h - d2)} H ${fmt(d2)}`,
+            noFill: true,
+          },
         ],
+        textInsets: { top: d2 + 4, right: d2 + 4, bottom: d2 + 4, left: d2 + 4 },
       };
-    case 'horizontalScroll':
+    }
+    case 'horizontalScroll': {
+      const r = clampVal(Math.min(w * 0.055, h * 0.085), 2, Math.min(w * 0.16, h * 0.2));
+      const d2 = 2 * r;
+      const bodyTop = d2;
+      const bodyBottom = h - d2;
       return {
         paths: [
-          { d: `M ${fmt(w * 0.12)} 0 H ${fmt(w * 0.9)} V ${fmt(h * 0.82)} Q ${fmt(w * 0.9)} ${fmt(h)} ${fmt(w * 0.76)} ${fmt(h)} H ${fmt(w * 0.12)} Q 0 ${fmt(h)} 0 ${fmt(h * 0.84)} V ${fmt(h * 0.16)} Q 0 0 ${fmt(w * 0.12)} 0 Z` },
+          // Main horizontal scroll + rolled left and right vertical cylinders
+          {
+            d: [
+              `M ${fmt(r)} ${fmt(bodyTop)}`,
+              `H ${fmt(w - d2)}`,
+              `V ${fmt(r)}`,
+              `A ${fmt(r)} ${fmt(r)} 0 0 1 ${fmt(w)} ${fmt(r)}`,
+              `V ${fmt(bodyBottom - d2)}`,
+              `A ${fmt(d2)} ${fmt(d2)} 0 0 1 ${fmt(w - d2)} ${fmt(bodyBottom)}`,
+              `H ${fmt(d2)}`,
+              `V ${fmt(h - r)}`,
+              `A ${fmt(r)} ${fmt(r)} 0 0 1 0 ${fmt(h - r)}`,
+              `V ${fmt(bodyTop + r)}`,
+              `A ${fmt(r)} ${fmt(r)} 0 0 1 ${fmt(r)} ${fmt(bodyTop)}`,
+              'Z',
+            ].join(' '),
+          },
+          // Left top spiral curl pocket (shaded)
+          {
+            d: `M ${fmt(r)} ${fmt(bodyTop)} A ${fmt(r)} ${fmt(r)} 0 0 1 ${fmt(r)} ${fmt(bodyTop + d2)} Z`,
+            shade: 'darken',
+          },
+          // Top-right inner spiral curl pocket (shaded)
+          {
+            d: `M ${fmt(w - r)} 0 A ${fmt(r)} ${fmt(r)} 0 0 0 ${fmt(w - r)} ${fmt(d2)} Z`,
+            shade: 'darken',
+          },
+          // Fold crease lines
+          {
+            d: `M ${fmt(d2)} ${fmt(bodyTop)} V ${fmt(bodyBottom)} M ${fmt(w - d2)} ${fmt(r)} V ${fmt(bodyTop)}`,
+            noFill: true,
+          },
         ],
+        textInsets: { top: bodyTop + 4, right: d2 + 4, bottom: d2 + 4, left: d2 + 4 },
       };
+    }
     case 'wedgeRectCallout': {
       const tipX = clampVal(adj1 ?? 0.22, -0.4, 1.4) * w;
       const tipY = clampVal(adj2 ?? 1.0, -0.4, 1.4) * h;
@@ -1544,19 +1646,24 @@ export function buildShapeSvgPaths(
       };
     }
     case 'cloudCallout': {
-      const tipX = clampVal(adj1 ?? 0.12, -0.4, 1.4) * w;
-      const tipY = clampVal(adj2 ?? 0.93, -0.4, 1.4) * h;
-      const b2x = w * 0.24 + (tipX - w * 0.24) * 0.5;
-      const b2y = h * 0.72 + (tipY - h * 0.72) * 0.5;
+      const tipX = clampVal(adj1 ?? 0.08, -0.4, 1.4) * w;
+      const tipY = clampVal(adj2 ?? 0.96, -0.4, 1.4) * h;
+      const ax = w * 0.28;
+      const ay = h * 0.64;
+      const b1x = ax + (tipX - ax) * 0.30;
+      const b1y = ay + (tipY - ay) * 0.30;
+      const b2x = ax + (tipX - ax) * 0.64;
+      const b2y = ay + (tipY - ay) * 0.64;
+      const b3x = ax + (tipX - ax) * 0.92;
+      const b3y = ay + (tipY - ay) * 0.92;
       return {
         paths: [
-          {
-            d: `M ${fmt(w * 0.26)} ${fmt(h * 0.68)} C ${fmt(w * 0.1)} ${fmt(h * 0.68)} 0 ${fmt(h * 0.58)} 0 ${fmt(h * 0.46)} C 0 ${fmt(h * 0.36)} ${fmt(w * 0.08)} ${fmt(h * 0.28)} ${fmt(w * 0.18)} ${fmt(h * 0.27)} C ${fmt(w * 0.2)} ${fmt(h * 0.1)} ${fmt(w * 0.36)} 0 ${fmt(w * 0.52)} ${fmt(h * 0.05)} C ${fmt(w * 0.65)} ${fmt(-h * 0.01)} ${fmt(w * 0.82)} ${fmt(h * 0.08)} ${fmt(w * 0.84)} ${fmt(h * 0.24)} C ${fmt(w * 0.94)} ${fmt(h * 0.27)} ${fmt(w)} ${fmt(h * 0.36)} ${fmt(w)} ${fmt(h * 0.46)} C ${fmt(w)} ${fmt(h * 0.58)} ${fmt(w * 0.9)} ${fmt(h * 0.68)} ${fmt(w * 0.76)} ${fmt(h * 0.68)} Z`,
-          },
-          { d: ellipseArcPath(b2x, b2y, m * 0.07, m * 0.07) },
-          { d: ellipseArcPath(tipX, tipY, m * 0.045, m * 0.045) },
+          ...buildExcelCloudPaths(w, h, 0, h * 0.72),
+          { d: ellipseArcPath(b1x, b1y, m * 0.056, m * 0.056) },
+          { d: ellipseArcPath(b2x, b2y, m * 0.038, m * 0.038) },
+          { d: ellipseArcPath(b3x, b3y, m * 0.022, m * 0.022) },
         ],
-        textInsets: { top: h * 0.14, right: w * 0.14, bottom: h * 0.38, left: w * 0.14 },
+        textInsets: { top: h * 0.12, right: w * 0.14, bottom: h * 0.40, left: w * 0.14 },
       };
     }
     case 'callout1':

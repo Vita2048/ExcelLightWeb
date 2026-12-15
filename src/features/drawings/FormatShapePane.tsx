@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   type ConnectorObject,
   type DrawingBorderStyle,
@@ -72,6 +72,7 @@ export function FormatShapePane({
   drawing,
   initialCategory,
   initialSection,
+  requestSeq,
   onUpdateStyle,
   onUpdateConnector,
   onUpdatePlacement,
@@ -82,6 +83,7 @@ export function FormatShapePane({
   readonly drawing: ShapeObject | ConnectorObject;
   readonly initialCategory: FormatShapeCategory;
   readonly initialSection?: FormatShapeSection | undefined;
+  readonly requestSeq?: number | undefined;
   readonly onUpdateStyle: (patch: ShapeStylePatch) => void;
   readonly onUpdateConnector?: (patch: ConnectorPatch) => void;
   readonly onUpdatePlacement: (patch: Partial<DrawingPlacement>) => void;
@@ -94,15 +96,39 @@ export function FormatShapePane({
   );
   const [nameDraft, setNameDraft] = useState(drawing.name);
   const [altDraft, setAltDraft] = useState(drawing.altText ?? '');
+  const [fillColorDraft, setFillColorDraft] = useState<string | undefined>(undefined);
+  const [outlineColorDraft, setOutlineColorDraft] = useState<string | undefined>(undefined);
+  const fillColorDraftRef = useRef<string | undefined>(undefined);
+  const outlineColorDraftRef = useRef<string | undefined>(undefined);
+  const fillColorInputRef = useRef<HTMLInputElement>(null);
+  const outlineColorInputRef = useRef<HTMLInputElement>(null);
+  const altDescRef = useRef<HTMLTextAreaElement>(null);
+  const gradientThrottleRef = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     setCategory(initialCategory);
-  }, [initialCategory, initialSection, drawing.id]);
+  }, [initialCategory, initialSection, requestSeq, drawing.id]);
+
+  useEffect(() => {
+    if (initialSection !== 'altText') return;
+    const raf = window.requestAnimationFrame(() => {
+      const el = altDescRef.current;
+      if (!el || el.disabled) return;
+      el.focus({ preventScroll: false });
+      const len = el.value.length;
+      el.setSelectionRange(len, len);
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [initialSection, requestSeq, drawing.id]);
 
   useEffect(() => {
     setNameDraft(drawing.name);
     setAltDraft(drawing.altText ?? '');
-  }, [drawing.id, drawing.name, drawing.altText]);
+    setFillColorDraft(undefined);
+    fillColorDraftRef.current = undefined;
+    setOutlineColorDraft(undefined);
+    outlineColorDraftRef.current = undefined;
+  }, [drawing.id, drawing.name, drawing.altText, isShape ? drawing.fill?.colorRgb : undefined, drawing.outline?.colorRgb]);
 
   const fx = drawing.effects ?? {};
   const lockAspect = isShape && drawing.lockAspectRatio === true;
@@ -133,6 +159,101 @@ export function FormatShapePane({
   function updateFill(nextFill: DrawingFillStyle) {
     if (isShape) onUpdateStyle({ fill: nextFill });
   }
+
+  function previewShapeFill(hex: string) {
+    if (!isShape) return;
+    if (fillKind === 'solid') {
+      document.querySelectorAll(`[data-drawing-id="${drawing.id}"] path[fill]`).forEach(node => {
+        const cur = node.getAttribute('fill');
+        if (cur && cur !== 'none' && !cur.startsWith('url(')) {
+          node.setAttribute('fill', hex);
+        }
+      });
+      return;
+    }
+    if (fillKind === 'gradient' && gradientThrottleRef.current === undefined) {
+      gradientThrottleRef.current = window.setTimeout(() => {
+        gradientThrottleRef.current = undefined;
+        const latestHex = fillColorDraftRef.current;
+        if (latestHex) {
+          updateFill({
+            ...(drawing.fill ?? { kind: 'gradient' }),
+            kind: 'gradient',
+            colorRgb: latestHex.slice(1).toUpperCase(),
+          });
+        }
+      }, 150);
+    }
+  }
+
+  function previewShapeOutline(hex: string) {
+    document.querySelectorAll(`[data-drawing-id="${drawing.id}"]`).forEach(el => {
+      el.querySelectorAll('path[stroke], marker path').forEach(node => {
+        const stroke = node.getAttribute('stroke');
+        if (stroke && stroke !== 'none') node.setAttribute('stroke', hex);
+        const fill = node.getAttribute('fill');
+        if (fill && fill !== 'none' && node.closest('marker')) node.setAttribute('fill', hex);
+      });
+    });
+  }
+
+  function commitFillColorDraft(hexRaw?: string) {
+    if (gradientThrottleRef.current !== undefined) {
+      window.clearTimeout(gradientThrottleRef.current);
+      gradientThrottleRef.current = undefined;
+    }
+    const hex = hexRaw ?? fillColorDraftRef.current;
+    if (!hex || !isShape || (fillKind !== 'solid' && fillKind !== 'gradient')) return;
+    fillColorDraftRef.current = undefined;
+    setFillColorDraft(undefined);
+    const rgb = hex.slice(1).toUpperCase();
+    if (rgb !== fillColorRgb) {
+      updateFill({
+        ...(drawing.fill ?? { kind: fillKind }),
+        kind: fillKind,
+        colorRgb: rgb,
+      });
+    }
+  }
+
+  function commitOutlineColorDraft(hexRaw?: string) {
+    const hex = hexRaw ?? outlineColorDraftRef.current;
+    if (!hex) return;
+    outlineColorDraftRef.current = undefined;
+    setOutlineColorDraft(undefined);
+    const rgb = hex.slice(1).toUpperCase();
+    if (`#${rgb}` !== outlineHex.toUpperCase()) {
+      updateOutline({ colorRgb: rgb });
+    }
+  }
+
+  const commitFillColorRef = useRef(commitFillColorDraft);
+  commitFillColorRef.current = commitFillColorDraft;
+  const commitOutlineColorRef = useRef(commitOutlineColorDraft);
+  commitOutlineColorRef.current = commitOutlineColorDraft;
+
+  useEffect(() => {
+    const fillEl = fillColorInputRef.current;
+    const outlineEl = outlineColorInputRef.current;
+    const onFillChange = () => {
+      if (fillEl) commitFillColorRef.current(fillEl.value);
+    };
+    const onOutlineChange = () => {
+      if (outlineEl) commitOutlineColorRef.current(outlineEl.value);
+    };
+    fillEl?.addEventListener('change', onFillChange);
+    outlineEl?.addEventListener('change', onOutlineChange);
+    return () => {
+      fillEl?.removeEventListener('change', onFillChange);
+      outlineEl?.removeEventListener('change', onOutlineChange);
+    };
+  }, [category, fillKind, hasOutline]);
+
+  useEffect(() => () => {
+    if (gradientThrottleRef.current !== undefined) {
+      window.clearTimeout(gradientThrottleRef.current);
+    }
+  }, []);
 
   function updateOutline(patch: Partial<DrawingBorderStyle>) {
     const resolvedSketch = patch.sketch ?? drawing.outline?.sketch;
@@ -279,14 +400,17 @@ export function FormatShapePane({
                     <label className="format-chart-field-row">
                       <span>Color</span>
                       <input
+                        ref={fillColorInputRef}
                         type="color"
                         aria-label="Shape Pane Fill Color"
-                        value={fillHex}
-                        onChange={e => updateFill({
-                          ...(drawing.fill ?? { kind: fillKind }),
-                          kind: fillKind,
-                          colorRgb: e.currentTarget.value.slice(1).toUpperCase(),
-                        })}
+                        value={fillColorDraft ?? fillHex}
+                        onChange={e => {
+                          const hex = e.currentTarget.value;
+                          fillColorDraftRef.current = hex;
+                          setFillColorDraft(hex);
+                          previewShapeFill(hex);
+                        }}
+                        onBlur={() => commitFillColorDraft()}
                       />
                     </label>
                   )}
@@ -421,10 +545,17 @@ export function FormatShapePane({
                     <label className="format-chart-field-row">
                       <span>Color</span>
                       <input
+                        ref={outlineColorInputRef}
                         type="color"
                         aria-label="Shape Pane Outline Color"
-                        value={outlineHex}
-                        onChange={e => updateOutline({ colorRgb: e.currentTarget.value.slice(1).toUpperCase() })}
+                        value={outlineColorDraft ?? outlineHex}
+                        onChange={e => {
+                          const hex = e.currentTarget.value;
+                          outlineColorDraftRef.current = hex;
+                          setOutlineColorDraft(hex);
+                          previewShapeOutline(hex);
+                        }}
+                        onBlur={() => commitOutlineColorDraft()}
                       />
                     </label>
                     <label className="format-chart-field-row">
@@ -623,7 +754,11 @@ export function FormatShapePane({
               </div>
             </details>
 
-            <details className="format-chart-section" open={isSectionOpen('altText', false)}>
+            <details
+              key={initialSection === 'altText' ? `altText-${requestSeq ?? 0}` : 'altText'}
+              className="format-chart-section"
+              open={isSectionOpen('altText', false)}
+            >
               <summary>Alt Text</summary>
               <div className="format-chart-group">
                 <label className="format-chart-field-row">
@@ -640,9 +775,11 @@ export function FormatShapePane({
                 <label className="format-picture-textarea-wrap">
                   <span>Description</span>
                   <textarea
+                    ref={altDescRef}
                     rows={3}
                     aria-label="Shape Alt Description"
                     value={altDraft}
+                    disabled={drawing.decorative === true}
                     onChange={e => setAltDraft(e.currentTarget.value)}
                     onBlur={commitAltDesc}
                   />

@@ -14,6 +14,7 @@ import {
 } from '../core/chart';
 import type { Coordinate, DocumentId, IdFactory, WorkbookDocument } from '../core/workbook';
 import { ordinalNameKey, requireDocument } from '../core/workbook-validation';
+import { nextSheetFloatingZIndex, reorderSheetFloating } from './drawing-commands';
 import type { WorkbookSnapshot } from './workbook-protocol';
 import type { StructureCommand } from './workbook-session';
 
@@ -45,25 +46,17 @@ export interface CreateChartInput {
 }
 
 export type ChartReorderAction = 'bringForward' | 'bringToFront' | 'sendBackward' | 'sendToBack';
-export type ChartUpdatePatch = Partial<Omit<ChartDocument, 'id' | 'hiddenCategories' | 'chartAreaStyle' | 'plotAreaStyle'>> & {
+export type ChartUpdatePatch = Partial<Omit<ChartDocument, 'id' | 'hiddenCategories' | 'chartAreaStyle' | 'plotAreaStyle' | 'altText' | 'decorative'>> & {
   readonly hiddenCategories?: readonly number[] | undefined;
   readonly chartAreaStyle?: ChartShapeStyle | undefined;
   readonly plotAreaStyle?: ChartShapeStyle | undefined;
+  readonly altText?: string | null | undefined;
+  readonly decorative?: boolean | null | undefined;
 };
 
 function replaceCharts(document: WorkbookDocument, charts: readonly ChartDocument[]): WorkbookDocument {
   const { charts: _prev, ...rest } = document;
   return charts.length > 0 ? { ...rest, charts } : rest;
-}
-
-function nextSheetZIndex(charts: readonly ChartDocument[], sheetId: DocumentId): number {
-  let maxZ = 0;
-  for (const chart of charts) {
-    if (chart.placement.sheetId === sheetId) {
-      maxZ = Math.max(maxZ, chart.placement.zIndex ?? 0);
-    }
-  }
-  return maxZ + 1;
 }
 
 export function createChart(
@@ -112,7 +105,7 @@ export function createChart(
     series = [];
   }
 
-  const zIndex = input.placement.zIndex ?? nextSheetZIndex(existing, input.placement.sheetId);
+  const zIndex = input.placement.zIndex ?? nextSheetFloatingZIndex(basis.document, input.placement.sheetId);
   const chart: ChartDocument = {
     id: makeId(),
     name,
@@ -167,6 +160,8 @@ export function updateChart(
     );
   }
   const merged = { ...current, ...patch, id: current.id, name: nextName } as Record<string, unknown>;
+  if (patch.altText === null || patch.altText === '') delete merged.altText;
+  if (patch.decorative === null || patch.decorative === false) delete merged.decorative;
   for (const key of Object.keys(merged)) {
     if (merged[key] === undefined) delete merged[key];
   }
@@ -206,35 +201,16 @@ export function reorderChart(
   const current = existing.find(item => item.id === chartId);
   requireDocument(current, 'Chart no longer exists.');
   const sheetId = current.placement.sheetId;
-
-  const sameSheet = existing
-    .map((chart, index) => ({ chart, index }))
-    .filter(entry => entry.chart.placement.sheetId === sheetId)
-    .sort((a, b) => (a.chart.placement.zIndex ?? a.index) - (b.chart.placement.zIndex ?? b.index) || a.index - b.index)
-    .map(entry => entry.chart.id);
-
-  const pos = sameSheet.indexOf(chartId);
-  if (pos >= 0 && sameSheet.length > 1) {
-    sameSheet.splice(pos, 1);
-    if (action === 'bringToFront') sameSheet.push(chartId);
-    else if (action === 'sendToBack') sameSheet.unshift(chartId);
-    else if (action === 'bringForward') sameSheet.splice(Math.min(sameSheet.length, pos + 1), 0, chartId);
-    else sameSheet.splice(Math.max(0, pos - 1), 0, chartId);
-  }
-
-  const zMap = new Map<DocumentId, number>();
-  sameSheet.forEach((id, idx) => zMap.set(id, idx + 1));
-
-  const nextCharts = existing.map(chart => {
-    const nextZ = zMap.get(chart.id);
-    if (nextZ === undefined || nextZ === chart.placement.zIndex) return chart;
-    return { ...chart, placement: { ...chart.placement, zIndex: nextZ } };
-  });
-
+  const nextDoc = reorderSheetFloating(
+    basis.document,
+    sheetId,
+    entry => entry.kind === 'chart' && entry.id === chartId,
+    action,
+  );
   return {
     kind: 'structure',
     label: 'Reorder Chart',
-    document: replaceCharts(basis.document, nextCharts),
+    document: nextDoc,
   };
 }
 
@@ -248,7 +224,11 @@ export function moveChartToSheet(
   const current = existing.find(item => item.id === chartId);
   requireDocument(current, 'Chart no longer exists.');
   requireDocument(basis.document.sheets.some(sheet => sheet.id === targetSheetId), 'Destination worksheet no longer exists.');
-  const zIndex = nextSheetZIndex(existing.filter(item => item.id !== chartId), targetSheetId);
+  const docWithoutChart: WorkbookDocument = {
+    ...basis.document,
+    charts: existing.filter(item => item.id !== chartId),
+  };
+  const zIndex = nextSheetFloatingZIndex(docWithoutChart, targetSheetId);
   const updated: ChartDocument = {
     ...current,
     placement: {

@@ -14,7 +14,13 @@ import type {
 } from '../../core/chart';
 import type { CellComment } from '../../core/comment';
 import {
-  decodeBase64Bytes, encodeBase64Bytes, extensionForMime, inspectMediaBytes, mediaLimits,
+  isValidInkEffect,
+  isValidInkTool,
+  type InkPoint,
+  type InkStroke,
+} from '../../core/ink';
+import {
+  decodeBase64Bytes, encodeBase64Bytes, extensionForMime, inspectMediaBytes, mediaLimits, isValidDrawingLineDash,
   type ConnectorPoint, type DrawingBorderStyle, type DrawingFillStyle, type DrawingHyperlink, type DrawingLineDash, type DrawingLineSketch,
   type DrawingObject, type DrawingPlacement, type DrawingPlacementMode, type DrawingTextHorizontalAlign,
   type DrawingTextPadding, type DrawingTextRun, type DrawingTextStyle, type DrawingTextVerticalAlign, type MediaAsset,
@@ -876,7 +882,7 @@ function readChartDocument(raw: unknown): ChartDocument {
     obj,
     'id', 'name', 'chartType', 'placement', 'source', 'seriesBy', 'series',
     'elements', 'hiddenEmptyMode', 'showHiddenCells', 'hiddenCategories', 'showFieldButtons',
-    'styleId', 'paletteId', 'chartAreaStyle', 'plotAreaStyle',
+    'styleId', 'paletteId', 'chartAreaStyle', 'plotAreaStyle', 'altText', 'decorative', 'groupId',
   );
   const pObj = requireObject(requireProperty(obj, 'placement'), 'placement');
   rejectUnknown(pObj, 'sheetId', 'row', 'column', 'offsetX', 'offsetY', 'width', 'height', 'mode', 'zIndex');
@@ -938,6 +944,9 @@ function readChartDocument(raw: unknown): ChartDocument {
     paletteId: requireString(requireProperty(obj, 'paletteId'), 'paletteId'),
     ...(Object.hasOwn(obj, 'chartAreaStyle') ? { chartAreaStyle: readChartShapeStyle(obj.chartAreaStyle, 'chartAreaStyle') } : {}),
     ...(Object.hasOwn(obj, 'plotAreaStyle') ? { plotAreaStyle: readChartShapeStyle(obj.plotAreaStyle, 'plotAreaStyle') } : {}),
+    ...(Object.hasOwn(obj, 'altText') ? { altText: requireString(obj.altText, 'altText') } : {}),
+    ...(Object.hasOwn(obj, 'decorative') ? { decorative: requireBool(obj.decorative, 'decorative') } : {}),
+    ...(Object.hasOwn(obj, 'groupId') ? { groupId: requireGuid(obj.groupId, 'groupId') } : {}),
   };
 }
 
@@ -1320,7 +1329,8 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
   rejectUnknown(
     rootObj,
     'sheetId', 'name', 'cells', 'rows', 'columns', 'outline', 'filter', 'sortState', 'freeze', 'merges',
-    'conditionalFormats', 'sparklineGroups', 'dataValidations', 'comments', 'hyperlinks', 'defaultRowHeight', 'defaultColumnWidth', 'hidden',
+    'conditionalFormats', 'sparklineGroups', 'dataValidations', 'comments', 'hyperlinks', 'inkStrokes',
+    'defaultRowHeight', 'defaultColumnWidth', 'hidden',
   );
 
   const id = requireGuid(requireProperty(rootObj, 'sheetId'), 'sheetId');
@@ -1351,6 +1361,7 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
   const dataValidations = readDataValidations(rootObj);
   const comments = readComments(rootObj);
   const hyperlinks = readHyperlinks(rootObj);
+  const inkStrokes = readInkStrokes(rootObj);
   const defaultRowHeight = Object.hasOwn(rootObj, 'defaultRowHeight') ? requireFinite(rootObj.defaultRowHeight, 'defaultRowHeight') : undefined;
   const defaultColumnWidth = Object.hasOwn(rootObj, 'defaultColumnWidth') ? requireFinite(rootObj.defaultColumnWidth, 'defaultColumnWidth') : undefined;
   const hidden = Object.hasOwn(rootObj, 'hidden') ? requireBool(rootObj.hidden, 'hidden') : false;
@@ -1387,6 +1398,7 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
     ...(dataValidations !== undefined && dataValidations.length > 0 ? { dataValidations } : {}),
     ...(comments !== undefined && comments.length > 0 ? { comments } : {}),
     ...(hyperlinks !== undefined && hyperlinks.length > 0 ? { hyperlinks } : {}),
+    ...(inkStrokes !== undefined && inkStrokes.length > 0 ? { inkStrokes } : {}),
   };
 }
 
@@ -2247,6 +2259,10 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
         sheetObj.hyperlinks = sheet.hyperlinks.map(serializeHyperlink);
       }
 
+      if (sheet.inkStrokes && sheet.inkStrokes.length > 0) {
+        sheetObj.inkStrokes = sheet.inkStrokes.map(serializeInkStroke);
+      }
+
       if (sheet.defaultRowHeight !== undefined) {
         sheetObj.defaultRowHeight = sheet.defaultRowHeight;
       }
@@ -2960,5 +2976,107 @@ function serializeHyperlink(link: CellHyperlink): Record<string, unknown> {
     ...(link.target !== undefined ? { target: link.target } : {}),
     ...(link.location !== undefined ? { location: link.location } : {}),
     ...(link.tooltip !== undefined ? { tooltip: link.tooltip } : {}),
+  };
+}
+
+function readInkStrokes(root: Record<string, unknown>): readonly InkStroke[] | undefined {
+  if (!Object.hasOwn(root, 'inkStrokes')) return undefined;
+  const val = root.inkStrokes;
+  if (!Array.isArray(val)) {
+    throw new PackageException('inkStrokes must be an array.');
+  }
+  return val.map(readInkStroke);
+}
+
+function readInkStroke(raw: unknown): InkStroke {
+  const obj = requireObject(raw, 'inkStroke');
+  rejectUnknown(
+    obj,
+    'id', 'name', 'tool', 'colorRgb', 'effect', 'width', 'opacity', 'dash',
+    'points', 'zIndex', 'rotation', 'groupId', 'hidden', 'lockAspectRatio', 'altText', 'decorative',
+  );
+  const id = requireGuid(requireProperty(obj, 'id'), 'inkStroke.id');
+  const name = Object.hasOwn(obj, 'name') ? requireString(obj.name, 'inkStroke.name') : undefined;
+  const tool = requireString(requireProperty(obj, 'tool'), 'inkStroke.tool');
+  if (!isValidInkTool(tool)) {
+    throw new PackageException('inkStroke.tool is invalid.');
+  }
+  const colorRgb = requireString(requireProperty(obj, 'colorRgb'), 'inkStroke.colorRgb');
+  const effect = Object.hasOwn(obj, 'effect') ? requireString(obj.effect, 'inkStroke.effect') : undefined;
+  if (effect !== undefined && !isValidInkEffect(effect)) {
+    throw new PackageException('inkStroke.effect is invalid.');
+  }
+  const width = requireFinite(requireProperty(obj, 'width'), 'inkStroke.width');
+  const opacity = requireFinite(requireProperty(obj, 'opacity'), 'inkStroke.opacity');
+  const dash = Object.hasOwn(obj, 'dash') ? requireString(obj.dash, 'inkStroke.dash') : undefined;
+  if (dash !== undefined && !isValidDrawingLineDash(dash)) {
+    throw new PackageException('inkStroke.dash is invalid.');
+  }
+  const pointsRaw = requireProperty(obj, 'points');
+  if (!Array.isArray(pointsRaw)) {
+    throw new PackageException('inkStroke.points must be an array.');
+  }
+  const points: InkPoint[] = pointsRaw.map(ptRaw => {
+    const ptObj = requireObject(ptRaw, 'inkStroke.point');
+    rejectUnknown(ptObj, 'x', 'y', 'pressure');
+    const x = requireFinite(requireProperty(ptObj, 'x'), 'inkStroke.point.x');
+    const y = requireFinite(requireProperty(ptObj, 'y'), 'inkStroke.point.y');
+    const pressure = Object.hasOwn(ptObj, 'pressure')
+      ? requireFinite(ptObj.pressure, 'inkStroke.point.pressure')
+      : undefined;
+    return { x, y, ...(pressure !== undefined ? { pressure } : {}) };
+  });
+  const zIndex = Object.hasOwn(obj, 'zIndex') ? requireFinite(obj.zIndex, 'inkStroke.zIndex') : undefined;
+  const rotation = Object.hasOwn(obj, 'rotation') ? requireFinite(obj.rotation, 'inkStroke.rotation') : undefined;
+  const groupId = Object.hasOwn(obj, 'groupId') ? requireGuid(obj.groupId, 'inkStroke.groupId') : undefined;
+  const hidden = Object.hasOwn(obj, 'hidden') ? requireBool(obj.hidden, 'inkStroke.hidden') : undefined;
+  const lockAspectRatio = Object.hasOwn(obj, 'lockAspectRatio')
+    ? requireBool(obj.lockAspectRatio, 'inkStroke.lockAspectRatio')
+    : undefined;
+  const altText = Object.hasOwn(obj, 'altText') ? requireString(obj.altText, 'inkStroke.altText') : undefined;
+  const decorative = Object.hasOwn(obj, 'decorative') ? requireBool(obj.decorative, 'inkStroke.decorative') : undefined;
+
+  return {
+    id,
+    ...(name !== undefined ? { name } : {}),
+    tool,
+    colorRgb,
+    ...(effect !== undefined ? { effect } : {}),
+    width,
+    opacity,
+    ...(dash !== undefined ? { dash } : {}),
+    points,
+    ...(zIndex !== undefined ? { zIndex } : {}),
+    ...(rotation !== undefined ? { rotation } : {}),
+    ...(groupId !== undefined ? { groupId } : {}),
+    ...(hidden !== undefined ? { hidden } : {}),
+    ...(lockAspectRatio !== undefined ? { lockAspectRatio } : {}),
+    ...(altText !== undefined ? { altText } : {}),
+    ...(decorative !== undefined ? { decorative } : {}),
+  };
+}
+
+function serializeInkStroke(stroke: InkStroke): Record<string, unknown> {
+  return {
+    id: stroke.id,
+    ...(stroke.name !== undefined ? { name: stroke.name } : {}),
+    tool: stroke.tool,
+    colorRgb: stroke.colorRgb,
+    ...(stroke.effect !== undefined ? { effect: stroke.effect } : {}),
+    width: stroke.width,
+    opacity: stroke.opacity,
+    ...(stroke.dash !== undefined ? { dash: stroke.dash } : {}),
+    points: stroke.points.map(pt => ({
+      x: pt.x,
+      y: pt.y,
+      ...(pt.pressure !== undefined ? { pressure: pt.pressure } : {}),
+    })),
+    ...(stroke.zIndex !== undefined ? { zIndex: stroke.zIndex } : {}),
+    ...(stroke.rotation !== undefined ? { rotation: stroke.rotation } : {}),
+    ...(stroke.groupId !== undefined ? { groupId: stroke.groupId } : {}),
+    ...(stroke.hidden !== undefined ? { hidden: stroke.hidden } : {}),
+    ...(stroke.lockAspectRatio !== undefined ? { lockAspectRatio: stroke.lockAspectRatio } : {}),
+    ...(stroke.altText !== undefined ? { altText: stroke.altText } : {}),
+    ...(stroke.decorative !== undefined ? { decorative: stroke.decorative } : {}),
   };
 }

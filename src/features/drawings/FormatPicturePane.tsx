@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   type DrawingBorderStyle,
   type DrawingPlacement,
@@ -82,6 +82,7 @@ export function FormatPicturePane({
   picture,
   initialCategory,
   initialSection,
+  requestSeq,
   onUpdateStyle,
   onUpdatePlacement,
   onResetPicture,
@@ -91,6 +92,7 @@ export function FormatPicturePane({
   readonly picture: PictureObject;
   readonly initialCategory: FormatPictureCategory;
   readonly initialSection?: FormatPictureSection | undefined;
+  readonly requestSeq?: number | undefined;
   readonly onUpdateStyle: (patch: PictureStylePatch) => void;
   readonly onUpdatePlacement: (patch: Partial<DrawingPlacement>) => void;
   readonly onResetPicture: (resetSize?: boolean) => void;
@@ -99,10 +101,23 @@ export function FormatPicturePane({
   const [category, setCategory] = useState<FormatPictureCategory>(initialCategory);
   const [nameDraft, setNameDraft] = useState(picture.name);
   const [altDraft, setAltDraft] = useState(picture.altText ?? '');
+  const altDescRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     setCategory(initialCategory);
-  }, [initialCategory, initialSection, picture.id]);
+  }, [initialCategory, initialSection, requestSeq, picture.id]);
+
+  useEffect(() => {
+    if (initialSection !== 'altText') return;
+    const raf = window.requestAnimationFrame(() => {
+      const el = altDescRef.current;
+      if (!el || el.disabled) return;
+      el.focus({ preventScroll: false });
+      const len = el.value.length;
+      el.setSelectionRange(len, len);
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [initialSection, requestSeq, picture.id]);
 
   useEffect(() => {
     setNameDraft(picture.name);
@@ -474,7 +489,11 @@ export function FormatPicturePane({
               </div>
             </details>
 
-            <details className="format-chart-section" open={isSectionOpen('altText', false)}>
+            <details
+              key={initialSection === 'altText' ? `altText-${requestSeq ?? 0}` : 'altText'}
+              className="format-chart-section"
+              open={isSectionOpen('altText', false)}
+            >
               <summary>Alt Text</summary>
               <div className="format-chart-group">
                 <label className="format-chart-field-row">
@@ -491,6 +510,7 @@ export function FormatPicturePane({
                 <label className="format-picture-textarea-wrap">
                   <span>Description</span>
                   <textarea
+                    ref={altDescRef}
                     className="format-picture-textarea"
                     aria-label="Picture Alt Text Description"
                     rows={3}
