@@ -316,15 +316,6 @@ export function CommentOverlay({
     const anchorX = rightEndBounds.right - Math.max(1.5, 2 * scale);
     const anchorY = baseBounds.top + Math.max(1.5, 2 * scale);
 
-    if (!isEditing && (
-      rightEndBounds.right < viewport.left ||
-      baseBounds.left > viewport.width ||
-      baseBounds.bottom < viewport.top ||
-      baseBounds.top > viewport.height
-    )) {
-      return [];
-    }
-
     const key = cellKey(comment);
     const activeGeo: CommentGeometry = dragPreview?.key === key
       ? dragPreview.geo
@@ -341,6 +332,22 @@ export function CommentOverlay({
     const boxHeight = activeGeo.height * scale;
     let boxLeft = rightEndBounds.right + activeGeo.offsetX * scale;
     let boxTop = baseBounds.top + activeGeo.offsetY * scale;
+
+    if (!isEditing) {
+      const anchorOutside =
+        rightEndBounds.right < viewport.left ||
+        baseBounds.left > viewport.width ||
+        baseBounds.bottom < viewport.top ||
+        baseBounds.top > viewport.height;
+      const boxOutside =
+        boxLeft + boxWidth < viewport.left ||
+        boxLeft > viewport.width ||
+        boxTop + boxHeight < viewport.top ||
+        boxTop > viewport.height;
+      if (anchorOutside && boxOutside) {
+        return [];
+      }
+    }
 
     if (isHoverOnly && comment.offsetX === undefined && comment.offsetY === undefined) {
       if (boxLeft + boxWidth > viewport.width - 4) {

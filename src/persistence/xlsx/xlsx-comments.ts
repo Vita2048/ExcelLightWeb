@@ -1,18 +1,77 @@
 import type { Element } from '@xmldom/xmldom';
 import {
+  commentDefaults,
   commentLimits,
   normalizeComment,
   sortComments,
   type CellComment,
 } from '../../core/comment';
 import { columnLetters } from '../../core/formula-references';
-import { cellKey, documentLimits, inRange, type Coordinate } from '../../core/workbook';
+import {
+  cellKey,
+  documentLimits,
+  inRange,
+  type AxisDimension,
+  type Coordinate,
+  type SheetDocument,
+} from '../../core/workbook';
 import { attr, childElements, escapeAttribute, escapeText, firstChild, parseXmlPart } from './xlsx-xml';
 
 export const commentsRelType = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments';
 export const vmlDrawingRelType = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing';
 export const commentsContentType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml';
 export const vmlDrawingContentType = 'application/vnd.openxmlformats-officedocument.vmlDrawing';
+
+const defaultColWidthPx = 96;
+const defaultRowHeightPx = 26;
+
+type SheetGeometry = Pick<SheetDocument, 'rows' | 'columns' | 'merges' | 'defaultRowHeight' | 'defaultColumnWidth'>;
+
+function axisSizePx(dims: readonly AxisDimension[], defaultSize: number, index1Based: number): number {
+  const dim = dims.find(d => d.index === index1Based);
+  if (dim?.hidden) return 0;
+  return dim?.size ?? defaultSize;
+}
+
+function axisStartPx(dims: readonly AxisDimension[], defaultSize: number, index1Based: number): number {
+  let offset = (index1Based - 1) * defaultSize;
+  for (const dim of dims) {
+    if (dim.index >= index1Based) continue;
+    const actual = dim.hidden ? 0 : (dim.size ?? defaultSize);
+    offset += actual - defaultSize;
+  }
+  return offset;
+}
+
+function axisTrackAtPx(
+  dims: readonly AxisDimension[],
+  defaultSize: number,
+  maxIndex: number,
+  targetPx: number,
+): { index0: number; offsetPx: number } {
+  const clamped = Math.max(0, targetPx);
+  const byIndex = new Map<number, AxisDimension>();
+  let maxCustom = 0;
+  for (const dim of dims) {
+    byIndex.set(dim.index, dim);
+    if (dim.index > maxCustom) maxCustom = dim.index;
+  }
+  let cursor = 0;
+  const scanLimit = Math.min(maxIndex, maxCustom);
+  for (let i = 1; i <= scanLimit; i++) {
+    const dim = byIndex.get(i);
+    const size = dim?.hidden ? 0 : (dim?.size ?? defaultSize);
+    if (clamped < cursor + size) {
+      return { index0: i - 1, offsetPx: Math.round(clamped - cursor) };
+    }
+    cursor += size;
+  }
+  const remaining = clamped - cursor;
+  const extraSteps = Math.floor(remaining / defaultSize);
+  const index1 = Math.min(maxIndex, scanLimit + 1 + extraSteps);
+  const offsetPx = Math.round(remaining - extraSteps * defaultSize);
+  return { index0: Math.max(0, index1 - 1), offsetPx: Math.max(0, offsetPx) };
+}
 
 function parseCellReference(ref: string | undefined): Coordinate | undefined {
   if (!ref) return undefined;
@@ -53,14 +112,72 @@ function stripAuthorPrefix(rawText: string, author: string): string {
   return rawText;
 }
 
-function parseVmlVisibility(vmlBytes: Uint8Array | undefined): ReadonlyMap<number, boolean> {
-  const visibleByKey = new Map<number, boolean>();
-  if (!vmlBytes) return visibleByKey;
+interface ParsedVmlNote {
+  readonly visible: boolean;
+  readonly offsetX?: number;
+  readonly offsetY?: number;
+  readonly width?: number;
+  readonly height?: number;
+}
+
+function parseVmlAnchorGeometry(
+  anchorText: string,
+  row: number,
+  column: number,
+  sheet: SheetGeometry | undefined,
+): Pick<ParsedVmlNote, 'offsetX' | 'offsetY' | 'width' | 'height'> | undefined {
+  const parts = anchorText.split(',').map(part => Number(part.trim()));
+  if (parts.length !== 8 || parts.some(n => !Number.isFinite(n))) return undefined;
+  const [leftCol0, leftOff, topRow0, topOff, rightCol0, rightOff, bottomRow0, bottomOff] = parts as [
+    number, number, number, number, number, number, number, number,
+  ];
+  const cols = sheet?.columns ?? [];
+  const rows = sheet?.rows ?? [];
+  const defaultCol = sheet?.defaultColumnWidth ?? defaultColWidthPx;
+  const defaultRow = sheet?.defaultRowHeight ?? defaultRowHeightPx;
+
+  const boxLeftPx = axisStartPx(cols, defaultCol, Math.max(1, leftCol0 + 1)) + leftOff;
+  const boxTopPx = axisStartPx(rows, defaultRow, Math.max(1, topRow0 + 1)) + topOff;
+  const boxRightPx = axisStartPx(cols, defaultCol, Math.max(1, rightCol0 + 1)) + rightOff;
+  const boxBottomPx = axisStartPx(rows, defaultRow, Math.max(1, bottomRow0 + 1)) + bottomOff;
+
+  const width = Math.max(
+    commentLimits.minWidth,
+    Math.min(commentLimits.maxDimension, Math.round(boxRightPx - boxLeftPx)),
+  );
+  const height = Math.max(
+    commentLimits.minHeight,
+    Math.min(commentLimits.maxDimension, Math.round(boxBottomPx - boxTopPx)),
+  );
+
+  const merge = sheet?.merges.find(m => m.row === row && m.column === column);
+  const anchorRightCol = merge ? merge.column + merge.columns - 1 : column;
+  const anchorRightPx = axisStartPx(cols, defaultCol, anchorRightCol) + axisSizePx(cols, defaultCol, anchorRightCol);
+  const anchorTopPx = axisStartPx(rows, defaultRow, row);
+
+  const offsetX = Math.max(
+    -commentLimits.maxOffset,
+    Math.min(commentLimits.maxOffset, Math.round(boxLeftPx - anchorRightPx)),
+  );
+  const offsetY = Math.max(
+    -commentLimits.maxOffset,
+    Math.min(commentLimits.maxOffset, Math.round(boxTopPx - anchorTopPx)),
+  );
+
+  return { offsetX, offsetY, width, height };
+}
+
+function parseVmlNotes(
+  vmlBytes: Uint8Array | undefined,
+  sheet: SheetGeometry | undefined,
+): ReadonlyMap<number, ParsedVmlNote> {
+  const notesByKey = new Map<number, ParsedVmlNote>();
+  if (!vmlBytes) return notesByKey;
   let root: Element;
   try {
     root = parseXmlPart(vmlBytes, 'The XLSX VML drawing part').root;
   } catch {
-    return visibleByKey;
+    return notesByKey;
   }
   const shapes = childElements(root, 'shape');
   for (const shape of shapes) {
@@ -73,24 +190,34 @@ function parseVmlVisibility(vmlBytes: Uint8Array | undefined): ReadonlyMap<numbe
     const column = Number((colEl.textContent ?? '').trim()) + 1;
     if (!inRange(row, 1, documentLimits.rows) || !inRange(column, 1, documentLimits.columns)) continue;
     const visEl = firstChild(clientData, 'Visible');
+    let visible = false;
     if (visEl !== undefined) {
       const val = (visEl.textContent ?? '').trim().toLowerCase();
       if (val !== 'false' && val !== '0') {
-        visibleByKey.set(cellKey({ row, column }), true);
+        visible = true;
       }
     }
+    const anchorEl = firstChild(clientData, 'Anchor');
+    const geometry = anchorEl?.textContent
+      ? parseVmlAnchorGeometry(anchorEl.textContent, row, column, sheet)
+      : undefined;
+    notesByKey.set(cellKey({ row, column }), {
+      visible,
+      ...(geometry ? geometry : {}),
+    });
   }
-  return visibleByKey;
+  return notesByKey;
 }
 
 export function readSheetComments(
   commentsBytes: Uint8Array,
   vmlBytes?: Uint8Array,
+  sheet?: SheetGeometry,
 ): readonly CellComment[] {
   const { root } = parseXmlPart(commentsBytes, 'The XLSX comments part');
   const authorsEl = firstChild(root, 'authors');
   const authors = authorsEl ? childElements(authorsEl, 'author').map(el => (el.textContent ?? '').slice(0, commentLimits.authorLength)) : [];
-  const visibleByKey = parseVmlVisibility(vmlBytes);
+  const notesByKey = parseVmlNotes(vmlBytes, sheet);
   const listEl = firstChild(root, 'commentList');
   if (!listEl) return [];
 
@@ -110,7 +237,8 @@ export function readSheetComments(
     const textEl = firstChild(commentEl, 'text');
     const rawBody = textEl ? collectTextElement(textEl) : '';
     const text = stripAuthorPrefix(rawBody, author).replaceAll('\r\n', '\n').slice(0, commentLimits.textLength);
-    const visible = visibleByKey.get(key) === true;
+    const vmlNote = notesByKey.get(key);
+    const visible = vmlNote?.visible === true;
 
     result.push(normalizeComment({
       row: coord.row,
@@ -118,6 +246,10 @@ export function readSheetComments(
       author,
       text,
       ...(visible ? { visible: true } : {}),
+      ...(vmlNote?.offsetX !== undefined ? { offsetX: vmlNote.offsetX } : {}),
+      ...(vmlNote?.offsetY !== undefined ? { offsetY: vmlNote.offsetY } : {}),
+      ...(vmlNote?.width !== undefined ? { width: vmlNote.width } : {}),
+      ...(vmlNote?.height !== undefined ? { height: vmlNote.height } : {}),
     }));
     if (result.length >= commentLimits.commentsPerSheet) break;
   }
@@ -153,13 +285,40 @@ export function buildCommentsXml(comments: readonly CellComment[]): string {
     '</comments>';
 }
 
-export function buildCommentsVmlXml(comments: readonly CellComment[]): string {
+export function buildCommentsVmlXml(
+  comments: readonly CellComment[],
+  sheet?: SheetGeometry,
+): string {
+  const cols = sheet?.columns ?? [];
+  const rows = sheet?.rows ?? [];
+  const defaultCol = sheet?.defaultColumnWidth ?? defaultColWidthPx;
+  const defaultRow = sheet?.defaultRowHeight ?? defaultRowHeightPx;
+
   const shapesXml = sortComments(comments).map((comment, index) => {
     const r0 = comment.row - 1;
     const c0 = comment.column - 1;
     const shapeId = 1025 + index;
-    const anchor = `${c0 + 1}, 15, ${Math.max(0, r0 - 1)}, 10, ${c0 + 3}, 15, ${r0 + 3}, 10`;
-    return `<v:shape id="_x0000_s${shapeId}" type="#_x0000_t202" style="position:absolute;width:135pt;height:72pt;z-index:${index + 1};visibility:${comment.visible ? 'visible' : 'hidden'}" fillcolor="#ffffe1" o:insetmode="auto">` +
+
+    const merge = sheet?.merges.find(m => m.row === comment.row && m.column === comment.column);
+    const anchorRightCol = merge ? merge.column + merge.columns - 1 : comment.column;
+    const anchorRightPx = axisStartPx(cols, defaultCol, anchorRightCol) + axisSizePx(cols, defaultCol, anchorRightCol);
+    const anchorTopPx = axisStartPx(rows, defaultRow, comment.row);
+
+    const boxLeftPx = Math.max(0, anchorRightPx + (comment.offsetX ?? commentDefaults.offsetX));
+    const boxTopPx = Math.max(0, anchorTopPx + (comment.offsetY ?? commentDefaults.offsetY));
+    const boxRightPx = boxLeftPx + (comment.width ?? commentDefaults.width);
+    const boxBottomPx = boxTopPx + (comment.height ?? commentDefaults.height);
+
+    const leftTrack = axisTrackAtPx(cols, defaultCol, documentLimits.columns, boxLeftPx);
+    const topTrack = axisTrackAtPx(rows, defaultRow, documentLimits.rows, boxTopPx);
+    const rightTrack = axisTrackAtPx(cols, defaultCol, documentLimits.columns, boxRightPx);
+    const bottomTrack = axisTrackAtPx(rows, defaultRow, documentLimits.rows, boxBottomPx);
+
+    const anchor = `${leftTrack.index0}, ${leftTrack.offsetPx}, ${topTrack.index0}, ${topTrack.offsetPx}, ${rightTrack.index0}, ${rightTrack.offsetPx}, ${bottomTrack.index0}, ${bottomTrack.offsetPx}`;
+    const widthPt = Math.round(((comment.width ?? commentDefaults.width) * 0.75) * 100) / 100;
+    const heightPt = Math.round(((comment.height ?? commentDefaults.height) * 0.75) * 100) / 100;
+
+    return `<v:shape id="_x0000_s${shapeId}" type="#_x0000_t202" style="position:absolute;width:${widthPt}pt;height:${heightPt}pt;z-index:${index + 1};visibility:${comment.visible ? 'visible' : 'hidden'}" fillcolor="#ffffe1" o:insetmode="auto">` +
       '<v:fill color2="#ffffe1"/>' +
       '<v:shadow on="t" color="black" obscured="t"/>' +
       '<v:path o:connecttype="none"/>' +

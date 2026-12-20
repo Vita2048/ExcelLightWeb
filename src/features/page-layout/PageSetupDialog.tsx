@@ -9,6 +9,7 @@ import {
 } from '../../application/page-setup-commands';
 import { detectMeasurementUnit } from './measurement-unit';
 import {
+  buildHeaderFooterPresets,
   expandHeaderFooterText,
   formatPaperDimensions,
   headerFooterTokens,
@@ -18,6 +19,7 @@ import {
   printQualityOptions,
   resolvePageSetup,
   unitToInches,
+  type HeaderFooterPreset,
   type HeaderFooterSection,
   type PageHeaderFooter,
   type PageOrder,
@@ -32,25 +34,20 @@ import type { PageSetupDialogTab } from './PageLayoutRibbon';
 
 const tabs: readonly PageSetupDialogTab[] = ['Page', 'Margins', 'Header/Footer', 'Sheet'];
 
-const headerPresets: readonly { label: string; value: HeaderFooterSection | undefined }[] = [
-  { label: '(none)', value: undefined },
-  { label: 'Sheet Name', value: { center: '&[Tab]' } },
-  { label: 'Page 1', value: { center: 'Page &[Page]' } },
-  { label: 'Page 1 of ?', value: { center: 'Page &[Page] of &[Pages]' } },
-  { label: 'Date & Sheet', value: { left: '&[Date]', right: '&[Tab]' } },
-];
-
 type SectionSlot = 'oddHeader' | 'oddFooter' | 'evenHeader' | 'evenFooter' | 'firstHeader' | 'firstFooter';
 
-function matchingPresetIndex(section: HeaderFooterSection | undefined): string {
+function matchingPresetIndex(
+  section: HeaderFooterSection | undefined,
+  presets: readonly HeaderFooterPreset[],
+): string {
   const left = section?.left ?? '';
   const center = section?.center ?? '';
   const right = section?.right ?? '';
   if (!left && !center && !right) return '0';
-  const idx = headerPresets.findIndex(p =>
-    (p.value?.left ?? '') === left &&
-    (p.value?.center ?? '') === center &&
-    (p.value?.right ?? '') === right,
+  const idx = presets.findIndex(p =>
+    (p.section?.left ?? '') === left &&
+    (p.section?.center ?? '') === center &&
+    (p.section?.right ?? '') === right,
   );
   return idx >= 0 ? String(idx) : 'custom';
 }
@@ -224,6 +221,8 @@ function CustomHeaderFooterDialog({
 
 export interface PageSetupDialogProps {
   readonly sheetName: string;
+  readonly fileName?: string | undefined;
+  readonly userName?: string | undefined;
   readonly pageSetup?: SheetPageSetup | undefined;
   readonly initialTab: PageSetupDialogTab;
   readonly locale?: string | undefined;
@@ -241,6 +240,8 @@ export interface PageSetupDialogProps {
 
 export function PageSetupDialog({
   sheetName,
+  fileName,
+  userName,
   pageSetup,
   initialTab,
   locale,
@@ -256,6 +257,7 @@ export function PageSetupDialog({
   onCancel,
 }: PageSetupDialogProps) {
   const resolved = resolvePageSetup(pageSetup);
+  const headerPresets = buildHeaderFooterPresets({ sheetName, fileName, userName });
   const unit = detectMeasurementUnit(locale);
   const maxMarginDisplay = unit === 'cm'
     ? Math.round(pageSetupLimits.maxMarginInches * 2.54 * 100) / 100
@@ -447,8 +449,8 @@ export function PageSetupDialog({
   }
 
   const previewCtx = { page: 1, pages: 3, tabName: sheetName, fileName: 'Workbook' };
-  const headerPresetVal = matchingPresetIndex(hf.oddHeader);
-  const footerPresetVal = matchingPresetIndex(hf.oddFooter);
+  const headerPresetVal = matchingPresetIndex(hf.oddHeader, headerPresets);
+  const footerPresetVal = matchingPresetIndex(hf.oddFooter, headerPresets);
 
   return (
     <>
@@ -783,7 +785,7 @@ export function PageSetupDialog({
                   if (!preset) return;
                   setHf(prev => {
                     const { oddHeader: _old, ...rest } = prev;
-                    return preset.value ? { ...rest, oddHeader: preset.value } : rest;
+                    return preset.section ? { ...rest, oddHeader: preset.section } : rest;
                   });
                 }}
               >
@@ -811,7 +813,7 @@ export function PageSetupDialog({
                   if (!preset) return;
                   setHf(prev => {
                     const { oddFooter: _old, ...rest } = prev;
-                    return preset.value ? { ...rest, oddFooter: preset.value } : rest;
+                    return preset.section ? { ...rest, oddFooter: preset.section } : rest;
                   });
                 }}
               >

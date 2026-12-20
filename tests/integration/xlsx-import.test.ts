@@ -238,6 +238,7 @@ it('imports workbook-scoped and sheet-scoped rectangular defined names cleanly a
     '<definedName name="East" comment="Eastern region">Dashboard!$H$11:$S$11</definedName>' +
     '<definedName name="LocalCell" localSheetId="1">\'Order Summary\'!$A$1</definedName>' +
     '<definedName name="_xlnm.Print_Area" localSheetId="0">Dashboard!$A$1:$S$11</definedName>' +
+    '<definedName name="_xlnm._FilterDatabase" localSheetId="0">Dashboard!$A$1:$S$11</definedName>' +
     '</definedNames>';
   const { document, report } = await importXlsx(await packageOf({
     '[Content_Types].xml': contentTypes,
@@ -265,9 +266,11 @@ it('imports workbook-scoped and sheet-scoped rectangular defined names cleanly a
     scopeSheetId: document.sheets[1]!.id,
     area: { sheetId: document.sheets[1]!.id, row: 1, column: 1, rows: 1, columns: 1 },
   });
-  // Built-in _xlnm.Print_Area is omitted and reported while rectangular East and LocalCell succeed
+  // Built-in _xlnm.Print_Area is imported as pageSetup.printArea (not omitted); _xlnm._FilterDatabase is omitted.
+  expect(document.sheets[0]!.pageSetup?.printArea).toEqual({ row: 1, column: 1, rows: 11, columns: 19 });
   expect(report.has('defined-names')).toBe(true);
-  expect(report.issues.find(i => i.code === 'defined-names')?.detail).toContain('_xlnm.Print_Area');
+  expect(report.issues.find(i => i.code === 'defined-names')?.detail).toContain('_xlnm._FilterDatabase');
+  expect(report.issues.find(i => i.code === 'defined-names')?.detail).not.toContain('_xlnm.Print_Area');
   expect(report.issues.find(i => i.code === 'defined-names')?.detail).not.toContain('East=');
 
   // Formula referencing imported defined name is natively evaluated rather than flagged external

@@ -13,6 +13,7 @@ import {
   type SheetPagination,
 } from '../../core/page-setup';
 import { cellBorders } from '../../core/formats/borders';
+import { commentDefaults } from '../../core/comment';
 import { mergeAt } from '../../application/border-commands';
 import { buildConnectorSvgPath, buildShapeSvgPaths } from '../../core/shape-geometry';
 import { buildChiselHighlighterPath } from '../../core/ink';
@@ -206,7 +207,7 @@ export function resolvePrintInkColor(
   if (role === 'fill') {
     return rgb ? (rgb.startsWith('#') ? rgb : `#${rgb}`) : undefined;
   }
-  if (!rgb) return '#000000';
+  if (!rgb) return hasDarkFill && !blackAndWhite ? '#FFFFFF' : '#000000';
   const normalized = rgb.startsWith('#') ? rgb : `#${rgb}`;
   if (role === 'text') {
     const lum = relativeLuminance(normalized);
@@ -516,16 +517,55 @@ function drawThreePartText(
   ctx.restore();
 }
 
-function sanitizeStyleForPrint(style: CellStyle | undefined, blackAndWhite: boolean): CellStyle | undefined {
+const pivotPrintFillMap: Readonly<Record<string, string>> = {
+  // Blue
+  '1E4471': 'D9E1F2',
+  '1A3B63': 'E9EDF4',
+  '163150': 'D9E1F2',
+  '1A2634': 'F2F4F8',
+  '1C2836': 'EDF2F8',
+  // Green
+  '214E36': 'E2EFDA',
+  '1C422E': 'EDF5E8',
+  '173826': 'E2EFDA',
+  '192920': 'F4F9F1',
+  '1B2A21': 'EDF5E8',
+  // Orange
+  '693714': 'FCE4D6',
+  '5A2F11': 'FDF0E8',
+  '4B270E': 'FCE4D6',
+  '2D2018': 'FEF7F2',
+  '2E2118': 'FDF0E8',
+  // Purple
+  '462D66': 'EAE2F3',
+  '3C2658': 'F2ECF8',
+  '32204A': 'EAE2F3',
+  '251E30': 'F8F5FC',
+  '261F31': 'F2ECF8',
+};
+
+export function sanitizeStyleForPrint(
+  style: CellStyle | undefined,
+  blackAndWhite: boolean,
+  isPivotCell = false,
+): CellStyle | undefined {
   if (!style) return undefined;
-  const hasDarkFill = style.fillRgb !== undefined && !usesLightPaper(style);
+  const { fillRgb: rawFill, fillDetails: prevDetails, indent: rawIndent, ...rest } = style;
+  const mappedFill = isPivotCell && !blackAndWhite && rawFill !== undefined
+    ? (pivotPrintFillMap[rawFill.toUpperCase()] ?? rawFill)
+    : rawFill;
+  const fillCheckStyle = mappedFill !== undefined ? { ...rest, fillRgb: mappedFill } : rest;
+  const hasDarkFill = mappedFill !== undefined && !usesLightPaper(fillCheckStyle);
   const textRgb = resolvePrintInkColor(style.textRgb, 'text', blackAndWhite, hasDarkFill)?.replace(/^#/, '');
-  const { fillRgb: _prevFill, fillDetails: _prevDetails, ...rest } = style;
+  const nextIndent = isPivotCell && rawIndent !== undefined && rawIndent > 0
+    ? rawIndent - 1
+    : rawIndent;
   return {
     ...rest,
     ...(textRgb ? { textRgb } : {}),
-    ...(!blackAndWhite && _prevFill !== undefined ? { fillRgb: _prevFill } : {}),
-    ...(!blackAndWhite && _prevDetails !== undefined ? { fillDetails: _prevDetails } : {}),
+    ...(!blackAndWhite && mappedFill !== undefined ? { fillRgb: mappedFill } : {}),
+    ...(!blackAndWhite && prevDetails !== undefined ? { fillDetails: prevDetails } : {}),
+    ...(nextIndent !== undefined && nextIndent > 0 ? { indent: nextIndent } : {}),
   };
 }
 
@@ -835,7 +875,7 @@ export function renderPrintPageToCanvas(
       const tableStyle = effectiveCellStyle(authoredStyle, cellPoint, tables);
       const cf = cfResult?.get(cellPoint.row, cellPoint.column);
       const effectiveRaw = applyConditionalFormatStyle(tableStyle, cf);
-      const printStyle = sanitizeStyleForPrint(effectiveRaw, blackAndWhite);
+      const printStyle = sanitizeStyleForPrint(effectiveRaw, blackAndWhite, cell?.spillKind === 'pivot');
 
       let width = cw;
       let height = rh;
@@ -931,7 +971,7 @@ export function renderPrintPageToCanvas(
           const tableStyle = effectiveCellStyle(authoredStyle, leftCell, tables);
           const cf = cfResult?.get(leftCell.row, leftCell.column);
           const effectiveRaw = applyConditionalFormatStyle(tableStyle, cf);
-          const printStyle = sanitizeStyleForPrint(effectiveRaw, blackAndWhite);
+          const printStyle = sanitizeStyleForPrint(effectiveRaw, blackAndWhite, leftCell.spillKind === 'pivot');
           const valueKind = leftCell.cache?.kind ?? leftCell.content.kind;
           const dir = canCellOverflow(printStyle, valueKind, false, false);
           if (dir === 'left' || dir === 'center') {
@@ -981,7 +1021,7 @@ export function renderPrintPageToCanvas(
         const tableStyle = effectiveCellStyle(authoredStyle, rightCell, tables);
         const cf = cfResult?.get(rightCell.row, rightCell.column);
         const effectiveRaw = applyConditionalFormatStyle(tableStyle, cf);
-        const printStyle = sanitizeStyleForPrint(effectiveRaw, blackAndWhite);
+        const printStyle = sanitizeStyleForPrint(effectiveRaw, blackAndWhite, rightCell.spillKind === 'pivot');
         const valueKind = rightCell.cache?.kind ?? rightCell.content.kind;
         const dir = canCellOverflow(printStyle, valueKind, false, false);
         if (dir === 'right' || dir === 'center') {
@@ -1320,28 +1360,111 @@ export function renderPrintPageToCanvas(
 
   // Optional Comments / Notes printing
   if (printComments === 'asDisplayed' && sheet.comments?.length) {
+    const rowAbsOffset = createAbsoluteOffsetFn(sheet, 'row');
+    const colAbsOffset = createAbsoluteOffsetFn(sheet, 'col');
+    const originRowPx = rowAbsOffset(pageSpec.extent.row);
+    const originColPx = colAbsOffset(pageSpec.extent.column);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, colLayout.total, rowLayout.total);
+    ctx.clip();
+
     for (const comment of sheet.comments) {
       if (comment.visible !== true) continue;
-      const rOff = rowLayout.offsets.get(comment.row);
-      const cOff = colLayout.offsets.get(comment.column);
-      if (rOff === undefined || cOff === undefined) continue;
-      const bx = cOff + colSize(comment.column) + 6;
-      const by = rOff;
-      const bw = 136;
-      const bh = 44;
+      const merge = mergeAt(sheet, comment.row, comment.column);
+      const anchorRightCol = merge ? merge.column + merge.columns - 1 : comment.column;
+      const anchorRightX = colAbsOffset(anchorRightCol) + colSize(anchorRightCol) - originColPx;
+      const anchorTopY = rowAbsOffset(comment.row) - originRowPx;
+
+      const bx = anchorRightX + (comment.offsetX ?? commentDefaults.offsetX);
+      const by = anchorTopY + (comment.offsetY ?? commentDefaults.offsetY);
+      const bw = comment.width ?? commentDefaults.width;
+      const bh = comment.height ?? commentDefaults.height;
+
+      if (bx + bw < 0 || bx > colLayout.total || by + bh < 0 || by > rowLayout.total) continue;
+
+      // Connector line + small arrowhead toward anchor cell's top-right corner
+      const connStartX = bx + bw < anchorRightX ? bx + bw : bx;
+      const connStartY = by + bh < anchorTopY ? by + bh : by;
       ctx.save();
+      ctx.strokeStyle = '#000000';
+      ctx.fillStyle = '#000000';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(connStartX, connStartY);
+      ctx.lineTo(anchorRightX, anchorTopY);
+      ctx.stroke();
+
+      const dx = anchorRightX - connStartX;
+      const dy = anchorTopY - connStartY;
+      const len = Math.hypot(dx, dy);
+      if (len > 4) {
+        const ux = dx / len;
+        const uy = dy / len;
+        const headLen = 5;
+        const headW = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(anchorRightX, anchorTopY);
+        ctx.lineTo(anchorRightX - ux * headLen - uy * headW, anchorTopY - uy * headLen + ux * headW);
+        ctx.lineTo(anchorRightX - ux * headLen + uy * headW, anchorTopY - uy * headLen - ux * headW);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Comment box
       ctx.fillStyle = blackAndWhite ? '#ffffff' : '#ffffe1';
       ctx.strokeStyle = '#000000';
       ctx.lineWidth = 1;
       ctx.fillRect(bx, by, bw, bh);
       ctx.strokeRect(bx, by, bw, bh);
+
+      // Clipped wrapped author + body text
+      ctx.beginPath();
+      ctx.rect(bx + 3, by + 3, Math.max(0, bw - 6), Math.max(0, bh - 6));
+      ctx.clip();
       ctx.fillStyle = '#000000';
-      ctx.font = `10px ${fontFamily}`;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
-      ctx.fillText((comment.author ? `${comment.author}: ` : '') + comment.text.slice(0, 48), bx + 4, by + 4, bw - 8);
+      const lineHeight = 13;
+      const maxTextW = Math.max(12, bw - 10);
+      let ty = by + 4;
+      if (comment.author) {
+        ctx.font = `700 10px ${fontFamily}`;
+        ctx.fillText(`${comment.author}:`, bx + 5, ty, maxTextW);
+        ty += lineHeight;
+      }
+      if (comment.text) {
+        ctx.font = `10px ${fontFamily}`;
+        const paragraphs = comment.text.split('\n');
+        for (const para of paragraphs) {
+          if (ty > by + bh) break;
+          if (!para) {
+            ty += lineHeight;
+            continue;
+          }
+          const words = para.split(/\s+/);
+          let line = '';
+          for (const word of words) {
+            const candidate = line ? `${line} ${word}` : word;
+            if (line && ctx.measureText(candidate).width > maxTextW) {
+              ctx.fillText(line, bx + 5, ty);
+              ty += lineHeight;
+              line = word;
+              if (ty > by + bh) break;
+            } else {
+              line = candidate;
+            }
+          }
+          if (line && ty <= by + bh) {
+            ctx.fillText(line, bx + 5, ty);
+            ty += lineHeight;
+          }
+        }
+      }
       ctx.restore();
     }
+    ctx.restore();
   } else if (printComments === 'atEnd' && sheet.comments?.length && page.pageSpec.pageNumber === pagination.pages.length) {
     const startY = rowLayout.total + 18;
     ctx.save();

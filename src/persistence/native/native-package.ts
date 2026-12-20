@@ -1436,14 +1436,22 @@ function readPageSetup(root: Record<string, unknown>): SheetPageSetup | undefine
   const obj = requireObject(root.pageSetup, 'pageSetup');
   rejectUnknown(
     obj,
-    'orientation', 'paperSize', 'margins', 'scaleMode', 'printArea',
-    'printTitles', 'rowBreaks', 'colBreaks', 'headerFooter', 'sheetOptions',
+    'orientation', 'viewMode', 'paperSize', 'margins', 'scaleMode', 'printQualityDpi', 'firstPageNumber',
+    'printArea', 'printTitles', 'rowBreaks', 'colBreaks', 'headerFooter', 'sheetOptions',
   );
   let orientation: PageOrientation | undefined;
   if (Object.hasOwn(obj, 'orientation')) {
     const val = requireString(obj.orientation, 'pageSetup.orientation');
     if (val !== 'portrait' && val !== 'landscape') throw new PackageException('Invalid pageSetup.orientation.');
     orientation = val;
+  }
+  let viewMode: SheetPageSetup['viewMode'];
+  if (Object.hasOwn(obj, 'viewMode')) {
+    const val = requireString(obj.viewMode, 'pageSetup.viewMode');
+    if (val !== 'normal' && val !== 'pageBreakPreview' && val !== 'pageLayout') {
+      throw new PackageException('Invalid pageSetup.viewMode.');
+    }
+    viewMode = val;
   }
   const paperSize = Object.hasOwn(obj, 'paperSize')
     ? requireString(obj.paperSize, 'pageSetup.paperSize') as PaperSizeCode
@@ -1479,6 +1487,12 @@ function readPageSetup(root: Record<string, unknown>): SheetPageSetup | undefine
       throw new PackageException('Invalid pageSetup.scaleMode.kind.');
     }
   }
+  const printQualityDpi = Object.hasOwn(obj, 'printQualityDpi')
+    ? requireInt(obj.printQualityDpi, 'pageSetup.printQualityDpi')
+    : undefined;
+  const firstPageNumber = Object.hasOwn(obj, 'firstPageNumber')
+    ? requireInt(obj.firstPageNumber, 'pageSetup.firstPageNumber')
+    : undefined;
   let printArea: CellExtent | undefined;
   if (Object.hasOwn(obj, 'printArea')) {
     const pa = requireObject(obj.printArea, 'pageSetup.printArea');
@@ -1532,12 +1546,14 @@ function readPageSetup(root: Record<string, unknown>): SheetPageSetup | undefine
     const hf = requireObject(obj.headerFooter, 'pageSetup.headerFooter');
     rejectUnknown(
       hf,
-      'differentOddEven', 'differentFirst',
+      'differentOddEven', 'differentFirst', 'scaleWithDoc', 'alignWithMargins',
       'oddHeader', 'oddFooter', 'evenHeader', 'evenFooter', 'firstHeader', 'firstFooter',
     );
     headerFooter = {
       ...(Object.hasOwn(hf, 'differentOddEven') ? { differentOddEven: requireBool(hf.differentOddEven, 'pageSetup.headerFooter.differentOddEven') } : {}),
       ...(Object.hasOwn(hf, 'differentFirst') ? { differentFirst: requireBool(hf.differentFirst, 'pageSetup.headerFooter.differentFirst') } : {}),
+      ...(Object.hasOwn(hf, 'scaleWithDoc') ? { scaleWithDoc: requireBool(hf.scaleWithDoc, 'pageSetup.headerFooter.scaleWithDoc') } : {}),
+      ...(Object.hasOwn(hf, 'alignWithMargins') ? { alignWithMargins: requireBool(hf.alignWithMargins, 'pageSetup.headerFooter.alignWithMargins') } : {}),
       ...(Object.hasOwn(hf, 'oddHeader') ? { oddHeader: readHeaderFooterSection(hf.oddHeader, 'pageSetup.headerFooter.oddHeader') } : {}),
       ...(Object.hasOwn(hf, 'oddFooter') ? { oddFooter: readHeaderFooterSection(hf.oddFooter, 'pageSetup.headerFooter.oddFooter') } : {}),
       ...(Object.hasOwn(hf, 'evenHeader') ? { evenHeader: readHeaderFooterSection(hf.evenHeader, 'pageSetup.headerFooter.evenHeader') } : {}),
@@ -1551,13 +1567,30 @@ function readPageSetup(root: Record<string, unknown>): SheetPageSetup | undefine
     const so = requireObject(obj.sheetOptions, 'pageSetup.sheetOptions');
     rejectUnknown(
       so,
-      'printGridlines', 'printHeadings', 'centerHorizontally', 'centerVertically', 'pageOrder', 'blackAndWhite',
+      'printGridlines', 'printHeadings', 'centerHorizontally', 'centerVertically',
+      'pageOrder', 'blackAndWhite', 'draftQuality', 'printComments', 'cellErrorsAs',
     );
     let pageOrder: PageOrder | undefined;
     if (Object.hasOwn(so, 'pageOrder')) {
       const po = requireString(so.pageOrder, 'pageSetup.sheetOptions.pageOrder');
       if (po !== 'downThenOver' && po !== 'overThenDown') throw new PackageException('Invalid pageSetup.sheetOptions.pageOrder.');
       pageOrder = po;
+    }
+    let printComments: PageSheetOptions['printComments'];
+    if (Object.hasOwn(so, 'printComments')) {
+      const pc = requireString(so.printComments, 'pageSetup.sheetOptions.printComments');
+      if (pc !== 'none' && pc !== 'atEnd' && pc !== 'asDisplayed') {
+        throw new PackageException('Invalid pageSetup.sheetOptions.printComments.');
+      }
+      printComments = pc;
+    }
+    let cellErrorsAs: PageSheetOptions['cellErrorsAs'];
+    if (Object.hasOwn(so, 'cellErrorsAs')) {
+      const ce = requireString(so.cellErrorsAs, 'pageSetup.sheetOptions.cellErrorsAs');
+      if (ce !== 'displayed' && ce !== 'blank' && ce !== 'dash' && ce !== 'na') {
+        throw new PackageException('Invalid pageSetup.sheetOptions.cellErrorsAs.');
+      }
+      cellErrorsAs = ce;
     }
     sheetOptions = {
       ...(Object.hasOwn(so, 'printGridlines') ? { printGridlines: requireBool(so.printGridlines, 'pageSetup.sheetOptions.printGridlines') } : {}),
@@ -1566,13 +1599,19 @@ function readPageSetup(root: Record<string, unknown>): SheetPageSetup | undefine
       ...(Object.hasOwn(so, 'centerVertically') ? { centerVertically: requireBool(so.centerVertically, 'pageSetup.sheetOptions.centerVertically') } : {}),
       ...(pageOrder !== undefined ? { pageOrder } : {}),
       ...(Object.hasOwn(so, 'blackAndWhite') ? { blackAndWhite: requireBool(so.blackAndWhite, 'pageSetup.sheetOptions.blackAndWhite') } : {}),
+      ...(Object.hasOwn(so, 'draftQuality') ? { draftQuality: requireBool(so.draftQuality, 'pageSetup.sheetOptions.draftQuality') } : {}),
+      ...(printComments !== undefined ? { printComments } : {}),
+      ...(cellErrorsAs !== undefined ? { cellErrorsAs } : {}),
     };
   }
   return {
     ...(orientation ? { orientation } : {}),
+    ...(viewMode ? { viewMode } : {}),
     ...(paperSize ? { paperSize } : {}),
     ...(margins ? { margins } : {}),
     ...(scaleMode ? { scaleMode } : {}),
+    ...(printQualityDpi !== undefined ? { printQualityDpi } : {}),
+    ...(firstPageNumber !== undefined ? { firstPageNumber } : {}),
     ...(printArea ? { printArea } : {}),
     ...(printTitles ? { printTitles } : {}),
     ...(rowBreaks ? { rowBreaks } : {}),

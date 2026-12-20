@@ -678,9 +678,15 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const [headerFooterEdit, setHeaderFooterEdit] = useState<HeaderFooterEditState | undefined>(undefined);
   const [headerFooterInsertRequest, setHeaderFooterInsertRequest] = useState<HeaderFooterInsertRequest | undefined>(undefined);
   const headerFooterInsertSeq = useRef(0);
+  const sheetWorkbookViewsRef = useRef<Map<DocumentId, 'normal' | 'pageBreakPreview' | 'pageLayout'>>(new Map());
   useEffect(() => {
     setHeaderFooterEdit(undefined);
   }, [view.workbookView, activeSheetId]);
+  useEffect(() => {
+    const active = snapshot.document.sheets.find(item => item.id === activeSheetId);
+    const targetMode = sheetWorkbookViewsRef.current.get(activeSheetId) ?? active?.pageSetup?.viewMode ?? 'normal';
+    setView(current => (current.workbookView === targetMode ? current : { ...current, workbookView: targetMode }));
+  }, [activeSheetId]);
   const [pageSetupDialog, setPageSetupDialog] = useState<{
     tab: PageSetupDialogTab;
     printAreaDraft?: string;
@@ -1190,6 +1196,10 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     setRecoveryStatus('');
     activeSheetIdRef.current = (document.sheets.find(item => !item.hidden) ?? document.sheets[0]!).id;
     setActiveSheetId(activeSheetIdRef.current);
+    sheetWorkbookViewsRef.current.clear();
+    const initialSheet = document.sheets.find(item => item.id === activeSheetIdRef.current);
+    const initialViewMode = initialSheet?.pageSetup?.viewMode ?? 'normal';
+    setView(current => (current.workbookView === initialViewMode ? current : { ...current, workbookView: initialViewMode }));
     setSelections(new Map());
     setMenu(undefined);
     setBorderTool(undefined);
@@ -1767,6 +1777,9 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
 
   function onView(patch: Partial<SheetView>) {
     if (!editing.commit()) return;
+    if (patch.workbookView !== undefined) {
+      sheetWorkbookViewsRef.current.set(activeSheetIdRef.current, patch.workbookView);
+    }
     setView(current => ({ ...current, ...patch }));
   }
 
@@ -6961,7 +6974,12 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     pageSetup: sheet.pageSetup,
     locale,
     view,
-    onView: patch => setView(prev => ({ ...prev, ...patch })),
+    onView: patch => {
+      if (patch.workbookView !== undefined) {
+        sheetWorkbookViewsRef.current.set(activeSheetIdRef.current, patch.workbookView);
+      }
+      setView(prev => ({ ...prev, ...patch }));
+    },
     onOrientation: orientation => {
       if (!python.barrier()) return;
       try {
@@ -8056,6 +8074,9 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             };
             return {
               activeBand: headerFooterEdit.band,
+              sheetName: sheet.name,
+              fileName: activeFile.name,
+              userName: preferences.userName,
               differentFirst: !!currentHf.differentFirst,
               differentOddEven: !!currentHf.differentOddEven,
               scaleWithDoc: currentHf.scaleWithDoc !== false,
@@ -9510,6 +9531,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       {pageSetupDialog && (
         <PageSetupDialog
           sheetName={sheet.name}
+          fileName={activeFile.name}
+          userName={preferences.userName}
           pageSetup={sheet.pageSetup}
           initialTab={pageSetupDialog.tab}
           locale={locale}

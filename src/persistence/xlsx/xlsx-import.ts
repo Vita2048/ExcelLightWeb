@@ -34,6 +34,12 @@ import { readSheetConditionalFormats } from './xlsx-conditional-formats';
 import { readSheetDataValidations } from './xlsx-data-validations';
 import { hyperlinkRelType, readSheetHyperlinks } from './xlsx-hyperlinks';
 import { readDynamicArrayMetadata, sheetMetadataRelType } from './xlsx-metadata';
+import {
+  parsePrintAreaDefinedName,
+  parsePrintTitlesDefinedName,
+  readSheetPageSetup,
+  type SheetDefinedPrint,
+} from './xlsx-page-setup';
 import { readSheetSparklines } from './xlsx-sparklines';
 import { readOoxmlRichText, readStyles, type OoxmlRichText } from './xlsx-styles';
 import { readThemeColors } from './xlsx-colors';
@@ -474,7 +480,8 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
   shared: readonly OoxmlRichText[], styles: ReturnType<typeof readStyles>,
   themeColors: readonly string[],
   use1904: boolean, report: XlsxReport, makeId: IdFactory, counters: { cells: number; formulas: number },
-  externalRels: ReadonlyMap<string, string>): SheetDocument {
+  externalRels: ReadonlyMap<string, string>,
+  definedPrint?: SheetDefinedPrint): SheetDocument {
   const sheetData = firstChild(raw, 'sheetData');
   const rows = sheetData ? childElements(sheetData, 'row') : [];
   const rawCells: RawCell[] = [];
@@ -759,6 +766,7 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
   const conditionalFormats = readSheetConditionalFormats(raw, styles, makeId, report);
   const sparklineGroups = readSheetSparklines(raw, makeId, report, themeColors);
   const hyperlinks = readSheetHyperlinks(raw, externalRels, report);
+  const pageSetup = readSheetPageSetup(raw, report, definedPrint);
 
   const sheetPr = firstChild(raw, 'sheetPr');
   const outlinePr = firstChild(sheetPr, 'outlinePr');
@@ -785,6 +793,7 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
     ...(conditionalFormats.length > 0 ? { conditionalFormats } : {}),
     ...(sparklineGroups.length > 0 ? { sparklineGroups } : {}),
     ...(hyperlinks.length > 0 ? { hyperlinks } : {}),
+    ...(pageSetup ? { pageSetup } : {}),
   };
 }
 
@@ -1375,9 +1384,13 @@ function importDefinedNames(
   tables: readonly WorkbookName[],
   makeId: IdFactory,
   report: XlsxReport,
-): readonly WorkbookName[] {
+): {
+  readonly names: readonly WorkbookName[];
+  readonly printBySheetId: ReadonlyMap<DocumentId, SheetDefinedPrint>;
+} {
   const container = firstChild(workbookRoot, 'definedNames');
-  if (!container) return [];
+  const printBySheetId = new Map<DocumentId, SheetDefinedPrint>();
+  if (!container) return { names: [], printBySheetId };
   const tableNames = new Set(tables.map(t => t.name.toUpperCase()));
   const seenKeys = new Set<string>();
   const sheetByName = new Map(sheetMetas.map(s => [ordinalNameKey(s.name), s]));
@@ -1389,13 +1402,38 @@ function importDefinedNames(
     const rawName = (attr(el, 'name') ?? '').trim();
     const rawFormula = (textOf(el) ?? '').trim();
     const label = rawName ? `${rawName}=${rawFormula}` : rawFormula;
+    const rawLocalId = attr(el, 'localSheetId');
+    const upperName = rawName.toUpperCase();
+
+    if (upperName === '_XLNM.PRINT_AREA' || upperName === '_XLNM.PRINT_TITLES') {
+      const idx = rawLocalId !== undefined ? Number(rawLocalId) : -1;
+      if (Number.isInteger(idx) && idx >= 0 && idx < sheetMetas.length) {
+        const targetSheet = sheetMetas[idx]!;
+        const formulaBody = rawFormula.startsWith('=') ? rawFormula.slice(1).trim() : rawFormula;
+        const existing = printBySheetId.get(targetSheet.id);
+        if (upperName === '_XLNM.PRINT_AREA') {
+          const printArea = parsePrintAreaDefinedName(formulaBody, targetSheet.name, report);
+          if (printArea) {
+            printBySheetId.set(targetSheet.id, { ...existing, printArea });
+          }
+        } else {
+          const printTitles = parsePrintTitlesDefinedName(formulaBody, targetSheet.name, report);
+          if (printTitles) {
+            printBySheetId.set(targetSheet.id, { ...existing, printTitles });
+          }
+        }
+        continue;
+      }
+      if (label) omitted.push(label);
+      continue;
+    }
+
     if (!rawName || !isValidWorkbookIdentifier(rawName)) {
       if (label) omitted.push(label);
       continue;
     }
 
     let scopeSheetId: DocumentId | undefined;
-    const rawLocalId = attr(el, 'localSheetId');
     if (rawLocalId !== undefined) {
       const idx = Number(rawLocalId);
       if (!Number.isInteger(idx) || idx < 0 || idx >= sheetMetas.length) {
@@ -1464,7 +1502,7 @@ function importDefinedNames(
         '.',
     );
   }
-  return imported;
+  return { names: imported, printBySheetId };
 }
 
 export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFactory }): Promise<XlsxImport> {
@@ -1540,7 +1578,7 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
   }
 
   const { tables, filterBySheetId, importedTableParts } = importTables(sheetMetas, parts, styles, report, makeId);
-  const definedNames = importDefinedNames(workbook.root, sheetMetas, tables, makeId, report);
+  const { names: definedNames, printBySheetId } = importDefinedNames(workbook.root, sheetMetas, tables, makeId, report);
   const allNames = [...tables, ...definedNames];
 
   const dynamicArrayCm = readDynamicArrayMetadata(parts.get((sheetMetadataTarget ?? 'xl/metadata.xml').toLowerCase()));
@@ -1548,13 +1586,14 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
   const sheets: SheetDocument[] = sheetMetas.map(meta => {
     const externalRels = readExternalHyperlinkRelationships(parts, meta.targetPath);
     const baseSheet = readWorksheet(meta.root, meta.id, meta.name, meta.merges, allNames, filterBySheetId.get(meta.id),
-      dynamicArrayCm, shared, styles, themeColors, use1904, report, makeId, counters, externalRels);
+      dynamicArrayCm, shared, styles, themeColors, use1904, report, makeId, counters, externalRels,
+      printBySheetId.get(meta.id));
     const commentsRel = meta.rels.find(rel => rel.type === commentsRelType);
     const vmlRel = meta.rels.find(rel => rel.type === vmlDrawingRelType);
     const commentsBytes = commentsRel ? parts.get(commentsRel.target.toLowerCase()) : undefined;
     if (!commentsBytes) return baseSheet;
     const vmlBytes = vmlRel ? parts.get(vmlRel.target.toLowerCase()) : undefined;
-    const comments = readSheetComments(commentsBytes, vmlBytes);
+    const comments = readSheetComments(commentsBytes, vmlBytes, baseSheet);
     return comments.length > 0 ? { ...baseSheet, comments } : baseSheet;
   });
 

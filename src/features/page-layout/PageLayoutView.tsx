@@ -336,7 +336,7 @@ export function PageLayoutView({
   }, [sparklinesBySheet, workbook]);
 
   const unit = useMemo(() => detectMeasurementUnit(locale), [locale]);
-  const pagination = useMemo(() => computeSheetPagination(sheet, { workbook }), [sheet, workbook]);
+  const pagination = useMemo(() => computeSheetPagination(sheet, { workbook, ignorePrintArea: true }), [sheet, workbook]);
   const resolvedSetup = useMemo(() => resolvePageSetup(sheet.pageSetup), [sheet.pageSetup]);
   const { hiddenRows, hiddenCols } = useMemo(() => buildHiddenSets(sheet), [sheet]);
 
@@ -389,9 +389,16 @@ export function PageLayoutView({
 
   const pageMatrix = useMemo(() => {
     const byKey = new Map<string, PrintPageSpec>();
-    const hasExplicitPrintArea = resolvedSetup.printArea !== undefined;
+    const rowPageCountLocal = Math.max(1, pagination.rowPageCount);
     const colPageCountLocal = Math.max(1, pagination.colPageCount);
+    const defaultRowHLocal = sheet.defaultRowHeight ?? pageSetupLimits.defaultPrintRowHeightPx;
     const defaultColWLocal = sheet.defaultColumnWidth ?? pageSetupLimits.defaultPrintColumnWidthPx;
+    const customRows = new Map<number, number>();
+    if (sheet.rows) {
+      for (const r of sheet.rows) {
+        if (r.size !== undefined) customRows.set(r.index, r.size);
+      }
+    }
     const customCols = new Map<number, number>();
     if (sheet.columns) {
       for (const c of sheet.columns) {
@@ -399,12 +406,13 @@ export function PageLayoutView({
       }
     }
     const maxContentColW = pagination.contentWidthPx / Math.max(0.01, pagination.scale);
+    const maxContentRowH = pagination.contentHeightPx / Math.max(0.01, pagination.scale);
 
     for (const p of pagination.pages) {
       let effectivePage = p;
-      // On the last column page without an explicit Print Area, fill remaining paper width
-      // with trailing empty columns so Excel-style cross-column overflow renders visibly (e.g. col N on Orders).
-      if (!hasExplicitPrintArea && p.colPageIndex === colPageCountLocal - 1) {
+      // On the last column page, fill remaining paper width with trailing empty columns
+      // so Excel-style cross-column overflow renders visibly and the grid fills the page margin.
+      if (p.colPageIndex === colPageCountLocal - 1) {
         const baseIndices = buildPageAxisIndices(p.extent.column, p.extent.columns, p.repeatColumns, hiddenCols);
         let usedW = 0;
         for (const c of baseIndices) {
@@ -426,15 +434,56 @@ export function PageLayoutView({
         }
         if (extraCols > 0) {
           effectivePage = {
-            ...p,
-            extent: { ...p.extent, columns: p.extent.columns + extraCols },
+            ...effectivePage,
+            extent: { ...effectivePage.extent, columns: effectivePage.extent.columns + extraCols },
+          };
+        }
+      }
+      // On the last row page, fill remaining paper height with trailing empty rows (up to 60).
+      if (p.rowPageIndex === rowPageCountLocal - 1) {
+        const baseRowIndices = buildPageAxisIndices(p.extent.row, p.extent.rows, p.repeatRows, hiddenRows);
+        let usedH = 0;
+        for (const r of baseRowIndices) {
+          usedH += Math.max(1, customRows.get(r) ?? defaultRowHLocal);
+        }
+        let extraRows = 0;
+        let nextRow = p.extent.row + p.extent.rows;
+        while (extraRows < 60 && usedH < maxContentRowH) {
+          if (hiddenRows.has(nextRow)) {
+            nextRow++;
+            extraRows++;
+            continue;
+          }
+          const rh = Math.max(1, customRows.get(nextRow) ?? defaultRowHLocal);
+          if (usedH + rh > maxContentRowH + 0.5) break;
+          usedH += rh;
+          nextRow++;
+          extraRows++;
+        }
+        if (extraRows > 0) {
+          effectivePage = {
+            ...effectivePage,
+            extent: { ...effectivePage.extent, rows: effectivePage.extent.rows + extraRows },
           };
         }
       }
       byKey.set(`${p.rowPageIndex}:${p.colPageIndex}`, effectivePage);
     }
     return byKey;
-  }, [pagination.pages, pagination.colPageCount, pagination.contentWidthPx, pagination.scale, resolvedSetup.printArea, sheet.columns, sheet.defaultColumnWidth, hiddenCols]);
+  }, [
+    pagination.pages,
+    pagination.rowPageCount,
+    pagination.colPageCount,
+    pagination.contentWidthPx,
+    pagination.contentHeightPx,
+    pagination.scale,
+    sheet.rows,
+    sheet.columns,
+    sheet.defaultRowHeight,
+    sheet.defaultColumnWidth,
+    hiddenRows,
+    hiddenCols,
+  ]);
 
   const pageGeometries = useMemo(() => {
     const map = new Map<string, PageGeometry>();

@@ -1,8 +1,11 @@
-import type { HeaderFooterSection } from '../../core/page-setup';
+import { buildHeaderFooterPresets, type HeaderFooterSection } from '../../core/page-setup';
 import { RibbonFlyout, RibbonGlyph } from '../shell/RibbonFlyout';
 
 export interface HeaderFooterRibbonProps {
   readonly activeBand: 'header' | 'footer';
+  readonly sheetName: string;
+  readonly fileName?: string | undefined;
+  readonly userName?: string | undefined;
   readonly differentFirst: boolean;
   readonly differentOddEven: boolean;
   readonly scaleWithDoc: boolean;
@@ -16,17 +19,11 @@ export interface HeaderFooterRibbonProps {
   ) => void;
 }
 
-const HF_PRESETS: readonly { readonly label: string; readonly section: HeaderFooterSection | undefined }[] = [
-  { label: '(none)', section: undefined },
-  { label: 'Page 1', section: { center: 'Page &[Page]' } },
-  { label: 'Page 1 of ?', section: { center: 'Page &[Page] of &[Pages]' } },
-  { label: 'Sheet Name', section: { center: '&[Tab]' } },
-  { label: 'Workbook Name', section: { center: '&[File]' } },
-  { label: 'Date & Sheet', section: { left: '&[Date]', right: '&[Tab]' } },
-];
-
 export function HeaderFooterRibbon({
   activeBand,
+  sheetName,
+  fileName,
+  userName,
   differentFirst,
   differentOddEven,
   scaleWithDoc,
@@ -36,6 +33,7 @@ export function HeaderFooterRibbon({
   onGoToBand,
   onToggleOption,
 }: HeaderFooterRibbonProps) {
+  const presets = buildHeaderFooterPresets({ sheetName, fileName, userName });
   return (
     <>
       <fieldset aria-label="Header & Footer">
@@ -46,7 +44,7 @@ export function HeaderFooterRibbon({
           icon="Header"
           large
           preserveFocus
-          items={HF_PRESETS.map(preset => ({
+          items={presets.map(preset => ({
             label: preset.label,
             select: () => onSelectPreset('header', preset.section),
           }))}
@@ -57,7 +55,7 @@ export function HeaderFooterRibbon({
           icon="Footer"
           large
           preserveFocus
-          items={HF_PRESETS.map(preset => ({
+          items={presets.map(preset => ({
             label: preset.label,
             select: () => onSelectPreset('footer', preset.section),
           }))}

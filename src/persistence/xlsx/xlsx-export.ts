@@ -22,6 +22,11 @@ import {
   type WorkbookDrawingsExport,
 } from './xlsx-drawings';
 import { buildHyperlinksXml, hyperlinkRelType, type BuiltHyperlinkRelationship } from './xlsx-hyperlinks';
+import {
+  writeSheetPageSetUpPrXml,
+  writeSheetPageSetupXml,
+  writeWorkbookPrintDefinedNamesXml,
+} from './xlsx-page-setup';
 import { writeSheetSparklines } from './xlsx-sparklines';
 import { createStyleWriter } from './xlsx-styles';
 import { escapeAttribute, escapeText } from './xlsx-xml';
@@ -257,9 +262,11 @@ function cellXml(cell: CellDocument, styleIndex: number, strings: SharedStrings,
 
 function paneXml(sheet: SheetDocument): string {
   const { rows, columns } = sheet.frozenPanes;
-  if (rows === 0 && columns === 0) return '<sheetView workbookViewId="0"/>';
+  const viewMode = sheet.pageSetup?.viewMode;
+  const viewAttr = viewMode === 'pageLayout' || viewMode === 'pageBreakPreview' ? ` view="${viewMode}"` : '';
+  if (rows === 0 && columns === 0) return `<sheetView${viewAttr} workbookViewId="0"/>`;
   const activePane = rows > 0 && columns > 0 ? 'bottomRight' : rows > 0 ? 'bottomLeft' : 'topRight';
-  return `<sheetView workbookViewId="0"><pane${columns > 0 ? ` xSplit="${columns}"` : ''}` +
+  return `<sheetView${viewAttr} workbookViewId="0"><pane${columns > 0 ? ` xSplit="${columns}"` : ''}` +
     `${rows > 0 ? ` ySplit="${rows}"` : ''} topLeftCell="${address(rows + 1, columns + 1)}"` +
     ` activePane="${activePane}" state="frozen"/></sheetView>`;
 }
@@ -389,12 +396,16 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
   const maxRowLevel = maxOutlineLevel(sheet.rows);
   const maxColLevel = maxOutlineLevel(sheet.columns);
   const hasOutlinePr = sheet.outline?.summaryBelow === false || sheet.outline?.summaryRight === false;
-  const sheetPrXml = hasOutlinePr
-    ? `<sheetPr><outlinePr` +
+  const outlinePrXml = hasOutlinePr
+    ? `<outlinePr` +
       (sheet.outline?.summaryBelow === false ? ' summaryBelow="0"' : '') +
       (sheet.outline?.summaryRight === false ? ' summaryRight="0"' : '') +
-      '/></sheetPr>'
+      '/>'
     : '';
+  const pageSetUpPrXml = writeSheetPageSetUpPrXml(sheet.pageSetup);
+  const sheetPrInner = outlinePrXml + pageSetUpPrXml;
+  const sheetPrXml = sheetPrInner ? `<sheetPr>${sheetPrInner}</sheetPr>` : '';
+  const pageSetupXml = writeSheetPageSetupXml(sheet.pageSetup);
 
   const defaultRowPoints = sheet.defaultRowHeight === undefined ? 15 : Math.min(maxRowPoints, sheet.defaultRowHeight * .75);
   const defaultColChars = sheet.defaultColumnWidth === undefined ? undefined :
@@ -418,6 +429,7 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
     standardXml +
     dvStandardXml +
     hyperlinksXml +
+    pageSetupXml +
     drawingXml +
     legacyDrawingXml +
     extLstXml +
@@ -461,6 +473,7 @@ function workbookXml(document: WorkbookDocument): string {
     document.sheets.map((sheet, index) =>
       `<sheet name="${escapeAttribute(sheet.name)}" sheetId="${index + 1}" r:id="rId${index + 1}"/>`).join('') +
     '</sheets>' +
+    writeWorkbookPrintDefinedNamesXml(document) +
     '<calcPr calcId="0" calcMode="manual" fullCalcOnLoad="1"/>' +
     '</workbook>';
 }
@@ -537,7 +550,7 @@ export async function writeXlsx(document: WorkbookDocument): Promise<XlsxExport>
       const relEntries: string[] = [];
       if (sheetComments?.length) {
         await writer.add(`xl/comments${sheetNum}.xml`, new TextReader(buildCommentsXml(sheetComments)));
-        await writer.add(`xl/drawings/vmlDrawing${sheetNum}.vml`, new TextReader(buildCommentsVmlXml(sheetComments)));
+        await writer.add(`xl/drawings/vmlDrawing${sheetNum}.vml`, new TextReader(buildCommentsVmlXml(sheetComments, document.sheets[index])));
         relEntries.push(
           `<Relationship Id="rId1" Type="${vmlDrawingRelType}" Target="../drawings/vmlDrawing${sheetNum}.vml"/>`,
           `<Relationship Id="rId2" Type="${commentsRelType}" Target="../comments${sheetNum}.xml"/>`,

@@ -692,7 +692,7 @@ function validatePageSetup(setup: SheetPageSetup | undefined): void {
   if (setup === undefined) return;
   requireDocument(typeof setup === 'object' && setup !== null && !Array.isArray(setup), 'Invalid page setup.');
   const allowed = new Set([
-    'orientation', 'paperSize', 'margins', 'scaleMode', 'printQualityDpi', 'firstPageNumber',
+    'orientation', 'viewMode', 'paperSize', 'margins', 'scaleMode', 'printQualityDpi', 'firstPageNumber',
     'printArea', 'printTitles', 'rowBreaks', 'colBreaks', 'headerFooter', 'sheetOptions',
   ]);
   requireDocument(Object.keys(setup).every(k => allowed.has(k)), 'Invalid page setup property.');
@@ -706,6 +706,12 @@ function validatePageSetup(setup: SheetPageSetup | undefined): void {
   }
   if (setup.orientation !== undefined) {
     requireDocument(setup.orientation === 'portrait' || setup.orientation === 'landscape', 'Invalid page orientation.');
+  }
+  if (setup.viewMode !== undefined) {
+    requireDocument(
+      setup.viewMode === 'normal' || setup.viewMode === 'pageBreakPreview' || setup.viewMode === 'pageLayout',
+      'Invalid sheet view mode.',
+    );
   }
   if (setup.paperSize !== undefined) {
     requireDocument(paperSizeCodes.has(setup.paperSize as PaperSizeCode), 'Invalid paper size.');

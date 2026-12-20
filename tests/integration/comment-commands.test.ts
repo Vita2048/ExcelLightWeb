@@ -10,7 +10,7 @@ import { removeDuplicates, sortData } from '../../src/application/data-commands'
 import { captureClipboard, clear, pasteBlock } from '../../src/application/editing-commands';
 import { changeSheet, editAxis } from '../../src/application/structure-commands';
 import { WorkbookSession } from '../../src/application/workbook-session';
-import { findCommentAt } from '../../src/core/comment';
+import { findCommentAt, isValidCommentGeometry } from '../../src/core/comment';
 import { newWorkbook, type WorkbookDocument } from '../../src/core/workbook';
 import { readProbeParts } from '../../src/persistence/bounded-zip';
 import { loadNativePackage, saveNativePackage } from '../../src/persistence/native/native-package';
@@ -200,6 +200,15 @@ describe('comment commands, worksheet semantics, and persistence', () => {
       width: 210,
       height: 110,
     }));
+    session.execute(setCellComment(session.capture(), sheetId, { row: 6, column: 20 }, {
+      author: 'Vítězslav Vacek',
+      text: 'Positioned left of anchor',
+      visible: true,
+      offsetX: -500,
+      offsetY: -50,
+      width: 140,
+      height: 80,
+    }));
     session.execute(setCellComment(session.capture(), sheetId, { row: 5, column: 1 }, {
       author: '',
       text: 'Hidden anonymous comment',
@@ -229,6 +238,21 @@ describe('comment commands, worksheet semantics, and persistence', () => {
       author: 'Vítězslav Vacek',
       text: 'Line 1\nLine 2',
       visible: true,
+      offsetX: 28,
+      offsetY: -4,
+      width: 210,
+      height: 110,
+    });
+    expect(findCommentAt(importedSheet, { row: 6, column: 20 })).toEqual({
+      row: 6,
+      column: 20,
+      author: 'Vítězslav Vacek',
+      text: 'Positioned left of anchor',
+      visible: true,
+      offsetX: -500,
+      offsetY: -50,
+      width: 140,
+      height: 80,
     });
     expect(findCommentAt(importedSheet, { row: 5, column: 1 })).toEqual({
       row: 5,
@@ -236,5 +260,37 @@ describe('comment commands, worksheet semantics, and persistence', () => {
       author: '',
       text: 'Hidden anonymous comment',
     });
+  });
+
+  it('rounds VML comment geometry to valid integers on sheets with fractional row heights and column widths', async () => {
+    const { readSheetComments } = await import('../../src/persistence/xlsx/xlsx-comments');
+    const enc = new TextEncoder();
+    const commentsBytes = enc.encode(
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      '<authors><author>A</author></authors>' +
+      '<commentList><comment ref="T6" authorId="0"><text><t>Note</t></text></comment></commentList>' +
+      '</comments>',
+    );
+    const vmlBytes = enc.encode(
+      '<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel">' +
+      '<v:shape id="_x0000_s1025" type="#_x0000_t202">' +
+      '<x:ClientData ObjectType="Note">' +
+      '<x:Anchor>13, 33, 2, 3, 15, 52, 5, 18</x:Anchor>' +
+      '<x:Row>5</x:Row><x:Column>19</x:Column><x:Visible/>' +
+      '</x:ClientData></v:shape></xml>',
+    );
+    const parsed = readSheetComments(commentsBytes, vmlBytes, {
+      rows: [{ index: 3, size: 19.333 }, { index: 4, size: 22.667 }, { index: 5, size: 18.75 }],
+      columns: [{ index: 14, size: 130.34375 }, { index: 15, size: 84.125 }, { index: 16, size: 91.5 }],
+      merges: [],
+    });
+    expect(parsed).toHaveLength(1);
+    const c = parsed[0]!;
+    expect(Number.isInteger(c.width)).toBe(true);
+    expect(Number.isInteger(c.height)).toBe(true);
+    expect(Number.isInteger(c.offsetX)).toBe(true);
+    expect(Number.isInteger(c.offsetY)).toBe(true);
+    expect(isValidCommentGeometry(c)).toBe(true);
   });
 });

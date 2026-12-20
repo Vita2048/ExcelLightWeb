@@ -1,6 +1,7 @@
 import type { CellExtent, SheetDocument, WorkbookDocument } from './workbook';
 
 export type PageOrientation = 'portrait' | 'landscape';
+export type SheetViewMode = 'normal' | 'pageBreakPreview' | 'pageLayout';
 
 export type PaperSizeCode =
   | 'letter'
@@ -92,6 +93,7 @@ export interface PageSheetOptions {
 
 export interface SheetPageSetup {
   readonly orientation?: PageOrientation;
+  readonly viewMode?: SheetViewMode;
   readonly paperSize?: PaperSizeCode;
   readonly margins?: PageMargins;
   readonly scaleMode?: PageScaleMode;
@@ -319,6 +321,55 @@ export function expandHeaderFooterText(raw: string, ctx: HeaderFooterContext): s
     .replaceAll('&[File]', ctx.fileName ?? '');
 }
 
+export interface HeaderFooterPreset {
+  readonly label: string;
+  readonly section: HeaderFooterSection | undefined;
+}
+
+/**
+ * Builds Excel's built-in Header/Footer preset list without path-based entries
+ * (browsers cannot expose local folder paths). The final two entries use the
+ * File → Account user name when configured.
+ */
+export function buildHeaderFooterPresets(options: {
+  readonly sheetName: string;
+  readonly fileName?: string | undefined;
+  readonly userName?: string | undefined;
+  readonly date?: Date | undefined;
+}): readonly HeaderFooterPreset[] {
+  const sheet = options.sheetName || 'Sheet1';
+  const file = options.fileName?.trim() || 'Workbook';
+  const author = options.userName?.trim() || 'User';
+  const dateText = (options.date ?? new Date()).toLocaleDateString();
+  return [
+    { label: '(none)', section: undefined },
+    { label: 'Page 1', section: { center: 'Page &[Page]' } },
+    { label: 'Page 1 of ?', section: { center: 'Page &[Page] of &[Pages]' } },
+    { label: sheet, section: { center: '&[Tab]' } },
+    {
+      label: `Confidential; ${dateText}; Page 1`,
+      section: { left: 'Confidential', center: '&[Date]', right: 'Page &[Page]' },
+    },
+    { label: file, section: { center: '&[File]' } },
+    { label: `${sheet}; Page 1`, section: { center: '&[Tab]', right: 'Page &[Page]' } },
+    {
+      label: `${sheet}; Confidential; Page 1`,
+      section: { left: '&[Tab]', center: 'Confidential', right: 'Page &[Page]' },
+    },
+    { label: `${file}; Page 1`, section: { center: '&[File]', right: 'Page &[Page]' } },
+    { label: `Page 1; ${sheet}`, section: { center: 'Page &[Page]', right: '&[Tab]' } },
+    { label: `Page 1; ${file}`, section: { center: 'Page &[Page]', right: '&[File]' } },
+    {
+      label: `${author}; Page 1; ${dateText}`,
+      section: { left: author, center: 'Page &[Page]', right: '&[Date]' },
+    },
+    {
+      label: `Prepared by ${author} ${dateText}; Page 1`,
+      section: { left: `Prepared by ${author} &[Date]`, right: 'Page &[Page]' },
+    },
+  ];
+}
+
 export function sameMargins(a: PageMargins, b: PageMargins): boolean {
   const eps = 1e-6;
   return Math.abs(a.top - b.top) < eps &&
@@ -414,6 +465,7 @@ function normalizeHeaderFooter(hf?: PageHeaderFooter): PageHeaderFooter | undefi
 export function normalizePageSetup(setup?: SheetPageSetup): SheetPageSetup | undefined {
   if (!setup) return undefined;
   const orientation = setup.orientation && setup.orientation !== 'portrait' ? setup.orientation : undefined;
+  const viewMode = setup.viewMode === 'pageBreakPreview' || setup.viewMode === 'pageLayout' ? setup.viewMode : undefined;
   const paperSize = setup.paperSize && setup.paperSize !== 'letter' ? setup.paperSize : undefined;
   const margins = setup.margins && !sameMargins(setup.margins, defaultPageMargins)
     ? {
@@ -481,7 +533,7 @@ export function normalizePageSetup(setup?: SheetPageSetup): SheetPageSetup | und
     : undefined;
 
   if (
-    !orientation && !paperSize && !margins && !scaleMode &&
+    !orientation && !viewMode && !paperSize && !margins && !scaleMode &&
     printQualityDpi === undefined && firstPageNumber === undefined &&
     !printArea && !printTitles && !rowBreaks && !colBreaks && !headerFooter && !sheetOptions
   ) {
@@ -490,6 +542,7 @@ export function normalizePageSetup(setup?: SheetPageSetup): SheetPageSetup | und
 
   return {
     ...(orientation ? { orientation } : {}),
+    ...(viewMode ? { viewMode } : {}),
     ...(paperSize ? { paperSize } : {}),
     ...(margins ? { margins } : {}),
     ...(scaleMode ? { scaleMode } : {}),
@@ -563,6 +616,21 @@ function axisOffsetBefore(index: number, sizeAt: (index: number) => number): num
   return total;
 }
 
+function estimateCellTextWidthPx(text: string, fontSizePt: number, bold: boolean): number {
+  let units = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (ch === 'i' || ch === 'l' || ch === '1' || ch === '|' || ch === '!' || ch === '.' || ch === ',' || ch === ';' || ch === ':' || ch === "'" || ch === '`') {
+      units += 0.34;
+    } else if (ch === 'W' || ch === 'M' || ch === '@' || ch === '#' || ch === '%' || ch === '&') {
+      units += 0.88;
+    } else {
+      units += 0.56;
+    }
+  }
+  return units * fontSizePt * (bold ? 1.06 : 1) + 8;
+}
+
 function sheetUsedExtent(
   sheet: SheetDocument,
   workbook: WorkbookDocument | undefined,
@@ -581,15 +649,93 @@ function sheetUsedExtent(
     if (c2 > maxCol) maxCol = c2;
   };
 
+  const rowBlockerCols = new Map<number, number[]>();
+  const rowMerges = new Map<number, CellExtent[]>();
+  for (const merge of sheet.merges) {
+    include(merge.row, merge.column, merge.row + merge.rows - 1, merge.column + merge.columns - 1);
+    for (let r = merge.row; r < merge.row + merge.rows; r++) {
+      let list = rowMerges.get(r);
+      if (!list) {
+        list = [];
+        rowMerges.set(r, list);
+      }
+      list.push(merge);
+    }
+  }
+
   for (const cell of sheet.cells) {
     const hasContent = cell.content.kind !== 'blank';
     const hasStyle = cell.style !== undefined;
     if (!hasContent && !hasStyle) continue;
     include(cell.row, cell.column, cell.row, cell.column);
+    if (hasContent || cell.spillOwner) {
+      let list = rowBlockerCols.get(cell.row);
+      if (!list) {
+        list = [];
+        rowBlockerCols.set(cell.row, list);
+      }
+      list.push(cell.column);
+    }
   }
 
-  for (const merge of sheet.merges) {
-    include(merge.row, merge.column, merge.row + merge.rows - 1, merge.column + merge.columns - 1);
+  // Include horizontal overflow of unmerged, non-wrapped left/center text cells up to the nearest blocker
+  for (const cell of sheet.cells) {
+    const text = cell.content.kind === 'text'
+      ? cell.content.value
+      : cell.cache?.kind === 'text'
+        ? cell.cache.value
+        : '';
+    if (!text) continue;
+    const style = cell.style;
+    if (style?.wrap || style?.shrinkToFit || style?.textRotation) continue;
+    const align = style?.alignment;
+    if (
+      align === 'right' ||
+      align === 'fill' ||
+      align === 'justify' ||
+      align === 'distributed' ||
+      align === 'centerContinuous'
+    ) {
+      continue;
+    }
+    const mergesOnRow = rowMerges.get(cell.row);
+    const isMerged = mergesOnRow?.some(m =>
+      cell.column >= m.column && cell.column < m.column + m.columns,
+    ) ?? false;
+    if (isMerged) continue;
+
+    const fontSizePt = style?.fontSize ?? 11;
+    const estWidthPx = estimateCellTextWidthPx(text, fontSizePt, Boolean(style?.bold));
+    const colW = colSizeAt(cell.column);
+    if (estWidthPx <= colW) continue;
+
+    let endCol = axisIndexAtOffset(
+      axisOffsetBefore(cell.column, colSizeAt) + estWidthPx - 1,
+      colSizeAt,
+      16_384,
+    );
+    const blockers = rowBlockerCols.get(cell.row);
+    let rightBlockerCol: number | undefined;
+    if (blockers) {
+      for (const bCol of blockers) {
+        if (bCol > cell.column && (rightBlockerCol === undefined || bCol < rightBlockerCol)) {
+          rightBlockerCol = bCol;
+        }
+      }
+    }
+    if (mergesOnRow) {
+      for (const m of mergesOnRow) {
+        if (m.column > cell.column && (rightBlockerCol === undefined || m.column < rightBlockerCol)) {
+          rightBlockerCol = m.column;
+        }
+      }
+    }
+    if (rightBlockerCol !== undefined) {
+      endCol = Math.min(endCol, rightBlockerCol - 1);
+    }
+    if (endCol > cell.column) {
+      include(cell.row, cell.column, cell.row, endCol);
+    }
   }
 
   if (workbook) {

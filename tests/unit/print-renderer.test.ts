@@ -9,6 +9,7 @@ import {
   filterAndCollatePrintPages,
   resolveHeaderFooterForPage,
   resolvePrintInkColor,
+  sanitizeStyleForPrint,
 } from '../../src/features/page-layout/print-renderer';
 import { computeDraggedPrintArea } from '../../src/grid/page-break-preview';
 
@@ -78,6 +79,29 @@ describe('print-renderer pure helpers', () => {
     expect(resolvePrintInkColor('#ff0000', 'fill', false)).toBe('#ff0000');
     expect(resolvePrintInkColor('#ff0000', 'fill', true)).toBeUndefined();
     expect(resolvePrintInkColor('#1f4e79', 'text', true, true)).toBe('#000000');
+    expect(resolvePrintInkColor(undefined, 'text', false, true)).toBe('#FFFFFF');
+    expect(resolvePrintInkColor(undefined, 'text', true, true)).toBe('#000000');
+  });
+
+  it('adapts dark-mode PivotTable fills to light paper tints, uses dark text, and trims button indent', () => {
+    const header = sanitizeStyleForPrint({ bold: true, fillRgb: '1E4471' }, false, true);
+    expect(header?.fillRgb).toBe('D9E1F2');
+    expect(header?.textRgb).toBe('000000');
+
+    const total = sanitizeStyleForPrint({ bold: true, fillRgb: '163150' }, false, true);
+    expect(total?.fillRgb).toBe('D9E1F2');
+    expect(total?.textRgb).toBe('000000');
+
+    const child = sanitizeStyleForPrint({ alignment: 'left', indent: 2 }, false, true);
+    expect(child?.indent).toBe(1);
+
+    const topLevel = sanitizeStyleForPrint({ alignment: 'left', indent: 1 }, false, true);
+    expect(topLevel?.indent).toBeUndefined();
+
+    // Non-pivot cell with dark fill keeps its fill and flips default text to white
+    const userDark = sanitizeStyleForPrint({ bold: true, fillRgb: '1E4471' }, false, false);
+    expect(userDark?.fillRgb).toBe('1E4471');
+    expect(userDark?.textRgb).toBe('FFFFFF');
   });
 
   it('resolves first, odd, and even headers/footers and expands tokens', () => {
@@ -302,5 +326,78 @@ describe('page break preview drag helpers and movePageBreak command', () => {
 
     renderPrintPageToCanvas(fakeCanvas, page2!, { workbook: wb }, 1);
     expect(drawnTexts).toContain(longText);
+  });
+
+  it('renders visible comments with printComments: asDisplayed even when the anchor cell is outside the printed page', async () => {
+    const { renderPrintPageToCanvas } = await import('../../src/features/page-layout/print-renderer');
+    let n = 0;
+    const base = newWorkbook(() => `cm-${++n}`);
+    const sheet: SheetDocument = {
+      ...base.sheets[0]!,
+      defaultColumnWidth: 64,
+      defaultRowHeight: 20,
+      pageSetup: {
+        printArea: { row: 1, column: 1, rows: 10, columns: 8 },
+        sheetOptions: { printComments: 'asDisplayed' },
+      },
+      cells: [
+        { id: 'a1', row: 1, column: 1, content: { kind: 'text', value: 'Dashboard' } } as CellDocument,
+      ],
+      comments: [
+        {
+          row: 6,
+          column: 20, // T6 is outside printArea A1:H10
+          author: 'Reviewer',
+          text: 'MyComment',
+          visible: true,
+          offsetX: -1100, // lands inside A1:H10
+          offsetY: -40,
+          width: 140,
+          height: 60,
+        },
+      ],
+    };
+    const wb: WorkbookDocument = { ...base, sheets: [sheet] };
+    const pages = buildPrintJobPages(wb, sheet.id, 'activeSheet');
+    expect(pages).toHaveLength(1);
+
+    const drawnTexts: string[] = [];
+    const fakeCtx = {
+      setTransform: () => {},
+      fillRect: () => {},
+      strokeRect: () => {},
+      beginPath: () => {},
+      closePath: () => {},
+      rect: () => {},
+      clip: () => {},
+      save: () => {},
+      restore: () => {},
+      translate: () => {},
+      scale: () => {},
+      moveTo: () => {},
+      lineTo: () => {},
+      stroke: () => {},
+      fill: () => {},
+      setLineDash: () => {},
+      measureText: (t: string) => ({ width: t.length * 6 }),
+      fillText: (t: string) => { drawnTexts.push(t); },
+      drawImage: () => {},
+      fillStyle: '#000',
+      strokeStyle: '#000',
+      lineWidth: 1,
+      font: '11px sans-serif',
+      textAlign: 'left',
+      textBaseline: 'alphabetic',
+      globalAlpha: 1,
+    };
+    const fakeCanvas = {
+      width: 0,
+      height: 0,
+      getContext: () => fakeCtx,
+    } as unknown as HTMLCanvasElement;
+
+    renderPrintPageToCanvas(fakeCanvas, pages[0]!, { workbook: wb }, 1);
+    expect(drawnTexts).toContain('Reviewer:');
+    expect(drawnTexts).toContain('MyComment');
   });
 });

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildHeaderFooterPresets,
   computeSheetPagination,
   defaultPageMargins,
   expandHeaderFooterText,
@@ -235,5 +236,72 @@ describe('validateWorkbook pageSetup checks', () => {
         fileName: 'Budget.xlsx',
       }),
     ).toBe('Budget.xlsx');
+  });
+
+  it('builds Excel Header/Footer presets without path entries and uses account userName for author entries', () => {
+    const fixedDate = new Date('2026-12-20T12:00:00Z');
+    const dateText = fixedDate.toLocaleDateString();
+    const presets = buildHeaderFooterPresets({
+      sheetName: 'Pivot',
+      fileName: 'Example workbook.xlsx',
+      userName: 'Vítězslav Vacek',
+      date: fixedDate,
+    });
+    expect(presets).toHaveLength(13);
+    expect(presets.some(p => p.label.includes('\\') || p.label.includes('&[Path]'))).toBe(false);
+    expect(presets[0]).toEqual({ label: '(none)', section: undefined });
+    expect(presets[3]).toEqual({ label: 'Pivot', section: { center: '&[Tab]' } });
+    expect(presets[5]).toEqual({ label: 'Example workbook.xlsx', section: { center: '&[File]' } });
+    expect(presets[11]).toEqual({
+      label: `Vítězslav Vacek; Page 1; ${dateText}`,
+      section: { left: 'Vítězslav Vacek', center: 'Page &[Page]', right: '&[Date]' },
+    });
+    expect(presets[12]).toEqual({
+      label: `Prepared by Vítězslav Vacek ${dateText}; Page 1`,
+      section: { left: 'Prepared by Vítězslav Vacek &[Date]', right: 'Page &[Page]' },
+    });
+  });
+
+  it('expands printableArea for overflowing text cells up to the nearest blocker so extra pages appear', () => {
+    const base = emptySheet(makeId(), 'Orders');
+    const longMail = 'mailto:vacekv@atlas.cz?subject=Something%20nice';
+    const sheet: SheetDocument = {
+      ...base,
+      pageSetup: { paperSize: 'a4', orientation: 'portrait' },
+      columns: [
+        { index: 1, size: 100, hidden: false },
+        { index: 2, size: 100, hidden: false },
+        { index: 3, size: 100, hidden: false },
+        { index: 4, size: 100, hidden: false },
+        { index: 5, size: 120, hidden: false },
+        { index: 6, size: 120, hidden: false },
+        { index: 7, size: 80, hidden: false },
+        { index: 8, size: 80, hidden: false },
+        { index: 9, size: 80, hidden: false },
+        { index: 10, size: 80, hidden: false },
+        { index: 11, size: 80, hidden: false },
+        { index: 12, size: 80, hidden: false },
+        { index: 13, size: 80, hidden: false },
+        { index: 14, size: 80, hidden: false },
+      ],
+      cells: [
+        { id: makeId(), row: 1, column: 1, content: { kind: 'text', value: 'Order ID' } },
+        { id: makeId(), row: 15, column: 13, content: { kind: 'text', value: longMail } },
+      ],
+    };
+    const res = computeSheetPagination(sheet);
+    expect(res.printableArea.column + res.printableArea.columns - 1).toBeGreaterThan(14);
+    expect(res.colPageCount).toBeGreaterThanOrEqual(3);
+
+    // A blocker cell in column 14 stops overflow expansion at column 13
+    const blocked: SheetDocument = {
+      ...sheet,
+      cells: [
+        ...sheet.cells,
+        { id: makeId(), row: 15, column: 14, content: { kind: 'text', value: 'Stop' } },
+      ],
+    };
+    const blockedRes = computeSheetPagination(blocked);
+    expect(blockedRes.printableArea.column + blockedRes.printableArea.columns - 1).toBe(14);
   });
 });

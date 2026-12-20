@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
-import { writeProbeParts } from '../../src/persistence/bounded-zip';
+import { readFile } from 'node:fs/promises';
+import { readProbeParts, writeProbeParts } from '../../src/persistence/bounded-zip';
 
 const appPath = '/ExcelLightWeb/';
 const xlsxFixture = fileURLToPath(new URL('../fixtures/sales/showcase_data.xlsx', import.meta.url));
@@ -121,4 +122,156 @@ test('exports an imported XLSX with a reviewed report without clearing its unsav
   expect((await download).suggestedFilename()).toMatch(/showcase_data\.xlsx$/i);
   await expect(page.locator('.workbook-title')).toHaveText('showcase_data *');
   await expect(page.locator('.status-bar .edit-status')).toContainText('XLSX export download started');
+});
+
+async function pageSetupXlsxBuffer(): Promise<Buffer> {
+  const parts = new Map<string, Uint8Array<ArrayBuffer>>([
+    ['[Content_Types].xml', encodeXml(
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+      '<Default Extension="xml" ContentType="application/xml"/>' +
+      '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+      '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+      '</Types>',
+    )],
+    ['xl/_rels/workbook.xml.rels', encodeXml(
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+      '</Relationships>',
+    )],
+    ['xl/workbook.xml', encodeXml(
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+      '<sheets><sheet name="Report" sheetId="1" r:id="rId1"/></sheets>' +
+      '<definedNames>' +
+      '<definedName name="_xlnm.Print_Area" localSheetId="0">Report!$A$1:$D$20</definedName>' +
+      '<definedName name="_xlnm.Print_Titles" localSheetId="0">Report!$1:$1</definedName>' +
+      '</definedNames></workbook>',
+    )],
+    ['xl/worksheets/sheet1.xml', encodeXml(
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>' +
+      '<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Header</t></is></c></row></sheetData>' +
+      '<printOptions gridLines="1"/>' +
+      '<pageMargins left="0.5" right="0.5" top="0.8" bottom="0.8" header="0.3" footer="0.3"/>' +
+      '<pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/>' +
+      '<headerFooter><oddHeader>&amp;CQuarterly &amp;A</oddHeader></headerFooter>' +
+      '<rowBreaks count="1" manualBreakCount="1"><brk id="9" max="16383" man="1"/></rowBreaks>' +
+      '</worksheet>',
+    )],
+  ]);
+  const blob = await writeProbeParts(parts);
+  return Buffer.from(await blob.arrayBuffer());
+}
+
+test('imports and exports OOXML page setup, breaks, and print titles without a loss warning', async ({ page }) => {
+  await disableFileSystemPickers(page);
+  await page.goto(appPath);
+  await expect(page.getByRole('grid')).toBeVisible();
+  await page.getByRole('tab', { name: 'File' }).click();
+
+  await chooseFile(page, { name: 'print-setup.xlsx', mimeType: xlsxMime, buffer: await pageSetupXlsxBuffer() });
+  await expect(page.getByRole('dialog', { name: 'XLSX import report' })).toHaveCount(0);
+  await expect(page.locator('.workbook-title')).toHaveText('print-setup');
+
+  // Verify Page Setup dialog reflects imported settings
+  await page.getByRole('tab', { name: 'Page Layout' }).click();
+  await page.getByRole('button', { name: 'Page Setup' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Page Setup' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('radio', { name: 'Landscape' })).toBeChecked();
+  await expect(dialog.getByRole('radio', { name: 'Fit to:' })).toBeChecked();
+  await dialog.getByRole('tab', { name: 'Sheet' }).click();
+  await expect(dialog.getByRole('checkbox', { name: 'Gridlines' })).toBeChecked();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+
+  // Export and inspect downloaded XLSX XML for round-tripped page setup & print defined names
+  await page.getByRole('tab', { name: 'File' }).click();
+  const downloadPromise = page.waitForEvent('download');
+  await page.getByRole('dialog', { name: 'File Home' }).getByRole('button', { name: 'Export', exact: true }).click();
+  const exportReport = page.getByRole('dialog', { name: 'XLSX export report' });
+  await expect(exportReport).toBeVisible();
+  await exportReport.getByRole('button', { name: 'Continue' }).click();
+
+  const download = await downloadPromise;
+  const downloadPath = await download.path();
+  expect(downloadPath).toBeTruthy();
+  const bytes = await readFile(downloadPath!);
+  const parts = await readProbeParts(new Blob([bytes]));
+  const wbXml = new TextDecoder().decode(parts.get('xl/workbook.xml')!);
+  const sheetXml = new TextDecoder().decode(parts.get('xl/worksheets/sheet1.xml')!);
+
+  expect(wbXml).toContain('name="_xlnm.Print_Area" localSheetId="0"');
+  expect(wbXml).toContain('name="_xlnm.Print_Titles" localSheetId="0"');
+  expect(sheetXml).toContain('orientation="landscape"');
+  expect(sheetXml).toContain('paperSize="9"');
+  expect(sheetXml).toContain('fitToPage="1"');
+  expect(sheetXml).toContain('<printOptions gridLines="1"/>');
+  expect(sheetXml).toContain('<brk id="9" max="16383" man="1"/>');
+  expect(sheetXml).toContain('&amp;CQuarterly &amp;A');
+});
+
+test('opens an XLSX sheet with view="pageLayout" directly in Page Layout view and restores Normal view on normal sheet', async ({ page }) => {
+  await disableFileSystemPickers(page);
+  await page.goto(appPath);
+  await expect(page.getByRole('grid')).toBeVisible();
+
+  const parts = new Map<string, Uint8Array<ArrayBuffer>>([
+    ['[Content_Types].xml', encodeXml(
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+      '<Default Extension="xml" ContentType="application/xml"/>' +
+      '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+      '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+      '<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+      '</Types>',
+    )],
+    ['xl/_rels/workbook.xml.rels', encodeXml(
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+      '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>' +
+      '</Relationships>',
+    )],
+    ['xl/workbook.xml', encodeXml(
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+      '<sheets>' +
+      '<sheet name="Pivot" sheetId="1" r:id="rId1"/>' +
+      '<sheet name="NormalTab" sheetId="2" r:id="rId2"/>' +
+      '</sheets></workbook>',
+    )],
+    ['xl/worksheets/sheet1.xml', encodeXml(
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      '<sheetViews><sheetView view="pageLayout" workbookViewId="0"/></sheetViews>' +
+      '<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Pivot Title</t></is></c></row></sheetData>' +
+      '</worksheet>',
+    )],
+    ['xl/worksheets/sheet2.xml', encodeXml(
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      '<sheetViews><sheetView workbookViewId="0"/></sheetViews>' +
+      '<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Normal Cell</t></is></c></row></sheetData>' +
+      '</worksheet>',
+    )],
+  ]);
+  const blob = await writeProbeParts(parts);
+  const buffer = Buffer.from(await blob.arrayBuffer());
+
+  await page.getByRole('tab', { name: 'File' }).click();
+  await chooseFile(page, { name: 'page-layout-open.xlsx', mimeType: xlsxMime, buffer });
+  await expect(page.getByRole('dialog', { name: 'XLSX import report' })).toHaveCount(0);
+
+  await expect(page.locator('.page-layout-view')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Page Layout' })).toHaveAttribute('aria-pressed', 'true');
+
+  // Switching to NormalTab restores Normal view
+  await page.getByRole('navigation', { name: 'Worksheets' }).getByRole('button', { name: 'NormalTab' }).click();
+  await expect(page.locator('.page-layout-view')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Normal', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });

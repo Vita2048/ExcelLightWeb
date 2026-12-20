@@ -96,7 +96,7 @@ test.describe('Page Break Preview & Print Preview (Sprint 4.2)', () => {
     await hfPanel.getByRole('button', { name: 'Header', exact: true }).click();
     const headerFlyout = page.locator('.ribbon-flyout[role="menu"]');
     await expect(headerFlyout).toBeVisible();
-    await headerFlyout.getByRole('menuitem', { name: 'Sheet Name', exact: true }).click();
+    await headerFlyout.getByRole('menuitem', { name: 'Sheet1', exact: true }).click();
     await expect(headerFlyout).toHaveCount(0);
     await expect(headerCenterInput).toHaveValue('&[Tab]');
     await headerCenterInput.fill('');

@@ -42,6 +42,7 @@ export const exchangeCodes = Object.freeze({
   axisStyles: 'axis-styles',
   defaultDimensions: 'default-dimensions',
   freezePanes: 'freeze-panes',
+  pageSetup: 'page-setup',
   protection: 'protection',
   gradientFill: 'gradient-fill',
   patternFill: 'pattern-fill',
