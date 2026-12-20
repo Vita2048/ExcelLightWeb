@@ -44,6 +44,7 @@ export interface ChartCanvasProps {
   readonly height: number;
   readonly svgRef?: ((node: SVGSVGElement | null) => void) | undefined;
   readonly interactive?: boolean;
+  readonly printLight?: boolean | undefined;
   readonly selectedElement?: ChartSelectedElement | undefined;
   readonly editingTitle?: boolean;
   readonly onSelectElement?: ((el: ChartSelectedElement) => void) | undefined;
@@ -57,6 +58,7 @@ export const ChartCanvas = memo(function ChartCanvas({
   height,
   svgRef,
   interactive = true,
+  printLight = false,
   selectedElement,
   editingTitle = false,
   onSelectElement,
@@ -77,9 +79,9 @@ export const ChartCanvas = memo(function ChartCanvas({
   const [tooltip, setTooltip] = useState<TooltipState | undefined>(undefined);
 
   const preset = getChartStylePreset(chart.styleId);
-  const bgFillRaw = chart.chartAreaStyle?.fillRgb ?? preset.chartAreaBg;
+  const bgFillRaw = chart.chartAreaStyle?.fillRgb ?? (printLight ? '#ffffff' : preset.chartAreaBg);
   const bgFill = bgFillRaw === 'none' ? 'transparent' : bgFillRaw;
-  const borderRaw = chart.chartAreaStyle?.borderRgb ?? preset.chartAreaBorder;
+  const borderRaw = chart.chartAreaStyle?.borderRgb ?? (printLight ? '#d9d9d9' : preset.chartAreaBorder);
   const borderColor = borderRaw === 'none' ? 'transparent' : borderRaw;
   const borderWidth = chart.chartAreaStyle?.borderWidth ?? 1;
   const borderDash = dashArrayFor(chart.chartAreaStyle?.borderDash, borderWidth);
@@ -140,7 +142,7 @@ export const ChartCanvas = memo(function ChartCanvas({
     <div className="chart-canvas-wrap">
       <svg
         ref={svgRef}
-        className="chart-svg"
+        className={printLight ? 'chart-svg is-print-light' : 'chart-svg'}
         viewBox={`0 0 ${layout.width} ${totalHeight}`}
         role="img"
         aria-label={`${chart.name}: ${layout.title?.text || chart.chartType}`}

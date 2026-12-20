@@ -315,6 +315,7 @@ export function expandHeaderFooterText(raw: string, ctx: HeaderFooterContext): s
     .replaceAll('&[Date]', dateText)
     .replaceAll('&[Time]', timeText)
     .replaceAll('&[Tab]', ctx.tabName)
+    .replaceAll('&[Path]', '')
     .replaceAll('&[File]', ctx.fileName ?? '');
 }
 

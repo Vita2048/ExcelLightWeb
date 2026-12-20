@@ -57,9 +57,19 @@ import {
 } from '../features/data/RemoveDuplicatesDialog';
 import { TextToColumnsDialog } from '../features/data/TextToColumnsDialog';
 import { PageSetupDialog } from '../features/page-layout/PageSetupDialog';
-import { PageLayoutView } from '../features/page-layout/PageLayoutView';
+import {
+  PageLayoutView,
+  type HeaderFooterEditState,
+  type HeaderFooterInsertRequest,
+} from '../features/page-layout/PageLayoutView';
+import type { HeaderFooterRibbonProps } from '../features/page-layout/HeaderFooterRibbon';
 import type { PageLayoutRibbonProps, PageSetupDialogTab } from '../features/page-layout/PageLayoutRibbon';
-import { computeSheetPagination } from '../core/page-setup';
+import {
+  computeSheetPagination,
+  resolvePageSetup,
+  type HeaderFooterSection,
+  type PageHeaderFooter,
+} from '../core/page-setup';
 import {
   clearPrintArea, insertPageBreak, movePageBreak, removePageBreak, resetAllPageBreaks,
   setPageMargins, setPageOrientation, setPageScaleMode, setPageSetup,
@@ -665,6 +675,12 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const [groupAxisDialog, setGroupAxisDialog] = useState<'group' | 'ungroup'>();
   const [outlineSettingsDialog, setOutlineSettingsDialog] = useState(false);
   const [backstageInitialPage, setBackstageInitialPage] = useState<'home' | 'print'>('home');
+  const [headerFooterEdit, setHeaderFooterEdit] = useState<HeaderFooterEditState | undefined>(undefined);
+  const [headerFooterInsertRequest, setHeaderFooterInsertRequest] = useState<HeaderFooterInsertRequest | undefined>(undefined);
+  const headerFooterInsertSeq = useRef(0);
+  useEffect(() => {
+    setHeaderFooterEdit(undefined);
+  }, [view.workbookView, activeSheetId]);
   const [pageSetupDialog, setPageSetupDialog] = useState<{
     tab: PageSetupDialogTab;
     printAreaDraft?: string;
@@ -8029,6 +8045,43 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         selectObjectsMode={selectObjectsMode}
         onToggleSelectObjects={handleToggleSelectObjects}
         {...(pivotRibbonProps && { pivotRibbon: pivotRibbonProps })}
+        {...(view.workbookView === 'pageLayout' && headerFooterEdit ? {
+          headerFooterRibbon: ((): HeaderFooterRibbonProps => {
+            const currentHf: PageHeaderFooter = resolvePageSetup(sheet.pageSetup).headerFooter ?? {};
+            const applyHf = (nextHf: PageHeaderFooter) => {
+              try {
+                const basis = session.capture();
+                applyStructure(basis, setPageSetup(basis, sheet.id, { ...sheet.pageSetup, headerFooter: nextHf }), undefined, true);
+              } catch (error) { editing.reject(error); }
+            };
+            return {
+              activeBand: headerFooterEdit.band,
+              differentFirst: !!currentHf.differentFirst,
+              differentOddEven: !!currentHf.differentOddEven,
+              scaleWithDoc: currentHf.scaleWithDoc !== false,
+              alignWithMargins: currentHf.alignWithMargins !== false,
+              onSelectPreset: (band: 'header' | 'footer', section: HeaderFooterSection | undefined) => {
+                const slotKey =
+                  currentHf.differentFirst && headerFooterEdit.pageNumber === 1
+                    ? (band === 'header' ? 'firstHeader' : 'firstFooter')
+                    : currentHf.differentOddEven && headerFooterEdit.pageNumber % 2 === 0
+                      ? (band === 'header' ? 'evenHeader' : 'evenFooter')
+                      : (band === 'header' ? 'oddHeader' : 'oddFooter');
+                applyHf({ ...currentHf, [slotKey]: section });
+              },
+              onInsertToken: (token: string) => {
+                headerFooterInsertSeq.current += 1;
+                setHeaderFooterInsertRequest({ id: headerFooterInsertSeq.current, token });
+              },
+              onGoToBand: (band: 'header' | 'footer') => {
+                setHeaderFooterEdit(prev => prev ? { ...prev, band } : undefined);
+              },
+              onToggleOption: (option, value) => {
+                applyHf({ ...currentHf, [option]: value });
+              },
+            };
+          })(),
+        } : {})}
         onFind={ribbonHandlers.onFind} onReplace={ribbonHandlers.onReplace}
         definedNames={snapshot.document.names}
         activeSheetId={sheet.id}
@@ -8333,7 +8386,15 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
               locale={locale}
               separator={separator}
               onSelectCell={coord => setSelection(singleSelection(coord))}
-              onOpenHeaderFooter={() => setPageSetupDialog({ tab: 'Header/Footer' })}
+              headerFooterEdit={headerFooterEdit}
+              headerFooterInsertRequest={headerFooterInsertRequest}
+              onHeaderFooterEditChange={setHeaderFooterEdit}
+              onUpdateHeaderFooter={nextHf => {
+                try {
+                  const basis = session.capture();
+                  applyStructure(basis, setPageSetup(basis, sheet.id, { ...sheet.pageSetup, headerFooter: nextHf }), undefined, true);
+                } catch (error) { editing.reject(error); }
+              }}
               onFocusGrid={scheduleFocusGrid}
             />
           )}

@@ -3,6 +3,8 @@ import {
   computeSheetPagination,
   pageSetupLimits,
   resolvePageSetup,
+  type HeaderFooterSection,
+  type PageHeaderFooter,
   type PrintPageSpec,
   type ResolvedSheetPageSetup,
   type SheetPagination,
@@ -13,6 +15,7 @@ import { evaluateSheetSparklines, type SheetSparklineResult } from '../../calcul
 import { columnName } from '../../grid/grid-geometry';
 import type { GridSelection } from '../../grid/grid-selection';
 import { detectMeasurementUnit } from './measurement-unit';
+import { PrintChartRasterizer } from './PrintChartRasterizer';
 import {
   buildPageAxisIndices,
   buildShapeEffectSvgDataUrl,
@@ -28,6 +31,17 @@ export interface PageLayoutViewOptions {
   readonly gridlines: boolean;
 }
 
+export interface HeaderFooterEditState {
+  readonly pageNumber: number;
+  readonly band: 'header' | 'footer';
+  readonly slot: 'left' | 'center' | 'right';
+}
+
+export interface HeaderFooterInsertRequest {
+  readonly id: number;
+  readonly token: string;
+}
+
 export interface PageLayoutViewProps {
   readonly workbook: WorkbookDocument;
   readonly sheet: SheetDocument;
@@ -38,9 +52,28 @@ export interface PageLayoutViewProps {
   readonly separator?: ',' | ';' | undefined;
   readonly conditionalFormatsBySheet?: ReadonlyMap<DocumentId, SheetConditionalFormatResult> | undefined;
   readonly sparklinesBySheet?: ReadonlyMap<DocumentId, SheetSparklineResult> | undefined;
+  readonly headerFooterEdit?: HeaderFooterEditState | undefined;
+  readonly headerFooterInsertRequest?: HeaderFooterInsertRequest | undefined;
+  readonly onHeaderFooterEditChange: (next: HeaderFooterEditState | undefined) => void;
+  readonly onUpdateHeaderFooter: (next: PageHeaderFooter) => void;
   readonly onSelectCell: (coord: Coordinate) => void;
-  readonly onOpenHeaderFooter: () => void;
   readonly onFocusGrid: () => void;
+}
+
+type HeaderFooterSlotKey = 'oddHeader' | 'oddFooter' | 'evenHeader' | 'evenFooter' | 'firstHeader' | 'firstFooter';
+
+function resolveHfSlotKey(
+  hf: PageHeaderFooter,
+  band: 'header' | 'footer',
+  pageNumber: number,
+): HeaderFooterSlotKey {
+  if (hf.differentFirst && pageNumber === 1) {
+    return band === 'header' ? 'firstHeader' : 'firstFooter';
+  }
+  if (hf.differentOddEven && pageNumber % 2 === 0) {
+    return band === 'header' ? 'evenHeader' : 'evenFooter';
+  }
+  return band === 'header' ? 'oddHeader' : 'oddFooter';
 }
 
 interface AxisLayout {
@@ -210,12 +243,18 @@ export function PageLayoutView({
   separator,
   conditionalFormatsBySheet,
   sparklinesBySheet,
+  headerFooterEdit,
+  headerFooterInsertRequest,
+  onHeaderFooterEditChange,
+  onUpdateHeaderFooter,
   onSelectCell,
-  onOpenHeaderFooter,
   onFocusGrid,
 }: PageLayoutViewProps) {
   const [mediaImages, setMediaImages] = useState<ReadonlyMap<DocumentId, HTMLImageElement>>(() => new Map());
   const [drawingImages, setDrawingImages] = useState<ReadonlyMap<DocumentId, { readonly img: HTMLImageElement; readonly pad: number }>>(() => new Map());
+  const [chartImages, setChartImages] = useState<ReadonlyMap<DocumentId, HTMLImageElement>>(() => new Map());
+  const activeHfInputRef = useRef<HTMLInputElement | null>(null);
+  const lastInsertIdRef = useRef<number>(0);
 
   useEffect(() => {
     const shapes = (workbook.drawings ?? []).filter(
@@ -345,26 +384,68 @@ export function PageLayoutView({
     sparklinesBySheet: evaluatedSparklines,
     mediaImages,
     drawingImages,
-  }), [workbook, fileName, separator, evaluatedConditionalFormats, evaluatedSparklines, mediaImages, drawingImages]);
+    chartImages,
+  }), [workbook, fileName, separator, evaluatedConditionalFormats, evaluatedSparklines, mediaImages, drawingImages, chartImages]);
 
   const pageMatrix = useMemo(() => {
     const byKey = new Map<string, PrintPageSpec>();
+    const hasExplicitPrintArea = resolvedSetup.printArea !== undefined;
+    const colPageCountLocal = Math.max(1, pagination.colPageCount);
+    const defaultColWLocal = sheet.defaultColumnWidth ?? pageSetupLimits.defaultPrintColumnWidthPx;
+    const customCols = new Map<number, number>();
+    if (sheet.columns) {
+      for (const c of sheet.columns) {
+        if (c.size !== undefined) customCols.set(c.index, c.size);
+      }
+    }
+    const maxContentColW = pagination.contentWidthPx / Math.max(0.01, pagination.scale);
+
     for (const p of pagination.pages) {
-      byKey.set(`${p.rowPageIndex}:${p.colPageIndex}`, p);
+      let effectivePage = p;
+      // On the last column page without an explicit Print Area, fill remaining paper width
+      // with trailing empty columns so Excel-style cross-column overflow renders visibly (e.g. col N on Orders).
+      if (!hasExplicitPrintArea && p.colPageIndex === colPageCountLocal - 1) {
+        const baseIndices = buildPageAxisIndices(p.extent.column, p.extent.columns, p.repeatColumns, hiddenCols);
+        let usedW = 0;
+        for (const c of baseIndices) {
+          usedW += Math.max(1, customCols.get(c) ?? defaultColWLocal);
+        }
+        let extraCols = 0;
+        let nextCol = p.extent.column + p.extent.columns;
+        while (extraCols < 12 && usedW < maxContentColW) {
+          if (hiddenCols.has(nextCol)) {
+            nextCol++;
+            extraCols++;
+            continue;
+          }
+          const cw = Math.max(1, customCols.get(nextCol) ?? defaultColWLocal);
+          if (usedW + cw > maxContentColW + 0.5) break;
+          usedW += cw;
+          nextCol++;
+          extraCols++;
+        }
+        if (extraCols > 0) {
+          effectivePage = {
+            ...p,
+            extent: { ...p.extent, columns: p.extent.columns + extraCols },
+          };
+        }
+      }
+      byKey.set(`${p.rowPageIndex}:${p.colPageIndex}`, effectivePage);
     }
     return byKey;
-  }, [pagination.pages]);
+  }, [pagination.pages, pagination.colPageCount, pagination.contentWidthPx, pagination.scale, resolvedSetup.printArea, sheet.columns, sheet.defaultColumnWidth, hiddenCols]);
 
   const pageGeometries = useMemo(() => {
     const map = new Map<string, PageGeometry>();
-    for (const p of pagination.pages) {
+    for (const [key, p] of pageMatrix.entries()) {
       map.set(
-        `${p.rowPageIndex}:${p.colPageIndex}`,
+        key,
         computePageGeometry(sheet, p, pagination, resolvedSetup, hiddenRows, hiddenCols),
       );
     }
     return map;
-  }, [sheet, pagination, resolvedSetup, hiddenRows, hiddenCols]);
+  }, [sheet, pageMatrix, pagination, resolvedSetup, hiddenRows, hiddenCols]);
 
   const rowPageCount = Math.max(1, pagination.rowPageCount);
   const colPageCount = Math.max(1, pagination.colPageCount);
@@ -379,16 +460,57 @@ export function PageLayoutView({
   const headerTopPx = Math.max(2, Math.min(marginTopPx - 14, resolvedSetup.margins.header * ppi * zoomScale * 0.55));
   const footerBottomPx = Math.max(2, Math.min(marginBottomPx - 14, resolvedSetup.margins.footer * ppi * zoomScale * 0.55));
 
-  const lastColEnd = pagination.printableArea.column + pagination.printableArea.columns;
+  const lastActualColPage = pageMatrix.get(`0:${colPageCount - 1}`);
+  const lastColEnd = lastActualColPage
+    ? lastActualColPage.extent.column + lastActualColPage.extent.columns
+    : pagination.printableArea.column + pagination.printableArea.columns;
   const lastRowEnd = pagination.printableArea.row + pagination.printableArea.rows;
+
+  // Focus active inline header/footer input when edit target changes
+  useEffect(() => {
+    if (!headerFooterEdit) return;
+    const raf = requestAnimationFrame(() => {
+      activeHfInputRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [headerFooterEdit?.pageNumber, headerFooterEdit?.band, headerFooterEdit?.slot]);
+
+  // Handle token insertions dispatched from the contextual Header & Footer ribbon
+  useEffect(() => {
+    if (!headerFooterInsertRequest || !headerFooterEdit) return;
+    if (headerFooterInsertRequest.id === lastInsertIdRef.current) return;
+    lastInsertIdRef.current = headerFooterInsertRequest.id;
+
+    const currentHf: PageHeaderFooter = resolvedSetup.headerFooter ?? {};
+    const slotKey = resolveHfSlotKey(currentHf, headerFooterEdit.band, headerFooterEdit.pageNumber);
+    const currentSection: HeaderFooterSection = currentHf[slotKey] ?? {};
+    const field = headerFooterEdit.slot;
+    const rawValue = currentSection[field] ?? '';
+    const inputEl = activeHfInputRef.current;
+    const start = inputEl?.selectionStart ?? rawValue.length;
+    const end = inputEl?.selectionEnd ?? rawValue.length;
+    const token = headerFooterInsertRequest.token;
+    const nextValue = rawValue.slice(0, start) + token + rawValue.slice(end);
+    const nextSection: HeaderFooterSection = { ...currentSection, [field]: nextValue };
+    onUpdateHeaderFooter({ ...currentHf, [slotKey]: nextSection });
+
+    requestAnimationFrame(() => {
+      if (activeHfInputRef.current) {
+        const caret = start + token.length;
+        activeHfInputRef.current.focus();
+        activeHfInputRef.current.setSelectionRange(caret, caret);
+      }
+    });
+  }, [headerFooterInsertRequest, headerFooterEdit, resolvedSetup.headerFooter, onUpdateHeaderFooter]);
 
   const handlePaperClick = (
     e: MouseEvent<HTMLDivElement>,
     pageSpec: PrintPageSpec,
     geom: PageGeometry,
   ) => {
-    // Ignore clicks on header/footer interactive buttons
-    if ((e.target as HTMLElement).closest('.page-layout-hf-zone')) return;
+    // Ignore clicks on header/footer interactive zones/editors
+    if ((e.target as HTMLElement).closest('.page-layout-hf-zone, .page-layout-hf-editor')) return;
+    if (headerFooterEdit) onHeaderFooterEditChange(undefined);
     const rect = e.currentTarget.getBoundingClientRect();
     const xPaper = (e.clientX - rect.left) / zoomScale;
     const yPaper = (e.clientY - rect.top) / zoomScale;
@@ -434,27 +556,93 @@ export function PageLayoutView({
   };
 
   const handleGhostClick = (rPage: number, cPage: number) => {
+    if (headerFooterEdit) onHeaderFooterEditChange(undefined);
     const colStart = cPage < colPageCount
       ? (pageMatrix.get(`0:${cPage}`)?.extent.column ?? pagination.printableArea.column)
       : lastColEnd;
     const rowStart = rPage < rowPageCount
       ? (pageMatrix.get(`${rPage}:0`)?.extent.row ?? pagination.printableArea.row)
       : lastRowEnd;
-    onSelectCell({ row: Math.max(0, rowStart), column: Math.max(0, colStart) });
+    onSelectCell({ row: Math.max(1, rowStart), column: Math.max(1, colStart) });
     onFocusGrid();
   };
 
   const renderHeaderFooterBand = (
+    pageNumber: number | undefined,
     kind: 'header' | 'footer',
     left: string,
     center: string,
     right: string,
   ) => {
+    const isEditing =
+      pageNumber !== undefined &&
+      headerFooterEdit !== undefined &&
+      headerFooterEdit.pageNumber === pageNumber &&
+      headerFooterEdit.band === kind;
+
+    const bandStyle = kind === 'header'
+      ? { top: `${headerTopPx}px`, height: `${Math.max(20, marginTopPx - headerTopPx)}px` }
+      : { bottom: `${footerBottomPx}px`, height: `${Math.max(20, marginBottomPx - footerBottomPx)}px` };
+
+    if (isEditing && pageNumber !== undefined && headerFooterEdit) {
+      const currentHf: PageHeaderFooter = resolvedSetup.headerFooter ?? {};
+      const slotKey = resolveHfSlotKey(currentHf, kind, pageNumber);
+      const section: HeaderFooterSection = currentHf[slotKey] ?? {};
+      const bandLabel = kind === 'header' ? 'Header' : 'Footer';
+      const slots: readonly ('left' | 'center' | 'right')[] = ['left', 'center', 'right'];
+
+      const updateSlot = (field: 'left' | 'center' | 'right', value: string) => {
+        const nextSection: HeaderFooterSection = { ...section, [field]: value };
+        onUpdateHeaderFooter({ ...currentHf, [slotKey]: nextSection });
+      };
+
+      return (
+        <div
+          className={`page-layout-hf-editor ${kind === 'header' ? 'is-header' : 'is-footer'}`}
+          style={{
+            ...bandStyle,
+            left: `${resolvedSetup.margins.left * ppi * zoomScale}px`,
+            right: `${resolvedSetup.margins.right * ppi * zoomScale}px`,
+          }}
+          onClick={e => e.stopPropagation()}
+          onMouseDown={e => e.stopPropagation()}
+        >
+          <span className="page-layout-hf-editor-tag">{bandLabel}</span>
+          <div className="page-layout-hf-editor-boxes">
+            {slots.map(slot => {
+              const isSlotActive = headerFooterEdit.slot === slot;
+              return (
+                <input
+                  key={slot}
+                  ref={isSlotActive ? activeHfInputRef : undefined}
+                  type="text"
+                  className={`page-layout-hf-input is-${slot}${isSlotActive ? ' is-focused' : ''}`}
+                  aria-label={`${bandLabel} ${slot}`}
+                  value={section[slot] ?? ''}
+                  onFocus={() => {
+                    if (headerFooterEdit.slot !== slot) {
+                      onHeaderFooterEditChange({ pageNumber, band: kind, slot });
+                    }
+                  }}
+                  onChange={e => updateSlot(slot, e.currentTarget.value)}
+                  onKeyDown={e => {
+                    e.stopPropagation();
+                    if (e.key === 'Escape') {
+                      e.preventDefault();
+                      onHeaderFooterEditChange(undefined);
+                      onFocusGrid();
+                    }
+                  }}
+                />
+              );
+            })}
+          </div>
+        </div>
+      );
+    }
+
     const hasContent = !!(left || center || right);
     const placeholder = kind === 'header' ? 'Add header' : 'Add footer';
-    const bandStyle = kind === 'header'
-      ? { top: `${headerTopPx}px`, height: `${Math.max(18, marginTopPx - headerTopPx)}px` }
-      : { bottom: `${footerBottomPx}px`, height: `${Math.max(18, marginBottomPx - footerBottomPx)}px` };
 
     return (
       <button
@@ -465,10 +653,16 @@ export function PageLayoutView({
           left: `${resolvedSetup.margins.left * ppi * zoomScale}px`,
           right: `${resolvedSetup.margins.right * ppi * zoomScale}px`,
         }}
-        title={`Click to edit ${kind} in Page Setup`}
+        title={`Click to edit ${kind}`}
+        onMouseDown={e => e.stopPropagation()}
         onClick={e => {
           e.stopPropagation();
-          onOpenHeaderFooter();
+          if (pageNumber === undefined) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          const relX = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0.5;
+          const slot: 'left' | 'center' | 'right' =
+            e.detail === 0 ? 'center' : relX < 0.33 ? 'left' : relX > 0.67 ? 'right' : 'center';
+          onHeaderFooterEditChange({ pageNumber, band: kind, slot });
         }}
       >
         {hasContent ? (
@@ -494,12 +688,18 @@ export function PageLayoutView({
       aria-label="Page Layout View"
       data-unit={unit}
       onMouseDown={e => {
-        // Keep focus on worksheet grid when clicking dark gutter workspace
-        if ((e.target as HTMLElement).closest('.page-layout-hf-zone')) return;
+        // Keep focus on inline header/footer inputs when editing them
+        if ((e.target as HTMLElement).closest('.page-layout-hf-zone, .page-layout-hf-editor')) return;
         e.preventDefault();
+        if (headerFooterEdit) onHeaderFooterEditChange(undefined);
         onFocusGrid();
       }}
     >
+      <PrintChartRasterizer
+        workbook={workbook}
+        sheetId={sheet.id}
+        onChartImages={setChartImages}
+      />
       <div
         className="page-layout-canvas-grid"
         style={{
@@ -619,7 +819,7 @@ export function PageLayoutView({
                             className={`page-layout-axis-label is-row${isActiveRow ? ' is-active' : ''}`}
                             style={{ top: `${topPx}px`, height: `${heightPx}px` }}
                           >
-                            {r + 1}
+                            {r}
                           </span>
                         );
                       })
@@ -635,7 +835,7 @@ export function PageLayoutView({
                             className="page-layout-axis-label is-row is-ghost"
                             style={{ top: `${topPx}px`, height: `${heightPx}px` }}
                           >
-                            {r + 1}
+                            {r}
                           </span>
                         );
                       })
@@ -658,9 +858,9 @@ export function PageLayoutView({
                       style={{ width: `${paperW}px`, height: `${paperH}px` }}
                       onClick={() => handleGhostClick(rPage, cPage)}
                     >
-                      {renderHeaderFooterBand('header', '', '', '')}
+                      {renderHeaderFooterBand(undefined, 'header', '', '', '')}
                       <span className="page-layout-ghost-label">Click to add data</span>
-                      {renderHeaderFooterBand('footer', '', '', '')}
+                      {renderHeaderFooterBand(undefined, 'footer', '', '', '')}
                     </div>
                   );
                 }
@@ -711,8 +911,8 @@ export function PageLayoutView({
                       displayWidth={paperW}
                       displayHeight={paperH}
                     />
-                    {renderHeaderFooterBand('header', hf.headerLeft, hf.headerCenter, hf.headerRight)}
-                    {renderHeaderFooterBand('footer', hf.footerLeft, hf.footerCenter, hf.footerRight)}
+                    {renderHeaderFooterBand(pageSpec.pageNumber, 'header', hf.headerLeft, hf.headerCenter, hf.headerRight)}
+                    {renderHeaderFooterBand(pageSpec.pageNumber, 'footer', hf.footerLeft, hf.footerCenter, hf.footerRight)}
                     {activeCellRect && (
                       <div
                         className="page-layout-active-cell"

@@ -19,6 +19,7 @@ import type { CellExtent, DocumentId, WorkbookDocument } from '../../core/workbo
 import { evaluateSheetConditionalFormats, type SheetConditionalFormatResult } from '../../calculation/conditional-format';
 import { evaluateSheetSparklines, type SheetSparklineResult } from '../../calculation/sparkline';
 import type { PageSetupDialogTab } from './PageLayoutRibbon';
+import { PrintChartRasterizer } from './PrintChartRasterizer';
 import {
   buildPrintJobPages,
   buildShapeEffectSvgDataUrl,
@@ -307,6 +308,7 @@ export function FilePrintPane({
   const [openDropdown, setOpenDropdown] = useState<DropdownId | null>(null);
   const [mediaImages, setMediaImages] = useState<ReadonlyMap<DocumentId, HTMLImageElement>>(() => new Map());
   const [drawingImages, setDrawingImages] = useState<ReadonlyMap<DocumentId, { readonly img: HTMLImageElement; readonly pad: number }>>(() => new Map());
+  const [chartImages, setChartImages] = useState<ReadonlyMap<DocumentId, HTMLImageElement>>(() => new Map());
   const [printing, setPrinting] = useState(false);
 
   useEffect(() => {
@@ -441,8 +443,9 @@ export function FilePrintPane({
       sparklinesBySheet: evaluatedSparklines,
       mediaImages,
       drawingImages,
+      chartImages,
     }),
-    [workbook, fileName, separator, showMargins, evaluatedConditionalFormats, evaluatedSparklines, mediaImages, drawingImages],
+    [workbook, fileName, separator, showMargins, evaluatedConditionalFormats, evaluatedSparklines, mediaImages, drawingImages, chartImages],
   );
 
   const exportRenderContext = useMemo<PrintRenderContext>(
@@ -455,8 +458,9 @@ export function FilePrintPane({
       sparklinesBySheet: evaluatedSparklines,
       mediaImages,
       drawingImages,
+      chartImages,
     }),
-    [workbook, fileName, separator, evaluatedConditionalFormats, evaluatedSparklines, mediaImages, drawingImages],
+    [workbook, fileName, separator, evaluatedConditionalFormats, evaluatedSparklines, mediaImages, drawingImages, chartImages],
   );
 
   useEffect(() => {
@@ -551,6 +555,11 @@ export function FilePrintPane({
 
   return (
     <section className="file-print-page" aria-label="Print" ref={paneRef}>
+      <PrintChartRasterizer
+        workbook={workbook}
+        sheetId={scope === 'entireWorkbook' ? undefined : activeSheetId}
+        onChartImages={setChartImages}
+      />
       <div className="file-print-settings">
         <h1>Print</h1>
 

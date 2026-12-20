@@ -809,6 +809,8 @@ export function renderPrintPageToCanvas(
     rect: { x: number; y: number; width: number; height: number };
     icon: ReturnType<NonNullable<typeof cfResult>['get']> extends infer T ? (T extends { icon?: infer I } ? I : undefined) : undefined;
     text: string;
+    clipLeftOverride?: number;
+    clipRightOverride?: number;
   }[] = [];
 
   for (const r of rowIndices) {
@@ -897,37 +899,180 @@ export function renderPrintPageToCanvas(
     }
   }
 
+  // Cross-page overflowing cell text (left/right neighbors spilling onto this page)
+  const firstPageCol = pageSpec.extent.column;
+  const lastPageCol = pageSpec.extent.column + pageSpec.extent.columns - 1;
+  const dataStartX = colLayout.offsets.get(firstPageCol) ?? 0;
+
+  for (const r of rowIndices) {
+    const rowY = rowLayout.offsets.get(r)!;
+    const rh = rowSize(r);
+    const rowStyle = findRowStyle(sheet, r);
+    const blockers = rowBlockersMap.get(r);
+    if (!blockers || blockers.length === 0) continue;
+    const merges = rowMergesMap.get(r);
+
+    // Left-side overflow onto this page
+    if (firstPageCol > 1 && colLayout.offsets.has(firstPageCol)) {
+      let leftCell: CellDocument | undefined;
+      for (const b of blockers) {
+        if (b.column < firstPageCol && (!leftCell || b.column > leftCell.column)) {
+          leftCell = b;
+        }
+      }
+      if (leftCell) {
+        const blockedByMerge = merges?.some(m =>
+          m.column <= firstPageCol - 1 && m.column + m.columns - 1 >= leftCell!.column,
+        ) ?? false;
+        if (!blockedByMerge) {
+          const authoredStyle = leftCell.style !== undefined
+            ? leftCell.style
+            : rowStyle ?? findColumnStyle(sheet, leftCell.column);
+          const tableStyle = effectiveCellStyle(authoredStyle, leftCell, tables);
+          const cf = cfResult?.get(leftCell.row, leftCell.column);
+          const effectiveRaw = applyConditionalFormatStyle(tableStyle, cf);
+          const printStyle = sanitizeStyleForPrint(effectiveRaw, blackAndWhite);
+          const valueKind = leftCell.cache?.kind ?? leftCell.content.kind;
+          const dir = canCellOverflow(printStyle, valueKind, false, false);
+          if (dir === 'left' || dir === 'center') {
+            const formatted = presentCell(leftCell, false, separator, printStyle?.numberFormat);
+            let cellText = formatted.text;
+            const isError = leftCell.cache?.kind === 'error';
+            if (isError && cellErrorsAs !== 'displayed') {
+              cellText = cellErrorsAs === 'blank' ? '' : cellErrorsAs === 'dash' ? '--' : '#N/A';
+            }
+            if (cellText) {
+              let distPx = 0;
+              for (let k = leftCell.column; k < firstPageCol; k++) {
+                if (!hiddenCols.has(k)) distPx += colSize(k);
+              }
+              textEntries.push({
+                cell: leftCell,
+                row: leftCell.row,
+                column: leftCell.column,
+                isMerged: false,
+                printStyle,
+                rect: { x: dataStartX - distPx, y: rowY, width: colSize(leftCell.column), height: rh },
+                icon: undefined,
+                text: cellText,
+                clipLeftOverride: dataStartX,
+              });
+            }
+          }
+        }
+      }
+    }
+
+    // Right-side overflow onto this page
+    let rightCell: CellDocument | undefined;
+    for (const b of blockers) {
+      if (b.column > lastPageCol && (!rightCell || b.column < rightCell.column)) {
+        rightCell = b;
+      }
+    }
+    if (rightCell) {
+      const blockedByMerge = merges?.some(m =>
+        m.column <= rightCell!.column && m.column + m.columns - 1 >= lastPageCol + 1,
+      ) ?? false;
+      if (!blockedByMerge) {
+        const authoredStyle = rightCell.style !== undefined
+          ? rightCell.style
+          : rowStyle ?? findColumnStyle(sheet, rightCell.column);
+        const tableStyle = effectiveCellStyle(authoredStyle, rightCell, tables);
+        const cf = cfResult?.get(rightCell.row, rightCell.column);
+        const effectiveRaw = applyConditionalFormatStyle(tableStyle, cf);
+        const printStyle = sanitizeStyleForPrint(effectiveRaw, blackAndWhite);
+        const valueKind = rightCell.cache?.kind ?? rightCell.content.kind;
+        const dir = canCellOverflow(printStyle, valueKind, false, false);
+        if (dir === 'right' || dir === 'center') {
+          const formatted = presentCell(rightCell, false, separator, printStyle?.numberFormat);
+          let cellText = formatted.text;
+          const isError = rightCell.cache?.kind === 'error';
+          if (isError && cellErrorsAs !== 'displayed') {
+            cellText = cellErrorsAs === 'blank' ? '' : cellErrorsAs === 'dash' ? '--' : '#N/A';
+          }
+          if (cellText) {
+            let distPx = 0;
+            for (let k = lastPageCol + 1; k < rightCell.column; k++) {
+              if (!hiddenCols.has(k)) distPx += colSize(k);
+            }
+            textEntries.push({
+              cell: rightCell,
+              row: rightCell.row,
+              column: rightCell.column,
+              isMerged: false,
+              printStyle,
+              rect: { x: colLayout.total + distPx, y: rowY, width: colSize(rightCell.column), height: rh },
+              icon: undefined,
+              text: cellText,
+              clipRightOverride: colLayout.total,
+            });
+          }
+        }
+      }
+    }
+  }
+
   // Deferred text pass with overflow into empty adjacent cells
   for (const entry of textEntries) {
-    const { cell, row, column, isMerged, printStyle, rect, icon, text } = entry;
+    const { cell, row, column, isMerged, printStyle, rect, icon, text, clipLeftOverride, clipRightOverride } = entry;
     const valueKind = cell.cache?.kind ?? cell.content.kind;
     let clipLeft = rect.x;
     let clipRight = rect.x + rect.width;
-    if (canCellOverflow(printStyle, valueKind, isMerged, false)) {
+    const overflowDir = canCellOverflow(printStyle, valueKind, isMerged, false);
+    if (overflowDir) {
       const blockers = rowBlockersMap.get(row);
       const merges = rowMergesMap.get(row);
-      let blockerCol: number | undefined;
-      if (blockers) {
-        for (const b of blockers) {
-          if (b.column > column && (blockerCol === undefined || b.column < blockerCol)) {
-            blockerCol = b.column;
+      if (overflowDir === 'left' || overflowDir === 'center') {
+        let rightBlockerCol: number | undefined;
+        if (blockers) {
+          for (const b of blockers) {
+            if (b.column > column && (rightBlockerCol === undefined || b.column < rightBlockerCol)) {
+              rightBlockerCol = b.column;
+            }
           }
         }
-      }
-      if (merges) {
-        for (const m of merges) {
-          if (m.column > column && (blockerCol === undefined || m.column < blockerCol)) {
-            blockerCol = m.column;
+        if (merges) {
+          for (const m of merges) {
+            if (m.column > column && (rightBlockerCol === undefined || m.column < rightBlockerCol)) {
+              rightBlockerCol = m.column;
+            }
           }
         }
+        if (rightBlockerCol !== undefined) {
+          const bx = colLayout.offsets.get(rightBlockerCol);
+          clipRight = bx !== undefined ? Math.min(colLayout.total, bx) : colLayout.total;
+        } else {
+          clipRight = colLayout.total;
+        }
       }
-      if (blockerCol !== undefined) {
-        const bx = colLayout.offsets.get(blockerCol);
-        clipRight = bx !== undefined ? Math.min(colLayout.total, bx) : colLayout.total;
-      } else {
-        clipRight = colLayout.total;
+      if (overflowDir === 'right' || overflowDir === 'center') {
+        let leftBlockerEnd: number | undefined;
+        if (blockers) {
+          for (const b of blockers) {
+            if (b.column < column && (leftBlockerEnd === undefined || b.column > leftBlockerEnd)) {
+              leftBlockerEnd = b.column;
+            }
+          }
+        }
+        if (merges) {
+          for (const m of merges) {
+            const mEnd = m.column + m.columns - 1;
+            if (mEnd < column && (leftBlockerEnd === undefined || mEnd > leftBlockerEnd)) {
+              leftBlockerEnd = mEnd;
+            }
+          }
+        }
+        if (leftBlockerEnd !== undefined) {
+          const bx = colLayout.offsets.get(leftBlockerEnd);
+          clipLeft = bx !== undefined ? Math.max(dataStartX, bx + colSize(leftBlockerEnd)) : dataStartX;
+        } else {
+          clipLeft = dataStartX;
+        }
       }
     }
+    if (clipLeftOverride !== undefined) clipLeft = clipLeftOverride;
+    if (clipRightOverride !== undefined) clipRight = clipRightOverride;
     ctx.save();
     ctx.beginPath();
     ctx.rect(clipLeft, rect.y, Math.max(0, clipRight - clipLeft), rect.height);

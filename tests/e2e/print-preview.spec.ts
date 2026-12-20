@@ -63,22 +63,84 @@ test.describe('Page Break Preview & Print Preview (Sprint 4.2)', () => {
     await expect(pageLayoutView.getByRole('button', { name: 'Add footer' }).first()).toBeVisible();
     await expect(pageLayoutView.getByText('Click to add data').first()).toBeVisible();
 
-    // Clicking "Add header" opens Page Setup directly on the Header/Footer tab
+    // Clicking "Add header" opens inline 3-box editor and activates contextual Header & Footer ribbon tab
     await pageLayoutView.getByRole('button', { name: 'Add header' }).first().click();
-    const pageSetup = page.getByRole('dialog', { name: 'Page Setup' });
-    await expect(pageSetup).toBeVisible();
-    await expect(pageSetup.getByRole('tab', { name: 'Header/Footer' })).toHaveAttribute('aria-selected', 'true');
-    await page.keyboard.press('Escape');
-    await expect(pageSetup).toHaveCount(0);
-    await expect(grid).toBeFocused();
+    const hfTab = page.getByRole('tab', { name: 'Header & Footer', exact: true });
+    await expect(hfTab).toBeVisible();
+    await expect(hfTab).toHaveAttribute('aria-selected', 'true');
 
-    // Status bar switches back to Normal
+    const headerCenterInput = pageLayoutView.getByRole('textbox', { name: 'Header center' });
+    await expect(headerCenterInput).toBeVisible();
+    await expect(pageLayoutView.getByRole('textbox', { name: 'Header left' })).toBeVisible();
+    await expect(pageLayoutView.getByRole('textbox', { name: 'Header right' })).toBeVisible();
+
+    // Verify Excel's Header & Footer ribbon controls
+    const hfPanel = page.getByRole('tabpanel', { name: 'Header & Footer' });
+    await expect(hfPanel.getByRole('button', { name: 'Header', exact: true })).toBeVisible();
+    await expect(hfPanel.getByRole('button', { name: 'Footer', exact: true })).toBeVisible();
+    await expect(hfPanel.getByRole('button', { name: 'Page Number', exact: true })).toBeVisible();
+    await expect(hfPanel.getByRole('button', { name: 'Number of Pages', exact: true })).toBeVisible();
+    await expect(hfPanel.getByRole('button', { name: 'Current Date', exact: true })).toBeVisible();
+    await expect(hfPanel.getByRole('button', { name: 'Current Time', exact: true })).toBeVisible();
+    await expect(hfPanel.getByRole('button', { name: 'File Path', exact: true })).toHaveCount(0);
+    await expect(hfPanel.getByRole('button', { name: 'File Name', exact: true })).toBeVisible();
+    await expect(hfPanel.getByRole('button', { name: 'Sheet Name', exact: true })).toBeVisible();
+    await expect(hfPanel.getByRole('button', { name: 'Go to Header', exact: true })).toBeDisabled();
+    await expect(hfPanel.getByRole('button', { name: 'Go to Footer', exact: true })).toBeEnabled();
+    await expect(hfPanel.getByLabel('Different First Page')).toBeVisible();
+    await expect(hfPanel.getByLabel('Different Odd & Even Pages')).toBeVisible();
+    await expect(hfPanel.getByLabel('Scale with Document')).toBeChecked();
+    await expect(hfPanel.getByLabel('Align with Page Margins')).toBeChecked();
+
+    // Header dropdown uses shared RibbonFlyout menu styling (.ribbon-flyout)
+    await hfPanel.getByRole('button', { name: 'Header', exact: true }).click();
+    const headerFlyout = page.locator('.ribbon-flyout[role="menu"]');
+    await expect(headerFlyout).toBeVisible();
+    await headerFlyout.getByRole('menuitem', { name: 'Sheet Name', exact: true }).click();
+    await expect(headerFlyout).toHaveCount(0);
+    await expect(headerCenterInput).toHaveValue('&[Tab]');
+    await headerCenterInput.fill('');
+
+    // Insert Page Number token
+    await hfPanel.getByRole('button', { name: 'Page Number', exact: true }).click();
+    await expect(headerCenterInput).toHaveValue('&[Page]');
+
+    // Switch to footer editor via Go to Footer
+    await hfPanel.getByRole('button', { name: 'Go to Footer', exact: true }).click();
+    await expect(pageLayoutView.getByRole('textbox', { name: 'Footer center' })).toBeVisible();
+    await expect(hfPanel.getByRole('button', { name: 'Go to Footer', exact: true })).toBeDisabled();
+    await expect(hfPanel.getByRole('button', { name: 'Go to Header', exact: true })).toBeEnabled();
+
+    // Escape exits inline edit mode, hides contextual tab, and displays expanded page number "1"
+    await page.keyboard.press('Escape');
+    await expect(hfTab).toHaveCount(0);
+    await expect(grid).toBeFocused();
+    await expect(pageLayoutView.locator('.page-layout-hf-zone.is-header.has-content .page-layout-hf-center').first()).toHaveText('1');
+
+    // Opening File Backstage while in Page Layout View stacks cleanly above PageLayoutView
+    await page.getByRole('tab', { name: 'File', exact: true }).click();
+    const fileBackstage = page.locator('.file-backstage');
+    await expect(fileBackstage).toBeVisible();
+    const stacking = await page.evaluate(() => {
+      const bs = document.querySelector('.file-backstage');
+      const plv = document.querySelector('.page-layout-view');
+      return {
+        bsZ: bs ? Number(getComputedStyle(bs).zIndex) || 0 : 0,
+        plvZ: plv ? Number(getComputedStyle(plv).zIndex) || 0 : 0,
+      };
+    });
+    expect(stacking.bsZ).toBeGreaterThan(stacking.plvZ);
+    await fileBackstage.locator('.file-back').click();
+    await expect(fileBackstage).toHaveCount(0);
+
+    // Status bar switches back to Normal; Undo is enabled because the header edit mutated workbook state
+    await page.getByRole('tab', { name: 'View', exact: true }).click();
     await statusNormal.click();
     await expect(pageLayoutView).toHaveCount(0);
     await expect(ribbonNormal).toHaveAttribute('aria-pressed', 'true');
     await expect(statusNormal).toHaveAttribute('aria-pressed', 'true');
     await expect(grid).toBeFocused();
-    await expect(undoButton).toBeDisabled();
+    await expect(undoButton).toBeEnabled();
   });
 
   test('opens Excel-style File → Print Backstage and Ctrl+P with Pages range, Copies/Collation, Show Margins, and print output', async ({ page }) => {

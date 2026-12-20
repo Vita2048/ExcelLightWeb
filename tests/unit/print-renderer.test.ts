@@ -245,4 +245,62 @@ describe('page break preview drag helpers and movePageBreak command', () => {
     expect(session.undo()).toBe(true);
     expect(session.active.sheets[0]!.pageSetup?.rowBreaks).toEqual([10]);
   });
+
+  it('renders overflowing cell text from page 1 onto page 2 instead of cutting it off', async () => {
+    const { renderPrintPageToCanvas } = await import('../../src/features/page-layout/print-renderer');
+    const longText = 'Example workbook — every figure here is invented sample data. Change anything on the Orders sheet and watch this page recalculate.';
+    const base = makeWorkbookWithSheets();
+    const sheet: SheetDocument = {
+      ...base.sheets[0]!,
+      name: 'Dashboard',
+      pageSetup: { paperSize: 'a4', orientation: 'portrait', colBreaks: [9] },
+      cells: [
+        { id: 'a2', row: 2, column: 1, content: { kind: 'text', value: longText } } as CellDocument,
+        { id: 'i2', row: 2, column: 9, content: { kind: 'blank' } } as CellDocument,
+        { id: 's5', row: 5, column: 19, content: { kind: 'text', value: 'End' } } as CellDocument,
+      ],
+    };
+    const wb: WorkbookDocument = { ...base, sheets: [sheet] };
+    const pages = buildPrintJobPages(wb, sheet.id, 'activeSheet');
+    expect(pages.length).toBeGreaterThanOrEqual(2);
+    const page2 = pages.find(p => p.pageSpec.extent.column === 9);
+    expect(page2).toBeDefined();
+
+    const drawnTexts: string[] = [];
+    const fakeCtx = {
+      setTransform: () => {},
+      fillRect: () => {},
+      strokeRect: () => {},
+      beginPath: () => {},
+      rect: () => {},
+      clip: () => {},
+      save: () => {},
+      restore: () => {},
+      translate: () => {},
+      scale: () => {},
+      moveTo: () => {},
+      lineTo: () => {},
+      stroke: () => {},
+      fill: () => {},
+      setLineDash: () => {},
+      measureText: (t: string) => ({ width: t.length * 7 }),
+      fillText: (t: string) => { drawnTexts.push(t); },
+      drawImage: () => {},
+      fillStyle: '#000',
+      strokeStyle: '#000',
+      lineWidth: 1,
+      font: '11px sans-serif',
+      textAlign: 'left',
+      textBaseline: 'alphabetic',
+      globalAlpha: 1,
+    };
+    const fakeCanvas = {
+      width: 0,
+      height: 0,
+      getContext: () => fakeCtx,
+    } as unknown as HTMLCanvasElement;
+
+    renderPrintPageToCanvas(fakeCanvas, page2!, { workbook: wb }, 1);
+    expect(drawnTexts).toContain(longText);
+  });
 });

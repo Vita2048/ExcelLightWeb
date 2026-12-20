@@ -491,7 +491,7 @@ export function PageSetupDialog({
       >
         <div className="el-dialog-tabpane page-setup-tabpane">
           {/* PAGE TAB */}
-          <div role="tabpanel" id={`${idPrefix}-panel-Page`} aria-labelledby={`${idPrefix}-Page`} hidden={tab !== 'Page'} className="page-setup-page-tab">
+          <div role="tabpanel" id={`${idPrefix}-panel-Page`} aria-labelledby={`${idPrefix}-Page`} aria-hidden={tab !== 'Page'} inert={tab !== 'Page'} className={`page-setup-tab page-setup-page-tab${tab !== 'Page' ? ' is-inactive' : ''}`}>
             <section>
               <h3 className="el-dialog-section-title">Orientation</h3>
               <div className="page-setup-orient-row">
@@ -621,7 +621,7 @@ export function PageSetupDialog({
           </div>
 
           {/* MARGINS TAB */}
-          <div role="tabpanel" id={`${idPrefix}-panel-Margins`} aria-labelledby={`${idPrefix}-Margins`} hidden={tab !== 'Margins'} className="page-setup-margins-tab">
+          <div role="tabpanel" id={`${idPrefix}-panel-Margins`} aria-labelledby={`${idPrefix}-Margins`} aria-hidden={tab !== 'Margins'} inert={tab !== 'Margins'} className={`page-setup-tab page-setup-margins-tab${tab !== 'Margins' ? ' is-inactive' : ''}`}>
             <div className="page-setup-margins-spatial">
               <div className="page-setup-margins-top">
                 <label className="page-setup-margin-field">
@@ -764,7 +764,7 @@ export function PageSetupDialog({
           </div>
 
           {/* HEADER/FOOTER TAB */}
-          <div role="tabpanel" id={`${idPrefix}-panel-Header/Footer`} aria-labelledby={`${idPrefix}-Header/Footer`} hidden={tab !== 'Header/Footer'} className="page-setup-hf-tab">
+          <div role="tabpanel" id={`${idPrefix}-panel-Header/Footer`} aria-labelledby={`${idPrefix}-Header/Footer`} aria-hidden={tab !== 'Header/Footer'} inert={tab !== 'Header/Footer'} className={`page-setup-tab page-setup-hf-tab${tab !== 'Header/Footer' ? ' is-inactive' : ''}`}>
             <div className="page-setup-hf-preview" aria-label="Header preview">
               <span>{expandHeaderFooterText(hf.oddHeader?.left ?? '', previewCtx)}</span>
               <span className="page-setup-hf-preview-center">{expandHeaderFooterText(hf.oddHeader?.center ?? '', previewCtx)}</span>
@@ -873,7 +873,7 @@ export function PageSetupDialog({
           </div>
 
           {/* SHEET TAB */}
-          <div role="tabpanel" id={`${idPrefix}-panel-Sheet`} aria-labelledby={`${idPrefix}-Sheet`} hidden={tab !== 'Sheet'} className="page-setup-sheet-tab">
+          <div role="tabpanel" id={`${idPrefix}-panel-Sheet`} aria-labelledby={`${idPrefix}-Sheet`} aria-hidden={tab !== 'Sheet'} inert={tab !== 'Sheet'} className={`page-setup-tab page-setup-sheet-tab${tab !== 'Sheet' ? ' is-inactive' : ''}`}>
             <label className="page-setup-range-row">
               <span>Print area:</span>
               <input

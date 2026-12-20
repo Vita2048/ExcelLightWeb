@@ -225,4 +225,15 @@ describe('validateWorkbook pageSetup checks', () => {
     expect(() => validateWorkbook(workbookWithSetup({ sheetOptions: { printComments: 'bogus' as 'none' } }))).toThrow();
     expect(() => validateWorkbook(workbookWithSetup({ sheetOptions: { cellErrorsAs: 'bogus' as 'displayed' } }))).toThrow();
   });
+
+  it('expands &[Path] to empty string so raw tokens never appear in browser preview or print', () => {
+    expect(
+      expandHeaderFooterText('&[Path]&[File]', {
+        page: 1,
+        pages: 2,
+        tabName: 'Sheet1',
+        fileName: 'Budget.xlsx',
+      }),
+    ).toBe('Budget.xlsx');
+  });
 });

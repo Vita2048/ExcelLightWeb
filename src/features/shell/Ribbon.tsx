@@ -36,6 +36,7 @@ import { DrawRibbon, type DrawRibbonProps } from '../draw/DrawRibbon';
 import { PageLayoutRibbon, type PageLayoutRibbonProps } from '../page-layout/PageLayoutRibbon';
 import { InsertSparklinesRibbon } from '../sparklines/InsertSparklinesRibbon';
 import { SparklineRibbon, type SparklineRibbonProps } from '../sparklines/SparklineRibbon';
+import { HeaderFooterRibbon, type HeaderFooterRibbonProps } from '../page-layout/HeaderFooterRibbon';
 import { ChartDesignRibbon, type ChartDesignRibbonProps } from '../charts/ChartDesignRibbon';
 import { ChartFormatRibbon, type ChartFormatRibbonProps } from '../charts/ChartFormatRibbon';
 import type { ChartDialogCategory, ComboPresetId } from '../charts/chart-catalog';
@@ -113,6 +114,7 @@ interface RibbonProps {
   readonly onInsertSparkline?: (type: SparklineType) => void;
   readonly onInsertHyperlink?: () => void;
   readonly sparklineRibbon?: SparklineRibbonProps;
+  readonly headerFooterRibbon?: HeaderFooterRibbonProps | undefined;
   readonly chartRibbon?: Omit<ChartDesignRibbonProps, never> & Omit<ChartFormatRibbonProps, never>;
   readonly pictureRibbon?: PictureFormatRibbonProps;
   readonly shapeRibbon?: ShapeFormatRibbonProps;
@@ -388,7 +390,7 @@ function AutoSum({ onEdit }: { onEdit: RibbonProps['onEdit'] }) {
 
 export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBackstage, onFocusGrid, onAlign, onMerge, merged, view, onView, onZoomToSelection, onZoomDialog, frozen, onFreeze, onEdit, hasRichClipboard = false, canPaste = true, onPasteSpecial, onStructure, calculationMode,
   onCalculationMode, onCalculate, pythonOpen, onPython, recentFunctions, onInsertFunction, onOpenInsertFunctionDialog, cell, style = cell?.style, fontMixed, onNumberFormat, onAppearance, onStepFontSize, onAppearanceError, onFormatDialog, painter, onPainter, borders, conditionalFormatting,
-  activeTable, onTableRename, onTableResize, onTableChangeDesign, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onInsertPictureFile, onSelectShapeTool, activeShapeToolId, onRecommendedCharts, onAllCharts, onInsertSparkline, onInsertHyperlink, sparklineRibbon, chartRibbon, pictureRibbon, shapeRibbon, drawRibbon, pageLayout, onExitDrawTab, selectionPaneOpen, onToggleSelectionPane, selectObjectsMode, onToggleSelectObjects, pivotRibbon,
+  activeTable, onTableRename, onTableResize, onTableChangeDesign, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onInsertPictureFile, onSelectShapeTool, activeShapeToolId, onRecommendedCharts, onAllCharts, onInsertSparkline, onInsertHyperlink, sparklineRibbon, headerFooterRibbon, chartRibbon, pictureRibbon, shapeRibbon, drawRibbon, pageLayout, onExitDrawTab, selectionPaneOpen, onToggleSelectionPane, selectObjectsMode, onToggleSelectObjects, pivotRibbon,
   definedNames, activeSheetId, onNameManagerClick, onDefineNameClick, onApplyNamesClick, onUseInFormula, onPasteNamesClick, onCreateFromSelectionClick,
   filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter, onFlashFill, onRemoveDuplicates, onTextToColumns, outline, onFind, onReplace, dataValidation, comments, auditing }: RibbonProps) {
   const [active, setActive] = useState<string>('Home');
@@ -399,6 +401,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
   const [trackedChartId, setTrackedChartId] = useState<string | undefined>(undefined);
   const [knownCharts, setKnownCharts] = useState<ReadonlySet<string>>(() => new Set());
   const [trackedSparklineId, setTrackedSparklineId] = useState<string | undefined>(undefined);
+  const [trackedHeaderFooter, setTrackedHeaderFooter] = useState(false);
   const [knownSparklines, setKnownSparklines] = useState<ReadonlySet<string>>(() => new Set());
   const [trackedPictureId, setTrackedPictureId] = useState<string | undefined>(undefined);
   const [knownPictures, setKnownPictures] = useState<ReadonlySet<string>>(() => new Set());
@@ -431,6 +434,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
   const currentPivotId = pivotRibbon?.pivot.id;
   const currentChartId = chartRibbon?.chart.id;
   const currentSparklineId = sparklineRibbon?.group.id;
+  const currentHeaderFooter = headerFooterRibbon !== undefined;
   const currentPictureId = pictureRibbon?.picture.id;
   const currentShapeId = shapeRibbon?.primaryId ?? shapeRibbon?.primaryDrawing?.id ?? shapeRibbon?.activeInk?.id;
   // Switch contextual tabs during render so the panel never paints one frame hidden and shifts the grid.
@@ -515,6 +519,14 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
     }
     setTrackedSparklineId(currentSparklineId);
   }
+  if (currentHeaderFooter !== trackedHeaderFooter) {
+    if (currentHeaderFooter) {
+      nextActive = 'Header & Footer';
+    } else if (active === 'Header & Footer') {
+      nextActive = lastNonContextualTab.current;
+    }
+    setTrackedHeaderFooter(currentHeaderFooter);
+  }
   if (currentPictureId !== trackedPictureId) {
     const priorPictureId = trackedPictureId;
     if (priorPictureId !== undefined) {
@@ -561,6 +573,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
     ...(pictureRibbon ? ['Picture Format'] : []),
     ...(shapeRibbon ? ['Shape Format'] : []),
     ...(sparklineRibbon ? ['Sparkline'] : []),
+    ...(headerFooterRibbon ? ['Header & Footer'] : []),
   ];
 
   useEffect(() => {
@@ -581,7 +594,8 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
       name !== 'Format' &&
       name !== 'Picture Format' &&
       name !== 'Shape Format' &&
-      name !== 'Sparkline'
+      name !== 'Sparkline' &&
+      name !== 'Header & Footer'
     ) {
       lastNonContextualTab.current = name;
     }
@@ -645,7 +659,8 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
                 name === 'Format' ||
                 name === 'Picture Format' ||
                 name === 'Shape Format' ||
-                name === 'Sparkline'
+                name === 'Sparkline' ||
+                name === 'Header & Footer'
                   ? 'ribbon-tab-contextual'
                   : undefined
               }
@@ -768,6 +783,8 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
             <DrawRibbon {...drawRibbon} />
           ) : name === 'Sparkline' && sparklineRibbon ? (
             <SparklineRibbon {...sparklineRibbon} />
+          ) : name === 'Header & Footer' && headerFooterRibbon ? (
+            <HeaderFooterRibbon {...headerFooterRibbon} />
           ) : name === 'Insert' ? (
             <>
               <fieldset>
