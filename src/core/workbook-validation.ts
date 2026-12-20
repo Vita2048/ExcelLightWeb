@@ -661,12 +661,14 @@ function validateHeaderFooter(hf: PageHeaderFooter | undefined): void {
   if (hf === undefined) return;
   requireDocument(typeof hf === 'object' && hf !== null && !Array.isArray(hf), 'Invalid header/footer settings.');
   const allowed = new Set([
-    'differentOddEven', 'differentFirst',
+    'differentOddEven', 'differentFirst', 'scaleWithDoc', 'alignWithMargins',
     'oddHeader', 'oddFooter', 'evenHeader', 'evenFooter', 'firstHeader', 'firstFooter',
   ]);
   requireDocument(Object.keys(hf).every(k => allowed.has(k)), 'Invalid header/footer property.');
   requireDocument(hf.differentOddEven === undefined || typeof hf.differentOddEven === 'boolean', 'Invalid differentOddEven.');
   requireDocument(hf.differentFirst === undefined || typeof hf.differentFirst === 'boolean', 'Invalid differentFirst.');
+  requireDocument(hf.scaleWithDoc === undefined || typeof hf.scaleWithDoc === 'boolean', 'Invalid scaleWithDoc.');
+  requireDocument(hf.alignWithMargins === undefined || typeof hf.alignWithMargins === 'boolean', 'Invalid alignWithMargins.');
   validateHeaderFooterSection(hf.oddHeader, 'headerFooter.oddHeader');
   validateHeaderFooterSection(hf.oddFooter, 'headerFooter.oddFooter');
   validateHeaderFooterSection(hf.evenHeader, 'headerFooter.evenHeader');
@@ -690,10 +692,18 @@ function validatePageSetup(setup: SheetPageSetup | undefined): void {
   if (setup === undefined) return;
   requireDocument(typeof setup === 'object' && setup !== null && !Array.isArray(setup), 'Invalid page setup.');
   const allowed = new Set([
-    'orientation', 'paperSize', 'margins', 'scaleMode', 'printArea',
-    'printTitles', 'rowBreaks', 'colBreaks', 'headerFooter', 'sheetOptions',
+    'orientation', 'paperSize', 'margins', 'scaleMode', 'printQualityDpi', 'firstPageNumber',
+    'printArea', 'printTitles', 'rowBreaks', 'colBreaks', 'headerFooter', 'sheetOptions',
   ]);
   requireDocument(Object.keys(setup).every(k => allowed.has(k)), 'Invalid page setup property.');
+  if (setup.printQualityDpi !== undefined) {
+    requireDocument(Number.isInteger(setup.printQualityDpi) && inRange(setup.printQualityDpi, 72, 2400),
+      'Print quality must be an integer between 72 and 2400 dpi.');
+  }
+  if (setup.firstPageNumber !== undefined) {
+    requireDocument(Number.isInteger(setup.firstPageNumber) && inRange(setup.firstPageNumber, 1, 9999),
+      'First page number must be an integer between 1 and 9999.');
+  }
   if (setup.orientation !== undefined) {
     requireDocument(setup.orientation === 'portrait' || setup.orientation === 'landscape', 'Invalid page orientation.');
   }
@@ -753,12 +763,17 @@ function validatePageSetup(setup: SheetPageSetup | undefined): void {
     const so = setup.sheetOptions;
     requireDocument(typeof so === 'object' && so !== null && !Array.isArray(so), 'Invalid sheet print options.');
     const soAllowed = new Set([
-      'printGridlines', 'printHeadings', 'centerHorizontally', 'centerVertically', 'pageOrder', 'blackAndWhite',
+      'printGridlines', 'printHeadings', 'centerHorizontally', 'centerVertically',
+      'pageOrder', 'blackAndWhite', 'draftQuality', 'printComments', 'cellErrorsAs',
     ]);
     requireDocument(Object.keys(so).every(k => soAllowed.has(k)), 'Invalid sheet print option property.');
-    for (const key of ['printGridlines', 'printHeadings', 'centerHorizontally', 'centerVertically', 'blackAndWhite'] as const) {
+    for (const key of ['printGridlines', 'printHeadings', 'centerHorizontally', 'centerVertically', 'blackAndWhite', 'draftQuality'] as const) {
       requireDocument(so[key] === undefined || typeof so[key] === 'boolean', `Invalid sheetOptions.${key}.`);
     }
+    requireDocument(so.printComments === undefined || ['none', 'atEnd', 'asDisplayed'].includes(so.printComments),
+      'Invalid sheetOptions.printComments.');
+    requireDocument(so.cellErrorsAs === undefined || ['displayed', 'blank', 'dash', 'na'].includes(so.cellErrorsAs),
+      'Invalid sheetOptions.cellErrorsAs.');
     requireDocument(so.pageOrder === undefined || so.pageOrder === 'downThenOver' || so.pageOrder === 'overThenDown',
       'Invalid sheetOptions.pageOrder.');
   }

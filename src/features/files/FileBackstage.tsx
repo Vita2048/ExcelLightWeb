@@ -1,11 +1,14 @@
 import { useEffect, useId, useState } from 'react';
 import type { LocalWorkspaceRecord } from '../../persistence/local';
+import { FilePrintPane, type FilePrintPaneProps } from '../page-layout/FilePrintPane';
 
-export type FileAction = 'new' | 'example' | 'exampleSales' | 'open' | 'save' | 'saveAs' | 'export' | 'close' | 'options';
+export type FileAction = 'new' | 'example' | 'exampleSales' | 'open' | 'save' | 'saveAs' | 'print' | 'export' | 'close' | 'options';
+export type FileBackstagePage = 'home' | 'print' | 'account';
 
-export function FileBackstage({ open, busy, recent, activeWorkspaceId, storageError,
-  userName, onUserNameChange, onAction, onBack, onRecent, onRemoveRecent }: {
+export function FileBackstage({ open, initialPage = 'home', busy, recent, activeWorkspaceId, storageError,
+  userName, onUserNameChange, onAction, onBack, onRecent, onRemoveRecent, printProps }: {
   readonly open: boolean;
+  readonly initialPage?: FileBackstagePage;
   readonly busy: boolean;
   readonly recent: readonly LocalWorkspaceRecord[];
   readonly activeWorkspaceId: string;
@@ -16,18 +19,30 @@ export function FileBackstage({ open, busy, recent, activeWorkspaceId, storageEr
   readonly onBack: () => void;
   readonly onRecent: (record: LocalWorkspaceRecord) => void;
   readonly onRemoveRecent: (record: LocalWorkspaceRecord) => void;
+  readonly printProps?: FilePrintPaneProps;
 }) {
-  const [page, setPage] = useState<'home' | 'account'>('home');
+  const [page, setPage] = useState<FileBackstagePage>(initialPage);
   const userNameId = useId();
   useEffect(() => {
-    if (open) setPage('home');
-  }, [open]);
+    if (open) setPage(initialPage);
+  }, [open, initialPage]);
+  useEffect(() => {
+    if (!open) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onBack();
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onBack]);
   if (!open) return null;
   const commands: readonly [FileAction, string][] = [
     ['new', 'New'], ['open', 'Open'], ['save', 'Save'], ['saveAs', 'Save As'],
-    ['export', 'Export'], ['close', 'Close'],
+    ['print', 'Print'], ['export', 'Export'], ['close', 'Close'],
   ];
-  return <div className="file-backstage" role="dialog" aria-modal="true" aria-label="File Home">
+  return <div className="file-backstage" role="dialog" aria-modal="true" aria-label={page === 'print' ? 'Print' : 'File Home'}>
     <nav className="file-backstage-nav" aria-label="File commands">
       <button type="button" className="file-back" autoFocus onClick={onBack}>‹ <span>Back</span></button>
       <button type="button" className={page === 'home' ? 'file-home-nav' : undefined}
@@ -35,14 +50,24 @@ export function FileBackstage({ open, busy, recent, activeWorkspaceId, storageEr
         onClick={() => setPage('home')}>Home</button>
       <div className="file-command-list">
         {commands.map(([action, label]) => <button key={action} type="button" disabled={busy}
-          onClick={() => onAction(action)}>{label}</button>)}
+          className={action === 'print' && page === 'print' ? 'file-home-nav' : undefined}
+          {...(action === 'print' && page === 'print' && { 'aria-current': 'page' as const })}
+          onClick={() => {
+            if (action === 'print' && printProps) {
+              setPage('print');
+            } else {
+              onAction(action);
+            }
+          }}>{label}</button>)}
       </div>
       <button type="button" className={'file-account-nav' + (page === 'account' ? ' file-home-nav' : '')}
         {...(page === 'account' && { 'aria-current': 'page' as const })}
         disabled={busy} onClick={() => setPage('account')}>Account</button>
       <button type="button" className="file-options" disabled={busy} onClick={() => onAction('options')}>Options</button>
     </nav>
-    {page === 'account' ? (
+    {page === 'print' && printProps ? (
+      <FilePrintPane {...printProps} />
+    ) : page === 'account' ? (
       <section className="file-home-page file-account-page" aria-label="Account">
         <h1>Account</h1>
         <div className="file-account-section">

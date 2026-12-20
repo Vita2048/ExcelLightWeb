@@ -7,17 +7,24 @@ import {
   parseRepeatColumns,
   parseRepeatRows,
 } from '../../application/page-setup-commands';
+import { detectMeasurementUnit } from './measurement-unit';
 import {
   expandHeaderFooterText,
+  formatPaperDimensions,
   headerFooterTokens,
+  inchesToUnit,
   pageSetupLimits,
   paperSizes,
+  printQualityOptions,
   resolvePageSetup,
+  unitToInches,
   type HeaderFooterSection,
   type PageHeaderFooter,
   type PageOrder,
   type PageOrientation,
   type PaperSizeCode,
+  type PrintCellErrorsMode,
+  type PrintCommentsMode,
   type SheetPageSetup,
 } from '../../core/page-setup';
 import { DialogActions, DialogTabs, ModalDialog } from '../dialogs';
@@ -219,6 +226,7 @@ export interface PageSetupDialogProps {
   readonly sheetName: string;
   readonly pageSetup?: SheetPageSetup | undefined;
   readonly initialTab: PageSetupDialogTab;
+  readonly locale?: string | undefined;
   readonly rangePicking?: boolean;
   readonly printAreaDraft?: string | undefined;
   readonly repeatRowsDraft?: string | undefined;
@@ -226,6 +234,7 @@ export interface PageSetupDialogProps {
   readonly onPickPrintArea: (current: string) => void;
   readonly onPickRepeatRows: (current: string) => void;
   readonly onPickRepeatCols: (current: string) => void;
+  readonly onPrintPreview?: ((setup: SheetPageSetup | undefined) => void) | undefined;
   readonly onSubmit: (setup: SheetPageSetup | undefined) => void;
   readonly onCancel: () => void;
 }
@@ -234,6 +243,7 @@ export function PageSetupDialog({
   sheetName,
   pageSetup,
   initialTab,
+  locale,
   rangePicking = false,
   printAreaDraft,
   repeatRowsDraft,
@@ -241,10 +251,16 @@ export function PageSetupDialog({
   onPickPrintArea,
   onPickRepeatRows,
   onPickRepeatCols,
+  onPrintPreview,
   onSubmit,
   onCancel,
 }: PageSetupDialogProps) {
   const resolved = resolvePageSetup(pageSetup);
+  const unit = detectMeasurementUnit(locale);
+  const maxMarginDisplay = unit === 'cm'
+    ? Math.round(pageSetupLimits.maxMarginInches * 2.54 * 100) / 100
+    : pageSetupLimits.maxMarginInches;
+  const marginStep = unit === 'cm' ? 0.1 : 0.05;
   const idPrefix = useId();
   const [tab, setTab] = useState<PageSetupDialogTab>(initialTab);
   const [error, setError] = useState('');
@@ -263,15 +279,19 @@ export function PageSetupDialog({
   const [fitHeight, setFitHeight] = useState(
     String(resolved.scaleMode.kind === 'fitTo' ? resolved.scaleMode.height : 1),
   );
+  const [printQualityDpi, setPrintQualityDpi] = useState(resolved.printQualityDpi);
+  const [firstPageNumberText, setFirstPageNumberText] = useState(
+    resolved.firstPageNumber !== undefined ? String(resolved.firstPageNumber) : 'Auto',
+  );
 
-  // Margins tab state
+  // Margins tab state (stored in display unit: cm or in)
   const [margins, setMargins] = useState({
-    top: String(resolved.margins.top),
-    bottom: String(resolved.margins.bottom),
-    left: String(resolved.margins.left),
-    right: String(resolved.margins.right),
-    header: String(resolved.margins.header),
-    footer: String(resolved.margins.footer),
+    top: String(inchesToUnit(resolved.margins.top, unit)),
+    bottom: String(inchesToUnit(resolved.margins.bottom, unit)),
+    left: String(inchesToUnit(resolved.margins.left, unit)),
+    right: String(inchesToUnit(resolved.margins.right, unit)),
+    header: String(inchesToUnit(resolved.margins.header, unit)),
+    footer: String(inchesToUnit(resolved.margins.footer, unit)),
   });
   const [centerHorizontally, setCenterHorizontally] = useState(resolved.sheetOptions.centerHorizontally);
   const [centerVertically, setCenterVertically] = useState(resolved.sheetOptions.centerVertically);
@@ -286,6 +306,9 @@ export function PageSetupDialog({
   const [printGridlines, setPrintGridlines] = useState(resolved.sheetOptions.printGridlines);
   const [printHeadings, setPrintHeadings] = useState(resolved.sheetOptions.printHeadings);
   const [blackAndWhite, setBlackAndWhite] = useState(resolved.sheetOptions.blackAndWhite);
+  const [draftQuality, setDraftQuality] = useState(resolved.sheetOptions.draftQuality);
+  const [printComments, setPrintComments] = useState<PrintCommentsMode>(resolved.sheetOptions.printComments);
+  const [cellErrorsAs, setCellErrorsAs] = useState<PrintCellErrorsMode>(resolved.sheetOptions.cellErrorsAs);
   const [pageOrder, setPageOrder] = useState<PageOrder>(resolved.sheetOptions.pageOrder);
 
   useEffect(() => {
@@ -300,9 +323,9 @@ export function PageSetupDialog({
     if (repeatColsDraft !== undefined) setRepeatColsText(repeatColsDraft);
   }, [repeatColsDraft]);
 
-  function handleCommit() {
+  function buildValidatedSetup(): SheetPageSetup | null {
     setError('');
-    const parsedMargins = {
+    const rawMargins = {
       top: Number(margins.top),
       bottom: Number(margins.bottom),
       left: Number(margins.left),
@@ -310,13 +333,21 @@ export function PageSetupDialog({
       header: Number(margins.header),
       footer: Number(margins.footer),
     };
-    for (const [key, val] of Object.entries(parsedMargins)) {
-      if (!Number.isFinite(val) || val < 0 || val > pageSetupLimits.maxMarginInches) {
+    for (const [key, val] of Object.entries(rawMargins)) {
+      if (!Number.isFinite(val) || val < 0 || val > maxMarginDisplay) {
         setTab('Margins');
-        setError(`Margin "${key}" must be between 0 and ${pageSetupLimits.maxMarginInches} inches.`);
-        return;
+        setError(`Margin "${key}" must be between 0 and ${maxMarginDisplay} ${unit}.`);
+        return null;
       }
     }
+    const parsedMargins = {
+      top: unitToInches(rawMargins.top, unit),
+      bottom: unitToInches(rawMargins.bottom, unit),
+      left: unitToInches(rawMargins.left, unit),
+      right: unitToInches(rawMargins.right, unit),
+      header: unitToInches(rawMargins.header, unit),
+      footer: unitToInches(rawMargins.footer, unit),
+    };
 
     let scaleMode: SheetPageSetup['scaleMode'];
     if (scaleKind === 'percent') {
@@ -324,7 +355,7 @@ export function PageSetupDialog({
       if (!Number.isInteger(p) || p < pageSetupLimits.minScale || p > pageSetupLimits.maxScale) {
         setTab('Page');
         setError(`Scaling must be between ${pageSetupLimits.minScale}% and ${pageSetupLimits.maxScale}%.`);
-        return;
+        return null;
       }
       scaleMode = { kind: 'percent', percent: p };
     } else {
@@ -334,37 +365,51 @@ export function PageSetupDialog({
           !Number.isInteger(h) || h < 0 || h > pageSetupLimits.maxFitPages) {
         setTab('Page');
         setError(`Fit-to page counts must be between 0 and ${pageSetupLimits.maxFitPages}.`);
-        return;
+        return null;
       }
       scaleMode = { kind: 'fitTo', width: w, height: h };
+    }
+
+    let firstPageNumber: number | undefined;
+    const fpTrim = firstPageNumberText.trim();
+    if (fpTrim && fpTrim.toLowerCase() !== 'auto') {
+      const fp = Number.parseInt(fpTrim, 10);
+      if (!/^\d+$/.test(fpTrim) || !Number.isInteger(fp) || fp < 1 || fp > 9999) {
+        setTab('Page');
+        setError('First page number must be "Auto" or an integer between 1 and 9999.');
+        return null;
+      }
+      firstPageNumber = fp;
     }
 
     const parsedArea = parsePrintAreaAddress(printAreaText);
     if (parsedArea === 'invalid') {
       setTab('Sheet');
       setError('Print area must be a valid cell reference or range (e.g. $A$1:$D$20).');
-      return;
+      return null;
     }
 
     const parsedRows = parseRepeatRows(repeatRowsText);
     if (parsedRows === 'invalid') {
       setTab('Sheet');
       setError('Rows to repeat at top must be a row range (e.g. $1:$2).');
-      return;
+      return null;
     }
 
     const parsedCols = parseRepeatColumns(repeatColsText);
     if (parsedCols === 'invalid') {
       setTab('Sheet');
       setError('Columns to repeat at left must be a column range (e.g. $A:$B).');
-      return;
+      return null;
     }
 
-    const nextSetup: SheetPageSetup = {
+    return {
       orientation,
       paperSize,
       margins: parsedMargins,
       scaleMode,
+      printQualityDpi,
+      ...(firstPageNumber !== undefined ? { firstPageNumber } : {}),
       ...(parsedArea ? { printArea: parsedArea } : {}),
       ...(parsedRows || parsedCols
         ? {
@@ -384,9 +429,21 @@ export function PageSetupDialog({
         centerVertically,
         pageOrder,
         blackAndWhite,
+        draftQuality,
+        printComments,
+        cellErrorsAs,
       },
     };
-    onSubmit(nextSetup);
+  }
+
+  function handleCommit() {
+    const nextSetup = buildValidatedSetup();
+    if (nextSetup) onSubmit(nextSetup);
+  }
+
+  function handlePrintPreview() {
+    const nextSetup = buildValidatedSetup();
+    if (nextSetup) onPrintPreview?.(nextSetup);
   }
 
   const previewCtx = { page: 1, pages: 3, tabName: sheetName, fileName: 'Workbook' };
@@ -416,6 +473,12 @@ export function PageSetupDialog({
         }
         footer={
           <DialogActions
+            leftSlot={onPrintPreview ? (
+              <div className="page-setup-footer-shortcuts">
+                <button type="button" onClick={handlePrintPreview}>Print...</button>
+                <button type="button" onClick={handlePrintPreview}>Print Preview</button>
+              </div>
+            ) : undefined}
             onCancel={onCancel}
             confirmLabel="OK"
           />
@@ -524,10 +587,36 @@ export function PageSetupDialog({
               >
                 {paperSizes.map(p => (
                   <option key={p.code} value={p.code}>
-                    {p.label} ({p.dimensionsLabel})
+                    {p.label} ({formatPaperDimensions(p, unit, locale)})
                   </option>
                 ))}
               </select>
+            </label>
+
+            <label className="page-setup-field-row">
+              <span>Print quality:</span>
+              <select
+                aria-label="Print quality"
+                value={printQualityDpi}
+                onChange={e => setPrintQualityDpi(Number(e.currentTarget.value))}
+              >
+                {printQualityOptions.map(dpi => (
+                  <option key={dpi} value={dpi}>
+                    {dpi} dpi
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="page-setup-field-row">
+              <span>First page number:</span>
+              <input
+                type="text"
+                className="page-setup-first-page-input"
+                aria-label="First page number"
+                value={firstPageNumberText}
+                onChange={e => setFirstPageNumberText(e.currentTarget.value)}
+              />
             </label>
           </div>
 
@@ -540,9 +629,9 @@ export function PageSetupDialog({
                   <input
                     type="number"
                     aria-label="Top margin"
-                    step={0.05}
+                    step={marginStep}
                     min={0}
-                    max={pageSetupLimits.maxMarginInches}
+                    max={maxMarginDisplay}
                     value={margins.top}
                     onChange={e => {
                       const val = e.currentTarget.value;
@@ -555,9 +644,9 @@ export function PageSetupDialog({
                   <input
                     type="number"
                     aria-label="Header margin"
-                    step={0.05}
+                    step={marginStep}
                     min={0}
-                    max={pageSetupLimits.maxMarginInches}
+                    max={maxMarginDisplay}
                     value={margins.header}
                     onChange={e => {
                       const val = e.currentTarget.value;
@@ -573,9 +662,9 @@ export function PageSetupDialog({
                   <input
                     type="number"
                     aria-label="Left margin"
-                    step={0.05}
+                    step={marginStep}
                     min={0}
-                    max={pageSetupLimits.maxMarginInches}
+                    max={maxMarginDisplay}
                     value={margins.left}
                     onChange={e => {
                       const val = e.currentTarget.value;
@@ -589,10 +678,10 @@ export function PageSetupDialog({
                     <div
                       className="page-setup-margin-content"
                       style={{
-                        top: `${Math.min(35, Number(margins.top || 0) * 16)}%`,
-                        bottom: `${Math.min(35, Number(margins.bottom || 0) * 16)}%`,
-                        left: `${Math.min(35, Number(margins.left || 0) * 16)}%`,
-                        right: `${Math.min(35, Number(margins.right || 0) * 16)}%`,
+                        top: `${Math.min(35, unitToInches(Number(margins.top || 0), unit) * 16)}%`,
+                        bottom: `${Math.min(35, unitToInches(Number(margins.bottom || 0), unit) * 16)}%`,
+                        left: `${Math.min(35, unitToInches(Number(margins.left || 0), unit) * 16)}%`,
+                        right: `${Math.min(35, unitToInches(Number(margins.right || 0), unit) * 16)}%`,
                         justifyContent: centerHorizontally ? 'center' : 'flex-start',
                         alignItems: centerVertically ? 'center' : 'flex-start',
                       }}
@@ -607,9 +696,9 @@ export function PageSetupDialog({
                   <input
                     type="number"
                     aria-label="Right margin"
-                    step={0.05}
+                    step={marginStep}
                     min={0}
-                    max={pageSetupLimits.maxMarginInches}
+                    max={maxMarginDisplay}
                     value={margins.right}
                     onChange={e => {
                       const val = e.currentTarget.value;
@@ -625,9 +714,9 @@ export function PageSetupDialog({
                   <input
                     type="number"
                     aria-label="Bottom margin"
-                    step={0.05}
+                    step={marginStep}
                     min={0}
-                    max={pageSetupLimits.maxMarginInches}
+                    max={maxMarginDisplay}
                     value={margins.bottom}
                     onChange={e => {
                       const val = e.currentTarget.value;
@@ -640,9 +729,9 @@ export function PageSetupDialog({
                   <input
                     type="number"
                     aria-label="Footer margin"
-                    step={0.05}
+                    step={marginStep}
                     min={0}
-                    max={pageSetupLimits.maxMarginInches}
+                    max={maxMarginDisplay}
                     value={margins.footer}
                     onChange={e => {
                       const val = e.currentTarget.value;
@@ -739,7 +828,7 @@ export function PageSetupDialog({
               <span className="page-setup-hf-preview-right">{expandHeaderFooterText(hf.oddFooter?.right ?? '', previewCtx)}</span>
             </div>
 
-            <div className="page-setup-check-stack">
+            <div className="page-setup-check-grid">
               <label>
                 <input
                   type="checkbox"
@@ -753,12 +842,32 @@ export function PageSetupDialog({
               <label>
                 <input
                   type="checkbox"
+                  checked={hf.scaleWithDoc !== false}
+                  onChange={e => {
+                    const checked = e.currentTarget.checked;
+                    setHf(prev => ({ ...prev, scaleWithDoc: checked }));
+                  }}
+                /> Scale with document
+              </label>
+              <label>
+                <input
+                  type="checkbox"
                   checked={Boolean(hf.differentFirst)}
                   onChange={e => {
                     const checked = e.currentTarget.checked;
                     setHf(prev => ({ ...prev, differentFirst: checked }));
                   }}
                 /> Different first page
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={hf.alignWithMargins !== false}
+                  onChange={e => {
+                    const checked = e.currentTarget.checked;
+                    setHf(prev => ({ ...prev, alignWithMargins: checked }));
+                  }}
+                /> Align with page margins
               </label>
             </div>
           </div>
@@ -831,13 +940,20 @@ export function PageSetupDialog({
 
             <section>
               <h3 className="el-dialog-section-title">Print</h3>
-              <div className="page-setup-check-stack">
+              <div className="page-setup-check-grid">
                 <label>
                   <input
                     type="checkbox"
                     checked={printGridlines}
                     onChange={e => setPrintGridlines(e.currentTarget.checked)}
                   /> Gridlines
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={printHeadings}
+                    onChange={e => setPrintHeadings(e.currentTarget.checked)}
+                  /> Row and column headings
                 </label>
                 <label>
                   <input
@@ -849,9 +965,36 @@ export function PageSetupDialog({
                 <label>
                   <input
                     type="checkbox"
-                    checked={printHeadings}
-                    onChange={e => setPrintHeadings(e.currentTarget.checked)}
-                  /> Row and column headings
+                    checked={draftQuality}
+                    onChange={e => setDraftQuality(e.currentTarget.checked)}
+                  /> Draft quality
+                </label>
+              </div>
+              <div className="page-setup-sheet-selects">
+                <label className="page-setup-inline-select">
+                  <span>Comments and notes:</span>
+                  <select
+                    aria-label="Comments and notes"
+                    value={printComments}
+                    onChange={e => setPrintComments(e.currentTarget.value as PrintCommentsMode)}
+                  >
+                    <option value="none">(None)</option>
+                    <option value="atEnd">At end of sheet</option>
+                    <option value="asDisplayed">As displayed on sheet</option>
+                  </select>
+                </label>
+                <label className="page-setup-inline-select">
+                  <span>Cell errors as:</span>
+                  <select
+                    aria-label="Cell errors as"
+                    value={cellErrorsAs}
+                    onChange={e => setCellErrorsAs(e.currentTarget.value as PrintCellErrorsMode)}
+                  >
+                    <option value="displayed">displayed</option>
+                    <option value="blank">&lt;blank&gt;</option>
+                    <option value="dash">--</option>
+                    <option value="na">#N/A</option>
+                  </select>
                 </label>
               </div>
             </section>

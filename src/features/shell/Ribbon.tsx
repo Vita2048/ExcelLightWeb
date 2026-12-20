@@ -56,6 +56,7 @@ export interface SheetView {
   readonly formulaBar: boolean;
   readonly showFormulas: boolean;
   readonly zoom: number;
+  readonly workbookView: 'normal' | 'pageBreakPreview' | 'pageLayout';
 }
 
 interface RibbonProps {
@@ -827,6 +828,36 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
               </fieldset>
             </>
           ) : name === 'View' ? <>
+            <fieldset className="workbook-views-ribbon">
+              <legend>Workbook Views</legend>
+              <button
+                type="button"
+                className="ribbon-command ribbon-large workbook-view-button"
+                aria-pressed={view.workbookView === 'normal'}
+                onClick={() => { onView({ workbookView: 'normal' }); onFocusGrid?.(); }}
+              >
+                <RibbonGlyph name="Normal" size={30} />
+                <span>Normal</span>
+              </button>
+              <button
+                type="button"
+                className="ribbon-command ribbon-large workbook-view-button"
+                aria-pressed={view.workbookView === 'pageBreakPreview'}
+                onClick={() => { onView({ workbookView: 'pageBreakPreview' }); onFocusGrid?.(); }}
+              >
+                <RibbonGlyph name="Page Break Preview" size={30} />
+                <span>Page Break<br />Preview</span>
+              </button>
+              <button
+                type="button"
+                className="ribbon-command ribbon-large workbook-view-button"
+                aria-pressed={view.workbookView === 'pageLayout'}
+                onClick={() => { onView({ workbookView: 'pageLayout' }); onFocusGrid?.(); }}
+              >
+                <RibbonGlyph name="Page Layout" size={30} />
+                <span>Page<br />Layout</span>
+              </button>
+            </fieldset>
             <fieldset>
               <legend>Show</legend><div className="ribbon-stack view-checks">
               <label><input type="checkbox" checked={view.formulaBar}

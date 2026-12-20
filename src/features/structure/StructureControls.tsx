@@ -113,13 +113,14 @@ export interface StructureSubmenuAction {
   readonly onSelect: () => void;
 }
 
-export function StructureMenu({ x, y, actions, disabledActions, pasteSpecialActions, sparklineActions, commentActions, hyperlinkActions, onAction, onClose }: {
+export function StructureMenu({ x, y, actions, disabledActions, pasteSpecialActions, sparklineActions, commentActions, hyperlinkActions, pageBreakActions, onAction, onClose }: {
   x: number; y: number; actions: readonly StructureAction[];
   disabledActions?: readonly StructureAction[] | undefined;
   pasteSpecialActions?: readonly StructureSubmenuAction[] | undefined;
   sparklineActions?: readonly StructureSubmenuAction[] | undefined;
   commentActions?: readonly StructureSubmenuAction[] | undefined;
   hyperlinkActions?: readonly StructureSubmenuAction[] | undefined;
+  pageBreakActions?: readonly StructureSubmenuAction[] | undefined;
   onAction: (action: StructureAction) => void; onClose: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -245,6 +246,24 @@ export function StructureMenu({ x, y, actions, disabledActions, pasteSpecialActi
           <span className="ribbon-submenu-chevron" aria-hidden="true" />
         </button>
       )}
+      {pageBreakActions && pageBreakActions.length > 0 && <>
+        <div className="structure-menu-separator" role="separator" />
+        {pageBreakActions.map(item => (
+          <button
+            key={item.label}
+            type="button"
+            className="structure-menu-with-icon"
+            disabled={item.disabled}
+            onClick={() => {
+              onClose();
+              item.onSelect();
+            }}
+          >
+            {item.icon && <RibbonGlyph name={item.icon} />}
+            <span>{item.label}</span>
+          </button>
+        ))}
+      </>}
     </div>
     {openSubmenu && activeSubmenuItems && (
       <div

@@ -7,20 +7,20 @@ Live status tracker for [ExpansionPlan.md](ExpansionPlan.md). Update after every
 | Sprint | Scope | Status | Verification | Date |
 | --- | --- | --- | --- | --- |
 | **4.1** | Page Setup Model, Commands, `.exlt` v1 Persistence & `Page Layout` Ribbon Tab | Done | `typecheck` exit 0; `vitest run` (`107/107` files, `2869` passed, `2` skipped, `0` failed); `npm run build` exit 0 (`73` files, `46.73 MiB` uncompressed / `34.28 MiB` gzip); Chromium E2E `page-layout`+`ribbon-parity` (`7/7` passed) | 2026-12-20 |
-| **4.2** | Page Break Preview, Print Preview & Browser Print / Export to PDF | Pending | — | — |
+| **4.2** | Page Break Preview, Print Preview & Browser Print / Export to PDF | Done | `typecheck` exit 0; `vitest run` (`108/108` files, `2877` passed, `2` skipped, `0` failed); `npm run build` exit 0 (`73` files, `46.78 MiB` uncompressed / `34.29 MiB` gzip); Chromium E2E `page-layout`+`ribbon-parity`+`files` (`23/23` passed) + `print-preview` (`2/2` passed after Backstage focus restore) | 2026-12-20 |
 | **4.3** | OOXML Page Setup, Breaks & Print Titles Interchange (`xlsx-import.ts`, `xlsx-export.ts`) | Pending | — | — |
 | **4.4** | Cell Protection Flags, Sheet & Workbook Protection Model, Commands & UI Enforcement (`Review → Protect`) | Pending | — | — |
 | **4.5** | OOXML `<sheetProtection>`, `<workbookProtection>` & Cell `<protection>` Round-Trip + Tier 4 Completion Gate | Pending | — | — |
 
 ## Current Baseline
 
-Latest baseline recorded on **2026-12-20** (after Sprint 4.1) for regression comparison:
+Latest baseline recorded on **2026-12-20** (after Sprint 4.2 Backstage Print & pagination parity update) for regression comparison:
 
 - `npm run typecheck` -> exit 0
-- `node C:/Temp/ExcelLightWeb/node_modules/vitest/vitest.mjs run` -> exit 0 (`107/107` files: `2869` passed, `2` pre-existing skipped in `tests/parity/native-formulas.test.ts`, `0` failed)
-- `npm run build` -> exit 0 (`73` files, `46.73 MiB` uncompressed / `34.28 MiB` gzip)
-- Chromium E2E (`page-layout`, `ribbon-parity`) -> exit 0 (`7/7` passed)
-- Prior Tier 3 gate (`2026-12-18`, not re-run in Sprint 4.1): `npm run test:performance` (`8/8` passed), `npm run test:worksheet` (`12/12` passed across Chromium, Firefox, and WebKit)
+- `node C:/Temp/ExcelLightWeb/node_modules/vitest/vitest.mjs run` -> exit 0 (`108/108` files: `2877` passed, `2` pre-existing skipped in `tests/parity/native-formulas.test.ts`, `0` failed)
+- `npm run build` -> exit 0 (`73` files, `46.78 MiB` uncompressed / `34.29 MiB` gzip)
+- Chromium E2E (`print-preview`, `page-layout`, `ribbon-parity`, `files`) -> exit 0 (`25/25` passed: `page-layout`+`ribbon-parity`+`files` `23/23`, plus `print-preview` `2/2` re-run after restoring grid focus on Backstage `Back`)
+- Prior Tier 3 gate (`2026-12-18`, not re-run in Sprint 4.2): `npm run test:performance` (`8/8` passed), `npm run test:worksheet` (`12/12` passed across Chromium, Firefox, and WebKit)
 
 ## Open Risks
 

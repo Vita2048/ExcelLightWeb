@@ -1,0 +1,248 @@
+import { describe, expect, it } from 'vitest';
+import { movePageBreak } from '../../src/application/page-setup-commands';
+import { WorkbookSession } from '../../src/application/workbook-session';
+import { computeSheetPagination, resolvePageSetup } from '../../src/core/page-setup';
+import { newWorkbook, type CellDocument, type SheetDocument, type WorkbookDocument } from '../../src/core/workbook';
+import {
+  buildPageAxisIndices,
+  buildPrintJobPages,
+  filterAndCollatePrintPages,
+  resolveHeaderFooterForPage,
+  resolvePrintInkColor,
+} from '../../src/features/page-layout/print-renderer';
+import { computeDraggedPrintArea } from '../../src/grid/page-break-preview';
+
+function makeWorkbookWithSheets(): WorkbookDocument {
+  let n = 0;
+  const base = newWorkbook(() => `id-${++n}`);
+  const sheet1: SheetDocument = {
+    ...base.sheets[0]!,
+    name: 'Summary',
+    cells: [
+      { id: 'c1', row: 1, column: 1, content: { kind: 'text', value: 'A1' } } as CellDocument,
+      { id: 'c2', row: 60, column: 10, content: { kind: 'number', value: 42 } } as CellDocument,
+    ],
+  };
+  const sheet2: SheetDocument = {
+    ...sheet1,
+    id: 'sheet-2',
+    name: 'HiddenTab',
+    hidden: true,
+    cells: [{ id: 'c3', row: 1, column: 1, content: { kind: 'text', value: 'Hidden' } } as CellDocument],
+  };
+  const sheet3: SheetDocument = {
+    ...sheet1,
+    id: 'sheet-3',
+    name: 'Details',
+    hidden: false,
+    cells: [{ id: 'c4', row: 1, column: 1, content: { kind: 'text', value: 'Details' } } as CellDocument],
+  };
+  return { ...base, sheets: [sheet1, sheet2, sheet3] };
+}
+
+describe('print-renderer pure helpers', () => {
+  it('builds print job pages for activeSheet, entireWorkbook (skipping hidden), and selection', () => {
+    const wb = makeWorkbookWithSheets();
+    const s1 = wb.sheets[0]!;
+
+    const activePages = buildPrintJobPages(wb, s1.id, 'activeSheet');
+    expect(activePages.length).toBeGreaterThan(1);
+    expect(activePages[0]!.globalPageNumber).toBe(1);
+    expect(activePages[0]!.totalPages).toBe(activePages.length);
+    expect(activePages.every(p => p.sheet.id === s1.id)).toBe(true);
+
+    const bookPages = buildPrintJobPages(wb, s1.id, 'entireWorkbook');
+    expect(bookPages.some(p => p.sheet.name === 'HiddenTab')).toBe(false);
+    expect(bookPages.some(p => p.sheet.name === 'Summary')).toBe(true);
+    expect(bookPages.some(p => p.sheet.name === 'Details')).toBe(true);
+    expect(bookPages.map(p => p.globalPageNumber)).toEqual(bookPages.map((_, i) => i + 1));
+
+    const selectionPages = buildPrintJobPages(wb, s1.id, 'selection', {
+      selection: { row: 1, column: 1, rows: 2, columns: 2 },
+    });
+    expect(selectionPages).toHaveLength(1);
+    expect(selectionPages[0]!.pagination.printableArea).toEqual({ row: 1, column: 1, rows: 2, columns: 2 });
+
+    const fitPages = buildPrintJobPages(wb, s1.id, 'activeSheet', {
+      setupOverride: { scaleMode: { kind: 'fitTo', width: 1, height: 1 } },
+    });
+    expect(fitPages).toHaveLength(1);
+  });
+
+  it('adapts dark-mode ink colors for white paper and blackAndWhite mode', () => {
+    expect(resolvePrintInkColor(undefined, 'text', false)).toBe('#000000');
+    expect(resolvePrintInkColor(undefined, 'border', false)).toBe('#000000');
+    expect(resolvePrintInkColor('#ffffff', 'text', false, false)).toBe('#000000');
+    expect(resolvePrintInkColor('#ffffff', 'text', false, true)).toBe('#ffffff');
+    expect(resolvePrintInkColor('#1f4e79', 'text', false, false)).toBe('#1f4e79');
+    expect(resolvePrintInkColor('#ff0000', 'fill', false)).toBe('#ff0000');
+    expect(resolvePrintInkColor('#ff0000', 'fill', true)).toBeUndefined();
+    expect(resolvePrintInkColor('#1f4e79', 'text', true, true)).toBe('#000000');
+  });
+
+  it('resolves first, odd, and even headers/footers and expands tokens', () => {
+    const setup = resolvePageSetup({
+      headerFooter: {
+        differentFirst: true,
+        differentOddEven: true,
+        firstHeader: { center: 'Cover - &[Tab]' },
+        oddHeader: { left: '&[File]', right: 'Page &[Page] of &[Pages]' },
+        evenHeader: { center: 'Even &[Page]' },
+        oddFooter: { center: 'Footer &[Tab]' },
+      },
+    });
+    const wb = makeWorkbookWithSheets();
+    const sheet = wb.sheets[0]!;
+    const date = new Date(2026, 11, 20, 12, 30);
+
+    const p1 = resolveHeaderFooterForPage(setup, { sheet, globalPageNumber: 1, totalPages: 3 }, 'Budget.exlt', date);
+    expect(p1.headerCenter).toBe('Cover - Summary');
+    expect(p1.footerCenter).toBe('');
+
+    const p2 = resolveHeaderFooterForPage(setup, { sheet, globalPageNumber: 2, totalPages: 3 }, 'Budget.exlt', date);
+    expect(p2.headerCenter).toBe('Even 2');
+
+    const p3 = resolveHeaderFooterForPage(setup, { sheet, globalPageNumber: 3, totalPages: 3 }, 'Budget.exlt', date);
+    expect(p3.headerLeft).toBe('Budget.exlt');
+    expect(p3.headerRight).toBe('Page 3 of 3');
+    expect(p3.footerCenter).toBe('Footer Summary');
+
+    const offsetSetup = resolvePageSetup({
+      firstPageNumber: 5,
+      headerFooter: { oddHeader: { right: 'Page &[Page]' } },
+    });
+    const offsetP1 = resolveHeaderFooterForPage(offsetSetup, { sheet, globalPageNumber: 1, totalPages: 3 }, 'Budget.exlt', date);
+    expect(offsetP1.headerRight).toBe('Page 5');
+  });
+
+  it('builds axis indices prepending repeat spans without duplicates and skipping hidden tracks', () => {
+    const indices = buildPageAxisIndices(3, 5, { start: 1, end: 3 }, new Set([5]));
+    expect(indices).toEqual([1, 2, 3, 4, 6, 7]);
+  });
+
+  it('expands printable area to include floating drawings and respects ignorePrintArea', () => {
+    const base = makeWorkbookWithSheets();
+    const s1 = base.sheets[0]!;
+    const wbWithDrawing: WorkbookDocument = {
+      ...base,
+      sheets: [
+        { ...s1, pageSetup: { printArea: { row: 1, column: 1, rows: 2, columns: 2 } } },
+        ...base.sheets.slice(1),
+      ],
+      drawings: [
+        {
+          kind: 'shape',
+          id: 'shape-1',
+          name: 'Rect',
+          preset: 'rect',
+          placement: { sheetId: s1.id, row: 1, column: 15, offsetX: 0, offsetY: 0, width: 120, height: 100 },
+        },
+      ],
+    };
+    const withArea = computeSheetPagination(wbWithDrawing.sheets[0]!, { workbook: wbWithDrawing });
+    expect(withArea.printableArea).toEqual({ row: 1, column: 1, rows: 2, columns: 2 });
+
+    const ignored = computeSheetPagination(wbWithDrawing.sheets[0]!, { workbook: wbWithDrawing, ignorePrintArea: true });
+    expect(ignored.printableArea.column + ignored.printableArea.columns - 1).toBeGreaterThanOrEqual(16);
+    expect(ignored.printableArea.row + ignored.printableArea.rows - 1).toBeGreaterThanOrEqual(60);
+  });
+
+  it('filters print pages by range and repeats them in collated or uncollated order', () => {
+    const wb = makeWorkbookWithSheets();
+    const pages = buildPrintJobPages(wb, wb.sheets[0]!.id, 'activeSheet', {
+      setupOverride: { rowBreaks: [10, 20, 30] },
+    });
+    expect(pages.length).toBeGreaterThanOrEqual(3);
+
+    const range = filterAndCollatePrintPages(pages, { fromPage: 2, toPage: 3 });
+    expect(range.map(p => p.globalPageNumber)).toEqual([2, 3]);
+
+    const collated = filterAndCollatePrintPages(pages, { fromPage: 1, toPage: 2, copies: 2, collated: true });
+    expect(collated.map(p => p.globalPageNumber)).toEqual([1, 2, 1, 2]);
+
+    const uncollated = filterAndCollatePrintPages(pages, { fromPage: 1, toPage: 2, copies: 2, collated: false });
+    expect(uncollated.map(p => p.globalPageNumber)).toEqual([1, 1, 2, 2]);
+  });
+
+  it('matches Excel A4 Portrait column breaks for Example workbook sheet3 column widths and drawings', () => {
+    const base = makeWorkbookWithSheets();
+    // Exact Excel 96-DPI pixel widths (width * 7 + 5) from Example workbook.xlsx sheet3.xml
+    const colWidthPx = (w: number) => w * 7 + 5;
+    const sheet3: SheetDocument = {
+      ...base.sheets[0]!,
+      name: 'Revenue',
+      pageSetup: { paperSize: 'a4', orientation: 'portrait' },
+      columns: [
+        { index: 1, size: colWidthPx(17.90625), hidden: false },
+        { index: 2, size: colWidthPx(15.26953125), hidden: false },
+        { index: 3, size: colWidthPx(7.26953125), hidden: false },
+        { index: 4, size: colWidthPx(7.26953125), hidden: false },
+        { index: 5, size: colWidthPx(7.26953125), hidden: false },
+        { index: 6, size: colWidthPx(10.7265625), hidden: false },
+        { index: 12, size: colWidthPx(31.453125), hidden: false },
+        { index: 13, size: colWidthPx(13.1796875), hidden: false },
+        { index: 14, size: colWidthPx(40.6328125), hidden: false },
+      ],
+      cells: [{ id: 'a1', row: 1, column: 1, content: { kind: 'text', value: 'Revenue' } } as CellDocument],
+    };
+    const wb: WorkbookDocument = {
+      ...base,
+      sheets: [sheet3],
+      drawings: [
+        {
+          kind: 'shape',
+          id: 'far-shape',
+          name: 'Star',
+          preset: 'star4',
+          placement: { sheetId: sheet3.id, row: 20, column: 18, offsetX: 0, offsetY: 0, width: 150, height: 150 },
+        },
+      ],
+    };
+    const pagination = computeSheetPagination(sheet3, { workbook: wb });
+    const colBands = pagination.pages.map(p => [p.extent.column, p.extent.column + p.extent.columns - 1]);
+    expect(colBands).toEqual([
+      [1, 8],   // A:H
+      [9, 13],  // I:M
+      [14, 19], // N:S
+      [20, 20], // T
+    ]);
+  });
+});
+
+describe('page break preview drag helpers and movePageBreak command', () => {
+  it('resizes print area cleanly when dragging each of the four edges', () => {
+    const area = { row: 2, column: 2, rows: 5, columns: 4 };
+    expect(computeDraggedPrintArea(area, 'top', 4)).toEqual({ row: 4, column: 2, rows: 3, columns: 4 });
+    expect(computeDraggedPrintArea(area, 'bottom', 10)).toEqual({ row: 2, column: 2, rows: 8, columns: 4 });
+    expect(computeDraggedPrintArea(area, 'left', 3)).toEqual({ row: 2, column: 3, rows: 5, columns: 3 });
+    expect(computeDraggedPrintArea(area, 'right', 8)).toEqual({ row: 2, column: 2, rows: 5, columns: 6 });
+    // Clamps to valid minimum 1x1 extent
+    expect(computeDraggedPrintArea(area, 'top', 99)).toEqual({ row: 6, column: 2, rows: 1, columns: 4 });
+    expect(computeDraggedPrintArea(area, 'bottom', 1)).toEqual({ row: 2, column: 2, rows: 1, columns: 4 });
+  });
+
+  it('moves, converts, and removes manual breaks atomically with Undo/Redo', () => {
+    const wb = makeWorkbookWithSheets();
+    let idCounter = 0;
+    const session = new WorkbookSession(wb, { makeId: () => `cmd-${++idCounter}` });
+    const sheetId = wb.sheets[0]!.id;
+
+    // Insert/convert break at row 10
+    session.execute(movePageBreak(session.capture(), sheetId, 'row', 5, 10));
+    expect(session.active.sheets[0]!.pageSetup?.rowBreaks).toEqual([10]);
+
+    // Move break from 10 to 15
+    session.execute(movePageBreak(session.capture(), sheetId, 'row', 10, 15));
+    expect(session.active.sheets[0]!.pageSetup?.rowBreaks).toEqual([15]);
+
+    // Remove break by dragging outside print area
+    session.execute(movePageBreak(session.capture(), sheetId, 'row', 15, undefined));
+    expect(session.active.sheets[0]!.pageSetup?.rowBreaks).toBeUndefined();
+
+    // Undo restores 15, then 10
+    expect(session.undo()).toBe(true);
+    expect(session.active.sheets[0]!.pageSetup?.rowBreaks).toEqual([15]);
+    expect(session.undo()).toBe(true);
+    expect(session.active.sheets[0]!.pageSetup?.rowBreaks).toEqual([10]);
+  });
+});

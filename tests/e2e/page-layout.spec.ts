@@ -21,12 +21,35 @@ test('Page Layout ribbon updates setup, keeps grid focus, and commits fixed-size
   await expect(nameBox).toHaveValue('A2');
 
   // Scale to Fit width dropdown changes scale mode to Fit to 1 page wide and disables Scale input.
-  await page.getByLabel('Fit to Width').selectOption('1');
+  await page.getByRole('button', { name: 'Fit to Width' }).click();
+  await page.getByRole('menuitemcheckbox', { name: '1 page' }).click();
   await expect(page.getByLabel('Scale Percent')).toBeDisabled();
 
   // Reset Fit to Width -> Automatic re-enables Scale input.
-  await page.getByLabel('Fit to Width').selectOption('0');
+  await page.getByRole('button', { name: 'Fit to Width' }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'Automatic' }).click();
   await expect(page.getByLabel('Scale Percent')).toBeEnabled();
+
+  // More Pages... opens Page Setup dialog on Page tab.
+  await page.getByRole('button', { name: 'Fit to Width' }).click();
+  await page.getByRole('menuitem', { name: 'More Pages...' }).click();
+  await expect(page.getByRole('dialog', { name: 'Page Setup' })).toBeVisible();
+  await page.getByRole('dialog', { name: 'Page Setup' }).getByRole('button', { name: 'Cancel' }).click();
+
+  // Scale Percent input accepts typing, Escape reverts and returns focus to grid, Enter commits and returns focus.
+  const scaleInput = page.getByLabel('Scale Percent');
+  await scaleInput.click();
+  await expect(scaleInput).toBeFocused();
+  await scaleInput.fill('80');
+  await scaleInput.press('Escape');
+  await expect(scaleInput).toHaveValue('100');
+  await expect(page.getByRole('grid')).toBeFocused();
+
+  await scaleInput.click();
+  await scaleInput.fill('75');
+  await scaleInput.press('Enter');
+  await expect(scaleInput).toHaveValue('75');
+  await expect(page.getByRole('grid')).toBeFocused();
 
   // Sheet Options Print Gridlines toggle commits cleanly and preserves arrow navigation.
   const printGridlines = page.locator('.sheet-options-col').first().getByLabel('Print');
@@ -78,6 +101,17 @@ test('Page Layout ribbon updates setup, keeps grid focus, and commits fixed-size
   expect(sheetBox!.width).toBeCloseTo(initialBox!.width, 1);
   expect(sheetBox!.height).toBeCloseTo(initialBox!.height, 1);
   await expectNoVerticalScroll('Sheet');
+  const sheetPaddingBalance = await tabpane.evaluate(el => {
+    const panel = el.querySelector<HTMLElement>('.page-setup-sheet-tab')!;
+    const paneRect = el.getBoundingClientRect();
+    const firstChild = panel.firstElementChild!.getBoundingClientRect();
+    const lastChild = panel.lastElementChild!.getBoundingClientRect();
+    return {
+      topSpace: firstChild.top - paneRect.top,
+      bottomSpace: paneRect.bottom - lastChild.bottom,
+    };
+  });
+  expect(Math.abs(sheetPaddingBalance.bottomSpace - sheetPaddingBalance.topSpace)).toBeLessThanOrEqual(8);
 
   await dialog.getByRole('textbox', { name: 'Print area' }).fill('$A$1:$D$10');
   await dialog.getByRole('textbox', { name: 'Rows to repeat at top' }).fill('$1:$1');

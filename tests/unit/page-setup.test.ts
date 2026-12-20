@@ -3,10 +3,16 @@ import {
   computeSheetPagination,
   defaultPageMargins,
   expandHeaderFooterText,
+  formatMarginPresetDetail,
+  formatPaperDimensions,
+  getPaperSizeSpec,
+  inchesToUnit,
   marginPresets,
   matchingMarginPreset,
+  measurementUnitForLocale,
   normalizePageSetup,
   resolvePageSetup,
+  unitToInches,
   type SheetPageSetup,
 } from '../../src/core/page-setup';
 import { emptySheet, newWorkbook, type SheetDocument } from '../../src/core/workbook';
@@ -174,5 +180,49 @@ describe('validateWorkbook pageSetup checks', () => {
     expect(() => validateWorkbook(workbookWithSetup({
       headerFooter: { oddHeader: { center: 'x'.repeat(256) } },
     }))).toThrow();
+  });
+
+  it('resolves regional measurement units and converts/formats values cleanly', () => {
+    expect(measurementUnitForLocale('en-US')).toBe('in');
+    expect(measurementUnitForLocale('cs-CZ')).toBe('cm');
+    expect(measurementUnitForLocale('de-DE')).toBe('cm');
+    expect(measurementUnitForLocale('en-GB')).toBe('cm');
+    expect(measurementUnitForLocale('fr-FR')).toBe('cm');
+    expect(measurementUnitForLocale(undefined)).toBe('in');
+    // Metric timezone overrides English browser UI
+    expect(measurementUnitForLocale('en-US', { timeZone: 'Europe/Prague' })).toBe('cm');
+    expect(measurementUnitForLocale('en-US', { timeZone: 'America/New_York' })).toBe('in');
+    expect(measurementUnitForLocale('en-US', { languages: ['en-US', 'cs-CZ'] })).toBe('cm');
+
+    expect(inchesToUnit(1, 'cm')).toBe(2.54);
+    expect(unitToInches(2.54, 'cm')).toBeCloseTo(1, 6);
+    expect(inchesToUnit(0.75, 'in')).toBe(0.75);
+
+    const a4 = getPaperSizeSpec('a4');
+    expect(formatPaperDimensions(a4, 'cm', 'en-US')).toContain('cm');
+    expect(formatPaperDimensions(a4, 'in', 'en-US')).toBe(a4.dimensionsLabel);
+    expect(formatMarginPresetDetail(defaultPageMargins, 'cm', 'cs-CZ')).toContain('cm');
+  });
+
+  it('normalizes and validates extended PageSetup fields', () => {
+    expect(normalizePageSetup({
+      printQualityDpi: 600,
+      headerFooter: { scaleWithDoc: true, alignWithMargins: true },
+      sheetOptions: { draftQuality: false, printComments: 'none', cellErrorsAs: 'displayed' },
+    })).toBeUndefined();
+
+    const custom: SheetPageSetup = {
+      printQualityDpi: 300,
+      firstPageNumber: 5,
+      headerFooter: { scaleWithDoc: false, alignWithMargins: false },
+      sheetOptions: { draftQuality: true, printComments: 'atEnd', cellErrorsAs: 'dash' },
+    };
+    expect(normalizePageSetup(custom)).toEqual(custom);
+    expect(() => validateWorkbook(workbookWithSetup(custom))).not.toThrow();
+
+    expect(() => validateWorkbook(workbookWithSetup({ printQualityDpi: 10 }))).toThrow();
+    expect(() => validateWorkbook(workbookWithSetup({ firstPageNumber: 0 }))).toThrow();
+    expect(() => validateWorkbook(workbookWithSetup({ sheetOptions: { printComments: 'bogus' as 'none' } }))).toThrow();
+    expect(() => validateWorkbook(workbookWithSetup({ sheetOptions: { cellErrorsAs: 'bogus' as 'displayed' } }))).toThrow();
   });
 });

@@ -33,6 +33,14 @@ import type { Axis } from '../core/axis-edit';
 import { RowMask } from '../core/row-mask';
 import type { AfterEditKey } from '../features/editing/useWorksheetEditing';
 import { computeCrossSheetBadges, drawWorksheet, type GridViewport } from './draw-worksheet';
+import { computeSheetPagination, pageSetupLimits } from '../core/page-setup';
+import {
+  hitTestPageBreakHandle,
+  type PageBreakDragPreview,
+  type PageBreakHandle,
+  type PageBreakLayoutParams,
+  type PageBreakPreviewState,
+} from './page-break-preview';
 import type { ChartDocument, ChartPlacement } from '../core/chart';
 import type { ChartReorderAction, ChartUpdatePatch } from '../application/chart-commands';
 import type { ChartSelectedElement } from '../features/charts/chart-chrome';
@@ -218,6 +226,8 @@ interface WorksheetProps {
   readonly selectedDrawingIds?: readonly DocumentId[];
   readonly drawingCropMode?: boolean;
   readonly editPointsDrawingId?: DocumentId;
+  readonly workbookView?: 'normal' | 'pageBreakPreview' | 'pageLayout';
+  readonly onPageBreakDragCommit?: (handle: PageBreakHandle, targetIndex: number) => void;
   readonly autoEditDrawingId?: DocumentId;
   readonly onConsumedAutoEdit?: () => void;
   readonly drawingSnapToGrid?: boolean;
@@ -575,8 +585,9 @@ export function Worksheet(props: WorksheetProps) {
     if (next.equals(filteredRef.current)) return filteredRef.current;
     return (filteredRef.current = next);
   }, [sheet]);
-  const defaultRowSize = sheet.defaultRowHeight ?? gridMetrics.row;
-  const defaultColumnSize = sheet.defaultColumnWidth ?? gridMetrics.column;
+  const isPrintView = props.workbookView === 'pageBreakPreview' || props.workbookView === 'pageLayout';
+  const defaultRowSize = sheet.defaultRowHeight ?? (isPrintView ? pageSetupLimits.defaultPrintRowHeightPx : gridMetrics.row);
+  const defaultColumnSize = sheet.defaultColumnWidth ?? (isPrintView ? pageSetupLimits.defaultPrintColumnWidthPx : gridMetrics.column);
   const rows = useMemo(() => new GridAxis(worksheetViewport.rows, defaultRowSize, sheet.rows, scale,
     sheet.frozenPanes.rows, filtered.spans()), [defaultRowSize, sheet.rows, scale, sheet.frozenPanes.rows, filtered]);
   const columns = useMemo(() => new GridAxis(worksheetViewport.columns, defaultColumnSize, sheet.columns, scale, sheet.frozenPanes.columns), [defaultColumnSize, sheet.columns, scale, sheet.frozenPanes.columns]);
@@ -1628,12 +1639,74 @@ export function Worksheet(props: WorksheetProps) {
     return set.size ? set : undefined;
   }, [props.backgroundErrorChecking, props.ignoredErrors, sheet.id, sheet.cells]);
 
+  const pageBreakDragRef = useRef<{
+    pointerId: number;
+    handle: PageBreakHandle;
+    initialIndex: number;
+    targetIndex: number;
+  } | null>(null);
+  const [pageBreakDragPreview, setPageBreakDragPreview] = useState<PageBreakDragPreview | undefined>(undefined);
+
+  const pageBreakPreviewState = useMemo<PageBreakPreviewState | undefined>(() => {
+    if (props.workbookView !== 'pageBreakPreview' && props.workbookView !== 'pageLayout') return undefined;
+    const pagination = computeSheetPagination(sheet, { workbook: props.document });
+    const oddHeader = sheet.pageSetup?.headerFooter?.oddHeader;
+    const oddFooter = sheet.pageSetup?.headerFooter?.oddFooter;
+    const headerText = [oddHeader?.left, oddHeader?.center, oddHeader?.right].filter(Boolean).join('  ');
+    const footerText = [oddFooter?.left, oddFooter?.center, oddFooter?.right].filter(Boolean).join('  ');
+    return {
+      mode: props.workbookView,
+      pagination,
+      manualRowBreaks: new Set(sheet.pageSetup?.rowBreaks ?? []),
+      manualColBreaks: new Set(sheet.pageSetup?.colBreaks ?? []),
+      dragPreview: props.workbookView === 'pageBreakPreview' ? pageBreakDragPreview : undefined,
+      ...(headerText ? { headerText } : {}),
+      ...(footerText ? { footerText } : {}),
+    };
+  }, [props.workbookView, props.document, sheet, pageBreakDragPreview]);
+
+  function getPageBreakLayoutParams(node: HTMLDivElement): PageBreakLayoutParams | undefined {
+    if (!pageBreakPreviewState) return undefined;
+    const origin = scrollOrigin(node);
+    return {
+      preview: pageBreakPreviewState,
+      rowAxis: rows,
+      columnAxis: columns,
+      scrollX: origin.x,
+      scrollY: origin.y,
+      left,
+      top,
+      width: node.clientWidth,
+      height: node.clientHeight,
+      scale,
+      forced: false,
+      fontFamily: '',
+    };
+  }
+
+  function snapPageBreakLine(axis: 'row' | 'col', screenCoord: number, node: HTMLDivElement): number {
+    const origin = scrollOrigin(node);
+    if (axis === 'row') {
+      const contentY = Math.max(0, origin.y + (screenCoord - top));
+      const track = rows.at(contentY);
+      if (!track) return (rows.last?.index ?? 1) + 1;
+      const mid = track.start + track.size / 2;
+      return contentY >= mid ? track.index + 1 : track.index;
+    }
+    const contentX = Math.max(0, origin.x + (screenCoord - left));
+    const track = columns.at(contentX);
+    if (!track) return (columns.last?.index ?? 1) + 1;
+    const mid = track.start + track.size / 2;
+    return contentX >= mid ? track.index + 1 : track.index;
+  }
+
   const paintSceneArgs = useMemo<PaintSceneArgs>(() => ({
     sheet, rowAxis: rows, columnAxis: columns, scale, headings, gridlines,
     showFormulas, staleCells, calculatingCells, separator, referenceArea: props.referenceArea, copyArea: props.copyArea,
     formulaHighlights: props.formulaHighlights, tables: props.tables, conditionalFormats, sparklines, invalidValidationCells,
     errorIndicatorCells, errorIndicatorColor: props.errorIndicatorColor,
     auditArrows: props.auditArrows,
+    pageBreakPreview: pageBreakPreviewState,
     borderPreview: props.borderTool && borderPreview && ('area' in borderPreview ? {
       area: { top: borderPreview.area.row, left: borderPreview.area.column,
         bottom: borderPreview.area.row + borderPreview.area.rows - 1, right: borderPreview.area.column + borderPreview.area.columns - 1 },
@@ -1642,7 +1715,7 @@ export function Worksheet(props: WorksheetProps) {
     resizePreview, rowHeaderWidth: rowHeader, themeVersion: palette,
   }), [sheet, rows, columns, scale, headings, gridlines, showFormulas, staleCells, calculatingCells,
     separator, props.referenceArea, props.copyArea, props.formulaHighlights, props.tables, conditionalFormats, sparklines, invalidValidationCells,
-    errorIndicatorCells, props.errorIndicatorColor, props.auditArrows, props.borderTool, props.borderPen, borderPreview, resizePreview, rowHeader, palette]);
+    errorIndicatorCells, props.errorIndicatorColor, props.auditArrows, pageBreakPreviewState, props.borderTool, props.borderPen, borderPreview, resizePreview, rowHeader, palette]);
   paintSceneRef.current = paintSceneArgs;
   latestSelectionRef.current = { selection, areas };
   latestViewportRef.current = { view, rows: rowTracks, columns: columnTracks };
@@ -1878,6 +1951,42 @@ export function Worksheet(props: WorksheetProps) {
     const x = event.clientX - bounds.left;
     const y = event.clientY - bounds.top;
     if (x >= node.clientWidth || y >= node.clientHeight) return;
+    if (
+      props.workbookView === 'pageBreakPreview' &&
+      !props.pendingDrawTool &&
+      !props.selectObjectsMode &&
+      !props.borderTool &&
+      !props.paintActive &&
+      !props.rangePicking &&
+      !props.editor &&
+      x >= left &&
+      y >= top
+    ) {
+      const pbParams = getPageBreakLayoutParams(node);
+      if (pbParams) {
+        const handle = hitTestPageBreakHandle(x, y, pbParams);
+        if (handle) {
+          const area = pbParams.preview.pagination.printableArea;
+          const initialIndex = handle.kind === 'rowBreak' || handle.kind === 'colBreak'
+            ? handle.index
+            : handle.edge === 'top' ? area.row
+            : handle.edge === 'bottom' ? area.row + area.rows
+            : handle.edge === 'left' ? area.column
+            : area.column + area.columns;
+          pageBreakDragRef.current = {
+            pointerId: event.pointerId,
+            handle,
+            initialIndex,
+            targetIndex: initialIndex,
+          };
+          setPageBreakDragPreview({ handle, targetIndex: initialIndex });
+          event.preventDefault();
+          node.setPointerCapture(event.pointerId);
+          focus();
+          return;
+        }
+      }
+    }
     if (props.pendingDrawTool) {
       if (x >= left && y >= top) {
         const origin = scrollOrigin(node);
@@ -2009,6 +2118,20 @@ export function Worksheet(props: WorksheetProps) {
     }
     const node = event.currentTarget;
     const bounds = node.getBoundingClientRect();
+    const activePb = pageBreakDragRef.current;
+    if (activePb && activePb.pointerId === event.pointerId) {
+      const isHorizontal =
+        activePb.handle.kind === 'rowBreak' ||
+        (activePb.handle.kind === 'printEdge' && (activePb.handle.edge === 'top' || activePb.handle.edge === 'bottom'));
+      node.style.cursor = isHorizontal ? 'ns-resize' : 'ew-resize';
+      const coord = isHorizontal ? event.clientY - bounds.top : event.clientX - bounds.left;
+      const targetIndex = snapPageBreakLine(isHorizontal ? 'row' : 'col', coord, node);
+      if (targetIndex !== activePb.targetIndex) {
+        activePb.targetIndex = targetIndex;
+        setPageBreakDragPreview({ handle: activePb.handle, targetIndex });
+      }
+      return;
+    }
     const activeDraw = drawGestureRef.current;
     if (activeDraw && activeDraw.pointerId === event.pointerId) {
       node.style.cursor = 'crosshair';
@@ -2082,6 +2205,32 @@ export function Worksheet(props: WorksheetProps) {
       return;
     }
     let hoverCursor = baseCursor;
+    if (
+      !hoverCursor &&
+      props.workbookView === 'pageBreakPreview' &&
+      !props.rangePicking &&
+      !props.editor &&
+      !props.editingComment &&
+      !props.borderTool &&
+      !props.paintActive &&
+      !header &&
+      !heading
+    ) {
+      const localX = event.clientX - bounds.left;
+      const localY = event.clientY - bounds.top;
+      if (localX >= left && localY >= top && localX < node.clientWidth && localY < node.clientHeight) {
+        const pbParams = getPageBreakLayoutParams(node);
+        if (pbParams) {
+          const hit = hitTestPageBreakHandle(localX, localY, pbParams);
+          if (hit) {
+            hoverCursor =
+              hit.kind === 'rowBreak' || (hit.kind === 'printEdge' && (hit.edge === 'top' || hit.edge === 'bottom'))
+                ? 'ns-resize'
+                : 'ew-resize';
+          }
+        }
+      }
+    }
     const canHoverCell = !props.rangePicking && !props.editor && !props.editingComment && !props.borderTool && !header && !heading;
     if (canHoverCell && (commentKeySet || hyperlinkMap)) {
       const localX = event.clientX - bounds.left;
@@ -2113,6 +2262,15 @@ export function Worksheet(props: WorksheetProps) {
   }
 
   function endDrag(event: PointerEvent<HTMLDivElement>) {
+    const activePb = pageBreakDragRef.current;
+    if (activePb?.pointerId === event.pointerId) {
+      pageBreakDragRef.current = null;
+      setPageBreakDragPreview(undefined);
+      if (event.type === 'pointerup' && activePb.targetIndex !== activePb.initialIndex) {
+        props.onPageBreakDragCommit?.(activePb.handle, activePb.targetIndex);
+      }
+      return;
+    }
     const pendingLink = pendingHyperlinkClick.current;
     pendingHyperlinkClick.current = null;
     const activeDraw = drawGestureRef.current;

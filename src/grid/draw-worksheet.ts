@@ -23,6 +23,7 @@ import {
 } from './cell-overflow';
 import { columnName, gridMetrics, type GridAxis, type Track } from './grid-geometry';
 import { formulaSpillArea, presentCell, includes, type Area, type GridSelection } from './grid-selection';
+import { drawPageBreakPreviewOverlay, type PageBreakPreviewState } from './page-break-preview';
 
 export interface GridViewport {
   readonly x: number;
@@ -68,6 +69,7 @@ interface GridFrame {
   readonly rowHeaderWidth: number;
   /** Incremented only when theme/forced-colors palette changes. */
   readonly themeVersion?: number;
+  readonly pageBreakPreview?: PageBreakPreviewState | undefined;
 }
 
 interface CachedTheme {
@@ -707,6 +709,22 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
     clip(context, columnGroup.start, rowGroup.start, columnGroup.end - columnGroup.start, rowGroup.end - rowGroup.start);
     drawPaneBody(context, rowGroup.tracks, columnGroup.tracks, true, columnGroup.start, columnGroup.end, minPaneCol, maxPaneCol);
     drawPaneOverlay(rowGroup.tracks, columnGroup.tracks);
+    if (frame.pageBreakPreview) {
+      drawPageBreakPreviewOverlay(context, {
+        preview: frame.pageBreakPreview,
+        rowAxis: frame.rowAxis,
+        columnAxis: frame.columnAxis,
+        scrollX: frame.view.x,
+        scrollY: frame.view.y,
+        left,
+        top,
+        width,
+        height,
+        scale,
+        forced,
+        fontFamily,
+      });
+    }
     context.restore();
   }
 

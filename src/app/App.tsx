@@ -57,12 +57,16 @@ import {
 } from '../features/data/RemoveDuplicatesDialog';
 import { TextToColumnsDialog } from '../features/data/TextToColumnsDialog';
 import { PageSetupDialog } from '../features/page-layout/PageSetupDialog';
+import { PageLayoutView } from '../features/page-layout/PageLayoutView';
 import type { PageLayoutRibbonProps, PageSetupDialogTab } from '../features/page-layout/PageLayoutRibbon';
+import { computeSheetPagination } from '../core/page-setup';
 import {
-  clearPrintArea, insertPageBreak, removePageBreak, resetAllPageBreaks,
+  clearPrintArea, insertPageBreak, movePageBreak, removePageBreak, resetAllPageBreaks,
   setPageMargins, setPageOrientation, setPageScaleMode, setPageSetup,
   setPageSheetOptions, setPaperSize, setPrintArea,
 } from '../application/page-setup-commands';
+import { computeDraggedPrintArea, type PageBreakHandle } from '../grid/page-break-preview';
+import { RibbonGlyph } from '../features/shell/RibbonFlyout';
 import { GroupAxisDialog, OutlineSettingsDialog, SubtotalDialog } from '../features/data/OutlineDialogs';
 import {
   SortDialog, SortOptionsDialog, SortWarningDialog, SubtotalSortWarningDialog,
@@ -352,7 +356,7 @@ import {
 } from '../grid/grid-selection';
 
 const defaultSelection = singleSelection();
-const defaultView: SheetView = { zoom: 100, headings: true, gridlines: true, formulaBar: true, showFormulas: false };
+const defaultView: SheetView = { zoom: 100, headings: true, gridlines: true, formulaBar: true, showFormulas: false, workbookView: 'normal' };
 const emptyFormulaHighlights: readonly FormulaReferenceHighlight[] = [];
 const statisticsFormat = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 10, useGrouping: false });
 const makeId = () => crypto.randomUUID();
@@ -660,6 +664,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   }>();
   const [groupAxisDialog, setGroupAxisDialog] = useState<'group' | 'ungroup'>();
   const [outlineSettingsDialog, setOutlineSettingsDialog] = useState(false);
+  const [backstageInitialPage, setBackstageInitialPage] = useState<'home' | 'print'>('home');
   const [pageSetupDialog, setPageSetupDialog] = useState<{
     tab: PageSetupDialogTab;
     printAreaDraft?: string;
@@ -965,7 +970,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         ]);
         if (!live) return;
         setPreferences(loadedPreferences);
-        setView(loadedPreferences.view);
+        setView({ ...loadedPreferences.view, workbookView: 'normal' });
         setSearchHistory(loadedPreferences.searchHistory);
         setSearchLook(loadedPreferences.searchLook);
         setRecentWorkbooks(recent);
@@ -1582,6 +1587,13 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   }
 
   async function runFileAction(action: FileAction) {
+    if (action === 'print') {
+      if (root.current?.querySelector('dialog[open]')) return;
+      if (!editing.commit()) return;
+      setBackstageInitialPage('print');
+      setBackstageOpen(true);
+      return;
+    }
     if (action === 'options') {
       if (root.current?.querySelector('dialog[open]')) return;
       const options = await askOptions();
@@ -6774,7 +6786,10 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onFocusGrid: () => {},
   });
   ribbonLatest.current = {
-    onFileBackstage: () => setBackstageOpen(true),
+    onFileBackstage: () => {
+      setBackstageInitialPage('home');
+      setBackstageOpen(true);
+    },
     onAlign: runAlignment,
     onMerge: runMerge,
     onBorderAction: runBorder,
@@ -6928,6 +6943,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   }), []);
   const pageLayoutRibbonProps: PageLayoutRibbonProps = useMemo(() => ({
     pageSetup: sheet.pageSetup,
+    locale,
     view,
     onView: patch => setView(prev => ({ ...prev, ...patch })),
     onOrientation: orientation => {
@@ -6951,11 +6967,11 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         applyStructure(basis, setPageMargins(basis, sheet.id, margins));
       } catch (error) { editing.reject(error); }
     },
-    onScaleMode: scaleMode => {
+    onScaleMode: (scaleMode, preserveFocus = false) => {
       if (!python.barrier()) return;
       try {
         const basis = session.capture();
-        applyStructure(basis, setPageScaleMode(basis, sheet.id, scaleMode));
+        applyStructure(basis, setPageScaleMode(basis, sheet.id, scaleMode), undefined, preserveFocus);
       } catch (error) { editing.reject(error); }
     },
     onSetPrintArea: () => {
@@ -7942,7 +7958,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         const key = event.key.toLowerCase();
         const action: FileAction | undefined = key === 'n' && !event.shiftKey ? 'new' :
           key === 'o' && !event.shiftKey ? 'open' : key === 's' && event.shiftKey ? 'saveAs' :
-          key === 's' ? 'save' : key === 'w' && !event.shiftKey ? 'close' : undefined;
+          key === 's' ? 'save' : key === 'p' && !event.shiftKey ? 'print' :
+          key === 'w' && !event.shiftKey ? 'close' : undefined;
         if (action) {
           event.preventDefault();
           event.stopPropagation();
@@ -8045,13 +8062,33 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           <CellEditor {...editorProps('formula')} />
         </div>}
         <div className="worksheet-row">
-          <Worksheet key={sheet.id} ref={handle => {
+          <div className="worksheet-viewport">
+            <Worksheet key={sheet.id} ref={handle => {
             worksheet.current = handle;
             if (handle && requestedFocus.current) {
               handle.focus();
               requestedFocus.current = false;
             }
           }} sheet={sheet} selection={selection} onSelection={setSelection} onAdjacentSheet={chooseAdjacent}
+            workbookView={view.workbookView}
+            onPageBreakDragCommit={(handle: PageBreakHandle, targetIndex: number) => {
+              try {
+                if (!editing.commit()) return;
+                const basis = session.capture();
+                const pagination = computeSheetPagination(sheet, { workbook: session.active });
+                if (handle.kind === 'printEdge') {
+                  const nextExtent = computeDraggedPrintArea(pagination.printableArea, handle.edge, targetIndex);
+                  if (nextExtent) applyStructure(basis, setPrintArea(basis, sheet.id, nextExtent));
+                } else {
+                  const axis = handle.kind === 'rowBreak' ? 'row' : 'col';
+                  const start = axis === 'row' ? pagination.printableArea.row : pagination.printableArea.column;
+                  const count = axis === 'row' ? pagination.printableArea.rows : pagination.printableArea.columns;
+                  const end = start + count - 1;
+                  const toIndex = targetIndex > start && targetIndex <= end ? targetIndex : undefined;
+                  applyStructure(basis, movePageBreak(basis, sheet.id, axis, handle.index, toIndex));
+                }
+              } catch (error) { editing.reject(error); }
+            }}
             paintActive={!!painter} onPaint={paint}
             borderTool={borderTool?.mode} borderPen={borderPen(lineStyle, lineColor)} onBeginBorder={beginBorderStroke}
             onExitBorder={() => setBorderTool(undefined)}
@@ -8286,6 +8323,21 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             onToggleOutlineGroup={handleToggleOutlineGroup}
             onOutlineLevel={handleOutlineLevel}
           />
+          {view.workbookView === 'pageLayout' && (
+            <PageLayoutView
+              workbook={session.active}
+              sheet={sheet}
+              selection={selection}
+              view={{ zoom: view.zoom, headings: view.headings, gridlines: view.gridlines }}
+              fileName={activeFile.name}
+              locale={locale}
+              separator={separator}
+              onSelectCell={coord => setSelection(singleSelection(coord))}
+              onOpenHeaderFooter={() => setPageSetupDialog({ tab: 'Header/Footer' })}
+              onFocusGrid={scheduleFocusGrid}
+            />
+          )}
+          </div>
           {pythonOpen && <>
             <div className="python-divider" role="separator" aria-label="Resize Python workspace"
               aria-orientation="vertical" aria-valuemin={280} aria-valuemax={720} aria-valuenow={pythonWidth}
@@ -8588,6 +8640,38 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           <span>Average: {stats.average === undefined ? '—' : statisticsFormat.format(stats.average)}</span>
           <span>Count: {stats.count}</span>
         </output>
+        <div className="status-view-controls" role="group" aria-label="Workbook views">
+          <button
+            type="button"
+            className="status-view-button"
+            aria-label="Normal"
+            title="Normal"
+            aria-pressed={view.workbookView === 'normal'}
+            onClick={() => { onView({ workbookView: 'normal' }); scheduleFocusGrid(); }}
+          >
+            <RibbonGlyph name="Normal" size={14} />
+          </button>
+          <button
+            type="button"
+            className="status-view-button"
+            aria-label="Page Break Preview"
+            title="Page Break Preview"
+            aria-pressed={view.workbookView === 'pageBreakPreview'}
+            onClick={() => { onView({ workbookView: 'pageBreakPreview' }); scheduleFocusGrid(); }}
+          >
+            <RibbonGlyph name="Page Break Preview" size={14} />
+          </button>
+          <button
+            type="button"
+            className="status-view-button"
+            aria-label="Page Layout"
+            title="Page Layout"
+            aria-pressed={view.workbookView === 'pageLayout'}
+            onClick={() => { onView({ workbookView: 'pageLayout' }); scheduleFocusGrid(); }}
+          >
+            <RibbonGlyph name="Page Layout" size={14} />
+          </button>
+        </div>
         <div className="zoom-controls" role="group" aria-label="Sheet zoom">
           <button type="button" className="icon-button" aria-label="Zoom out" disabled={view.zoom <= 10}
             onClick={() => onView({ zoom: clamp(view.zoom - 10, 10, 400) })}>−</button>
@@ -8599,7 +8683,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             onClick={() => { if (editing.commit()) setZoomDialog(true); }}>{view.zoom}%</button>
         </div>
       </footer>
-      <FileBackstage open={backstageOpen} busy={fileBusy || !preferencesReady || !!workspaceConflict}
+      <FileBackstage open={backstageOpen} initialPage={backstageInitialPage} busy={fileBusy || !preferencesReady || !!workspaceConflict}
         recent={recentWorkbooks} activeWorkspaceId={session.active.id}
         userName={preferences.userName ?? ''}
         onUserNameChange={handleUserNameChange}
@@ -8608,10 +8692,49 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             void localStore.savePreferences(preferences).catch(() => {});
           }
           setBackstageOpen(false);
+          setBackstageInitialPage('home');
+          scheduleFocusGrid();
         }}
         onAction={action => { void runFileAction(action); }}
         onRecent={record => { void runFileOperation('Open', () => openRecentWorkbook(record)); }}
         onRemoveRecent={record => setWorkspaceToRemove(record)}
+        printProps={{
+          workbook: session.active,
+          activeSheetId: sheet.id,
+          selection: ranges()[0],
+          fileName: activeFile.name,
+          locale,
+          separator,
+          onOrientation: orientation => {
+            try {
+              const basis = session.capture();
+              applyStructure(basis, setPageOrientation(basis, sheet.id, orientation), undefined, true);
+            } catch (error) { editing.reject(error); }
+          },
+          onPaperSize: paperSize => {
+            try {
+              const basis = session.capture();
+              applyStructure(basis, setPaperSize(basis, sheet.id, paperSize), undefined, true);
+            } catch (error) { editing.reject(error); }
+          },
+          onMargins: margins => {
+            try {
+              const basis = session.capture();
+              applyStructure(basis, setPageMargins(basis, sheet.id, margins), undefined, true);
+            } catch (error) { editing.reject(error); }
+          },
+          onScaleMode: scaleMode => {
+            try {
+              const basis = session.capture();
+              applyStructure(basis, setPageScaleMode(basis, sheet.id, scaleMode), undefined, true);
+            } catch (error) { editing.reject(error); }
+          },
+          onOpenPageSetup: tab => {
+            setBackstageOpen(false);
+            setBackstageInitialPage('home');
+            setPageSetupDialog({ tab });
+          },
+        }}
         {...(storageError ? { storageError } : {})} />
       {pendingRecovery && <RecoveryDialog recovery={pendingRecovery} onChoice={choice => { void chooseRecovery(choice); }} />}
       {replacementPrompt && <UnsavedChangesDialog name={activeFile.name} onChoice={chooseReplacement} />}
@@ -8793,6 +8916,78 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
               label: 'Remove Hyperlink',
               icon: 'Remove Hyperlink',
               onSelect: () => handleRemoveHyperlink(menu.target.ranges, sheet.id),
+            },
+          ];
+        })()}
+        pageBreakActions={(() => {
+          if (view.workbookView !== 'pageBreakPreview') return undefined;
+          if (menu.target.id !== sheet.id || !menu.target.ranges.length) return undefined;
+          if (menu.actions.some(a => a.endsWith('-sheet'))) return undefined;
+          const sel = menu.target.ranges[0]!;
+          const hasRowBreak = sheet.pageSetup?.rowBreaks?.includes(sel.row) ?? false;
+          const hasColBreak = sheet.pageSetup?.colBreaks?.includes(sel.column) ?? false;
+          const hasManualBreakHere = hasRowBreak || hasColBreak;
+          const hasAnyManualBreaks = Boolean(sheet.pageSetup?.rowBreaks?.length || sheet.pageSetup?.colBreaks?.length);
+          const hasPrintArea = Boolean(sheet.pageSetup?.printArea);
+          const fullRow = sel.column === 1 && sel.columns >= worksheetViewport.columns;
+          const fullColumn = sel.row === 1 && sel.rows >= worksheetViewport.rows;
+          return [
+            hasManualBreakHere
+              ? {
+                  label: 'Remove Page Break',
+                  icon: 'Remove Page Break',
+                  onSelect: () => {
+                    try {
+                      const basis = session.capture();
+                      applyStructure(basis, removePageBreak(basis, sheet.id, { row: sel.row, column: sel.column }));
+                    } catch (error) { editing.reject(error); }
+                  },
+                }
+              : {
+                  label: 'Insert Page Break',
+                  icon: 'Insert Page Break',
+                  onSelect: () => {
+                    try {
+                      const basis = session.capture();
+                      applyStructure(basis, insertPageBreak(basis, sheet.id, { row: sel.row, column: sel.column }, { fullRow, fullColumn }));
+                    } catch (error) { editing.reject(error); }
+                  },
+                },
+            {
+              label: 'Reset All Page Breaks',
+              icon: 'Reset All Page Breaks',
+              disabled: !hasAnyManualBreaks,
+              onSelect: () => {
+                try {
+                  const basis = session.capture();
+                  applyStructure(basis, resetAllPageBreaks(basis, sheet.id));
+                } catch (error) { editing.reject(error); }
+              },
+            },
+            {
+              label: 'Set Print Area',
+              icon: 'Set Print Area',
+              onSelect: () => {
+                try {
+                  const basis = session.capture();
+                  applyStructure(basis, setPrintArea(basis, sheet.id, sel));
+                } catch (error) { editing.reject(error); }
+              },
+            },
+            {
+              label: 'Reset Print Area',
+              icon: 'Clear Print Area',
+              disabled: !hasPrintArea,
+              onSelect: () => {
+                try {
+                  const basis = session.capture();
+                  applyStructure(basis, clearPrintArea(basis, sheet.id));
+                } catch (error) { editing.reject(error); }
+              },
+            },
+            {
+              label: 'Page Setup...',
+              onSelect: () => setPageSetupDialog({ tab: 'Page' }),
             },
           ];
         })()}
@@ -9256,7 +9451,17 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           sheetName={sheet.name}
           pageSetup={sheet.pageSetup}
           initialTab={pageSetupDialog.tab}
+          locale={locale}
           rangePicking={Boolean(rangePicker)}
+          onPrintPreview={setup => {
+            try {
+              const basis = session.capture();
+              applyStructure(basis, setPageSetup(basis, sheet.id, setup), undefined, true);
+              setPageSetupDialog(undefined);
+              setBackstageInitialPage('print');
+              setBackstageOpen(true);
+            } catch (error) { editing.reject(error); }
+          }}
           printAreaDraft={pageSetupDialog.printAreaDraft}
           repeatRowsDraft={pageSetupDialog.repeatRowsDraft}
           repeatColsDraft={pageSetupDialog.repeatColsDraft}

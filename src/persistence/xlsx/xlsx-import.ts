@@ -1359,7 +1359,7 @@ function importPivotTables(
             };
           }),
         };
-        document = materializePivotDocument(strippedDoc, pivotDoc, makeId);
+        document = materializePivotDocument(strippedDoc, pivotDoc, makeId, { preserveColumnWidths: true });
         importedPivotParts.add(pivotPartKey);
       } catch {
         // Preserve static worksheet cells untouched if live PivotTable materialization fails; caller will report pivots omission.

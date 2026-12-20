@@ -73,6 +73,7 @@ export function materializePivotDocument(
   document: WorkbookDocument,
   pivot: PivotTableDocument,
   makeId: IdFactory,
+  options?: { readonly preserveColumnWidths?: boolean },
 ): WorkbookDocument {
   const sheetIndex = document.sheets.findIndex(sheet => sheet.id === pivot.target.sheetId);
   requireDocument(sheetIndex >= 0, 'PivotTable target worksheet no longer exists.');
@@ -157,7 +158,7 @@ export function materializePivotDocument(
   }
 
   const nextColumns = [...sheet.columns];
-  if (pivot.autoFitColumns !== false) {
+  if (pivot.autoFitColumns !== false && !options?.preserveColumnWidths) {
     for (const [colIndex, width] of desiredWidths) {
       if (width <= 96) continue;
       const existingIdx = nextColumns.findIndex(col => col.index === colIndex);

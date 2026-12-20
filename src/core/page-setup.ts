@@ -1,4 +1,4 @@
-import type { CellExtent, SheetDocument } from './workbook';
+import type { CellExtent, SheetDocument, WorkbookDocument } from './workbook';
 
 export type PageOrientation = 'portrait' | 'landscape';
 
@@ -63,6 +63,8 @@ export interface HeaderFooterSection {
 export interface PageHeaderFooter {
   readonly differentOddEven?: boolean;
   readonly differentFirst?: boolean;
+  readonly scaleWithDoc?: boolean;
+  readonly alignWithMargins?: boolean;
   readonly oddHeader?: HeaderFooterSection;
   readonly oddFooter?: HeaderFooterSection;
   readonly evenHeader?: HeaderFooterSection;
@@ -72,6 +74,9 @@ export interface PageHeaderFooter {
 }
 
 export type PageOrder = 'downThenOver' | 'overThenDown';
+export type PrintCommentsMode = 'none' | 'atEnd' | 'asDisplayed';
+export type PrintCellErrorsMode = 'displayed' | 'blank' | 'dash' | 'na';
+export type PageMeasurementUnit = 'in' | 'cm';
 
 export interface PageSheetOptions {
   readonly printGridlines?: boolean;
@@ -80,6 +85,9 @@ export interface PageSheetOptions {
   readonly centerVertically?: boolean;
   readonly pageOrder?: PageOrder;
   readonly blackAndWhite?: boolean;
+  readonly draftQuality?: boolean;
+  readonly printComments?: PrintCommentsMode;
+  readonly cellErrorsAs?: PrintCellErrorsMode;
 }
 
 export interface SheetPageSetup {
@@ -87,6 +95,8 @@ export interface SheetPageSetup {
   readonly paperSize?: PaperSizeCode;
   readonly margins?: PageMargins;
   readonly scaleMode?: PageScaleMode;
+  readonly printQualityDpi?: number;
+  readonly firstPageNumber?: number;
   readonly printArea?: CellExtent;
   readonly printTitles?: PrintTitles;
   readonly rowBreaks?: readonly number[];
@@ -100,12 +110,103 @@ export interface ResolvedSheetPageSetup {
   readonly paperSize: PaperSizeCode;
   readonly margins: PageMargins;
   readonly scaleMode: PageScaleMode;
+  readonly printQualityDpi: number;
+  readonly firstPageNumber?: number;
   readonly printArea?: CellExtent;
   readonly printTitles?: PrintTitles;
   readonly rowBreaks: readonly number[];
   readonly colBreaks: readonly number[];
   readonly headerFooter?: PageHeaderFooter;
   readonly sheetOptions: Required<PageSheetOptions>;
+}
+
+export const INCHES_TO_CM = 2.54;
+export const printQualityOptions: readonly number[] = Object.freeze([150, 300, 600, 1200]);
+
+const imperialRegions = new Set(['US', 'LR', 'MM']);
+const imperialTimeZonePrefixes = [
+  'America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles',
+  'America/Phoenix', 'America/Anchorage', 'America/Honolulu', 'America/Detroit',
+  'America/Indiana/', 'America/Kentucky/', 'America/Boise', 'America/Juneau',
+  'America/Sitka', 'America/Yakutat', 'America/Nome', 'America/Adak',
+  'America/Menominee', 'America/North_Dakota/', 'Pacific/Honolulu',
+  'Africa/Monrovia', 'Asia/Yangon', 'Asia/Rangoon',
+];
+
+function isImperialTimeZone(tz: string): boolean {
+  return imperialTimeZonePrefixes.some(prefix => tz === prefix || (prefix.endsWith('/') && tz.startsWith(prefix)));
+}
+
+export interface MeasurementLocaleHints {
+  readonly timeZone?: string | undefined;
+  readonly languages?: readonly string[] | undefined;
+}
+
+/**
+ * Resolves the measurement unit (`'in'` or `'cm'`) from a BCP-47 locale tag and optional
+ * browser timezone / language hints (so metric machines with English browser UI get `'cm'`).
+ */
+export function measurementUnitForLocale(locale?: string, hints?: MeasurementLocaleHints): PageMeasurementUnit {
+  const checkTag = (tag: string): PageMeasurementUnit | undefined => {
+    const trimmed = tag.trim();
+    if (!trimmed) return undefined;
+    const regionMatch = /[-_]([A-Za-z]{2})(?:[-_]|$)/.exec(trimmed);
+    if (regionMatch) {
+      return imperialRegions.has(regionMatch[1]!.toUpperCase()) ? 'in' : 'cm';
+    }
+    const lang = trimmed.split(/[-_]/)[0]?.toLowerCase() ?? '';
+    if (!lang) return undefined;
+    return lang === 'en' ? 'in' : 'cm';
+  };
+
+  const primary = locale ? checkTag(locale) : undefined;
+  if (primary === 'cm') return 'cm';
+
+  // If browser UI is en-US / en / unset, check timezone & secondary languages for metric regions.
+  if (hints?.timeZone) {
+    return isImperialTimeZone(hints.timeZone) ? 'in' : 'cm';
+  }
+  if (hints?.languages) {
+    for (const lang of hints.languages) {
+      if (checkTag(lang) === 'cm') return 'cm';
+    }
+  }
+  return primary ?? 'in';
+}
+
+export function inchesToUnit(inches: number, unit: PageMeasurementUnit): number {
+  const val = unit === 'cm' ? inches * INCHES_TO_CM : inches;
+  return Math.round(val * 100) / 100;
+}
+
+export function unitToInches(value: number, unit: PageMeasurementUnit): number {
+  return unit === 'cm' ? value / INCHES_TO_CM : value;
+}
+
+export function formatMeasure(inches: number, unit: PageMeasurementUnit, locale?: string): string {
+  const val = inchesToUnit(inches, unit);
+  const formatted = new Intl.NumberFormat(locale || undefined, {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  }).format(val);
+  return unit === 'cm' ? `${formatted} cm` : `${formatted}"`;
+}
+
+export function formatPaperDimensions(spec: PaperSizeSpec, unit: PageMeasurementUnit, locale?: string): string {
+  if (unit === 'in') return spec.dimensionsLabel;
+  const w = new Intl.NumberFormat(locale || undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })
+    .format(inchesToUnit(spec.widthInches, 'cm'));
+  const h = new Intl.NumberFormat(locale || undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })
+    .format(inchesToUnit(spec.heightInches, 'cm'));
+  return `${w} cm × ${h} cm`;
+}
+
+export function formatMarginPresetDetail(margins: PageMargins, unit: PageMeasurementUnit, locale?: string): string {
+  const t = formatMeasure(margins.top, unit, locale);
+  const b = formatMeasure(margins.bottom, unit, locale);
+  const l = formatMeasure(margins.left, unit, locale);
+  const r = formatMeasure(margins.right, unit, locale);
+  return `Top: ${t} Bottom: ${b} Left: ${l} Right: ${r}`;
 }
 
 export const pageSetupLimits = Object.freeze({
@@ -117,6 +218,8 @@ export const pageSetupLimits = Object.freeze({
   maxHeaderFooterLength: 255,
   defaultRowHeightPx: 26,
   defaultColumnWidthPx: 96,
+  defaultPrintRowHeightPx: 20,
+  defaultPrintColumnWidthPx: 64,
   pixelsPerInch: 96,
 });
 
@@ -168,6 +271,9 @@ export const defaultPageSheetOptions: Required<PageSheetOptions> = Object.freeze
   centerVertically: false,
   pageOrder: 'downThenOver',
   blackAndWhite: false,
+  draftQuality: false,
+  printComments: 'none',
+  cellErrorsAs: 'displayed',
 });
 
 export const defaultPageSetup: ResolvedSheetPageSetup = Object.freeze({
@@ -175,6 +281,7 @@ export const defaultPageSetup: ResolvedSheetPageSetup = Object.freeze({
   paperSize: 'letter',
   margins: defaultPageMargins,
   scaleMode: Object.freeze({ kind: 'percent' as const, percent: 100 }),
+  printQualityDpi: 600,
   rowBreaks: Object.freeze([]),
   colBreaks: Object.freeze([]),
   sheetOptions: defaultPageSheetOptions,
@@ -234,6 +341,8 @@ export function resolvePageSetup(setup?: SheetPageSetup): ResolvedSheetPageSetup
     paperSize: setup?.paperSize ?? defaultPageSetup.paperSize,
     margins: setup?.margins ?? defaultPageMargins,
     scaleMode: setup?.scaleMode ?? defaultPageSetup.scaleMode,
+    printQualityDpi: setup?.printQualityDpi ?? defaultPageSetup.printQualityDpi,
+    ...(setup?.firstPageNumber !== undefined ? { firstPageNumber: setup.firstPageNumber } : {}),
     ...(setup?.printArea ? { printArea: setup.printArea } : {}),
     ...(setup?.printTitles ? { printTitles: setup.printTitles } : {}),
     rowBreaks: setup?.rowBreaks ?? [],
@@ -246,6 +355,9 @@ export function resolvePageSetup(setup?: SheetPageSetup): ResolvedSheetPageSetup
       centerVertically: setup?.sheetOptions?.centerVertically ?? false,
       pageOrder: setup?.sheetOptions?.pageOrder ?? 'downThenOver',
       blackAndWhite: setup?.sheetOptions?.blackAndWhite ?? false,
+      draftQuality: setup?.sheetOptions?.draftQuality ?? false,
+      printComments: setup?.sheetOptions?.printComments ?? 'none',
+      cellErrorsAs: setup?.sheetOptions?.cellErrorsAs ?? 'displayed',
     },
   };
 }
@@ -273,8 +385,10 @@ function normalizeHeaderFooter(hf?: PageHeaderFooter): PageHeaderFooter | undefi
   const firstFooter = normalizeHeaderFooterSection(hf.firstFooter);
   const differentOddEven = hf.differentOddEven ? true : undefined;
   const differentFirst = hf.differentFirst ? true : undefined;
+  const scaleWithDoc = hf.scaleWithDoc === false ? false : undefined;
+  const alignWithMargins = hf.alignWithMargins === false ? false : undefined;
   if (
-    !differentOddEven && !differentFirst &&
+    !differentOddEven && !differentFirst && scaleWithDoc === undefined && alignWithMargins === undefined &&
     !oddHeader && !oddFooter && !evenHeader && !evenFooter && !firstHeader && !firstFooter
   ) {
     return undefined;
@@ -282,6 +396,8 @@ function normalizeHeaderFooter(hf?: PageHeaderFooter): PageHeaderFooter | undefi
   return {
     ...(differentOddEven ? { differentOddEven } : {}),
     ...(differentFirst ? { differentFirst } : {}),
+    ...(scaleWithDoc === false ? { scaleWithDoc } : {}),
+    ...(alignWithMargins === false ? { alignWithMargins } : {}),
     ...(oddHeader ? { oddHeader } : {}),
     ...(oddFooter ? { oddFooter } : {}),
     ...(evenHeader ? { evenHeader } : {}),
@@ -335,11 +451,20 @@ export function normalizePageSetup(setup?: SheetPageSetup): SheetPageSetup | und
   const colBreaks = setup.colBreaks && setup.colBreaks.length > 0
     ? [...new Set(setup.colBreaks)].sort((a, b) => a - b)
     : undefined;
+  const printQualityDpi = setup.printQualityDpi !== undefined && setup.printQualityDpi !== 600
+    ? setup.printQualityDpi
+    : undefined;
+  const firstPageNumber = setup.firstPageNumber !== undefined
+    ? setup.firstPageNumber
+    : undefined;
   const headerFooter = normalizeHeaderFooter(setup.headerFooter);
   const opts = setup.sheetOptions;
   const sheetOptions: PageSheetOptions | undefined = opts && (
     opts.printGridlines || opts.printHeadings || opts.centerHorizontally ||
-    opts.centerVertically || (opts.pageOrder && opts.pageOrder !== 'downThenOver') || opts.blackAndWhite
+    opts.centerVertically || (opts.pageOrder && opts.pageOrder !== 'downThenOver') ||
+    opts.blackAndWhite || opts.draftQuality ||
+    (opts.printComments && opts.printComments !== 'none') ||
+    (opts.cellErrorsAs && opts.cellErrorsAs !== 'displayed')
   )
     ? {
         ...(opts.printGridlines ? { printGridlines: true } : {}),
@@ -348,12 +473,16 @@ export function normalizePageSetup(setup?: SheetPageSetup): SheetPageSetup | und
         ...(opts.centerVertically ? { centerVertically: true } : {}),
         ...(opts.pageOrder && opts.pageOrder !== 'downThenOver' ? { pageOrder: opts.pageOrder } : {}),
         ...(opts.blackAndWhite ? { blackAndWhite: true } : {}),
+        ...(opts.draftQuality ? { draftQuality: true } : {}),
+        ...(opts.printComments && opts.printComments !== 'none' ? { printComments: opts.printComments } : {}),
+        ...(opts.cellErrorsAs && opts.cellErrorsAs !== 'displayed' ? { cellErrorsAs: opts.cellErrorsAs } : {}),
       }
     : undefined;
 
   if (
-    !orientation && !paperSize && !margins && !scaleMode && !printArea &&
-    !printTitles && !rowBreaks && !colBreaks && !headerFooter && !sheetOptions
+    !orientation && !paperSize && !margins && !scaleMode &&
+    printQualityDpi === undefined && firstPageNumber === undefined &&
+    !printArea && !printTitles && !rowBreaks && !colBreaks && !headerFooter && !sheetOptions
   ) {
     return undefined;
   }
@@ -363,6 +492,8 @@ export function normalizePageSetup(setup?: SheetPageSetup): SheetPageSetup | und
     ...(paperSize ? { paperSize } : {}),
     ...(margins ? { margins } : {}),
     ...(scaleMode ? { scaleMode } : {}),
+    ...(printQualityDpi !== undefined ? { printQualityDpi } : {}),
+    ...(firstPageNumber !== undefined ? { firstPageNumber } : {}),
     ...(printArea ? { printArea } : {}),
     ...(printTitles ? { printTitles } : {}),
     ...(rowBreaks ? { rowBreaks } : {}),
@@ -399,6 +530,8 @@ export interface PaginationOptions {
   readonly setupOverride?: SheetPageSetup;
   readonly rangeOverride?: CellExtent;
   readonly pixelsPerInch?: number;
+  readonly workbook?: WorkbookDocument | undefined;
+  readonly ignorePrintArea?: boolean | undefined;
 }
 
 function paperDimensionsPx(setup: ResolvedSheetPageSetup, ppi: number): { width: number; height: number } {
@@ -408,29 +541,96 @@ function paperDimensionsPx(setup: ResolvedSheetPageSetup, ppi: number): { width:
   return { width: wIn * ppi, height: hIn * ppi };
 }
 
-function sheetUsedExtent(sheet: SheetDocument): CellExtent | undefined {
+function axisIndexAtOffset(
+  offsetPx: number,
+  sizeAt: (index: number) => number,
+  maxIndex: number,
+): number {
+  let cursor = 0;
+  const target = Math.max(0, offsetPx);
+  for (let i = 1; i <= maxIndex; i++) {
+    const sz = sizeAt(i);
+    cursor += sz;
+    if (cursor > target) return i;
+  }
+  return maxIndex;
+}
+
+function axisOffsetBefore(index: number, sizeAt: (index: number) => number): number {
+  let total = 0;
+  for (let i = 1; i < index; i++) total += sizeAt(i);
+  return total;
+}
+
+function sheetUsedExtent(
+  sheet: SheetDocument,
+  workbook: WorkbookDocument | undefined,
+  rowSizeAt: (index: number) => number,
+  colSizeAt: (index: number) => number,
+): CellExtent | undefined {
   let minRow = Infinity;
   let minCol = Infinity;
   let maxRow = 0;
   let maxCol = 0;
 
+  const include = (r1: number, c1: number, r2: number, c2: number) => {
+    if (r1 < minRow) minRow = r1;
+    if (c1 < minCol) minCol = c1;
+    if (r2 > maxRow) maxRow = r2;
+    if (c2 > maxCol) maxCol = c2;
+  };
+
   for (const cell of sheet.cells) {
     const hasContent = cell.content.kind !== 'blank';
     const hasStyle = cell.style !== undefined;
     if (!hasContent && !hasStyle) continue;
-    if (cell.row < minRow) minRow = cell.row;
-    if (cell.column < minCol) minCol = cell.column;
-    if (cell.row > maxRow) maxRow = cell.row;
-    if (cell.column > maxCol) maxCol = cell.column;
+    include(cell.row, cell.column, cell.row, cell.column);
   }
 
   for (const merge of sheet.merges) {
-    const endRow = merge.row + merge.rows - 1;
-    const endCol = merge.column + merge.columns - 1;
-    if (merge.row < minRow) minRow = merge.row;
-    if (merge.column < minCol) minCol = merge.column;
-    if (endRow > maxRow) maxRow = endRow;
-    if (endCol > maxCol) maxCol = endCol;
+    include(merge.row, merge.column, merge.row + merge.rows - 1, merge.column + merge.columns - 1);
+  }
+
+  if (workbook) {
+    const visualPadPx = 6;
+    for (const drawing of workbook.drawings ?? []) {
+      if (drawing.placement.sheetId !== sheet.id || drawing.hidden) continue;
+      const p = drawing.placement;
+      const endX = axisOffsetBefore(p.column, colSizeAt) + p.offsetX + p.width + visualPadPx;
+      const endY = axisOffsetBefore(p.row, rowSizeAt) + p.offsetY + p.height + visualPadPx;
+      const endCol = axisIndexAtOffset(Math.max(0, endX - 1), colSizeAt, 16_384);
+      const endRow = axisIndexAtOffset(Math.max(0, endY - 1), rowSizeAt, 1_048_576);
+      include(p.row, p.column, Math.max(p.row, endRow), Math.max(p.column, endCol));
+    }
+
+    for (const chart of workbook.charts ?? []) {
+      if (chart.placement.sheetId !== sheet.id) continue;
+      const p = chart.placement;
+      const endX = axisOffsetBefore(p.column, colSizeAt) + p.offsetX + p.width + visualPadPx;
+      const endY = axisOffsetBefore(p.row, rowSizeAt) + p.offsetY + p.height + visualPadPx;
+      const endCol = axisIndexAtOffset(Math.max(0, endX - 1), colSizeAt, 16_384);
+      const endRow = axisIndexAtOffset(Math.max(0, endY - 1), rowSizeAt, 1_048_576);
+      include(p.row, p.column, Math.max(p.row, endRow), Math.max(p.column, endCol));
+    }
+  }
+
+  for (const stroke of sheet.inkStrokes ?? []) {
+    if (stroke.hidden || stroke.points.length === 0) continue;
+    let sMinX = Infinity;
+    let sMinY = Infinity;
+    let sMaxX = 0;
+    let sMaxY = 0;
+    for (const pt of stroke.points) {
+      if (pt.x < sMinX) sMinX = pt.x;
+      if (pt.y < sMinY) sMinY = pt.y;
+      if (pt.x > sMaxX) sMaxX = pt.x;
+      if (pt.y > sMaxY) sMaxY = pt.y;
+    }
+    const r1 = axisIndexAtOffset(sMinY, rowSizeAt, 1_048_576);
+    const c1 = axisIndexAtOffset(sMinX, colSizeAt, 16_384);
+    const r2 = axisIndexAtOffset(sMaxY, rowSizeAt, 1_048_576);
+    const c2 = axisIndexAtOffset(sMaxX, colSizeAt, 16_384);
+    include(r1, c1, Math.max(r1, r2), Math.max(c1, c2));
   }
 
   if (maxRow === 0 || maxCol === 0) return undefined;
@@ -522,15 +722,15 @@ export function computeSheetPagination(sheet: SheetDocument, options?: Paginatio
   const contentWidthPx = Math.max(1, paperWidthPx - (setup.margins.left + setup.margins.right) * ppi);
   const contentHeightPx = Math.max(1, paperHeightPx - (setup.margins.top + setup.margins.bottom) * ppi);
 
-  const printableArea: CellExtent = options?.rangeOverride
-    ?? setup.printArea
-    ?? sheetUsedExtent(sheet)
-    ?? { row: 1, column: 1, rows: 1, columns: 1 };
-
-  const defaultRowH = sheet.defaultRowHeight ?? pageSetupLimits.defaultRowHeightPx;
-  const defaultColW = sheet.defaultColumnWidth ?? pageSetupLimits.defaultColumnWidthPx;
+  const defaultRowH = sheet.defaultRowHeight ?? pageSetupLimits.defaultPrintRowHeightPx;
+  const defaultColW = sheet.defaultColumnWidth ?? pageSetupLimits.defaultPrintColumnWidthPx;
   const rowSizeAt = buildSizeLookup(sheet.rows, defaultRowH);
   const colSizeAt = buildSizeLookup(sheet.columns, defaultColW);
+
+  const printableArea: CellExtent = options?.rangeOverride
+    ?? (!options?.ignorePrintArea ? setup.printArea : undefined)
+    ?? sheetUsedExtent(sheet, options?.workbook, rowSizeAt, colSizeAt)
+    ?? { row: 1, column: 1, rows: 1, columns: 1 };
 
   const headingWidthPx = setup.sheetOptions.printHeadings ? 44 : 0;
   const headingHeightPx = setup.sheetOptions.printHeadings ? 24 : 0;

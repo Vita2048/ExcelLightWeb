@@ -196,6 +196,27 @@ export function resetAllPageBreaks(
   });
 }
 
+export function movePageBreak(
+  basis: WorkbookSnapshot,
+  sheetId: DocumentId,
+  axis: 'row' | 'col',
+  fromIndex: number,
+  toIndex: number | undefined,
+): StructureCommand {
+  const maxIndex = axis === 'row' ? documentLimits.rows : documentLimits.columns;
+  return buildPageSetupCommand(basis, sheetId, 'Move Page Break', current => {
+    const key = axis === 'row' ? 'rowBreaks' : 'colBreaks';
+    const existing = current?.[key] ?? [];
+    const filtered = existing.filter(index => index !== fromIndex);
+    const nextBreaks = toIndex !== undefined && Number.isInteger(toIndex) && toIndex >= 2 && toIndex <= maxIndex
+      ? addSortedUnique(filtered, toIndex, maxIndex)
+      : filtered;
+    const base = { ...current };
+    delete base[key];
+    return nextBreaks.length > 0 ? { ...base, [key]: nextBreaks } : base;
+  });
+}
+
 export function setPrintTitles(
   basis: WorkbookSnapshot,
   sheetId: DocumentId,
