@@ -49,11 +49,13 @@ import {
 } from '../../core/shape-text-runs';
 import {
   buildTextRunSpanStyle,
+  renderRunsIntoEditorDom,
+} from './shape-text-editor-dom';
+import {
   readEditorPlainText,
   readEditorSelectionOffsets,
-  renderRunsIntoEditorDom,
   restoreEditorSelectionOffsets,
-} from './shape-text-editor-dom';
+} from '../shared/contenteditable-selection';
 import { resolveGradientStops, shapeTexturePresets } from './shape-fills';
 import { getShapeSvgFilterSpec, type ShapeSvgFilterSpec } from './shape-svg-effects';
 import type { CellExtent, Coordinate, DocumentId } from '../../core/workbook';
@@ -2466,7 +2468,8 @@ export function DrawingOverlay({
                         onUpdateTextStyle={patch => {
                           const sel = editingSelectionRef.current;
                           const curText = editingDraftTextRef.current;
-                          if (sel.start < sel.end && curText.length > 0) {
+                          const paragraphLevel = 'align' in patch || 'verticalAlign' in patch;
+                          if (!paragraphLevel && sel.start < sel.end && curText.length > 0) {
                             const nextRuns = applyStyleToTextRange(curText, editingDraftRuns, sel.start, sel.end, patch);
                             lastExternalRunsSigRef.current = JSON.stringify(nextRuns);
                             setEditingDraftRuns(nextRuns);

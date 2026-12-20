@@ -23,6 +23,7 @@ import {
   type WorkbookDocument,
 } from '../core/workbook';
 import { inferFormulaNumberFormat } from '../core/formats/formula-auto-format';
+import { normalizeCellTextRuns, type CellTextRun } from '../core/rich-text';
 import { requireDocument, validateExtent } from '../core/workbook-validation';
 import { parseEntry } from './editing-commands';
 import type { WorkbookSnapshot } from './workbook-protocol';
@@ -198,6 +199,9 @@ export function validatePendingCellEdit(
 
 export interface CommitValidatedEditOptions extends ValidatePendingEditOptions {
   readonly confirmWarning?: boolean;
+  /** Replace authored rich text. Omit `richText` to clear it. */
+  readonly replaceRichText?: boolean;
+  readonly richText?: readonly CellTextRun[];
 }
 
 /**
@@ -218,10 +222,17 @@ export function commitValidatedCellEdit(
   }
   const existing = findCell(sheet, target);
   const style = resolvedCellStyle(sheet, target, existing);
-  const content = parseEntry(rawText, style, options?.locale, {
+  const formulaText = style?.numberFormat !== '@' && rawText.startsWith('=');
+  const styledRuns = options?.replaceRichText && !formulaText
+    ? normalizeCellTextRuns(options.richText ?? [], style)
+    : undefined;
+  let content = parseEntry(rawText, style, options?.locale, {
     makeId,
     existing: existing?.content,
   });
+  if (styledRuns && content.kind !== 'text' && rawText !== '') {
+    content = { kind: 'text', value: rawText };
+  }
   const isGeneral = !style?.numberFormat || /^general$/iu.test(style.numberFormat);
   const inferredFormat = content.kind === 'formula' && isGeneral
     ? inferFormulaNumberFormat(basis.document, target.sheetId, content.source, options?.locale)
@@ -235,6 +246,10 @@ export function commitValidatedCellEdit(
         target,
         content,
         ...(inferredFormat ? { preserveStyle: false, style: { ...style, numberFormat: inferredFormat } } : {}),
+        ...(options?.replaceRichText ? {
+          preserveRichText: false as const,
+          ...(content.kind === 'text' && styledRuns ? { richText: styledRuns } : {}),
+        } : {}),
       }],
     },
   };

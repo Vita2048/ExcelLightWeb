@@ -210,10 +210,12 @@ function measureRichSegment(
   const normalSize = (runStyle?.fontSize ?? 10.5) * 4 / 3 * scale;
   const font = cellFont(runStyle, fallback, scale);
   ctx.font = font.css;
+  ctx.textBaseline = 'alphabetic';
   const metrics = ctx.measureText(text);
   const sample = text.trim() ? metrics : ctx.measureText('Mg');
-  const ascent = (sample.actualBoundingBoxAscent > 0 ? sample.actualBoundingBoxAscent : font.size * 0.78) - font.shift;
-  const descent = (sample.actualBoundingBoxDescent > 0 ? sample.actualBoundingBoxDescent : font.size * 0.22) + font.shift;
+  const hasBoxMetrics = sample.actualBoundingBoxAscent > 0;
+  const ascent = (hasBoxMetrics ? sample.actualBoundingBoxAscent : font.size * 0.78) - font.shift;
+  const descent = (hasBoxMetrics ? Math.max(0, sample.actualBoundingBoxDescent) : font.size * 0.22) + font.shift;
   return {
     text,
     style: runStyle,
@@ -442,6 +444,7 @@ function drawRichAlignedText(
     /^\s*[\u0590-\u08ff]/u.test(text) ? 'rtl' : 'ltr';
 
   ctx.save();
+  ctx.textBaseline = 'alphabetic';
   if (dir !== ctx.direction) ctx.direction = dir;
 
   let lines = layoutRichLines(
@@ -534,7 +537,10 @@ export function measureRichTextDimensions(
   maxWidth: number,
   wrap: boolean,
 ): { readonly maxLineWidth: number; readonly totalHeight: number } {
+  ctx.save();
+  ctx.textBaseline = 'alphabetic';
   const lines = layoutRichLines(ctx, runs, baseStyle, fallback, 1, maxWidth, wrap, false, '#ffffff', false);
+  ctx.restore();
   return {
     maxLineWidth: lines.reduce((max, line) => Math.max(max, line.width), 0),
     totalHeight: lines.reduce((sum, line) => sum + line.height, 0),

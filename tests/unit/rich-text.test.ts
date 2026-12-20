@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyStyleToCellTextRange,
+  fontAppearanceToRunPatch,
   normalizeCellTextRuns,
   propagateCellFontStyleToRuns,
+  queryCellRunStyle,
   resolvedCellTextRuns,
   resolveRunCellStyle,
   richTextLimits,
+  stepFontSizeInCellTextRange,
   updateCellTextPreservingRuns,
   type CellTextRun,
 } from '../../src/core/rich-text';
@@ -116,6 +119,31 @@ describe('Cell rich text core helpers & validation', () => {
 
     // Changing whole-cell textRgb to FF0000 collapses remaining textRgb override -> undefined.
     expect(propagateCellFontStyleToRuns(afterBold, { bold: true }, { bold: true, textRgb: 'FF0000' })).toBeUndefined();
+  });
+
+  it('applies a typing style to inserted characters, steps a range, and reports mixed selection state', () => {
+    expect(fontAppearanceToRunPatch({ bold: undefined, fontFamily: 'Arial' })).toEqual({ bold: false, fontFamily: 'Arial' });
+    const typed = updateCellTextPreservingRuns('Hello', undefined, 'Hello!', undefined, { bold: true });
+    expect(typed).toEqual([
+      { text: 'Hello' },
+      { text: '!', style: { bold: true } },
+    ]);
+    expect(stepFontSizeInCellTextRange('Hello', undefined, { fontSize: 11 }, 0, 2, 1)).toEqual([
+      { text: 'He', style: { fontSize: 12 } },
+      { text: 'llo' },
+    ]);
+    const mixed = queryCellRunStyle('Hello', [
+      { text: 'He', style: { bold: true, textRgb: 'FF0000' } },
+      { text: 'llo', style: { italic: true } },
+    ], undefined, 1, 4);
+    expect(mixed.mixed.bold).toBe(true);
+    expect(mixed.mixed.italic).toBe(true);
+    expect(mixed.mixed.textRgb).toBe(true);
+    expect(mixed.style.bold).toBeUndefined();
+    const caret = queryCellRunStyle('Hello!', typed, undefined, 6, 6, { italic: true });
+    expect(caret.style.bold).toBe(true);
+    expect(caret.style.italic).toBe(true);
+    expect(caret.mixed.bold).toBe(false);
   });
 
   it('rejects invalid richText metadata in validateWorkbook', () => {

@@ -10,6 +10,20 @@ import { autoSum, captureClipboard, clear, clipboardText, editorEntryText, expan
 import type { WorkbookSession } from '../../application/workbook-session';
 import type { WorkbookSnapshot } from '../../application/workbook-protocol';
 import { equalDto } from '../../core/workbook-delta';
+import { stepFontSizeValue, type AppearancePatch } from '../../core/formats/appearance';
+import {
+  applyStyleToCellTextRange,
+  cellRunStyleKeys,
+  fontAppearanceToRunPatch,
+  normalizeCellTextRuns,
+  queryCellRunStyle,
+  stepFontSizeInCellTextRange,
+  updateCellTextPreservingRuns,
+  type CellRunStyle,
+  type CellRunStylePatch,
+  type CellRunStyleQuery,
+  type CellTextRun,
+} from '../../core/rich-text';
 import { documentLimits, findReferencedCell, resolvedCellStyle, type CellDocument, type CellExtent, type CellReference, type CellStyle, type Coordinate, type SheetDocument, type WorkbookDocument } from '../../core/workbook';
 import { matchingTableStructuredReference, visibleDefinedNames } from '../../core/workbook-names';
 import { formulaAddress, quoteSheet, type ReferenceBox } from '../../core/formula-references';
@@ -35,6 +49,10 @@ interface Draft {
   readonly text: string;
   readonly direct: boolean;
   readonly functionDraft: boolean;
+  readonly runs?: readonly CellTextRun[] | undefined;
+  readonly formatted: boolean;
+  readonly typingStyle?: CellRunStyle | undefined;
+  readonly selection: TextSelection;
   readonly pick?: TextSelection & { readonly sheetId: string; readonly area: ReferenceBox; readonly anchor: Coordinate };
   readonly selectText?: TextSelection;
 }
@@ -52,6 +70,17 @@ interface ManualPaste {
 }
 
 const clipboardType = 'application/x-excellight-cells';
+const fontKeySet = new Set<string>(cellRunStyleKeys);
+
+function draftIsFormula(text: string, style: CellStyle | undefined): boolean {
+  return style?.numberFormat !== '@' && text.startsWith('=');
+}
+
+function clampSelection(selection: TextSelection, length: number): TextSelection {
+  const start = Math.max(0, Math.min(length, Math.min(selection.start, selection.end)));
+  const end = Math.max(start, Math.min(length, Math.max(selection.start, selection.end)));
+  return { start, end };
+}
 
 export type ValidationViolationHandlers = {
   readonly violation: Extract<PendingValidationOutcome, { readonly allowed: false }>;
@@ -212,11 +241,38 @@ export function useWorksheetEditing(
     const original = findReferencedCell(session.active, target);
     const originalStyle = resolvedStyleAt(session.active, target, original);
     const text = replacement ?? editorText(original, originalStyle);
+    const sameText = replacement === undefined || replacement === (original?.content.kind === 'text' ? original.content.value : text);
+    const runs = original?.content.kind === 'text' && original.richText?.length && sameText ? original.richText : undefined;
     // F2 and double-click open the existing content selected, matching the desktop grid editor.
     const selectText = initialSelectText ?? (surface === 'inline' && replacement === undefined && text.length > 0
       ? { start: 0, end: text.length } : undefined);
     showDraft({ surface, sessionId: session.sessionId, target, original, originalStyle, text,
-      direct: surface === 'inline' && replacement !== undefined && !functionDraft && !initialSelectText, functionDraft, ...(selectText && { selectText }) });
+      direct: surface === 'inline' && replacement !== undefined && !functionDraft && !initialSelectText, functionDraft,
+      runs, formatted: Boolean(runs), selection: selectText ?? { start: text.length, end: text.length },
+      ...(selectText && { selectText }) });
+  }
+
+  function canFormatRuns(): boolean {
+    const current = liveDraft.current;
+    return !!current && !draftIsFormula(current.text, current.originalStyle);
+  }
+
+  function withRuns(current: Draft, text: string, keepTyping: boolean): {
+    readonly text: string;
+    readonly runs?: readonly CellTextRun[];
+    readonly formatted: boolean;
+    readonly typingStyle?: CellRunStyle;
+  } {
+    if (draftIsFormula(text, current.originalStyle)) return { text, formatted: false };
+    const runs = current.formatted || current.runs?.length || current.typingStyle
+      ? updateCellTextPreservingRuns(current.text, current.runs, text, current.originalStyle, current.typingStyle)
+      : undefined;
+    return {
+      text,
+      formatted: current.formatted || Boolean(runs) || Boolean(current.typingStyle),
+      ...(runs ? { runs } : {}),
+      ...(keepTyping && current.typingStyle ? { typingStyle: current.typingStyle } : {}),
+    };
   }
 
   function insertText(text: string, selection?: TextSelection) {
@@ -227,20 +283,128 @@ export function useWorksheetEditing(
     const nextText = current.text.slice(0, start) + text + current.text.slice(end);
     const nextPos = start + text.length;
     const { pick: _pick, ...rest } = current;
+    const written = withRuns({ ...current, selection: { start, end } }, nextText, true);
     showDraft({
       ...rest,
-      text: nextText,
+      ...written,
       direct: false,
+      selection: { start: nextPos, end: nextPos },
       selectText: { start: nextPos, end: nextPos },
     });
   }
 
   function update(text: string) {
     const current = liveDraft.current;
-    if (current && current.text !== text) {
-      const { pick: _pick, selectText: _selection, ...rest } = current;
-      showDraft({ ...rest, text });
+    if (!current || current.text === text) return;
+    const { pick: _pick, selectText: _selection, runs: _runs, typingStyle: _typing, ...rest } = current;
+    showDraft({ ...rest, ...withRuns(current, text, true) });
+  }
+
+  function editRichText(text: string, selection: TextSelection) {
+    const current = liveDraft.current;
+    if (!current) return;
+    const nextSelection = clampSelection(selection, text.length);
+    const { pick: _pick, selectText: _select, runs: _runs, typingStyle: _typing, ...rest } = current;
+    const switchToFormula = draftIsFormula(text, current.originalStyle) && !draftIsFormula(current.text, current.originalStyle);
+    showDraft({
+      ...rest,
+      ...withRuns(current, text, true),
+      selection: nextSelection,
+      ...(switchToFormula && { selectText: nextSelection }),
+    });
+  }
+
+  function setEditorSelection(selection: TextSelection, keepTyping = false) {
+    const current = liveDraft.current;
+    if (!current) return;
+    const next = clampSelection(selection, current.text.length);
+    if (current.selection.start === next.start && current.selection.end === next.end && (keepTyping || !current.typingStyle)) return;
+    const { selectText: _select, typingStyle: _typing, ...rest } = current;
+    showDraft({
+      ...rest,
+      selection: next,
+      ...(keepTyping && current.typingStyle ? { typingStyle: current.typingStyle } : {}),
+    });
+  }
+
+  /** Re-reads the edited cell after a style-only command ran mid-edit so commit does not see a conflict. */
+  function refreshOriginal() {
+    const current = liveDraft.current;
+    if (!current) return;
+    const original = findReferencedCell(session.active, current.target);
+    const originalStyle = resolvedStyleAt(session.active, current.target, original);
+    showDraft({ ...current, sessionId: session.sessionId, original, originalStyle });
+  }
+
+  function restoreEditor() {
+    const current = liveDraft.current;
+    if (!current) return;
+    focusEditor(current.surface);
+    requestAnimationFrame(() => {
+      if (liveDraft.current?.surface === current.surface) focusEditor(current.surface);
+    });
+  }
+
+  function richPresentation(): CellRunStyleQuery | undefined {
+    const current = liveDraft.current;
+    if (!current || draftIsFormula(current.text, current.originalStyle)) return undefined;
+    return queryCellRunStyle(current.text, current.runs, current.originalStyle, current.selection.start, current.selection.end, current.typingStyle);
+  }
+
+  function applyRunStyle(patch: CellRunStylePatch): boolean {
+    const current = liveDraft.current;
+    if (!current || draftIsFormula(current.text, current.originalStyle)) return false;
+    const selection = clampSelection(current.selection, current.text.length);
+    if (selection.start !== selection.end) {
+      const runs = applyStyleToCellTextRange(current.text, current.runs, selection.start, selection.end, patch, current.originalStyle);
+      const { typingStyle: _typing, runs: _previous, ...rest } = current;
+      showDraft({
+        ...rest,
+        ...(runs ? { runs } : {}),
+        formatted: true,
+        selection,
+        selectText: selection,
+      });
+      return true;
     }
+    const typingStyle: CellRunStyle = { ...current.typingStyle };
+    for (const key of cellRunStyleKeys) {
+      if (!Object.prototype.hasOwnProperty.call(patch, key)) continue;
+      const value = patch[key];
+      if (value === undefined) delete (typingStyle as Record<string, unknown>)[key];
+      else (typingStyle as Record<string, unknown>)[key] = value;
+    }
+    showDraft({
+      ...current,
+      formatted: true,
+      typingStyle,
+      selection,
+      selectText: selection,
+    });
+    return true;
+  }
+
+  function applyFontAppearance(patch: AppearancePatch): boolean {
+    if (!canFormatRuns()) return false;
+    const keys = Object.keys(patch);
+    if (keys.some(key => !fontKeySet.has(key))) return false;
+    if (keys.length === 0) return true;
+    return applyRunStyle(fontAppearanceToRunPatch(patch));
+  }
+
+  function stepRunFontSize(direction: 1 | -1): boolean {
+    const current = liveDraft.current;
+    if (!current || draftIsFormula(current.text, current.originalStyle)) return false;
+    const selection = clampSelection(current.selection, current.text.length);
+    if (selection.start !== selection.end) {
+      const runs = stepFontSizeInCellTextRange(current.text, current.runs, current.originalStyle, selection.start, selection.end, direction);
+      const { typingStyle: _typing, runs: _previous, ...rest } = current;
+      showDraft({ ...rest, ...(runs ? { runs } : {}), formatted: true, selection, selectText: selection });
+      return true;
+    }
+    const at = queryCellRunStyle(current.text, current.runs, current.originalStyle, selection.start, selection.end, current.typingStyle);
+    const nextSize = stepFontSizeValue(at.style.fontSize ?? current.originalStyle?.fontSize ?? 11, direction);
+    return applyRunStyle({ fontSize: nextSize });
   }
 
   function pickSlot(selection: TextSelection) {
@@ -340,12 +504,20 @@ export function useWorksheetEditing(
       const actual = findReferencedCell(basis.document, current.target);
       const actualStyle = resolvedStyleAt(basis.document, current.target, actual);
       const canonical = actualStyle?.numberFormat === '@' ? current.text : presentFormula(current.text, separator, ',');
-      if (current.text !== editorText(current.original, current.originalStyle)) {
+      const formula = draftIsFormula(current.text, current.originalStyle);
+      const nextRuns = formula ? undefined : normalizeCellTextRuns(current.runs ?? [], current.originalStyle);
+      const originalRuns = current.original?.content.kind === 'text' ? current.original.richText : undefined;
+      const runsChanged = !equalDto(nextRuns, originalRuns);
+      if (current.text !== editorText(current.original, current.originalStyle) || runsChanged) {
         requireDocument(current.sessionId === basis.sessionId && actual?.id === current.original?.id &&
           equalDto(actual?.content, current.original?.content) && equalDto(actual?.style, current.original?.style) &&
           equalDto(actualStyle, current.originalStyle),
         'The cell changed while you were editing it.');
-        const validated = commitValidatedCellEdit(basis, current.target, canonical, makeId, { locale });
+        const validated = commitValidatedCellEdit(basis, current.target, canonical, makeId, {
+          locale,
+          replaceRichText: true,
+          ...(nextRuns ? { richText: nextRuns } : {}),
+        });
         if (!validated.ok) {
           if (onValidationViolation) {
             validationAlertOpen.current = true;
@@ -364,6 +536,8 @@ export function useWorksheetEditing(
                   const forced = commitValidatedCellEdit(freshBasis, current.target, canonical, makeId, {
                     locale,
                     confirmWarning: true,
+                    replaceRichText: true,
+                    ...(nextRuns ? { richText: nextRuns } : {}),
                   });
                   if (forced.ok) {
                     const outcome = session.execute(forced.command);
@@ -725,7 +899,8 @@ export function useWorksheetEditing(
   }
 
   return {
-    draft, status, begin, update, insertText, commit, commitFormula, cancel, moveHistory, run, pasteSpecial, manualPaste, closeManualPaste, submitManualPaste,
+    draft, status, begin, update, editRichText, setEditorSelection, insertText, commit, commitFormula, cancel, moveHistory, run, pasteSpecial, manualPaste, closeManualPaste, submitManualPaste,
+    canFormatRuns, richPresentation, applyFontAppearance, stepRunFontSize, restoreEditor, refreshOriginal,
     clipboardRange: clipboardSource?.sessionId === session.sessionId ? clipboardSource.range : null,
     canPaste: (clipboardSource?.sessionId === session.sessionId) || externalClipboard === 'text' || externalClipboard === 'unknown',
     pickSlot, beginReferencePick, showCrossSheetDraft,

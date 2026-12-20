@@ -4,11 +4,11 @@ Excel functional parity roadmap for `ExcelLightWeb`. Prior completed work (Condi
 
 ## 1. Tier Overview
 
-Only the active tier (**Tier 3**) is expanded into sprints; later tiers stay high-level until scheduled.
+Tiers 1–3 are complete. Later tiers stay high-level until scheduled.
 
 1. **Tier 1 — Everyday Worksheet & Editing Parity** *(Completed; Sprints 1.1–1.5)*: Multi-level Sort & AutoFilter enhancements, native Cell Hyperlinks, Paste Special, Formula Auditing, and Row/Column Grouping & Outlining.
 2. **Tier 2 — Visual Objects: Illustrations & Draw** *(Completed; Sprints 2.1–2.5)*: Shared floating-layer Pictures, Shapes & Text Boxes, multi-object selection/alignment/grouping/`Shape Format`/`Selection Pane`, OOXML `xl/drawings/` + `xl/media/*` import/export, and `Draw` freehand ink tab.
-3. **Tier 3 — Data Analysis & Cell Content** *(Active; Section 4)*: Four sprints (`3.1`–`3.4`) covering the `Data → Data Tools → Text to Columns` delimited/fixed-width wizard, Cell Rich Text model/commands/`.exlt` v1 persistence & Canvas 2D rendering, Inline & Formula Bar rich-text editing with Ribbon/`Format Cells` sub-range formatting, and OOXML `<r>`/`<rPr>` `sharedStrings.xml` + `inlineStr` import/export.
+3. **Tier 3 — Data Analysis & Cell Content** *(Completed; Sprints 3.1–3.4)*: Four sprints covering the `Data → Data Tools → Text to Columns` delimited/fixed-width wizard, Cell Rich Text model/commands/`.exlt` v1 persistence & Canvas 2D rendering, Inline & Formula Bar rich-text editing with Ribbon/`Format Cells` sub-range formatting, and OOXML `<r>`/`<rPr>` `sharedStrings.xml` + `inlineStr` import/export.
 4. **Tier 4 — Print & Protection**:
    - **Page Layout & Print / Export to PDF**: `Page Layout` ribbon tab (`Margins`, `Orientation`, `Size`, `Print Area`, `Page Breaks`, `Print Titles`, `Scale to Fit`, `Headers & Footers`), Page Break Preview, and browser Print/PDF output.
    - **Worksheet & Workbook Protection (`Review → Protect`)**: Cell `locked`/`hidden` formula flags (`Format Cells → Protection`), sheet lock enforcement, and OOXML `<sheetProtection>` round-trip *(workflow/UI guard rather than cryptographic security, matching desktop workbook protection behavior)*.

@@ -1,9 +1,15 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import type { WorkbookDocument } from '../../core/workbook';
+import type { CellTextRun } from '../../core/rich-text';
+import type { CellStyle, WorkbookDocument } from '../../core/workbook';
 import type { TextSelection } from '../formulas/reference-pick';
 import { applyAutoComplete, formulaAutoComplete, type AutoCompleteItem, type AutoCompleteKind, type AutoCompleteResult } from './formula-autocomplete';
 import { formulaHint } from './formula-hints';
+import { CellTextMiniToolbar, type CellTextMiniMixed } from './CellTextMiniToolbar';
+import { RichCellEditor } from './RichCellEditor';
+import { leavesCellEditor } from './rich-cell-editor-dom';
+import type { AppearancePatch } from '../../core/formats/appearance';
+import type { AlignmentAction } from '../../application/alignment-commands';
 import type { AfterEditKey, EditSurface } from './useWorksheetEditing';
 
 export interface CellEditorHighlight {
@@ -34,6 +40,18 @@ export interface CellEditorProps {
   readonly targetLocation?: { readonly sheetId: string; readonly row: number; readonly column: number };
   readonly onKeepCaret: () => void;
   readonly onPasteName?: () => void;
+  readonly rich?: boolean;
+  readonly runs?: readonly CellTextRun[] | undefined;
+  readonly baseStyle?: CellStyle | undefined;
+  readonly onEditRich?: (text: string, selection: TextSelection) => void;
+  readonly onSelection?: (selection: TextSelection, keepTyping?: boolean) => void;
+  readonly onFontKey?: (key: 'b' | 'i' | 'u') => void;
+  readonly onFormatFont?: () => void;
+  readonly onApplyAppearance?: (patch: AppearancePatch) => void;
+  readonly onAlign?: (action: AlignmentAction) => void;
+  readonly onStepFontSize?: (direction: 1 | -1) => void;
+  readonly runStyle?: CellStyle | undefined;
+  readonly runMixed?: CellTextMiniMixed | undefined;
 }
 
 function AutoCompleteGlyph({ kind }: { readonly kind: AutoCompleteKind }) {
@@ -61,6 +79,7 @@ function AutoCompleteGlyph({ kind }: { readonly kind: AutoCompleteKind }) {
 
 export function CellEditor(props: CellEditorProps) {
   const node = useRef<HTMLTextAreaElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
   const backdrop = useRef<HTMLDivElement>(null);
   const tip = useRef<HTMLDivElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
@@ -71,6 +90,7 @@ export function CellEditor(props: CellEditorProps) {
   const [caret, setCaret] = useState<number | null>(null);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [dismissedKey, setDismissedKey] = useState<string | null>(null);
+  const [wordMenu, setWordMenu] = useState<{ readonly top: number; readonly left: number; readonly bottom: number } | null>(null);
   const hint = props.active && caret !== null && !props.textFormat ? formulaHint(props.value, caret, props.separator) : undefined;
   const rawAutoComplete = useMemo(
     () => (props.active && caret !== null && !props.textFormat && props.document
@@ -87,6 +107,44 @@ export function CellEditor(props: CellEditorProps) {
     setSelectedIndex(0);
   }, [itemsSignature]);
 
+  useEffect(() => {
+    setWordMenu(null);
+  }, [props.value, props.surface]);
+
+  useEffect(() => {
+    if (!wordMenu) return;
+    const dismiss = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (target.closest('.cell-text-mini-toolbar, .cell-text-mini-popover, [data-cell-editor="inline"]')) return;
+      setWordMenu(null);
+    };
+    window.addEventListener('pointerdown', dismiss, true);
+    return () => window.removeEventListener('pointerdown', dismiss, true);
+  }, [wordMenu]);
+
+  function openWordMenu(selection: TextSelection, rect: DOMRect) {
+    if (props.surface !== 'inline' || selection.start === selection.end || !props.onApplyAppearance) {
+      setWordMenu(null);
+      return;
+    }
+    props.onSelection?.(selection, false);
+    setWordMenu({ top: rect.top, left: rect.left, bottom: rect.bottom });
+  }
+
+  function wordToolbar() {
+    if (!wordMenu || !props.onApplyAppearance || !props.onStepFontSize) return null;
+    return <CellTextMiniToolbar
+      anchor={wordMenu}
+      style={props.runStyle}
+      mixed={props.runMixed ?? { fontFamily: false, fontSize: false, bold: false, italic: false }}
+      onApply={props.onApplyAppearance}
+      {...(props.onAlign && { onAlign: props.onAlign })}
+      onStepFontSize={props.onStepFontSize}
+      onReturnEditorFocus={() => wrapRef.current?.querySelector<HTMLElement>('[data-cell-editor="inline"]')?.focus({ preventScroll: true })}
+    />;
+  }
+
   useLayoutEffect(() => {
     if (!autoComplete) return;
     itemRefs.current[clampedIndex]?.scrollIntoView({ block: 'nearest' });
@@ -97,9 +155,23 @@ export function CellEditor(props: CellEditorProps) {
     [props.active, props.textFormat, props.highlights],
   );
 
+  useEffect(() => {
+    const input = node.current;
+    if (!input || !props.onSelection) return;
+    function onMouseDown(event: MouseEvent) {
+      const target = event.target;
+      if (!(target instanceof Element) || !target.closest('.ribbon, .ribbon-flyout, .ribbon-palette')) return;
+      if (!input || document.activeElement !== input) return;
+      props.onSelection?.({ start: input.selectionStart ?? 0, end: input.selectionEnd ?? 0 }, true);
+    }
+    document.addEventListener('mousedown', onMouseDown, true);
+    return () => document.removeEventListener('mousedown', onMouseDown, true);
+  }, [props.onSelection]);
+
   useLayoutEffect(() => {
     if (props.surface !== 'inline' && !props.functionDraft) return;
-    const input = node.current!;
+    const input = node.current;
+    if (!input) return;
     input.focus({ preventScroll: true });
     const position = input.value.length - (props.functionDraft ? 1 : 0);
     input.setSelectionRange(position, position);
@@ -108,11 +180,19 @@ export function CellEditor(props: CellEditorProps) {
 
   useLayoutEffect(() => {
     if (!props.selectText) return;
-    const input = node.current!;
+    const input = node.current;
+    if (!input) return;
     input.focus({ preventScroll: true });
     input.setSelectionRange(props.selectText.start, props.selectText.end);
     setCaret(props.selectText.start);
   }, [props.selectText]);
+
+  const vAlign = props.baseStyle?.verticalAlignment ?? 'bottom';
+  const inlineAlignItems = vAlign === 'top' || vAlign === 'justify' || vAlign === 'distributed'
+    ? 'start'
+    : vAlign === 'center'
+      ? 'center'
+      : 'end';
 
   useLayoutEffect(() => {
     const pos = pendingCaretRef.current;
@@ -179,7 +259,10 @@ export function CellEditor(props: CellEditorProps) {
   }, [hint, autoComplete, clampedIndex]);
 
   function trackCaret(input: HTMLTextAreaElement) {
-    if (document.activeElement === input && !props.isComposing()) setCaret(input.selectionStart);
+    if (document.activeElement === input && !props.isComposing()) {
+      setCaret(input.selectionStart);
+      props.onSelection?.({ start: input.selectionStart ?? 0, end: input.selectionEnd ?? 0 }, false);
+    }
   }
 
   function acceptAutoComplete(result: AutoCompleteResult, item: AutoCompleteItem) {
@@ -219,6 +302,19 @@ export function CellEditor(props: CellEditorProps) {
         setDismissedKey(currentKey);
         return;
       }
+    }
+    const control = event.ctrlKey || event.metaKey;
+    if (control && !event.altKey && !event.shiftKey && (key === 'b' || key === 'i' || key === 'u') && props.onFontKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      props.onFontKey(key);
+      return;
+    }
+    if (control && !event.altKey && !event.shiftKey && key === '1' && props.onFormatFont) {
+      event.preventDefault();
+      event.stopPropagation();
+      props.onFormatFont();
+      return;
     }
     if (key === 'Escape') {
       event.preventDefault();
@@ -265,13 +361,66 @@ export function CellEditor(props: CellEditorProps) {
 
   const activeAutoCompleteItem = autoComplete?.items[clampedIndex];
 
+  if (props.rich && props.onEditRich && props.onFontKey && props.onFormatFont) {
+    return <>
+    <div
+      ref={wrapRef}
+      className={props.surface === 'inline' ? 'inline-cell-editor-wrap' : 'formula-editor-wrap'}
+      style={props.surface === 'inline' ? { alignItems: inlineAlignItems } : undefined}
+      onMouseDown={props.surface === 'inline' ? event => {
+        if (event.target === event.currentTarget) {
+          event.preventDefault();
+          event.currentTarget.querySelector<HTMLElement>('[data-cell-editor="inline"]')?.focus({ preventScroll: true });
+        }
+      } : undefined}
+    >
+      {props.surface === 'inline' && (
+        <span key="sizer" className="inline-cell-sizer" aria-hidden="true">{props.value || ' '}</span>
+      )}
+      <RichCellEditor
+        surface={props.surface}
+        active={props.active}
+        value={props.value}
+        runs={props.runs}
+        baseStyle={props.baseStyle}
+        label={props.label}
+        selectText={props.selectText}
+        direct={props.direct}
+        onStart={props.onStart}
+        onEdit={props.onEditRich}
+        onSelection={(selection, keepTyping) => props.onSelection?.(selection, keepTyping)}
+        onCommit={props.onCommit}
+        onBlur={props.onBlur}
+        onCancel={props.onCancel}
+        onComposition={props.onComposition}
+        isComposing={props.isComposing}
+        onFontKey={props.onFontKey}
+        onFormatFont={props.onFormatFont}
+        onKeepCaret={props.onKeepCaret}
+        onWordSelect={openWordMenu}
+      />
+    </div>
+    {wordToolbar()}
+    </>;
+  }
+
   return <>
-    <div className={props.surface === 'inline' ? 'inline-cell-editor-wrap' : 'formula-editor-wrap'}>
+    <div
+      ref={wrapRef}
+      className={props.surface === 'inline' ? 'inline-cell-editor-wrap' : 'formula-editor-wrap'}
+      style={props.surface === 'inline' ? { alignItems: inlineAlignItems } : undefined}
+      onMouseDown={props.surface === 'inline' ? event => {
+        if (event.target === event.currentTarget) {
+          event.preventDefault();
+          event.currentTarget.querySelector<HTMLElement>('[data-cell-editor="inline"]')?.focus({ preventScroll: true });
+        }
+      } : undefined}
+    >
       {props.surface === 'inline' && (
         <span key="sizer" className="inline-cell-sizer" aria-hidden="true">{props.value || ' '}</span>
       )}
       {hasHighlights && <div key="backdrop" ref={backdrop} className="formula-highlight-backdrop" aria-hidden="true">{renderedTokens}</div>}
-      <textarea key="editor" ref={node} rows={1}
+      <textarea key="editor" ref={node} rows={props.surface === 'inline' ? Math.max(1, props.value.split(/\r\n|\r|\n/).length) : 1}
         className={(props.surface === 'inline' ? 'inline-cell-input' : 'formula-value') + (hasHighlights ? ' has-highlights' : '')}
         aria-label={props.label}
         aria-describedby={hint ? tipId : undefined}
@@ -279,13 +428,25 @@ export function CellEditor(props: CellEditorProps) {
         aria-activedescendant={autoComplete ? `${listId}-opt-${clampedIndex}` : undefined}
         aria-autocomplete={autoComplete ? 'list' : undefined}
         data-cell-editor={props.surface} spellCheck={false}
+        style={props.surface === 'inline' && props.baseStyle?.alignment && ['left', 'center', 'right'].includes(props.baseStyle.alignment)
+          ? { textAlign: props.baseStyle.alignment as 'left' | 'center' | 'right' } : undefined}
         value={props.value} onFocus={event => { props.onStart(); trackCaret(event.currentTarget); }}
+        onDoubleClick={event => {
+          event.stopPropagation();
+          const input = event.currentTarget;
+          openWordMenu(
+            { start: input.selectionStart ?? 0, end: input.selectionEnd ?? 0 },
+            input.getBoundingClientRect(),
+          );
+        }}
         onSelect={event => trackCaret(event.currentTarget)}
         onScroll={event => { if (backdrop.current) backdrop.current.scrollLeft = event.currentTarget.scrollLeft; }}
         onChange={event => { props.onChange(event.currentTarget.value); trackCaret(event.currentTarget); }}
         onKeyDown={keyDown} onBlur={event => {
           setCaret(null);
-          if (!(event.relatedTarget instanceof HTMLElement) || !event.relatedTarget.dataset.cellEditor) props.onBlur();
+          // Replacing the textarea with the rich editor unmounts it and fires blur with no next target.
+          if (!event.currentTarget.isConnected) return;
+          if (leavesCellEditor(event.relatedTarget)) props.onBlur();
         }} onCompositionStart={() => { props.onComposition(true); setCaret(null); }}
         onCompositionEnd={event => {
           props.onChange(event.currentTarget.value);
@@ -329,5 +490,6 @@ export function CellEditor(props: CellEditorProps) {
       </div>,
       document.body,
     )}
+    {wordToolbar()}
   </>;
 }

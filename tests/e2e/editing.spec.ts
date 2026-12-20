@@ -84,7 +84,7 @@ test('direct entry, formula bar, F2 and Escape share a draft and restore grid fo
   await go(page, 'A1');
   await grid.press('F2');
   await expect(inline).toBeFocused();
-  expect((await inline.boundingBox())!.height).toBeGreaterThanOrEqual(24);
+  expect((await page.locator('.inline-cell-editor-wrap').boundingBox())!.height).toBeGreaterThanOrEqual(24);
   await inline.press('Escape');
 });
 

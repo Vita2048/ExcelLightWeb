@@ -317,6 +317,8 @@ import { AddWatchDialog, AuditJumpDialog } from '../features/formulas/FormulaAud
 import { WatchWindowPane } from '../features/formulas/WatchWindowPane';
 import { Ribbon, type FormulaAuditingRibbonProps, type SheetView } from '../features/shell/Ribbon';
 import { CellEditor, type CellEditorProps } from '../features/editing/CellEditor';
+import { restoreEditorSelectionOffsets } from '../features/shared/contenteditable-selection';
+import { cellRunStyleKeys } from '../core/rich-text';
 import { PasteTextDialog } from '../features/editing/PasteTextDialog';
 import { PasteSpecialDialog } from '../features/editing/PasteSpecialDialog';
 import { localeArgumentSeparator } from '../features/formulas/formula-presentation';
@@ -486,6 +488,8 @@ function ShellIcon({ icon }: { icon: Icon }) {
     strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={iconPath[icon]} /></svg>;
 }
 
+const richFontKeys = new Set<string>(cellRunStyleKeys);
+
 export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument }) {
   const [session] = useState(() => new WorkbookSession(initialWorkbook ?? newWorkbook(makeId), { makeId }));
   const [snapshot, setSnapshot] = useState(() => session.capture());
@@ -610,7 +614,10 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const [pasteSpecialDialog, setPasteSpecialDialog] = useState<{ readonly ranges: readonly EditRange[] }>();
   const [pasteSpecialError, setPasteSpecialError] = useState('');
   const [mergeConfirmation, setMergeConfirmation] = useState<{ confirm: () => void }>();
-  const [formatDraft, setFormatDraft] = useState<{ basis: WorkbookSnapshot; ranges: readonly EditRange[]; cell: CellReference; tab: FormatTab }>();
+  const [formatDraft, setFormatDraft] = useState<{
+    basis: WorkbookSnapshot; ranges: readonly EditRange[]; cell: CellReference; tab: FormatTab;
+    richEdit?: boolean; styleOverride?: CellStyle;
+  }>();
   const [lineStyle, setLineStyle] = useState<BorderStyle>('thin');
   const [lineColor, setLineColor] = useState<string>();
   const [borderAction, rememberBorder] = useState<BorderAction>('bottom');
@@ -786,11 +793,13 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     });
   };
   const editing = useWorksheetEditing(session, (compound, history) => workbookChanged(compound, history), separator, locale, makeId, focusGrid, (surface, reset) => {
-    const el = root.current?.querySelector<HTMLTextAreaElement>('[data-cell-editor="' + surface + '"]');
+    const el = root.current?.querySelector<HTMLElement>('[data-cell-editor="' + surface + '"]');
     if (!el) return;
     if (reset && document.activeElement === el) el.blur();
     el.focus({ preventScroll: true });
-    if (reset) el.setSelectionRange(el.value.length, el.value.length);
+    if (!reset) return;
+    if (el instanceof HTMLTextAreaElement) el.setSelectionRange(el.value.length, el.value.length);
+    else restoreEditorSelectionOffsets(el, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER);
   }, handlers => setValidationViolation(handlers));
 
   const tables = useMemo(() => tablesOnSheet(snapshot.document, sheet.id), [snapshot.document, sheet.id]);
@@ -5513,7 +5522,25 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     } catch (error) { editing.reject(error); }
   }
 
+  function runEditorAlignment(action: AlignmentAction) {
+    if (!editing.draft) { runAlignment(action); return; }
+    try {
+      const basis = session.capture();
+      const target = editing.draft.target;
+      const targetSheet = basis.document.sheets.find(item => item.id === target.sheetId);
+      const style = targetSheet ? resolvedCellStyle(targetSheet, target) : undefined;
+      const range: EditRange = { row: target.row, column: target.column, rows: 1, columns: 1, sheetId: target.sheetId };
+      applyStyleCommand(changeAlignment(basis, [range], action, style));
+      editing.refreshOriginal();
+      editing.restoreEditor();
+    } catch (error) { editing.reject(error); }
+  }
+
   function runAlignment(action: AlignmentAction) {
+    if (editing.draft && selectedDrawingIds.length === 0 && (action.kind === 'horizontal' || action.kind === 'vertical')) {
+      runEditorAlignment(action);
+      return;
+    }
     if (!editing.commit()) return;
     try {
       const basis = session.capture();
@@ -5551,6 +5578,10 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   }
 
   function runAppearance(patch: AppearancePatch, focus = true) {
+    if (editing.applyFontAppearance(patch)) {
+      editing.restoreEditor();
+      return;
+    }
     if (!editing.commit()) return;
     if (Object.keys(patch).length) {
       const hasShapeFontPatch =
@@ -5617,6 +5648,10 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   }
 
   function runStepFontSize(direction: 1 | -1) {
+    if (editing.stepRunFontSize(direction)) {
+      editing.restoreEditor();
+      return;
+    }
     if (!editing.commit()) return;
     try {
       const basis = session.capture();
@@ -5789,7 +5824,24 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
 
   function openStructure(action: StructureAction, target: StructureTarget = { id: sheet.id, ranges: ranges() }, tab: FormatTab = 'Number') {
     setMenu(undefined);
-    if (!python.barrier() || !editing.commit()) return;
+    if (!python.barrier()) return;
+    if (action === 'format-cells' && editing.canFormatRuns()) {
+      editing.suspendBlur(true);
+      const presented = editing.richPresentation();
+      const basis = session.capture();
+      setBrush(undefined);
+      setBorderTool(undefined);
+      const first = target.ranges[0]!;
+      const inside = target.ranges.some(range => activeTarget.sheetId === range.sheetId &&
+        activeTarget.row >= range.row && activeTarget.row < range.row + range.rows &&
+        activeTarget.column >= range.column && activeTarget.column < range.column + range.columns);
+      setFormatDraft({
+        basis, tab, ranges: target.ranges, richEdit: true, ...(presented && { styleOverride: presented.style }),
+        cell: inside ? activeTarget : { sheetId: first.sheetId, row: first.row, column: first.column },
+      });
+      return;
+    }
+    if (!editing.commit()) return;
     editing.selectionChanged();
     const basis = session.capture();
     if (action === 'format-cells') {
@@ -6556,6 +6608,12 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
 
   function editorProps(surface: EditSurface): CellEditorProps {
     const cell = editing.draft ? editing.draft.original : findCell(sheet, selection.anchor);
+    const draft = editing.draft;
+    const formulaDraft = !!draft && draft.originalStyle?.numberFormat !== '@' && draft.text.startsWith('=');
+    // Excel shows run formatting in the cell only. The formula bar stays plain text.
+    const showRich = surface === 'inline' && !!draft && draft.formatted && !formulaDraft;
+    const baseStyle = draft ? draft.originalStyle : resolvedCellStyle(sheet, selection.anchor, cell);
+    const presented = draft && !formulaDraft ? editing.richPresentation() : undefined;
     return {
       surface,
       active: editing.draft?.surface === surface,
@@ -6579,12 +6637,35 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       functionDraft: editing.draft?.surface === surface && editing.draft.functionDraft,
       ...(editing.draft?.surface === surface && editing.draft.selectText && { selectText: editing.draft.selectText }),
       separator,
-      textFormat: (editing.draft ? editing.draft.originalStyle : resolvedCellStyle(sheet, selection.anchor, cell))?.numberFormat === '@',
+      textFormat: baseStyle?.numberFormat === '@',
       highlights: formulaHighlights,
       document: snapshot.document,
       targetLocation: editing.draft?.target ?? activeTarget,
       onKeepCaret: editing.keepCaret,
       onPasteName: () => { if (visibleDefinedNames(snapshot.document, sheet.id).length > 0) openPasteNameDialog(); },
+      rich: showRich,
+      runs: draft?.runs ?? (showRich && cell?.content.kind === 'text' ? cell.richText : undefined),
+      baseStyle,
+      onEditRich: editing.editRichText,
+      onSelection: editing.setEditorSelection,
+      onFontKey: key => {
+        const style = presented?.style ?? baseStyle;
+        const mixed = presented?.mixed;
+        runAppearance(key === 'b' ? { bold: mixed?.bold || !style?.bold ? true : undefined } :
+          key === 'i' ? { italic: mixed?.italic || !style?.italic ? true : undefined } :
+          underlinePatch(mixed?.underline || !style?.underline ? 'Single' : 'None'));
+      },
+      onFormatFont: () => openStructure('format-cells', undefined, 'Font'),
+      onApplyAppearance: runAppearance,
+      onAlign: runEditorAlignment,
+      onStepFontSize: runStepFontSize,
+      ...((presented?.style ?? baseStyle) ? { runStyle: presented?.style ?? baseStyle } : {}),
+      ...(presented && { runMixed: {
+        fontFamily: presented.mixed.fontFamily,
+        fontSize: presented.mixed.fontSize,
+        bold: presented.mixed.bold,
+        italic: presented.mixed.italic,
+      } }),
     };
   }
 
@@ -7701,7 +7782,9 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   };
   const activeCell = findCell(sheet, selection.anchor);
   const activeStyle = resolvedCellStyle(sheet, selection.anchor, activeCell);
+  const runPresentation = editing.draft ? editing.richPresentation() : undefined;
   const ribbonStyle = useMemo(() => {
+    if (runPresentation) return { ...activeStyle, ...runPresentation.style };
     const activeShape = selectedShapes.at(-1);
     if (!activeShape) return activeStyle;
     const effective = shapeTextSelection && shapeTextSelection.drawingId === activeShape.id
@@ -7726,7 +7809,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       alignment: align,
       verticalAlignment: vAlign === 'middle' ? 'center' : vAlign,
     };
-  }, [activeStyle, selectedShapes, shapeTextSelection]);
+  }, [activeStyle, selectedShapes, shapeTextSelection, runPresentation]);
   const activeMerged = !!mergeAt(sheet, selection.anchor.row, selection.anchor.column);
   const painterMode = painter ? painter.locked ? 'locked' : 'single' : undefined;
   const sheetFrozen = sheet.frozenPanes.rows > 0 || sheet.frozenPanes.columns > 0;
@@ -7773,7 +7856,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
 
       <Ribbon inert={backstageOpen || !!workspaceConflict} fileBackstageOpen={backstageOpen} onFileBackstage={ribbonHandlers.onFileBackstage} onFocusGrid={ribbonHandlers.onFocusGrid}
         onAlign={ribbonHandlers.onAlign} onMerge={ribbonHandlers.onMerge} merged={activeMerged} borders={ribbonBorders}
-        cell={activeCell} style={ribbonStyle} onNumberFormat={ribbonHandlers.onNumberFormat} onAppearance={ribbonHandlers.onAppearance}
+        cell={activeCell} style={ribbonStyle} fontMixed={runPresentation?.mixed} onNumberFormat={ribbonHandlers.onNumberFormat} onAppearance={ribbonHandlers.onAppearance}
         onStepFontSize={ribbonHandlers.onStepFontSize} onAppearanceError={ribbonHandlers.onAppearanceError} onFormatDialog={ribbonHandlers.onFormatDialog}
         painter={painterMode} onPainter={ribbonHandlers.onPainter} view={view} onView={ribbonHandlers.onView}
         onEdit={ribbonHandlers.onEdit} hasRichClipboard={editing.clipboardRange !== null} canPaste={editing.canPaste} onPasteSpecial={ribbonHandlers.onPasteSpecial} onStructure={ribbonHandlers.onStructure}
@@ -8596,13 +8679,53 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         const draftSheet = formatDraft.basis.document.sheets.find(item => item.id === formatDraft.cell.sheetId);
         const draftCell = findReferencedCell(snapshot.document, formatDraft.cell);
         const draftStyle = draftSheet ? resolvedCellStyle(draftSheet, formatDraft.cell, draftCell) : draftCell?.style;
-        return <FormatCellsDialog cell={draftCell} style={draftStyle} locale={locale}
+        return <FormatCellsDialog cell={draftCell} style={formatDraft.styleOverride ?? draftStyle} locale={locale}
           usedCodes={usedNumberCodes} initialTab={formatDraft.tab} borderEditor={borderEditor}
           mergeEnabled={formatDraft.ranges.length === 1} merged={formatDraft.ranges.length === 1 ?
             mergeState(draftSheet!, formatDraft.ranges[0]!) : undefined}
-        onCancel={() => { setFormatDraft(undefined); scheduleFocusGrid(); }}
+        onCancel={() => {
+          const rich = formatDraft.richEdit;
+          const surface = editing.draft?.surface;
+          editing.suspendBlur(false);
+          setFormatDraft(undefined);
+          if (rich && surface) {
+            requestAnimationFrame(() => {
+              root.current?.querySelector<HTMLElement>(`[data-cell-editor="${surface}"]`)?.focus({ preventScroll: true });
+            });
+          } else scheduleFocusGrid();
+        }}
         onSubmit={(patch, code, borders, alignment, merge) => {
           try {
+            if (formatDraft.richEdit && editing.draft) {
+              const fontPatch: AppearancePatch = {};
+              const rest: AppearancePatch = {};
+              for (const [key, value] of Object.entries(patch)) {
+                if (richFontKeys.has(key)) (fontPatch as Record<string, unknown>)[key] = value;
+                else (rest as Record<string, unknown>)[key] = value;
+              }
+              if (Object.keys(fontPatch).length) editing.applyFontAppearance(fontPatch);
+              editing.suspendBlur(false);
+              const cellLevel = merge !== undefined || code !== undefined || Object.keys(rest).length > 0 || Object.keys(borders).length > 0 || Object.keys(alignment).length > 0;
+              if (merge !== undefined) {
+                requireDocument(session.isCurrentAuthored(formatDraft.basis), 'The workbook changed. Open the command again.');
+                if (!editing.commit()) return 'Commit the cell edit before merging.';
+                const basis = session.capture();
+                requestMerge(basis, formatDraft.ranges[0]!, merge ? 'cells' : 'unmerge', { patch: rest, code, borders, alignment });
+                return;
+              }
+              if (cellLevel) {
+                requireDocument(session.isCurrentAuthored(formatDraft.basis), 'The workbook changed. Open the command again.');
+                if (!editing.commit()) return 'The cell edit could not be saved.';
+                const basis = session.capture();
+                applyStyleCommand(formatStyles(basis, formatDraft.ranges, rest, code, borders, alignment));
+                setFormatDraft(undefined);
+                scheduleFocusGrid();
+                return;
+              }
+              setFormatDraft(undefined);
+              editing.restoreEditor();
+              return;
+            }
             if (merge !== undefined) {
               requestMerge(formatDraft.basis, formatDraft.ranges[0]!, merge ? 'cells' : 'unmerge', { patch, code, borders, alignment });
               return;
@@ -8755,11 +8878,12 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           setPasteNameState(undefined);
           if (wasEditing && surface) {
             requestAnimationFrame(() => {
-              const el = root.current?.querySelector<HTMLTextAreaElement>(`[data-cell-editor="${surface}"]`);
-              if (el) {
-                el.focus({ preventScroll: true });
-                if (sel) el.setSelectionRange(sel.start, sel.end);
-              }
+              const el = root.current?.querySelector<HTMLElement>(`[data-cell-editor="${surface}"]`);
+              if (!el) return;
+              el.focus({ preventScroll: true });
+              if (!sel) return;
+              if (el instanceof HTMLTextAreaElement) el.setSelectionRange(sel.start, sel.end);
+              else restoreEditorSelectionOffsets(el, sel.start, sel.end);
             });
           } else {
             scheduleFocusGrid();

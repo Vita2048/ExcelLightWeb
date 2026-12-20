@@ -1,3 +1,4 @@
+import { stepFontSizeValue } from './formats/appearance';
 import type { CellStyle } from './workbook';
 
 export const richTextLimits = Object.freeze({
@@ -207,9 +208,17 @@ export function updateCellTextPreservingRuns(
   existingRuns: readonly CellTextRun[] | undefined,
   newText: string,
   baseStyle?: CellStyle,
+  insertOverride?: CellRunStyle,
 ): CellTextRun[] | undefined {
-  if (!newText || !existingRuns || existingRuns.length === 0) return undefined;
-  const runs = resolvedCellTextRuns(oldText, existingRuns);
+  if (!newText) return undefined;
+  if (!insertOverride && (!existingRuns || existingRuns.length === 0)) return undefined;
+  if (!oldText) {
+    return normalizeCellTextRuns([{
+      text: newText,
+      ...(insertOverride ? { style: insertOverride } : {}),
+    }], baseStyle);
+  }
+  const runs = existingRuns?.length ? resolvedCellTextRuns(oldText, existingRuns) : [{ text: oldText }];
   if (oldText === newText) return normalizeCellTextRuns(runs, baseStyle);
 
   let prefix = 0;
@@ -240,6 +249,7 @@ export function updateCellTextPreservingRuns(
     }
     pos = nextPos;
   }
+  if (insertOverride) insertStyle = mergeRunPatch(insertStyle, insertOverride, baseStyle);
 
   const nextRuns: CellTextRun[] = [];
   let cursor = 0;
@@ -321,4 +331,157 @@ export function propagateCellFontStyleToRuns(
       : { text: run.text };
   });
   return normalizeCellTextRuns(stripped, nextBase);
+}
+
+export interface CellRunStyleQuery {
+  readonly style: CellStyle;
+  readonly mixed: {
+    readonly fontFamily: boolean;
+    readonly fontSize: boolean;
+    readonly bold: boolean;
+    readonly italic: boolean;
+    readonly underline: boolean;
+    readonly strikethrough: boolean;
+    readonly textRgb: boolean;
+    readonly script: boolean;
+  };
+}
+
+const emptyMixed: CellRunStyleQuery['mixed'] = {
+  fontFamily: false,
+  fontSize: false,
+  bold: false,
+  italic: false,
+  underline: false,
+  strikethrough: false,
+  textRgb: false,
+  script: false,
+};
+
+/**
+ * Maps a font appearance patch onto run overrides. Present boolean `undefined`
+ * values become explicit `false` so a toggle can override a bold or underlined base style.
+ */
+export function fontAppearanceToRunPatch(patch: CellRunStylePatch): CellRunStylePatch {
+  const out: Record<string, unknown> = {};
+  for (const key of cellRunStyleKeys) {
+    if (!Object.prototype.hasOwnProperty.call(patch, key)) continue;
+    const value = patch[key];
+    out[key] = booleanRunKeys.has(key) && value === undefined ? false : value;
+  }
+  return out;
+}
+
+function runStyleAt(base: CellStyle | undefined, run: CellTextRun | undefined, typing?: CellRunStyle): CellStyle {
+  return resolveRunCellStyle(resolveRunCellStyle(base, run?.style), typing) ?? {};
+}
+
+/**
+ * Effective font for a caret or character range. A collapsed caret uses the run
+ * before the caret, then `typing`. A range reports keys that differ as mixed.
+ */
+export function queryCellRunStyle(
+  text: string,
+  existingRuns: readonly CellTextRun[] | undefined,
+  baseStyle: CellStyle | undefined,
+  rawStart: number,
+  rawEnd: number,
+  typing?: CellRunStyle,
+): CellRunStyleQuery {
+  const start = Math.max(0, Math.min(text.length, Math.min(rawStart, rawEnd)));
+  const end = Math.max(0, Math.min(text.length, Math.max(rawStart, rawEnd)));
+  const runs = text ? resolvedCellTextRuns(text, existingRuns) : [];
+  if (runs.length === 0) return { style: runStyleAt(baseStyle, undefined, typing), mixed: emptyMixed };
+  if (start === end) {
+    const index = Math.max(0, start - 1);
+    let pos = 0;
+    let chosen = runs[0]!;
+    for (const run of runs) {
+      if (index < pos + run.text.length) {
+        chosen = run;
+        break;
+      }
+      pos += run.text.length;
+    }
+    return { style: runStyleAt(baseStyle, chosen, typing), mixed: emptyMixed };
+  }
+  const picked: CellStyle[] = [];
+  let pos = 0;
+  for (const run of runs) {
+    const runStart = pos;
+    const runEnd = pos + run.text.length;
+    pos = runEnd;
+    if (runEnd > start && runStart < end) picked.push(runStyleAt(baseStyle, run));
+  }
+  if (picked.length === 0) return { style: runStyleAt(baseStyle, undefined, typing), mixed: emptyMixed };
+  const mixed = { ...emptyMixed };
+  const style: Record<string, unknown> = { ...picked[0] };
+  const underlineKeys = ['underline', 'doubleUnderline', 'underlineKind'] as const;
+  let underlineDiffers = false;
+  for (const key of cellRunStyleKeys) {
+    const first = picked[0]![key];
+    const differs = picked.some(item => item[key] !== first);
+    if (underlineKeys.includes(key as typeof underlineKeys[number]) && differs) underlineDiffers = true;
+    if (key === 'underline' || key === 'doubleUnderline' || key === 'underlineKind') continue;
+    if (differs) {
+      if (key === 'fontFamily' || key === 'fontSize' || key === 'bold' || key === 'italic' || key === 'strikethrough' || key === 'textRgb' || key === 'script') {
+        mixed[key] = true;
+      }
+      delete style[key];
+    }
+  }
+  mixed.underline = underlineDiffers;
+  if (underlineDiffers) {
+    delete style.underline;
+    delete style.doubleUnderline;
+    delete style.underlineKind;
+  }
+  return { style: style as CellStyle, mixed };
+}
+
+export function stepFontSizeInCellTextRange(
+  text: string,
+  existingRuns: readonly CellTextRun[] | undefined,
+  baseStyle: CellStyle | undefined,
+  rawStart: number,
+  rawEnd: number,
+  direction: 1 | -1,
+): CellTextRun[] | undefined {
+  const start = Math.max(0, Math.min(text.length, Math.min(rawStart, rawEnd)));
+  const end = Math.max(0, Math.min(text.length, Math.max(rawStart, rawEnd)));
+  const baseSize = baseStyle?.fontSize ?? 11;
+  const runs = resolvedCellTextRuns(text, existingRuns);
+  if (start >= end || runs.length === 0) return normalizeCellTextRuns(runs, baseStyle);
+  const result: CellTextRun[] = [];
+  let cursor = 0;
+  for (const run of runs) {
+    const runStart = cursor;
+    const runEnd = cursor + run.text.length;
+    cursor = runEnd;
+    if (runEnd <= start || runStart >= end) {
+      result.push(run);
+      continue;
+    }
+    if (runStart < start) {
+      result.push({
+        text: run.text.slice(0, start - runStart),
+        ...(run.style ? { style: run.style } : {}),
+      });
+    }
+    const overlapStart = Math.max(0, start - runStart);
+    const overlapEnd = Math.min(run.text.length, end - runStart);
+    const nextSize = stepFontSizeValue(run.style?.fontSize ?? baseSize, direction);
+    const nextStyle = mergeRunPatch(run.style, { fontSize: nextSize }, baseStyle);
+    result.push({
+      text: run.text.slice(overlapStart, overlapEnd),
+      ...(nextStyle ? { style: nextStyle } : {}),
+    });
+    if (runEnd > end) {
+      result.push({
+        text: run.text.slice(end - runStart),
+        ...(run.style ? { style: run.style } : {}),
+      });
+    }
+  }
+  return normalizeCellTextRuns(result, baseStyle);
 }

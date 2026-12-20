@@ -1,4 +1,5 @@
 import { BlobWriter, TextReader, Uint8ArrayReader, ZipWriter } from '@zip.js/zip.js';
+import type { CellRunStyle, CellTextRun } from '../../core/rich-text';
 import type { CellCache, CellDocument, CellStyle, SheetDocument, WorkbookDocument } from '../../core/workbook';
 import { maxOutlineLevel } from '../../core/outline';
 import { columnLetters } from '../../core/formula-references';
@@ -115,24 +116,64 @@ export function inspectXlsxExport(document: WorkbookDocument): XlsxReport {
   return report;
 }
 
+interface SharedItem {
+  readonly value: string;
+  readonly runs?: readonly CellTextRun[];
+}
+
+function sharedKey(value: string, runs: readonly CellTextRun[] | undefined): string {
+  return runs?.length ? 'r:' + JSON.stringify([value, runs]) : 't:' + value;
+}
+
+function flagXml(name: string, value: boolean | undefined): string {
+  if (value === true) return `<${name}/>`;
+  if (value === false) return `<${name} val="0"/>`;
+  return '';
+}
+
+function runPropertiesXml(style: CellRunStyle | undefined): string {
+  if (!style) return '';
+  const underline = style.underlineKind === 'singleAccounting' ? '<u val="singleAccounting"/>' :
+    style.underlineKind === 'doubleAccounting' ? '<u val="doubleAccounting"/>' :
+    style.doubleUnderline ? '<u val="double"/>' :
+    style.underline === true ? '<u/>' :
+    style.underline === false ? '<u val="none"/>' : '';
+  const vertAlign = style.script === 'superscript' ? '<vertAlign val="superscript"/>' :
+    style.script === 'subscript' ? '<vertAlign val="subscript"/>' : '';
+  const size = style.fontSize !== undefined ? `<sz val="${style.fontSize}"/>` : '';
+  const color = style.textRgb ? `<color rgb="FF${style.textRgb}"/>` : '';
+  const font = style.fontFamily ? `<rFont val="${escapeAttribute(style.fontFamily)}"/>` : '';
+  const body = font + flagXml('b', style.bold) + flagXml('i', style.italic) + flagXml('strike', style.strikethrough) +
+    color + size + underline + vertAlign;
+  return body ? `<rPr>${body}</rPr>` : '';
+}
+
+function runXml(run: CellTextRun): string {
+  const preserve = /^\s|\s$/u.test(run.text) ? ' xml:space="preserve"' : '';
+  return `<r>${runPropertiesXml(run.style)}<t${preserve}>${escapeText(run.text)}</t></r>`;
+}
+
 class SharedStrings {
   readonly #indexes = new Map<string, number>();
-  readonly items: string[] = [];
+  readonly items: SharedItem[] = [];
 
-  index(value: string): number {
-    const existing = this.#indexes.get(value);
+  index(value: string, runs?: readonly CellTextRun[]): number {
+    const key = sharedKey(value, runs);
+    const existing = this.#indexes.get(key);
     if (existing !== undefined) return existing;
     const index = this.items.length;
-    this.items.push(value);
-    this.#indexes.set(value, index);
+    this.items.push(runs?.length ? { value, runs } : { value });
+    this.#indexes.set(key, index);
     return index;
   }
 
   get xml(): string {
     return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
       `<sst xmlns="${spreadsheetNamespace}" count="${this.items.length}" uniqueCount="${this.items.length}">` +
-      this.items.map(value => `<si><t${/^\s|\s$/u.test(value) ? ' xml:space="preserve"' : ''}>` +
-        escapeText(value) + '</t></si>').join('') + '</sst>';
+      this.items.map(item => item.runs?.length
+        ? `<si>${item.runs.map(runXml).join('')}</si>`
+        : `<si><t${/^\s|\s$/u.test(item.value) ? ' xml:space="preserve"' : ''}>${escapeText(item.value)}</t></si>`).join('') +
+      '</sst>';
   }
 }
 
@@ -202,8 +243,15 @@ function cellXml(cell: CellDocument, styleIndex: number, strings: SharedStrings,
       return `<c r="${reference}"${style}><v>${String(content.value)}</v></c>`;
     case 'boolean':
       return `<c r="${reference}"${style} t="b"><v>${content.value ? '1' : '0'}</v></c>`;
-    case 'text':
-      return `<c r="${reference}"${style} t="s"><v>${strings.index(content.value)}</v></c>`;
+    case 'text': {
+      const runs = cell.richText?.length && cell.richText.map(run => run.text).join('') === content.value
+        ? cell.richText
+        : undefined;
+      if (cell.richText?.length && runs === undefined) {
+        report.add(exchangeCodes.richText, 'Rich-text runs that do not match the cell text were omitted.');
+      }
+      return `<c r="${reference}"${style} t="s"><v>${strings.index(content.value, runs)}</v></c>`;
+    }
   }
 }
 

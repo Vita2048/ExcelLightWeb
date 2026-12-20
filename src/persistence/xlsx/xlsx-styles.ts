@@ -1,5 +1,7 @@
 import type { Element } from '@xmldom/xmldom';
 import { normalizeDxfStyle } from '../../core/conditional-format';
+import type { CellTextRun, CellRunStyle } from '../../core/rich-text';
+import { isFontFamily } from '../../core/formats/appearance';
 import type { CellBorder, CellFill, CellStyle } from '../../core/workbook';
 import { borderStyles } from '../../core/formats/borders';
 import { fillPatterns, type FillShading } from '../../core/formats/appearance';
@@ -71,27 +73,45 @@ interface FontRecord {
   readonly shadow: boolean;
 }
 
-function readFont(element: Element, report: XlsxReport, colors: ColorContext = defaultColorContext): FontRecord {
-  const underlineText = attr(firstChild(element, 'u'), 'val') ?? (firstChild(element, 'u') ? 'single' : 'none');
-  const underline: UnderlineStyle = ['single', 'double', 'singleAccounting', 'doubleAccounting'].includes(underlineText)
-    ? underlineText as UnderlineStyle : underlineText === 'none' ? 'none' : 'single';
-  const vertAlign = attr(firstChild(element, 'vertAlign'), 'val');
-  const rawName = attr(firstChild(element, 'name'), 'val');
-  const rawSize = attr(firstChild(element, 'sz'), 'val');
-  let size: number | undefined;
-  if (rawSize !== undefined) {
-    try {
-      size = parseInvariantNumber(rawSize, 'Font size is invalid.');
-    } catch {
-      size = undefined;
-    }
-    if (size !== undefined && (size < 6 || size > 72)) {
-      report.add(exchangeCodes.fontSize, 'Font sizes outside 6-72 points were clamped.');
-      size = Math.min(72, Math.max(6, size));
-    }
+function parseUnderlineValue(element: Element, report?: XlsxReport): UnderlineStyle {
+  const value = attr(element, 'val') ?? 'single';
+  if (value === 'single' || value === 'double' || value === 'singleAccounting' || value === 'doubleAccounting' || value === 'none') {
+    return value;
   }
+  report?.add(exchangeCodes.richText, 'Unsupported rich-text run properties were omitted.');
+  return 'single';
+}
+
+function parseClampedFontSize(element: Element | undefined, report: XlsxReport, warnInvalid = false): number | undefined {
+  const rawSize = attr(element, 'val');
+  if (rawSize === undefined) return undefined;
+  let size: number | undefined;
+  try {
+    size = parseInvariantNumber(rawSize, 'Font size is invalid.');
+  } catch {
+    if (warnInvalid) report.add(exchangeCodes.richText, 'Unsupported rich-text run properties were omitted.');
+    return undefined;
+  }
+  if (size < 6 || size > 72) {
+    report.add(exchangeCodes.fontSize, 'Font sizes outside 6-72 points were clamped.');
+    return Math.min(72, Math.max(6, size));
+  }
+  return size;
+}
+
+function readFontColorRgb(element: Element, report: XlsxReport, colors: ColorContext): string | undefined {
   const color = readColor(firstChild(element, 'color'), report, exchangeCodes.themeFont,
     'Non-default theme/indexed font colors are omitted; explicit RGB colors are preserved.', true, colors);
+  return color === 'default' || color === 'loss' ? undefined : color.rgb;
+}
+
+function readFont(element: Element, report: XlsxReport, colors: ColorContext = defaultColorContext): FontRecord {
+  const underlineEl = firstChild(element, 'u');
+  const underline: UnderlineStyle = underlineEl ? parseUnderlineValue(underlineEl) : 'none';
+  const vertAlign = attr(firstChild(element, 'vertAlign'), 'val');
+  const rawName = attr(firstChild(element, 'name'), 'val');
+  const size = parseClampedFontSize(firstChild(element, 'sz'), report);
+  const textRgb = readFontColorRgb(element, report, colors);
   return {
     bold: flag(firstChild(element, 'b')),
     italic: flag(firstChild(element, 'i')),
@@ -100,7 +120,7 @@ function readFont(element: Element, report: XlsxReport, colors: ColorContext = d
     ...(vertAlign === 'superscript' || vertAlign === 'subscript' ? { script: vertAlign } : {}),
     ...(rawName && rawName !== 'Calibri' ? { family: rawName } : {}),
     ...(size !== undefined && Math.abs(size - 11) >= .001 ? { size } : {}),
-    ...(color === 'default' || color === 'loss' ? {} : { color: color.rgb }),
+    ...(textRgb !== undefined ? { color: textRgb } : {}),
     shadow: flag(firstChild(element, 'shadow')),
   };
 }
@@ -302,6 +322,8 @@ export interface ReadStyles {
   dxfStyle(index: number | undefined): CellStyle | undefined;
   isDateFormatted(index: number | undefined): boolean;
   numberFormatForId(numFmtId: number | undefined): string | undefined;
+  /** Custom `<indexedColors>` palette when the styles part defines one. */
+  readonly indexedPalette?: readonly string[];
 }
 
 const emptyStyles: ReadStyles = Object.freeze({
@@ -435,7 +457,112 @@ export function readStyles(
     dxfStyle,
     isDateFormatted,
     numberFormatForId: (id: number | undefined) => numberFormatForId(id, false),
+    ...(colorContext.indexedPalette ? { indexedPalette: colorContext.indexedPalette } : {}),
   };
+}
+
+export interface OoxmlRichText {
+  readonly text: string;
+  readonly runs?: readonly CellTextRun[];
+}
+
+const silentRunProperties = new Set(['family', 'charset', 'scheme']);
+const mappedRunProperties = new Set(['rFont', 'name', 'sz', 'b', 'i', 'u', 'strike', 'vertAlign', 'color']);
+
+function preservedText(element: Element): string {
+  const raw = element.textContent ?? '';
+  const space = element.getAttribute('xml:space')
+    ?? element.getAttributeNS('http://www.w3.org/XML/1998/namespace', 'space');
+  if (space === 'preserve') return raw;
+  return raw.replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, '');
+}
+
+function readRunProperties(element: Element, report: XlsxReport, colors: ColorContext): CellRunStyle | undefined {
+  for (const child of childElements(element)) {
+    const name = child.localName ?? '';
+    if (silentRunProperties.has(name) || mappedRunProperties.has(name)) continue;
+    report.add(exchangeCodes.richText, 'Unsupported rich-text run properties were omitted.');
+  }
+  const style: {
+    fontFamily?: string;
+    fontSize?: number;
+    bold?: boolean;
+    italic?: boolean;
+    underline?: boolean;
+    doubleUnderline?: boolean;
+    underlineKind?: string;
+    strikethrough?: boolean;
+    textRgb?: string;
+    script?: 'superscript' | 'subscript';
+  } = {};
+  const bold = firstChild(element, 'b');
+  if (bold) style.bold = flag(bold);
+  const italic = firstChild(element, 'i');
+  if (italic) style.italic = flag(italic);
+  const strike = firstChild(element, 'strike');
+  if (strike) style.strikethrough = flag(strike);
+  const underlineEl = firstChild(element, 'u');
+  if (underlineEl) {
+    const value = parseUnderlineValue(underlineEl, report);
+    if (value === 'none') style.underline = false;
+    else {
+      style.underline = true;
+      if (value === 'double' || value === 'doubleAccounting') style.doubleUnderline = true;
+      if (value === 'singleAccounting' || value === 'doubleAccounting') style.underlineKind = value;
+    }
+  }
+  const vertAlign = attr(firstChild(element, 'vertAlign'), 'val');
+  if (vertAlign === 'superscript' || vertAlign === 'subscript') style.script = vertAlign;
+  else if (vertAlign !== undefined && vertAlign !== 'baseline') {
+    report.add(exchangeCodes.richText, 'Unsupported rich-text run properties were omitted.');
+  }
+  const rawName = attr(firstChild(element, 'rFont'), 'val') ?? attr(firstChild(element, 'name'), 'val');
+  if (rawName) {
+    if (isFontFamily(rawName)) style.fontFamily = rawName;
+    else report.add(exchangeCodes.richText, 'Unsupported rich-text run properties were omitted.');
+  }
+  const size = parseClampedFontSize(firstChild(element, 'sz'), report, true);
+  if (size !== undefined) style.fontSize = size;
+  const textRgb = readFontColorRgb(element, report, colors);
+  if (textRgb !== undefined) style.textRgb = textRgb;
+  return Object.keys(style).length > 0 ? style : undefined;
+}
+
+/** Reads a shared-string `<si>` or inline `<is>` item, keeping supported run styles. */
+export function readOoxmlRichText(
+  element: Element | undefined,
+  report: XlsxReport,
+  themeColors: readonly string[] = defaultOfficeThemeColors,
+  indexedPalette: readonly string[] | undefined = undefined,
+): OoxmlRichText {
+  if (!element) return { text: '' };
+  const colors: ColorContext = {
+    themeColors,
+    ...(indexedPalette ? { indexedPalette } : {}),
+  };
+  if (childElements(element, 'rPh').length > 0 || firstChild(element, 'phoneticPr')) {
+    report.add(exchangeCodes.richText, 'Phonetic rich-text (rPh) was omitted.');
+  }
+  const runElements = childElements(element, 'r');
+  if (runElements.length === 0) {
+    return { text: childElements(element, 't').map(preservedText).join('') };
+  }
+  const runs: CellTextRun[] = [];
+  for (const run of runElements) {
+    for (const child of childElements(run)) {
+      const name = child.localName ?? '';
+      if (name !== 'rPr' && name !== 't') {
+        report.add(exchangeCodes.richText, 'Unsupported rich-text run features were omitted.');
+      }
+    }
+    const text = childElements(run, 't').map(preservedText).join('');
+    if (text.length === 0) continue;
+    const properties = firstChild(run, 'rPr');
+    const style = properties ? readRunProperties(properties, report, colors) : undefined;
+    runs.push(style ? { text, style } : { text });
+  }
+  const text = runs.map(run => run.text).join('');
+  return runs.some(run => run.style) ? { text, runs } : { text };
 }
 
 function borderDetails(border: BorderRecord): NonNullable<CellStyle['borderDetails']> {

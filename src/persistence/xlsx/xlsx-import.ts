@@ -20,6 +20,7 @@ import type {
   SpillDimensions, TableDesign, WorkbookDocument, WorkbookName,
 } from '../../core/workbook';
 import { parseCellReferenceOrRange, splitLocationSheetAndRef } from '../../core/hyperlink';
+import { normalizeCellTextRuns, richTextLimits, type CellTextRun } from '../../core/rich-text';
 import { cellKey, documentLimits, DocumentError, formulaErrors } from '../../core/workbook';
 import { newTableDesign } from '../../core/workbook-names';
 import { ordinalNameKey, overlaps, validateExtent, validateWorkbook } from '../../core/workbook-validation';
@@ -34,7 +35,7 @@ import { readSheetDataValidations } from './xlsx-data-validations';
 import { hyperlinkRelType, readSheetHyperlinks } from './xlsx-hyperlinks';
 import { readDynamicArrayMetadata, sheetMetadataRelType } from './xlsx-metadata';
 import { readSheetSparklines } from './xlsx-sparklines';
-import { readStyles } from './xlsx-styles';
+import { readOoxmlRichText, readStyles, type OoxmlRichText } from './xlsx-styles';
 import { readThemeColors } from './xlsx-colors';
 import {
   attr, childElements, firstChild, isTruthyAttribute, parseInvariantNumber, parseXmlPart,
@@ -349,6 +350,7 @@ interface RawCell {
   readonly cm?: number;
   readonly value?: string;
   readonly inline?: string;
+  readonly inlineRuns?: readonly CellTextRun[];
   readonly formula?: { readonly text?: string; readonly kind?: string; readonly si?: string; readonly ref?: string };
 }
 
@@ -370,36 +372,44 @@ function parseArea(reference: string): CellExtent | undefined {
   };
 }
 
-function cellText(cell: Element, shared: readonly string[]): string | undefined {
-  const type = attr(cell, 't');
-  if (type === 'inlineStr') {
-    const inline = firstChild(cell, 'is');
-    return childElements(inline).map(node => textOf(node) ?? '').join('');
-  }
-  const raw = textOf(firstChild(cell, 'v'));
-  if (raw === undefined) return undefined;
-  if (type === 's') {
-    const index = Number(raw);
-    if (!Number.isInteger(index) || index < 0 || index >= shared.length) {
-      throw new PackageException('XLSX contains an invalid shared-string reference. No document was adopted.');
-    }
-    return shared[index]!;
-  }
-  return raw;
-}
-
-function readSharedStrings(bytes: Uint8Array | undefined, report: XlsxReport): string[] {
+function readSharedStrings(
+  bytes: Uint8Array | undefined,
+  report: XlsxReport,
+  themeColors: readonly string[],
+  indexedPalette: readonly string[] | undefined,
+): OoxmlRichText[] {
   if (!bytes) return [];
   const { root } = parseXmlPart(bytes, 'The XLSX shared strings part');
-  return childElements(root, 'si').map(item => {
-    if (childElements(item, 'r').length > 0) {
-      report.add(exchangeCodes.richText, 'Rich-text runs are flattened to plain text with cell formatting.');
-    }
-    const direct = childElements(item, 't');
-    if (direct.length > 0) return direct.map(node => textOf(node) ?? '').join('');
-    return childElements(item, 'r')
-      .map(run => childElements(run, 't').map(node => textOf(node) ?? '').join('')).join('');
-  });
+  return childElements(root, 'si').map(item => readOoxmlRichText(item, report, themeColors, indexedPalette));
+}
+
+function sharedEntry(raw: string, shared: readonly OoxmlRichText[]): OoxmlRichText {
+  const index = Number(raw);
+  if (!Number.isInteger(index) || index < 0 || index >= shared.length) {
+    throw new PackageException('XLSX contains an invalid shared-string reference. No document was adopted.');
+  }
+  return shared[index]!;
+}
+
+function applyImportedRichText(
+  value: string,
+  runs: readonly CellTextRun[] | undefined,
+  style: CellStyle | undefined,
+  report: XlsxReport,
+): CellTextRun[] | undefined {
+  if (!runs?.length) return undefined;
+  const base: CellStyle = { fontFamily: 'Calibri', fontSize: 11, ...(style ?? {}) };
+  let normalized = normalizeCellTextRuns(runs, base);
+  if (!normalized || normalized.map(run => run.text).join('') !== value) return undefined;
+  if (normalized.length > richTextLimits.maxRunsPerCell) {
+    report.add(exchangeCodes.richText, 'Rich-text runs beyond 256 were merged into the last retained run.');
+    const kept = normalized.slice(0, richTextLimits.maxRunsPerCell);
+    const extra = normalized.slice(richTextLimits.maxRunsPerCell).map(run => run.text).join('');
+    const last = kept[kept.length - 1]!;
+    kept[kept.length - 1] = { text: last.text + extra, ...(last.style ? { style: last.style } : {}) };
+    normalized = kept;
+  }
+  return normalized;
 }
 
 function readMerges(raw: Element): CellExtent[] {
@@ -418,9 +428,10 @@ function readMerges(raw: Element): CellExtent[] {
 
 function readCellCacheValue(
   record: RawCell,
-  shared: readonly string[],
+  shared: readonly OoxmlRichText[],
   use1904: boolean,
   dateFormatted: boolean,
+  report: XlsxReport,
   allowDateType = false,
 ): CellCache | undefined {
   const numeric = record.type === undefined || record.type === 'n' ? record.value : undefined;
@@ -436,9 +447,16 @@ function readCellCacheValue(
     return { kind: 'text', value: record.value };
   }
   if (record.type === 's' && record.value !== undefined) {
-    return { kind: 'text', value: cellTextFromValue(record.value, shared) };
+    const entry = sharedEntry(record.value, shared);
+    if (entry.runs?.length) {
+      report.add(exchangeCodes.richText, 'Rich-text formatting on formula caches was omitted.');
+    }
+    return { kind: 'text', value: entry.text };
   }
   if (record.type === 'inlineStr') {
+    if (record.inlineRuns?.length) {
+      report.add(exchangeCodes.richText, 'Rich-text formatting on formula caches was omitted.');
+    }
     return { kind: 'text', value: record.inline ?? '' };
   }
   if (allowDateType && record.type === 'd') {
@@ -453,7 +471,7 @@ function readCellCacheValue(
 function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, merges: readonly CellExtent[],
   tables: readonly WorkbookName[], sheetFilter: SheetFilter | undefined,
   dynamicArrayCm: ReadonlySet<number>,
-  shared: readonly string[], styles: ReturnType<typeof readStyles>,
+  shared: readonly OoxmlRichText[], styles: ReturnType<typeof readStyles>,
   themeColors: readonly string[],
   use1904: boolean, report: XlsxReport, makeId: IdFactory, counters: { cells: number; formulas: number },
   externalRels: ReadonlyMap<string, string>): SheetDocument {
@@ -502,14 +520,16 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
       }
       const rawCm = attr(cell, 'cm');
       const cm = rawCm !== undefined && /^[1-9][0-9]*$/u.test(rawCm) ? Number(rawCm) : undefined;
-      const inline = cellText(cell, shared);
+      const inlineRich = attr(cell, 't') === 'inlineStr'
+        ? readOoxmlRichText(firstChild(cell, 'is'), report, themeColors, styles.indexedPalette)
+        : undefined;
       const record: RawCell = {
         row: parsed.row, column: parsed.column, address,
         ...(attr(cell, 't') ? { type: attr(cell, 't')! } : {}),
         ...(styleIndex !== undefined ? { styleIndex } : {}),
         ...(cm !== undefined ? { cm } : {}),
         ...(textOf(firstChild(cell, 'v')) !== undefined ? { value: textOf(firstChild(cell, 'v'))! } : {}),
-        ...(attr(cell, 't') === 'inlineStr' && inline !== undefined ? { inline } : {}),
+        ...(inlineRich ? { inline: inlineRich.text, ...(inlineRich.runs ? { inlineRuns: inlineRich.runs } : {}) } : {}),
         ...(formulaRecord ? { formula: formulaRecord } : {}),
       };
       if (formulaRecord?.kind === 'shared' && formulaRecord.si && formulaRecord.text) {
@@ -591,6 +611,7 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
     let cache: CellCache | undefined;
     let content: CellDocument['content'];
     let requiresExternal = false;
+    let importedRuns: readonly CellTextRun[] | undefined;
 
     if (record.formula) {
       let text = record.formula.text;
@@ -621,16 +642,19 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
       const isDynamicArray = record.formula.kind === 'array' && record.cm !== undefined && dynamicArrayCm.has(record.cm);
       requiresExternal = requiresExternal || (record.formula.kind === 'array' && !isDynamicArray) ||
         formulaNeedsExternalCalculation(source, tables, sheetId, record.row, record.column);
-      cache = readCellCacheValue(record, shared, use1904, dateFormatted);
+      cache = readCellCacheValue(record, shared, use1904, dateFormatted, report);
     } else if (spillOwner !== undefined) {
       content = { kind: 'blank' };
-      cache = readCellCacheValue(record, shared, use1904, dateFormatted, true);
+      cache = readCellCacheValue(record, shared, use1904, dateFormatted, report, true);
     } else {
       const type = record.type;
       if (type === 's') {
-        content = { kind: 'text', value: cellTextFromValue(record.value ?? '', shared) };
+        const entry = sharedEntry(record.value ?? '', shared);
+        content = { kind: 'text', value: entry.text };
+        importedRuns = entry.runs;
       } else if (type === 'inlineStr') {
         content = { kind: 'text', value: record.inline ?? '' };
+        importedRuns = record.inlineRuns;
       } else if (type === 'str') {
         content = { kind: 'text', value: record.value ?? '' };
       } else if (type === 'b') {
@@ -651,7 +675,13 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
       }
     }
 
-    if (content.kind === 'blank' && style === undefined && spillOwner === undefined) continue;
+    const richBase = rawStyle
+      ?? styles.cellStyle(dimensions.rowStyleByIndex.get(record.row))
+      ?? styles.cellStyle(dimensions.colStyleByIndex.get(record.column));
+    const richText = content.kind === 'text'
+      ? applyImportedRichText(content.value, importedRuns, richBase, report)
+      : undefined;
+    if (content.kind === 'blank' && style === undefined && spillOwner === undefined && richText === undefined) continue;
     if (content.kind === 'text' && content.value.length > documentLimits.textLength) {
       throw new PackageException(`Text at ${sheetName}!${record.address} exceeds ${documentLimits.textLength} characters. No document was adopted.`);
     }
@@ -667,6 +697,7 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
       id: !requiresExternal && anchorSpill ? anchorSpill.id : makeId(),
       row: record.row, column: record.column, content,
       ...(style ? { style } : {}),
+      ...(richText ? { richText } : {}),
       ...(cache ? { cache } : {}),
       ...(requiresExternal ? { requiresExternalCalculation: true } : {}),
       ...(!requiresExternal && anchorSpill ? { spillExtent: anchorSpill.extent } : {}),
@@ -755,14 +786,6 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
     ...(sparklineGroups.length > 0 ? { sparklineGroups } : {}),
     ...(hyperlinks.length > 0 ? { hyperlinks } : {}),
   };
-}
-
-function cellTextFromValue(raw: string, shared: readonly string[]): string {
-  const index = Number(raw);
-  if (!Number.isInteger(index) || index < 0 || index >= shared.length) {
-    throw new PackageException('XLSX contains an invalid shared-string reference. No document was adopted.');
-  }
-  return shared[index]!;
 }
 
 function readDimensions(raw: Element, usedMaxRow: number, usedMaxColumn: number,
@@ -1497,9 +1520,9 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
     throw new PackageException(`The workbook has more than ${documentLimits.sheets} sheets. No document was adopted.`);
   }
 
-  const shared = readSharedStrings(parts.get('xl/sharedstrings.xml'), report);
   const themeColors = readThemeColors(parts.get((themeTarget ?? 'xl/theme/theme1.xml').toLowerCase()));
   const styles = readStyles(parts.get('xl/styles.xml'), report, themeColors);
+  const shared = readSharedStrings(parts.get('xl/sharedstrings.xml'), report, themeColors, styles.indexedPalette);
   const sheetMetas: ParsedSheetMeta[] = [];
   for (const sheet of sheetElements) {
     const name = attr(sheet, 'name');
