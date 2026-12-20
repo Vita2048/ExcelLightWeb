@@ -1,0 +1,178 @@
+import { describe, expect, it } from 'vitest';
+import {
+  computeSheetPagination,
+  defaultPageMargins,
+  expandHeaderFooterText,
+  marginPresets,
+  matchingMarginPreset,
+  normalizePageSetup,
+  resolvePageSetup,
+  type SheetPageSetup,
+} from '../../src/core/page-setup';
+import { emptySheet, newWorkbook, type SheetDocument } from '../../src/core/workbook';
+import { validateWorkbook } from '../../src/core/workbook-validation';
+
+let seq = 0;
+const makeId = () => `00000000-0000-4000-8000-${String(++seq).padStart(12, '0')}`;
+
+function sheetWithCells(rows: number, columns: number, pageSetup?: SheetPageSetup): SheetDocument {
+  const base = emptySheet(makeId(), 'Sheet1');
+  const cells = [];
+  for (let r = 1; r <= rows; r++) {
+    cells.push({ id: makeId(), row: r, column: 1, content: { kind: 'number' as const, value: r } });
+  }
+  if (columns > 1) {
+    cells.push({ id: makeId(), row: 1, column: columns, content: { kind: 'text' as const, value: 'end' } });
+  }
+  return { ...base, cells, ...(pageSetup ? { pageSetup } : {}) };
+}
+
+describe('page-setup core model', () => {
+  it('resolves defaults and normalizes default-only setups to undefined', () => {
+    const resolved = resolvePageSetup(undefined);
+    expect(resolved.orientation).toBe('portrait');
+    expect(resolved.paperSize).toBe('letter');
+    expect(resolved.scaleMode).toEqual({ kind: 'percent', percent: 100 });
+    expect(matchingMarginPreset(defaultPageMargins)).toBe('normal');
+
+    expect(normalizePageSetup(undefined)).toBeUndefined();
+    expect(normalizePageSetup({
+      orientation: 'portrait',
+      paperSize: 'letter',
+      margins: defaultPageMargins,
+      scaleMode: { kind: 'percent', percent: 100 },
+      rowBreaks: [],
+      colBreaks: [],
+      sheetOptions: { printGridlines: false, pageOrder: 'downThenOver' },
+    })).toBeUndefined();
+
+    expect(normalizePageSetup({ orientation: 'landscape' })).toEqual({ orientation: 'landscape' });
+    expect(normalizePageSetup({ scaleMode: { kind: 'fitTo', width: 0, height: 0 } })).toBeUndefined();
+    expect(normalizePageSetup({ scaleMode: { kind: 'fitTo', width: 1, height: 0 } })).toEqual({
+      scaleMode: { kind: 'fitTo', width: 1, height: 0 },
+    });
+  });
+
+  it('matches margin presets accurately', () => {
+    for (const preset of marginPresets) {
+      expect(matchingMarginPreset(preset.margins)).toBe(preset.id);
+    }
+    expect(matchingMarginPreset({ ...defaultPageMargins, top: 0.42 })).toBeUndefined();
+  });
+
+  it('expands header/footer tokens', () => {
+    const fixedDate = new Date(2026, 11, 20, 14, 30);
+    const expanded = expandHeaderFooterText(
+      '&[Tab] - &[File] | Page &[Page] of &[Pages] (&[Date] &[Time])',
+      { page: 2, pages: 5, tabName: 'Budget', fileName: 'Q4', date: fixedDate },
+    );
+    expect(expanded).toContain('Budget - Q4 | Page 2 of 5');
+    expect(expanded).not.toContain('&[');
+  });
+});
+
+describe('computeSheetPagination', () => {
+  it('handles empty sheets as a single 1x1 page', () => {
+    const sheet = emptySheet(makeId(), 'Empty');
+    const result = computeSheetPagination(sheet);
+    expect(result.pages).toHaveLength(1);
+    expect(result.printableArea).toEqual({ row: 1, column: 1, rows: 1, columns: 1 });
+    expect(result.scale).toBe(1);
+  });
+
+  it('switches printable area dimensions between portrait and landscape', () => {
+    const sheet = sheetWithCells(50, 10);
+    const portrait = computeSheetPagination(sheet);
+    const landscape = computeSheetPagination({
+      ...sheet,
+      pageSetup: { orientation: 'landscape' },
+    });
+    expect(landscape.paperWidthPx).toBeGreaterThan(portrait.paperWidthPx);
+    expect(landscape.paperHeightPx).toBeLessThan(portrait.paperHeightPx);
+    expect(landscape.rowPageCount).toBeGreaterThanOrEqual(portrait.rowPageCount);
+    expect(landscape.colPageCount).toBeLessThanOrEqual(portrait.colPageCount);
+  });
+
+  it('respects manual row/column breaks and print order', () => {
+    const sheet = sheetWithCells(10, 4, {
+      rowBreaks: [5],
+      colBreaks: [3],
+      sheetOptions: { pageOrder: 'downThenOver' },
+    });
+    const down = computeSheetPagination(sheet);
+    expect(down.rowPageCount).toBe(2);
+    expect(down.colPageCount).toBe(2);
+    expect(down.pages).toHaveLength(4);
+    expect(down.pages[1]!.extent.row).toBe(5);
+    expect(down.pages[1]!.extent.column).toBe(1);
+
+    const over = computeSheetPagination({
+      ...sheet,
+      pageSetup: { ...sheet.pageSetup, sheetOptions: { pageOrder: 'overThenDown' } },
+    });
+    expect(over.pages[1]!.extent.row).toBe(1);
+    expect(over.pages[1]!.extent.column).toBe(3);
+  });
+
+  it('fits content to 1x1 page and clamps scale', () => {
+    const sheet = sheetWithCells(80, 12, {
+      scaleMode: { kind: 'fitTo', width: 1, height: 1 },
+    });
+    const result = computeSheetPagination(sheet);
+    expect(result.scale).toBeLessThan(1);
+    expect(result.scale).toBeGreaterThanOrEqual(0.1);
+    expect(result.rowPageCount).toBeLessThanOrEqual(2);
+    expect(result.colPageCount).toBe(1);
+  });
+
+  it('respects printArea, repeatTitles, and hidden rows', () => {
+    const sheet: SheetDocument = {
+      ...sheetWithCells(10, 5, {
+        printArea: { row: 1, column: 1, rows: 6, columns: 3 },
+        printTitles: { repeatRows: { start: 1, end: 1 }, repeatColumns: { start: 1, end: 1 } },
+        rowBreaks: [4],
+        colBreaks: [3],
+      }),
+      rows: [{ index: 2, hidden: true }],
+    };
+    const result = computeSheetPagination(sheet);
+    expect(result.printableArea).toEqual({ row: 1, column: 1, rows: 6, columns: 3 });
+    expect(result.pages[0]!.repeatRows).toBeUndefined();
+    const secondRowPage = result.pages.find(p => p.rowPageIndex === 1);
+    expect(secondRowPage?.repeatRows).toEqual({ start: 1, end: 1 });
+    const secondColPage = result.pages.find(p => p.colPageIndex === 1);
+    expect(secondColPage?.repeatColumns).toEqual({ start: 1, end: 1 });
+  });
+});
+
+describe('validateWorkbook pageSetup checks', () => {
+  function workbookWithSetup(pageSetup: unknown) {
+    const wb = newWorkbook(makeId);
+    return {
+      ...wb,
+      sheets: [{ ...wb.sheets[0]!, pageSetup: pageSetup as SheetPageSetup }],
+    };
+  }
+
+  it('accepts valid page setup and rejects invalid bounds', () => {
+    expect(() => validateWorkbook(workbookWithSetup({
+      orientation: 'landscape',
+      paperSize: 'a4',
+      margins: marginPresets[2]!.margins,
+      scaleMode: { kind: 'percent', percent: 85 },
+      rowBreaks: [5, 10],
+      colBreaks: [3],
+    }))).not.toThrow();
+
+    expect(() => validateWorkbook(workbookWithSetup({ scaleMode: { kind: 'percent', percent: 5 } }))).toThrow();
+    expect(() => validateWorkbook(workbookWithSetup({ scaleMode: { kind: 'percent', percent: 450 } }))).toThrow();
+    expect(() => validateWorkbook(workbookWithSetup({ rowBreaks: [1] }))).toThrow();
+    expect(() => validateWorkbook(workbookWithSetup({ rowBreaks: [10, 5] }))).toThrow();
+    expect(() => validateWorkbook(workbookWithSetup({
+      margins: { ...defaultPageMargins, left: -1 },
+    }))).toThrow();
+    expect(() => validateWorkbook(workbookWithSetup({
+      headerFooter: { oddHeader: { center: 'x'.repeat(256) } },
+    }))).toThrow();
+  });
+});

@@ -7,6 +7,7 @@
     "Home",
     "Insert",
     "Draw",
+    "Page Layout",
     "Formulas",
     "Data",
     "Review",
@@ -33,6 +34,11 @@
     "Draw": [
       "Drawing Tools"
     ],
+    "Page Layout": [
+      "Page Setup",
+      "Scale to Fit",
+      "Sheet Options"
+    ],
     "Formulas": [
       "Function Library",
       "Defined Names",
@@ -55,6 +61,60 @@
     ]
   },
   "menus": [
+    {
+      "tab": "Page Layout",
+      "trigger": "Margins",
+      "choices": true,
+      "items": [
+        "Normal",
+        "Wide",
+        "Narrow",
+        "Custom Margins..."
+      ]
+    },
+    {
+      "tab": "Page Layout",
+      "trigger": "Orientation",
+      "choices": true,
+      "items": [
+        "Portrait",
+        "Landscape"
+      ]
+    },
+    {
+      "tab": "Page Layout",
+      "trigger": "Size",
+      "choices": true,
+      "items": [
+        "Letter",
+        "Tabloid",
+        "Legal",
+        "Executive",
+        "A3",
+        "A4",
+        "A5",
+        "B4 (JIS)",
+        "B5 (JIS)",
+        "More Paper Sizes..."
+      ]
+    },
+    {
+      "tab": "Page Layout",
+      "trigger": "Print Area",
+      "items": [
+        "Set Print Area",
+        "Clear Print Area"
+      ]
+    },
+    {
+      "tab": "Page Layout",
+      "trigger": "Breaks",
+      "items": [
+        "Insert Page Break",
+        "Remove Page Break",
+        "Reset All Page Breaks"
+      ]
+    },
     {
       "tab": "Home",
       "trigger": "Paste options",

@@ -121,11 +121,32 @@ describe('Dialog design system consistency', () => {
       'src/features/formulas/EvaluateFormulaDialog.tsx',
       'src/features/formulas/ErrorCheckingDialog.tsx',
       'src/features/formulas/FormulaAuditingDialogs.tsx',
+      // Sprint 4.1
+      'src/features/page-layout/PageSetupDialog.tsx',
     ];
     for (const relPath of modalDialogFiles) {
       const source = readFileSync(resolve(root, relPath), 'utf8');
       expect(source, `${relPath} must use ModalDialog`).toContain('<ModalDialog');
     }
+
+    const tabPaneViolations: string[] = [];
+    const rangePickLabelViolations: string[] = [];
+    for (const absPath of featureFiles) {
+      const relPath = relative(root, absPath).replace(/\\/gu, '/');
+      const source = readFileSync(absPath, 'utf8');
+      if (/<DialogTabs\b/u.test(source) && !source.includes('el-dialog-tabpane')) {
+        tabPaneViolations.push(relPath);
+      }
+      const rangePickMatches = source.matchAll(/<button\b(?:=>|[^>=]|=(?!>))*?className=["'][^"']*\brange-pick-trigger\b[^"']*["'](?:=>|[^>=]|=(?!>))*?>([\s\S]*?)<\/button>/gu);
+      for (const match of rangePickMatches) {
+        const label = match[1]?.trim() ?? '';
+        if (label !== '...') {
+          rangePickLabelViolations.push(`${relPath} (${JSON.stringify(label)})`);
+        }
+      }
+    }
+    expect(tabPaneViolations).toEqual([]);
+    expect(rangePickLabelViolations).toEqual([]);
 
     const css = readFileSync(resolve(root, 'src/styles/app.css'), 'utf8');
     expect(css).toContain('.el-dialog-tabs');

@@ -25,6 +25,17 @@ import {
   type InkPoint,
   type InkStroke,
 } from '../../core/ink';
+import type {
+  HeaderFooterSection,
+  PageHeaderFooter,
+  PageOrder,
+  PageOrientation,
+  PageScaleMode,
+  PageSheetOptions,
+  PaperSizeCode,
+  PrintTitles,
+  SheetPageSetup,
+} from '../../core/page-setup';
 import {
   decodeBase64Bytes, encodeBase64Bytes, extensionForMime, inspectMediaBytes, mediaLimits, isValidDrawingLineDash,
   type ConnectorPoint, type DrawingBorderStyle, type DrawingFillStyle, type DrawingHyperlink, type DrawingLineDash, type DrawingLineSketch,
@@ -1336,7 +1347,7 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
     rootObj,
     'sheetId', 'name', 'cells', 'rows', 'columns', 'outline', 'filter', 'sortState', 'freeze', 'merges',
     'conditionalFormats', 'sparklineGroups', 'dataValidations', 'comments', 'hyperlinks', 'inkStrokes',
-    'defaultRowHeight', 'defaultColumnWidth', 'hidden',
+    'pageSetup', 'defaultRowHeight', 'defaultColumnWidth', 'hidden',
   );
 
   const id = requireGuid(requireProperty(rootObj, 'sheetId'), 'sheetId');
@@ -1368,6 +1379,7 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
   const comments = readComments(rootObj);
   const hyperlinks = readHyperlinks(rootObj);
   const inkStrokes = readInkStrokes(rootObj);
+  const pageSetup = readPageSetup(rootObj);
   const defaultRowHeight = Object.hasOwn(rootObj, 'defaultRowHeight') ? requireFinite(rootObj.defaultRowHeight, 'defaultRowHeight') : undefined;
   const defaultColumnWidth = Object.hasOwn(rootObj, 'defaultColumnWidth') ? requireFinite(rootObj.defaultColumnWidth, 'defaultColumnWidth') : undefined;
   const hidden = Object.hasOwn(rootObj, 'hidden') ? requireBool(rootObj.hidden, 'hidden') : false;
@@ -1405,6 +1417,168 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
     ...(comments !== undefined && comments.length > 0 ? { comments } : {}),
     ...(hyperlinks !== undefined && hyperlinks.length > 0 ? { hyperlinks } : {}),
     ...(inkStrokes !== undefined && inkStrokes.length > 0 ? { inkStrokes } : {}),
+    ...(pageSetup !== undefined ? { pageSetup } : {}),
+  };
+}
+
+function readHeaderFooterSection(raw: unknown, label: string): HeaderFooterSection {
+  const obj = requireObject(raw, label);
+  rejectUnknown(obj, 'left', 'center', 'right');
+  return {
+    ...(Object.hasOwn(obj, 'left') ? { left: requireString(obj.left, `${label}.left`) } : {}),
+    ...(Object.hasOwn(obj, 'center') ? { center: requireString(obj.center, `${label}.center`) } : {}),
+    ...(Object.hasOwn(obj, 'right') ? { right: requireString(obj.right, `${label}.right`) } : {}),
+  };
+}
+
+function readPageSetup(root: Record<string, unknown>): SheetPageSetup | undefined {
+  if (!Object.hasOwn(root, 'pageSetup') || root.pageSetup === null) return undefined;
+  const obj = requireObject(root.pageSetup, 'pageSetup');
+  rejectUnknown(
+    obj,
+    'orientation', 'paperSize', 'margins', 'scaleMode', 'printArea',
+    'printTitles', 'rowBreaks', 'colBreaks', 'headerFooter', 'sheetOptions',
+  );
+  let orientation: PageOrientation | undefined;
+  if (Object.hasOwn(obj, 'orientation')) {
+    const val = requireString(obj.orientation, 'pageSetup.orientation');
+    if (val !== 'portrait' && val !== 'landscape') throw new PackageException('Invalid pageSetup.orientation.');
+    orientation = val;
+  }
+  const paperSize = Object.hasOwn(obj, 'paperSize')
+    ? requireString(obj.paperSize, 'pageSetup.paperSize') as PaperSizeCode
+    : undefined;
+  let margins: SheetPageSetup['margins'];
+  if (Object.hasOwn(obj, 'margins')) {
+    const m = requireObject(obj.margins, 'pageSetup.margins');
+    rejectUnknown(m, 'top', 'bottom', 'left', 'right', 'header', 'footer');
+    margins = {
+      top: requireFinite(requireProperty(m, 'top'), 'pageSetup.margins.top'),
+      bottom: requireFinite(requireProperty(m, 'bottom'), 'pageSetup.margins.bottom'),
+      left: requireFinite(requireProperty(m, 'left'), 'pageSetup.margins.left'),
+      right: requireFinite(requireProperty(m, 'right'), 'pageSetup.margins.right'),
+      header: requireFinite(requireProperty(m, 'header'), 'pageSetup.margins.header'),
+      footer: requireFinite(requireProperty(m, 'footer'), 'pageSetup.margins.footer'),
+    };
+  }
+  let scaleMode: PageScaleMode | undefined;
+  if (Object.hasOwn(obj, 'scaleMode')) {
+    const s = requireObject(obj.scaleMode, 'pageSetup.scaleMode');
+    const kind = requireString(requireProperty(s, 'kind'), 'pageSetup.scaleMode.kind');
+    if (kind === 'percent') {
+      rejectUnknown(s, 'kind', 'percent');
+      scaleMode = { kind: 'percent', percent: requireInt(requireProperty(s, 'percent'), 'pageSetup.scaleMode.percent') };
+    } else if (kind === 'fitTo') {
+      rejectUnknown(s, 'kind', 'width', 'height');
+      scaleMode = {
+        kind: 'fitTo',
+        width: requireInt(requireProperty(s, 'width'), 'pageSetup.scaleMode.width'),
+        height: requireInt(requireProperty(s, 'height'), 'pageSetup.scaleMode.height'),
+      };
+    } else {
+      throw new PackageException('Invalid pageSetup.scaleMode.kind.');
+    }
+  }
+  let printArea: CellExtent | undefined;
+  if (Object.hasOwn(obj, 'printArea')) {
+    const pa = requireObject(obj.printArea, 'pageSetup.printArea');
+    rejectUnknown(pa, 'row', 'column', 'rows', 'columns');
+    printArea = {
+      row: requireInt(requireProperty(pa, 'row'), 'pageSetup.printArea.row'),
+      column: requireInt(requireProperty(pa, 'column'), 'pageSetup.printArea.column'),
+      rows: requireInt(requireProperty(pa, 'rows'), 'pageSetup.printArea.rows'),
+      columns: requireInt(requireProperty(pa, 'columns'), 'pageSetup.printArea.columns'),
+    };
+  }
+  let printTitles: PrintTitles | undefined;
+  if (Object.hasOwn(obj, 'printTitles')) {
+    const pt = requireObject(obj.printTitles, 'pageSetup.printTitles');
+    rejectUnknown(pt, 'repeatRows', 'repeatColumns');
+    let repeatRows: PrintTitles['repeatRows'];
+    if (Object.hasOwn(pt, 'repeatRows')) {
+      const rr = requireObject(pt.repeatRows, 'pageSetup.printTitles.repeatRows');
+      rejectUnknown(rr, 'start', 'end');
+      repeatRows = {
+        start: requireInt(requireProperty(rr, 'start'), 'pageSetup.printTitles.repeatRows.start'),
+        end: requireInt(requireProperty(rr, 'end'), 'pageSetup.printTitles.repeatRows.end'),
+      };
+    }
+    let repeatColumns: PrintTitles['repeatColumns'];
+    if (Object.hasOwn(pt, 'repeatColumns')) {
+      const rc = requireObject(pt.repeatColumns, 'pageSetup.printTitles.repeatColumns');
+      rejectUnknown(rc, 'start', 'end');
+      repeatColumns = {
+        start: requireInt(requireProperty(rc, 'start'), 'pageSetup.printTitles.repeatColumns.start'),
+        end: requireInt(requireProperty(rc, 'end'), 'pageSetup.printTitles.repeatColumns.end'),
+      };
+    }
+    printTitles = {
+      ...(repeatRows ? { repeatRows } : {}),
+      ...(repeatColumns ? { repeatColumns } : {}),
+    };
+  }
+  let rowBreaks: readonly number[] | undefined;
+  if (Object.hasOwn(obj, 'rowBreaks')) {
+    if (!Array.isArray(obj.rowBreaks)) throw new PackageException('pageSetup.rowBreaks must be an array.');
+    rowBreaks = obj.rowBreaks.map((item, idx) => requireInt(item, `pageSetup.rowBreaks[${idx}]`));
+  }
+  let colBreaks: readonly number[] | undefined;
+  if (Object.hasOwn(obj, 'colBreaks')) {
+    if (!Array.isArray(obj.colBreaks)) throw new PackageException('pageSetup.colBreaks must be an array.');
+    colBreaks = obj.colBreaks.map((item, idx) => requireInt(item, `pageSetup.colBreaks[${idx}]`));
+  }
+  let headerFooter: PageHeaderFooter | undefined;
+  if (Object.hasOwn(obj, 'headerFooter')) {
+    const hf = requireObject(obj.headerFooter, 'pageSetup.headerFooter');
+    rejectUnknown(
+      hf,
+      'differentOddEven', 'differentFirst',
+      'oddHeader', 'oddFooter', 'evenHeader', 'evenFooter', 'firstHeader', 'firstFooter',
+    );
+    headerFooter = {
+      ...(Object.hasOwn(hf, 'differentOddEven') ? { differentOddEven: requireBool(hf.differentOddEven, 'pageSetup.headerFooter.differentOddEven') } : {}),
+      ...(Object.hasOwn(hf, 'differentFirst') ? { differentFirst: requireBool(hf.differentFirst, 'pageSetup.headerFooter.differentFirst') } : {}),
+      ...(Object.hasOwn(hf, 'oddHeader') ? { oddHeader: readHeaderFooterSection(hf.oddHeader, 'pageSetup.headerFooter.oddHeader') } : {}),
+      ...(Object.hasOwn(hf, 'oddFooter') ? { oddFooter: readHeaderFooterSection(hf.oddFooter, 'pageSetup.headerFooter.oddFooter') } : {}),
+      ...(Object.hasOwn(hf, 'evenHeader') ? { evenHeader: readHeaderFooterSection(hf.evenHeader, 'pageSetup.headerFooter.evenHeader') } : {}),
+      ...(Object.hasOwn(hf, 'evenFooter') ? { evenFooter: readHeaderFooterSection(hf.evenFooter, 'pageSetup.headerFooter.evenFooter') } : {}),
+      ...(Object.hasOwn(hf, 'firstHeader') ? { firstHeader: readHeaderFooterSection(hf.firstHeader, 'pageSetup.headerFooter.firstHeader') } : {}),
+      ...(Object.hasOwn(hf, 'firstFooter') ? { firstFooter: readHeaderFooterSection(hf.firstFooter, 'pageSetup.headerFooter.firstFooter') } : {}),
+    };
+  }
+  let sheetOptions: PageSheetOptions | undefined;
+  if (Object.hasOwn(obj, 'sheetOptions')) {
+    const so = requireObject(obj.sheetOptions, 'pageSetup.sheetOptions');
+    rejectUnknown(
+      so,
+      'printGridlines', 'printHeadings', 'centerHorizontally', 'centerVertically', 'pageOrder', 'blackAndWhite',
+    );
+    let pageOrder: PageOrder | undefined;
+    if (Object.hasOwn(so, 'pageOrder')) {
+      const po = requireString(so.pageOrder, 'pageSetup.sheetOptions.pageOrder');
+      if (po !== 'downThenOver' && po !== 'overThenDown') throw new PackageException('Invalid pageSetup.sheetOptions.pageOrder.');
+      pageOrder = po;
+    }
+    sheetOptions = {
+      ...(Object.hasOwn(so, 'printGridlines') ? { printGridlines: requireBool(so.printGridlines, 'pageSetup.sheetOptions.printGridlines') } : {}),
+      ...(Object.hasOwn(so, 'printHeadings') ? { printHeadings: requireBool(so.printHeadings, 'pageSetup.sheetOptions.printHeadings') } : {}),
+      ...(Object.hasOwn(so, 'centerHorizontally') ? { centerHorizontally: requireBool(so.centerHorizontally, 'pageSetup.sheetOptions.centerHorizontally') } : {}),
+      ...(Object.hasOwn(so, 'centerVertically') ? { centerVertically: requireBool(so.centerVertically, 'pageSetup.sheetOptions.centerVertically') } : {}),
+      ...(pageOrder !== undefined ? { pageOrder } : {}),
+      ...(Object.hasOwn(so, 'blackAndWhite') ? { blackAndWhite: requireBool(so.blackAndWhite, 'pageSetup.sheetOptions.blackAndWhite') } : {}),
+    };
+  }
+  return {
+    ...(orientation ? { orientation } : {}),
+    ...(paperSize ? { paperSize } : {}),
+    ...(margins ? { margins } : {}),
+    ...(scaleMode ? { scaleMode } : {}),
+    ...(printArea ? { printArea } : {}),
+    ...(printTitles ? { printTitles } : {}),
+    ...(rowBreaks ? { rowBreaks } : {}),
+    ...(colBreaks ? { colBreaks } : {}),
+    ...(headerFooter ? { headerFooter } : {}),
+    ...(sheetOptions ? { sheetOptions } : {}),
   };
 }
 
@@ -2301,6 +2475,10 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
 
       if (sheet.inkStrokes && sheet.inkStrokes.length > 0) {
         sheetObj.inkStrokes = sheet.inkStrokes.map(serializeInkStroke);
+      }
+
+      if (sheet.pageSetup) {
+        sheetObj.pageSetup = sheet.pageSetup;
       }
 
       if (sheet.defaultRowHeight !== undefined) {

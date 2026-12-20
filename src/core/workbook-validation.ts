@@ -21,6 +21,14 @@ import {
   isValidConnectorArrowHead, isValidConnectorRouting, isValidShapePreset,
 } from './shape-geometry';
 import {
+  pageSetupLimits,
+  paperSizeCodes,
+  type HeaderFooterSection,
+  type PageHeaderFooter,
+  type PaperSizeCode,
+  type SheetPageSetup,
+} from './page-setup';
+import {
   hyperlinkLimits,
   isValidHyperlinkTarget,
   type CellHyperlink,
@@ -635,6 +643,127 @@ function validateHyperlinks(hyperlinks: readonly CellHyperlink[] | undefined): v
   }
 }
 
+function validateHeaderFooterSection(section: HeaderFooterSection | undefined, label: string): void {
+  if (section === undefined) return;
+  requireDocument(typeof section === 'object' && section !== null && !Array.isArray(section), `Invalid ${label}.`);
+  const allowed = new Set(['left', 'center', 'right']);
+  requireDocument(Object.keys(section).every(k => allowed.has(k)), `Invalid ${label} property.`);
+  for (const key of ['left', 'center', 'right'] as const) {
+    const val = section[key];
+    if (val !== undefined) {
+      requireDocument(typeof val === 'string' && val.length <= pageSetupLimits.maxHeaderFooterLength,
+        `${label}.${key} must be a string up to ${pageSetupLimits.maxHeaderFooterLength} characters.`);
+    }
+  }
+}
+
+function validateHeaderFooter(hf: PageHeaderFooter | undefined): void {
+  if (hf === undefined) return;
+  requireDocument(typeof hf === 'object' && hf !== null && !Array.isArray(hf), 'Invalid header/footer settings.');
+  const allowed = new Set([
+    'differentOddEven', 'differentFirst',
+    'oddHeader', 'oddFooter', 'evenHeader', 'evenFooter', 'firstHeader', 'firstFooter',
+  ]);
+  requireDocument(Object.keys(hf).every(k => allowed.has(k)), 'Invalid header/footer property.');
+  requireDocument(hf.differentOddEven === undefined || typeof hf.differentOddEven === 'boolean', 'Invalid differentOddEven.');
+  requireDocument(hf.differentFirst === undefined || typeof hf.differentFirst === 'boolean', 'Invalid differentFirst.');
+  validateHeaderFooterSection(hf.oddHeader, 'headerFooter.oddHeader');
+  validateHeaderFooterSection(hf.oddFooter, 'headerFooter.oddFooter');
+  validateHeaderFooterSection(hf.evenHeader, 'headerFooter.evenHeader');
+  validateHeaderFooterSection(hf.evenFooter, 'headerFooter.evenFooter');
+  validateHeaderFooterSection(hf.firstHeader, 'headerFooter.firstHeader');
+  validateHeaderFooterSection(hf.firstFooter, 'headerFooter.firstFooter');
+}
+
+function validateBreaks(breaks: readonly number[] | undefined, maxIndex: number, label: string): void {
+  if (breaks === undefined) return;
+  requireDocument(Array.isArray(breaks), `Invalid ${label}.`);
+  requireDocument(breaks.length <= pageSetupLimits.maxManualBreaks, `${label} exceeds the limit of ${pageSetupLimits.maxManualBreaks}.`);
+  let prev = 1;
+  for (const brk of breaks) {
+    requireDocument(Number.isInteger(brk) && brk > prev && brk <= maxIndex, `${label} must be strictly increasing integers between 2 and ${maxIndex}.`);
+    prev = brk;
+  }
+}
+
+function validatePageSetup(setup: SheetPageSetup | undefined): void {
+  if (setup === undefined) return;
+  requireDocument(typeof setup === 'object' && setup !== null && !Array.isArray(setup), 'Invalid page setup.');
+  const allowed = new Set([
+    'orientation', 'paperSize', 'margins', 'scaleMode', 'printArea',
+    'printTitles', 'rowBreaks', 'colBreaks', 'headerFooter', 'sheetOptions',
+  ]);
+  requireDocument(Object.keys(setup).every(k => allowed.has(k)), 'Invalid page setup property.');
+  if (setup.orientation !== undefined) {
+    requireDocument(setup.orientation === 'portrait' || setup.orientation === 'landscape', 'Invalid page orientation.');
+  }
+  if (setup.paperSize !== undefined) {
+    requireDocument(paperSizeCodes.has(setup.paperSize as PaperSizeCode), 'Invalid paper size.');
+  }
+  if (setup.margins !== undefined) {
+    const m = setup.margins;
+    requireDocument(typeof m === 'object' && m !== null && !Array.isArray(m), 'Invalid page margins.');
+    const mAllowed = new Set(['top', 'bottom', 'left', 'right', 'header', 'footer']);
+    requireDocument(Object.keys(m).every(k => mAllowed.has(k)), 'Invalid page margin property.');
+    for (const key of ['top', 'bottom', 'left', 'right', 'header', 'footer'] as const) {
+      const val = m[key];
+      requireDocument(typeof val === 'number' && Number.isFinite(val) && val >= 0 && val <= pageSetupLimits.maxMarginInches,
+        `Page margin ${key} must be between 0 and ${pageSetupLimits.maxMarginInches} inches.`);
+    }
+  }
+  if (setup.scaleMode !== undefined) {
+    const s = setup.scaleMode;
+    requireDocument(typeof s === 'object' && s !== null && !Array.isArray(s), 'Invalid scale mode.');
+    if (s.kind === 'percent') {
+      requireDocument(Object.keys(s).every(k => k === 'kind' || k === 'percent'), 'Invalid percent scale mode.');
+      requireDocument(Number.isInteger(s.percent) && s.percent >= pageSetupLimits.minScale && s.percent <= pageSetupLimits.maxScale,
+        `Scale percent must be between ${pageSetupLimits.minScale} and ${pageSetupLimits.maxScale}.`);
+    } else if (s.kind === 'fitTo') {
+      requireDocument(Object.keys(s).every(k => k === 'kind' || k === 'width' || k === 'height'), 'Invalid fitTo scale mode.');
+      requireDocument(inRange(s.width, 0, pageSetupLimits.maxFitPages) && inRange(s.height, 0, pageSetupLimits.maxFitPages),
+        `Fit-to page counts must be between 0 and ${pageSetupLimits.maxFitPages}.`);
+    } else {
+      throw new DocumentError('Invalid scale mode kind.');
+    }
+  }
+  if (setup.printArea !== undefined) {
+    validateExtent(setup.printArea);
+  }
+  if (setup.printTitles !== undefined) {
+    const pt = setup.printTitles;
+    requireDocument(typeof pt === 'object' && pt !== null && !Array.isArray(pt), 'Invalid print titles.');
+    requireDocument(Object.keys(pt).every(k => k === 'repeatRows' || k === 'repeatColumns'), 'Invalid print titles property.');
+    if (pt.repeatRows !== undefined) {
+      const rr = pt.repeatRows;
+      requireDocument(typeof rr === 'object' && rr !== null && !Array.isArray(rr), 'Invalid repeatRows.');
+      requireDocument(Object.keys(rr).every(k => k === 'start' || k === 'end'), 'Invalid repeatRows property.');
+      requireDocument(inRange(rr.start, 1, limits.rows) && inRange(rr.end, rr.start, limits.rows), 'Invalid repeatRows range.');
+    }
+    if (pt.repeatColumns !== undefined) {
+      const rc = pt.repeatColumns;
+      requireDocument(typeof rc === 'object' && rc !== null && !Array.isArray(rc), 'Invalid repeatColumns.');
+      requireDocument(Object.keys(rc).every(k => k === 'start' || k === 'end'), 'Invalid repeatColumns property.');
+      requireDocument(inRange(rc.start, 1, limits.columns) && inRange(rc.end, rc.start, limits.columns), 'Invalid repeatColumns range.');
+    }
+  }
+  validateBreaks(setup.rowBreaks, limits.rows, 'rowBreaks');
+  validateBreaks(setup.colBreaks, limits.columns, 'colBreaks');
+  validateHeaderFooter(setup.headerFooter);
+  if (setup.sheetOptions !== undefined) {
+    const so = setup.sheetOptions;
+    requireDocument(typeof so === 'object' && so !== null && !Array.isArray(so), 'Invalid sheet print options.');
+    const soAllowed = new Set([
+      'printGridlines', 'printHeadings', 'centerHorizontally', 'centerVertically', 'pageOrder', 'blackAndWhite',
+    ]);
+    requireDocument(Object.keys(so).every(k => soAllowed.has(k)), 'Invalid sheet print option property.');
+    for (const key of ['printGridlines', 'printHeadings', 'centerHorizontally', 'centerVertically', 'blackAndWhite'] as const) {
+      requireDocument(so[key] === undefined || typeof so[key] === 'boolean', `Invalid sheetOptions.${key}.`);
+    }
+    requireDocument(so.pageOrder === undefined || so.pageOrder === 'downThenOver' || so.pageOrder === 'overThenDown',
+      'Invalid sheetOptions.pageOrder.');
+  }
+}
+
 function validateInkStrokes(
   strokes: readonly InkStroke[] | undefined,
   addId: (id: DocumentId) => void,
@@ -797,6 +926,7 @@ function validateSheets(document: WorkbookDocument, addId: (id: DocumentId) => v
     validateComments(sheet.comments);
     validateHyperlinks(sheet.hyperlinks);
     validateInkStrokes(sheet.inkStrokes, addId);
+    validatePageSetup(sheet.pageSetup);
     if (sheet.defaultRowHeight !== undefined) {
       requireDocument(Number.isFinite(sheet.defaultRowHeight) && inRange(sheet.defaultRowHeight, 4, 4096),
         'Default row height must be between 4 and 4096.');

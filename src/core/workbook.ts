@@ -234,6 +234,7 @@ import type { DataValidationRule } from './data-validation';
 import type { DrawingObject, MediaAsset } from './drawing';
 import type { CellHyperlink } from './hyperlink';
 import type { InkStroke } from './ink';
+import type { SheetPageSetup } from './page-setup';
 import type { PivotTableDocument } from './pivot';
 import type { CellTextRun } from './rich-text';
 import type { SparklineGroup } from './sparkline';
@@ -275,6 +276,7 @@ export interface SheetDocument {
   readonly comments?: readonly CellComment[];
   readonly hyperlinks?: readonly CellHyperlink[];
   readonly inkStrokes?: readonly InkStroke[];
+  readonly pageSetup?: SheetPageSetup;
   readonly defaultRowHeight?: number;
   readonly defaultColumnWidth?: number;
   readonly hidden?: boolean;

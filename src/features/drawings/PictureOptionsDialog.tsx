@@ -104,6 +104,7 @@ export function PictureOptionsDialog({
     <ModalDialog
       title="Format Picture Options"
       size="sm"
+      rawBody
       subHeader={
         <DialogTabs
           ariaLabel="Picture Format Options"
@@ -116,7 +117,7 @@ export function PictureOptionsDialog({
       onCancel={onCancel}
       footer={<DialogActions confirmLabel="OK" onCancel={onCancel} />}
     >
-      <div className="picture-options-body">
+      <div className="el-dialog-tabpane picture-options-body">
         {tab === 'corrections' && (
           <>
             <label className="picture-option-row">

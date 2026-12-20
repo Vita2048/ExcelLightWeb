@@ -33,6 +33,7 @@ import { SelectObjectsMenuItemIcon, SelectionPaneMenuItemIcon } from '../drawing
 import { PictureFormatRibbon, type PictureFormatRibbonProps } from '../drawings/PictureFormatRibbon';
 import { ShapeFormatRibbon, type ShapeFormatRibbonProps } from '../drawings/ShapeFormatRibbon';
 import { DrawRibbon, type DrawRibbonProps } from '../draw/DrawRibbon';
+import { PageLayoutRibbon, type PageLayoutRibbonProps } from '../page-layout/PageLayoutRibbon';
 import { InsertSparklinesRibbon } from '../sparklines/InsertSparklinesRibbon';
 import { SparklineRibbon, type SparklineRibbonProps } from '../sparklines/SparklineRibbon';
 import { ChartDesignRibbon, type ChartDesignRibbonProps } from '../charts/ChartDesignRibbon';
@@ -46,7 +47,7 @@ import { DataSortFilterRibbon, SortFilterHomeMenu, type FilterCommands } from '.
 import { OutlineRibbon, type OutlineRibbonProps } from '../data/OutlineRibbon';
 import { ReviewCommentsRibbon, type ReviewCommentsRibbonProps } from '../comments/ReviewCommentsRibbon';
 
-const families = ['File', 'Home', 'Insert', 'Draw', 'Formulas', 'Data', 'Review', 'View'] as const;
+const families = ['File', 'Home', 'Insert', 'Draw', 'Page Layout', 'Formulas', 'Data', 'Review', 'View'] as const;
 type Family = typeof families[number];
 
 export interface SheetView {
@@ -115,6 +116,7 @@ interface RibbonProps {
   readonly pictureRibbon?: PictureFormatRibbonProps;
   readonly shapeRibbon?: ShapeFormatRibbonProps;
   readonly drawRibbon?: DrawRibbonProps;
+  readonly pageLayout?: PageLayoutRibbonProps;
   readonly onExitDrawTab?: () => void;
   readonly selectionPaneOpen?: boolean;
   readonly onToggleSelectionPane?: () => void;
@@ -385,7 +387,7 @@ function AutoSum({ onEdit }: { onEdit: RibbonProps['onEdit'] }) {
 
 export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBackstage, onFocusGrid, onAlign, onMerge, merged, view, onView, onZoomToSelection, onZoomDialog, frozen, onFreeze, onEdit, hasRichClipboard = false, canPaste = true, onPasteSpecial, onStructure, calculationMode,
   onCalculationMode, onCalculate, pythonOpen, onPython, recentFunctions, onInsertFunction, onOpenInsertFunctionDialog, cell, style = cell?.style, fontMixed, onNumberFormat, onAppearance, onStepFontSize, onAppearanceError, onFormatDialog, painter, onPainter, borders, conditionalFormatting,
-  activeTable, onTableRename, onTableResize, onTableChangeDesign, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onInsertPictureFile, onSelectShapeTool, activeShapeToolId, onRecommendedCharts, onAllCharts, onInsertSparkline, onInsertHyperlink, sparklineRibbon, chartRibbon, pictureRibbon, shapeRibbon, drawRibbon, onExitDrawTab, selectionPaneOpen, onToggleSelectionPane, selectObjectsMode, onToggleSelectObjects, pivotRibbon,
+  activeTable, onTableRename, onTableResize, onTableChangeDesign, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onInsertPictureFile, onSelectShapeTool, activeShapeToolId, onRecommendedCharts, onAllCharts, onInsertSparkline, onInsertHyperlink, sparklineRibbon, chartRibbon, pictureRibbon, shapeRibbon, drawRibbon, pageLayout, onExitDrawTab, selectionPaneOpen, onToggleSelectionPane, selectObjectsMode, onToggleSelectObjects, pivotRibbon,
   definedNames, activeSheetId, onNameManagerClick, onDefineNameClick, onApplyNamesClick, onUseInFormula, onPasteNamesClick, onCreateFromSelectionClick,
   filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter, onFlashFill, onRemoveDuplicates, onTextToColumns, outline, onFind, onReplace, dataValidation, comments, auditing }: RibbonProps) {
   const [active, setActive] = useState<string>('Home');
@@ -900,6 +902,8 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
                 { label: 'Selection Pane...', iconNode: <SelectionPaneMenuItemIcon />, checked: Boolean(selectionPaneOpen), select: () => onToggleSelectionPane?.() },
               ]} />
             </fieldset>
+          </> : name === 'Page Layout' && pageLayout ? <>
+            <PageLayoutRibbon {...pageLayout} />
           </> : name === 'Formulas' ? <>
             <fieldset>
               <legend>Function Library</legend>

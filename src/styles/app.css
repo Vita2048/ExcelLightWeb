@@ -678,6 +678,36 @@ button:disabled { cursor: default; opacity: .5; }
 .el-dialog::backdrop { background: rgb(0 0 0 / 55%); }
 .el-dialog h2 { margin: 0 0 12px; font-size: 16px; font-weight: 600; }
 .el-dialog label { display: grid; gap: 4px; }
+.el-dialog label:has(> input[type='checkbox']),
+.el-dialog label:has(> input[type='radio']) {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+.el-dialog label > input[type='checkbox'],
+.el-dialog label > input[type='radio'] {
+  width: auto;
+  height: auto;
+  margin: 0;
+  flex: none;
+  accent-color: var(--accent);
+}
+.el-dialog-section-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.el-dialog-section-title::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--dialog-divider);
+}
 .el-dialog textarea { background: var(--top-field); border: 1px solid var(--border); padding: 6px; resize: vertical; }
 .el-dialog p { margin: 8px 0; min-height: 1em; }
 .el-dialog fieldset {
@@ -5583,5 +5613,463 @@ button:disabled { cursor: default; opacity: .5; }
   }
   .ink-selection-box {
     border-color: Highlight;
+  }
+}
+
+/* Page Layout Ribbon & Page Setup Dialog (Tier 4 Sprint 4.1) */
+.scale-to-fit-ribbon {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.scale-to-fit-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-right: 10px;
+}
+
+.scale-to-fit-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.scale-to-fit-label {
+  min-width: 38px;
+}
+
+.scale-to-fit-row select {
+  width: 90px;
+  height: 20px;
+  padding: 0 4px;
+  font-size: 11px;
+  color: var(--text);
+  background: var(--top-field);
+  border: 1px solid var(--border);
+  border-radius: 2px;
+}
+
+.scale-to-fit-percent {
+  display: inline-flex;
+  align-items: center;
+  width: 90px;
+  height: 20px;
+  background: var(--top-field);
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  padding-right: 4px;
+  box-sizing: border-box;
+}
+
+.scale-to-fit-percent input {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  padding: 0 4px;
+  font-size: 11px;
+  color: var(--text);
+  background: transparent;
+  outline: none;
+}
+
+.scale-to-fit-percent input:disabled {
+  opacity: 0.5;
+}
+
+.scale-to-fit-unit {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.sheet-options-ribbon {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+}
+
+.sheet-options-grid {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding-right: 10px;
+}
+
+.sheet-options-col {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text);
+}
+
+.sheet-options-col + .sheet-options-col {
+  padding-left: 10px;
+  border-left: 1px solid var(--border);
+}
+
+.sheet-options-title {
+  font-weight: 600;
+  font-size: 11px;
+  margin-bottom: 1px;
+}
+
+.sheet-options-col label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* Fixed-size tabbed Page Setup dialog matching Format Cells shell */
+.el-dialog.page-setup-dialog {
+  width: min(540px, calc(100vw - 24px));
+  height: min(565px, calc(100dvh - 24px));
+}
+
+.el-dialog.page-setup-custom-hf-dialog {
+  width: min(500px, calc(100vw - 24px));
+}
+
+.page-setup-tabpane {
+  display: flex;
+  flex-direction: column;
+}
+
+.page-setup-page-tab,
+.page-setup-margins-tab,
+.page-setup-hf-tab,
+.page-setup-sheet-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.page-setup-page-tab[hidden],
+.page-setup-margins-tab[hidden],
+.page-setup-hf-tab[hidden],
+.page-setup-sheet-tab[hidden] {
+  display: none;
+}
+
+.page-setup-divider {
+  height: 1px;
+  background: var(--dialog-divider);
+}
+
+/* Page tab */
+.page-setup-orient-row {
+  display: flex;
+  align-items: center;
+  gap: 40px;
+  padding: 4px 12px;
+}
+
+.el-dialog label.page-setup-orient-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.page-setup-orient-icon {
+  flex: none;
+}
+
+.page-setup-scaling-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-left: 12px;
+}
+
+.page-setup-scale-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.page-setup-scale-line label {
+  min-width: 82px;
+}
+
+.page-setup-scale-line input[type='number'] {
+  width: 62px;
+  padding: 4px 6px;
+  background: var(--top-field);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+}
+
+.page-setup-scale-line input[type='number']:disabled {
+  opacity: 0.5;
+}
+
+.page-setup-field-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.el-dialog label.page-setup-field-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.page-setup-field-row span {
+  min-width: 86px;
+}
+
+.page-setup-field-row select {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  background: var(--top-field);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+}
+
+/* Margins tab spatial layout */
+.page-setup-margins-spatial {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 0 2px;
+}
+
+.page-setup-margins-top,
+.page-setup-margins-bottom {
+  display: flex;
+  gap: 28px;
+}
+
+.page-setup-margins-middle {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+}
+
+.page-setup-margin-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  color: var(--text);
+  width: 78px;
+}
+
+.page-setup-margin-field input {
+  width: 100%;
+  padding: 4px 6px;
+  background: var(--top-field);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+}
+
+.page-setup-margin-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 138px;
+  height: 148px;
+}
+
+.page-setup-margin-sheet {
+  position: relative;
+  width: 104px;
+  height: 136px;
+  background: var(--sheet);
+  border: 1px solid var(--text);
+}
+
+.page-setup-margin-preview.landscape .page-setup-margin-sheet {
+  width: 134px;
+  height: 102px;
+}
+
+.page-setup-margin-content {
+  position: absolute;
+  display: flex;
+  border: 1px dashed var(--dialog-divider);
+  overflow: hidden;
+}
+
+.page-setup-mini-grid {
+  width: 68%;
+  height: 54%;
+  background-image:
+    linear-gradient(to right, var(--dialog-divider) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--dialog-divider) 1px, transparent 1px);
+  background-size: 12px 7px;
+  border-right: 1px solid var(--dialog-divider);
+  border-bottom: 1px solid var(--dialog-divider);
+}
+
+.page-setup-check-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+/* Header/Footer tab */
+.page-setup-hf-preview {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--sheet);
+  color: var(--text);
+  font-size: 12px;
+  min-height: 46px;
+  align-items: center;
+}
+
+.page-setup-hf-preview-center {
+  text-align: center;
+}
+
+.page-setup-hf-preview-right {
+  text-align: right;
+}
+
+.el-dialog label.page-setup-hf-select {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.page-setup-hf-select select {
+  width: 100%;
+  padding: 4px 6px;
+  background: var(--top-field);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+}
+
+.page-setup-hf-buttons {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  padding: 4px 0;
+}
+
+.page-setup-custom-hf-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.page-setup-hf-tokens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.page-setup-token-btn {
+  padding: 3px 8px;
+  font-size: 11px;
+  background: var(--top-field);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.page-setup-token-btn:hover {
+  border-color: var(--accent);
+}
+
+.page-setup-hf-sections {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.page-setup-hf-part {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.page-setup-hf-part input {
+  width: 100%;
+  min-width: 0;
+  padding: 4px 6px;
+  background: var(--top-field);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+}
+
+/* Sheet tab */
+.page-setup-titles-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.el-dialog label.page-setup-range-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.page-setup-range-row span {
+  min-width: 158px;
+}
+
+.page-setup-range-row input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  background: var(--top-field);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+}
+
+.page-setup-order-row {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+}
+
+.page-setup-order-diagram {
+  flex: none;
+}
+
+@media (forced-colors: active) {
+  .page-setup-margin-sheet,
+  .page-setup-margin-content,
+  .page-setup-hf-preview {
+    border-color: CanvasText;
+    background: Canvas;
   }
 }

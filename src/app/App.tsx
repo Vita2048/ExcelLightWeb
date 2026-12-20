@@ -56,6 +56,13 @@ import {
   RemoveDuplicatesDialog, RemoveDuplicatesResultDialog, RemoveDuplicatesWarningDialog,
 } from '../features/data/RemoveDuplicatesDialog';
 import { TextToColumnsDialog } from '../features/data/TextToColumnsDialog';
+import { PageSetupDialog } from '../features/page-layout/PageSetupDialog';
+import type { PageLayoutRibbonProps, PageSetupDialogTab } from '../features/page-layout/PageLayoutRibbon';
+import {
+  clearPrintArea, insertPageBreak, removePageBreak, resetAllPageBreaks,
+  setPageMargins, setPageOrientation, setPageScaleMode, setPageSetup,
+  setPageSheetOptions, setPaperSize, setPrintArea,
+} from '../application/page-setup-commands';
 import { GroupAxisDialog, OutlineSettingsDialog, SubtotalDialog } from '../features/data/OutlineDialogs';
 import {
   SortDialog, SortOptionsDialog, SortWarningDialog, SubtotalSortWarningDialog,
@@ -653,6 +660,12 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   }>();
   const [groupAxisDialog, setGroupAxisDialog] = useState<'group' | 'ungroup'>();
   const [outlineSettingsDialog, setOutlineSettingsDialog] = useState(false);
+  const [pageSetupDialog, setPageSetupDialog] = useState<{
+    tab: PageSetupDialogTab;
+    printAreaDraft?: string;
+    repeatRowsDraft?: string;
+    repeatColsDraft?: string;
+  }>();
   const [subtotalDialog, setSubtotalDialog] = useState<{ basis: WorkbookSnapshot; range: CellExtent }>();
   const [filterMenu, setFilterMenu] = useState<{
     basis: WorkbookSnapshot; column: number; header: string; textColumn: boolean; values: readonly FilterValue[];
@@ -6913,6 +6926,98 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onOpenOutlineSettings: () => ribbonLatest.current.onOpenOutlineSettings(),
     onFocusGrid: () => ribbonLatest.current.onFocusGrid(),
   }), []);
+  const pageLayoutRibbonProps: PageLayoutRibbonProps = useMemo(() => ({
+    pageSetup: sheet.pageSetup,
+    view,
+    onView: patch => setView(prev => ({ ...prev, ...patch })),
+    onOrientation: orientation => {
+      if (!python.barrier()) return;
+      try {
+        const basis = session.capture();
+        applyStructure(basis, setPageOrientation(basis, sheet.id, orientation));
+      } catch (error) { editing.reject(error); }
+    },
+    onPaperSize: paperSize => {
+      if (!python.barrier()) return;
+      try {
+        const basis = session.capture();
+        applyStructure(basis, setPaperSize(basis, sheet.id, paperSize));
+      } catch (error) { editing.reject(error); }
+    },
+    onMargins: margins => {
+      if (!python.barrier()) return;
+      try {
+        const basis = session.capture();
+        applyStructure(basis, setPageMargins(basis, sheet.id, margins));
+      } catch (error) { editing.reject(error); }
+    },
+    onScaleMode: scaleMode => {
+      if (!python.barrier()) return;
+      try {
+        const basis = session.capture();
+        applyStructure(basis, setPageScaleMode(basis, sheet.id, scaleMode));
+      } catch (error) { editing.reject(error); }
+    },
+    onSetPrintArea: () => {
+      if (!python.barrier()) return;
+      try {
+        const sel = ranges()[0]!;
+        const basis = session.capture();
+        applyStructure(basis, setPrintArea(basis, sheet.id, { row: sel.row, column: sel.column, rows: sel.rows, columns: sel.columns }));
+      } catch (error) { editing.reject(error); }
+    },
+    onClearPrintArea: () => {
+      if (!python.barrier()) return;
+      try {
+        const basis = session.capture();
+        applyStructure(basis, clearPrintArea(basis, sheet.id));
+      } catch (error) { editing.reject(error); }
+    },
+    onInsertBreak: () => {
+      if (!python.barrier()) return;
+      try {
+        const sel = ranges()[0]!;
+        const fullRow = sel.column === 1 && sel.columns >= worksheetViewport.columns;
+        const fullColumn = sel.row === 1 && sel.rows >= worksheetViewport.rows;
+        const basis = session.capture();
+        applyStructure(basis, insertPageBreak(basis, sheet.id, { row: sel.row, column: sel.column }, { fullRow, fullColumn }));
+      } catch (error) { editing.reject(error); }
+    },
+    onRemoveBreak: () => {
+      if (!python.barrier()) return;
+      try {
+        const sel = ranges()[0]!;
+        const basis = session.capture();
+        applyStructure(basis, removePageBreak(basis, sheet.id, { row: sel.row, column: sel.column }));
+      } catch (error) { editing.reject(error); }
+    },
+    onResetAllBreaks: () => {
+      if (!python.barrier()) return;
+      try {
+        const basis = session.capture();
+        applyStructure(basis, resetAllPageBreaks(basis, sheet.id));
+      } catch (error) { editing.reject(error); }
+    },
+    onTogglePrintGridlines: checked => {
+      if (!python.barrier()) return;
+      try {
+        const basis = session.capture();
+        applyStructure(basis, setPageSheetOptions(basis, sheet.id, { printGridlines: checked }));
+      } catch (error) { editing.reject(error); }
+    },
+    onTogglePrintHeadings: checked => {
+      if (!python.barrier()) return;
+      try {
+        const basis = session.capture();
+        applyStructure(basis, setPageSheetOptions(basis, sheet.id, { printHeadings: checked }));
+      } catch (error) { editing.reject(error); }
+    },
+    onOpenPageSetup: tab => {
+      setPageSetupDialog({ tab });
+    },
+    onFocusGrid: scheduleFocusGrid,
+  }), [sheet.pageSetup, sheet.id, view, session, python, editing, applyStructure, ranges, scheduleFocusGrid]);
+
   const outlineRibbonProps = useMemo(() => ({
     subtotalDisabled: activeTable !== undefined,
     onGroup: ribbonHandlers.onOutlineGroup,
@@ -7900,6 +8005,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         {...(pictureRibbonProps && { pictureRibbon: pictureRibbonProps })}
         {...(shapeRibbonProps && { shapeRibbon: shapeRibbonProps })}
         drawRibbon={drawRibbonProps}
+        pageLayout={pageLayoutRibbonProps}
         onExitDrawTab={() => setDrawTool('select')}
         selectionPaneOpen={selectionPaneOpen}
         onToggleSelectionPane={handleToggleSelectionPane}
@@ -9145,6 +9251,60 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         }}
         onCancel={() => { setGroupAxisDialog(undefined); scheduleFocusGrid(); }}
       />}
+      {pageSetupDialog && (
+        <PageSetupDialog
+          sheetName={sheet.name}
+          pageSetup={sheet.pageSetup}
+          initialTab={pageSetupDialog.tab}
+          rangePicking={Boolean(rangePicker)}
+          printAreaDraft={pageSetupDialog.printAreaDraft}
+          repeatRowsDraft={pageSetupDialog.repeatRowsDraft}
+          repeatColsDraft={pageSetupDialog.repeatColsDraft}
+          onPickPrintArea={current => {
+            setRangePicker({
+              initial: current,
+              onDone: picked => {
+                setRangePicker(undefined);
+                if (picked) {
+                  setPageSetupDialog(prev => prev && { ...prev, printAreaDraft: picked });
+                }
+              },
+            });
+          }}
+          onPickRepeatRows={current => {
+            setRangePicker({
+              initial: current,
+              onDone: picked => {
+                setRangePicker(undefined);
+                if (picked) {
+                  setPageSetupDialog(prev => prev && { ...prev, repeatRowsDraft: picked });
+                }
+              },
+            });
+          }}
+          onPickRepeatCols={current => {
+            setRangePicker({
+              initial: current,
+              onDone: picked => {
+                setRangePicker(undefined);
+                if (picked) {
+                  setPageSetupDialog(prev => prev && { ...prev, repeatColsDraft: picked });
+                }
+              },
+            });
+          }}
+          onSubmit={setup => {
+            if (!python.barrier()) return;
+            try {
+              const basis = session.capture();
+              applyStructure(basis, setPageSetup(basis, sheet.id, setup));
+              setPageSetupDialog(undefined);
+              scheduleFocusGrid();
+            } catch (error) { editing.reject(error); }
+          }}
+          onCancel={() => { setPageSetupDialog(undefined); scheduleFocusGrid(); }}
+        />
+      )}
       {outlineSettingsDialog && (() => {
         const currentSettings = effectiveOutlineSettings(sheet);
         return (
