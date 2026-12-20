@@ -22,7 +22,7 @@ import type {
 import { parseCellReferenceOrRange, splitLocationSheetAndRef } from '../../core/hyperlink';
 import { normalizeCellTextRuns, richTextLimits, type CellTextRun } from '../../core/rich-text';
 import { cellKey, documentLimits, DocumentError, formulaErrors } from '../../core/workbook';
-import { newTableDesign } from '../../core/workbook-names';
+import { isValidWorkbookIdentifier, newTableDesign } from '../../core/workbook-names';
 import { ordinalNameKey, overlaps, validateExtent, validateWorkbook } from '../../core/workbook-validation';
 import { materializePivotDocument } from '../../application/pivot-commands';
 import { supportedFunctions } from '../../calculation/formula-functions';
@@ -967,11 +967,6 @@ function mapOoxmlPivotStyle(styleName: string): PivotStyleId {
   return 'Blue';
 }
 
-function validTableIdentifier(name: string): boolean {
-  return /^[A-Za-z_][A-Za-z_0-9]{0,254}$/u.test(name) &&
-    !/^(?:[a-z]+[0-9]+|r[0-9]*c[0-9]*|r|c)$/iu.test(name);
-}
-
 interface ParsedSheetMeta {
   readonly id: DocumentId;
   readonly name: string;
@@ -1020,7 +1015,7 @@ function importTables(
         const name = (attr(root, 'displayName') ?? attr(root, 'name') ?? '').trim();
         const ref = attr(root, 'ref');
         const area = ref ? parseArea(ref) : undefined;
-        if (!name || !area || !validTableIdentifier(name)) continue;
+        if (!name || !area || !isValidWorkbookIdentifier(name)) continue;
         const nameKey = ordinalNameKey(name);
         if (usedNames.has(nameKey) || usedNames.has(name.toUpperCase())) continue;
         if (area.row + area.rows - 1 > documentLimits.rows || area.column + area.columns - 1 > documentLimits.columns) continue;
@@ -1388,15 +1383,13 @@ function importDefinedNames(
   const sheetByName = new Map(sheetMetas.map(s => [ordinalNameKey(s.name), s]));
   const imported: WorkbookName[] = [];
   const omitted: string[] = [];
-  const validNamePattern = /^[A-Za-z_][A-Za-z_0-9]{0,254}$/u;
-  const reservedNamePattern = /^(?:[a-z]+[0-9]+|r[0-9]*c[0-9]*|r|c)$/iu;
   const invalidControlPattern = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u;
 
   for (const el of childElements(container, 'definedName')) {
     const rawName = (attr(el, 'name') ?? '').trim();
     const rawFormula = (textOf(el) ?? '').trim();
     const label = rawName ? `${rawName}=${rawFormula}` : rawFormula;
-    if (!rawName || !validNamePattern.test(rawName) || reservedNamePattern.test(rawName)) {
+    if (!rawName || !isValidWorkbookIdentifier(rawName)) {
       if (label) omitted.push(label);
       continue;
     }

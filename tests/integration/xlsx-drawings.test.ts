@@ -13,6 +13,7 @@ import {
 } from '../../src/application/drawing-commands';
 import { WorkbookSession } from '../../src/application/workbook-session';
 import { encodeBase64Bytes, type ConnectorObject, type PictureObject, type ShapeObject } from '../../src/core/drawing';
+import { buildShapeSvgPaths } from '../../src/core/shape-geometry';
 import { newWorkbook, type WorkbookDocument } from '../../src/core/workbook';
 import { validateWorkbook } from '../../src/core/workbook-validation';
 import { importXlsx, inspectXlsxExport, writeXlsx } from '../../src/persistence/xlsx';
@@ -660,5 +661,57 @@ describe('OOXML XLSX drawings & media interchange (xl/drawings/ + xl/media/*)', 
     // The 3D/WordArt shape itself still imports with its base geometry/text while flagging the unsupported effects
     expect(document.drawings).toHaveLength(1);
     expect(document.drawings![0]!.name).toBe('3D Box');
+  });
+
+  it('preserves exact <a:xfrm><a:ext> dimensions for twoCellAnchor shapes even when web cell sizes differ from Excel', async () => {
+    const drawingXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" ' +
+      'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">' +
+      '<xdr:twoCellAnchor>' +
+      '<xdr:from><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>1</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>' +
+      '<xdr:to><xdr:col>2</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>8</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>' +
+      '<xdr:sp><xdr:nvSpPr><xdr:cNvPr id="2" name="Arrow: Right 1"/><xdr:cNvSpPr/></xdr:nvSpPr>' +
+      '<xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="3302000" cy="1333500"/></a:xfrm>' +
+      '<a:prstGeom prst="rightArrow"><a:avLst/></a:prstGeom></xdr:spPr></xdr:sp><xdr:clientData/></xdr:twoCellAnchor>' +
+      '<xdr:twoCellAnchor>' +
+      '<xdr:from><xdr:col>3</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>1</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>' +
+      '<xdr:to><xdr:col>4</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>6</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>' +
+      '<xdr:sp><xdr:nvSpPr><xdr:cNvPr id="3" name="Cross 2"/><xdr:cNvSpPr/></xdr:nvSpPr>' +
+      '<xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="984250" cy="939800"/></a:xfrm>' +
+      '<a:prstGeom prst="plus"><a:avLst><a:gd name="adj" fmla="val 37195"/></a:avLst></a:prstGeom></xdr:spPr></xdr:sp><xdr:clientData/></xdr:twoCellAnchor>' +
+      '</xdr:wsDr>';
+
+    const wbRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+      '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+      '</Relationships>';
+
+    const blob = await buildCustomXlsx({
+      '[Content_Types].xml': baseContentTypes,
+      'xl/workbook.xml': baseWorkbook,
+      'xl/_rels/workbook.xml.rels': wbRels,
+      'xl/styles.xml': baseStyles,
+      'xl/worksheets/sheet1.xml': baseSheet,
+      'xl/worksheets/_rels/sheet1.xml.rels': baseSheetRels,
+      'xl/drawings/drawing1.xml': drawingXml,
+    });
+
+    const { document } = await importXlsx(blob);
+    const arrow = document.drawings!.find(d => d.name === 'Arrow: Right 1')!;
+    const cross = document.drawings!.find(d => d.name === 'Cross 2')!;
+    expect(arrow.placement.width).toBeCloseTo(3302000 / 9525, 1);
+    expect(arrow.placement.height).toBeCloseTo(1333500 / 9525, 1);
+    expect(cross.placement.width).toBeCloseTo(984250 / 9525, 1);
+    expect(cross.placement.height).toBeCloseTo(939800 / 9525, 1);
+    expect(cross.kind).toBe('shape');
+    if (cross.kind === 'shape') {
+      const path = buildShapeSvgPaths('plus', cross.placement.width, cross.placement.height, cross.adjustments).paths[0]!.d;
+      // Extract x1, x2 (vertical arm) and y1, y2 (horizontal arm) from M 0 x1 L x1 x1 L x1 0 L x2 0 ... L w y2
+      const pts = [...path.matchAll(/[ML]\s+([\d.]+)\s+([\d.]+)/g)].map(m => [Number(m[1]), Number(m[2])] as const);
+      const vertArm = pts[3]![0] - pts[2]![0];
+      const horizArm = pts[6]![1] - pts[5]![1];
+      expect(Math.abs(vertArm - horizArm)).toBeLessThan(6);
+    }
   });
 });

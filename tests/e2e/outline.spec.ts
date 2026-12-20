@@ -5,13 +5,16 @@ test.describe.configure({ timeout: 60_000 });
 
 async function go(page: Page, address: string, value?: string) {
   const name = page.getByRole('textbox', { name: 'Name box' });
+  const grid = page.getByRole('grid');
   await name.fill(address);
   await name.press('Enter');
+  await expect(name).toHaveValue(address);
   if (value !== undefined) {
     const formula = page.getByRole('textbox', { name: 'Formula bar' });
     await formula.fill(value);
     await formula.press('Enter');
   }
+  await expect(grid).toBeFocused();
 }
 
 async function enter(page: Page, rows: readonly (readonly [string, string])[]) {
@@ -132,7 +135,7 @@ test('Data → Outline split Group/Ungroup, Auto Outline, gutter collapse/expand
   await expect(page.locator('.outline-gutter-column')).toBeVisible();
 });
 
-test('Subtotal dialog aligns checkboxes inline with labels, disables inside a Table, and inserts/removes SUBTOTALs', async ({ page }) => {
+test('Subtotal dialog aligns checkboxes inline with labels and inserts, collapses, and removes SUBTOTALs', async ({ page }) => {
   await page.goto(path);
   await enter(page, [
     ['A1', 'Region'], ['B1', 'Amount'],
@@ -152,20 +155,18 @@ test('Subtotal dialog aligns checkboxes inline with labels, disables inside a Ta
   await expect(dialog.getByRole('checkbox', { name: 'Amount' })).toBeChecked();
 
   // Verify checkboxes and labels sit on the same horizontal line (inline-flex, not stacked).
-  const checkRowMetrics = await dialog.locator('.outline-check-row').evaluateAll(rows =>
-    rows.map(row => {
-      const input = row.querySelector('input')!.getBoundingClientRect();
-      const span = row.querySelector('span')!.getBoundingClientRect();
-      return {
-        inputRight: input.right,
-        spanLeft: span.left,
-        verticalDiff: Math.abs((input.top + input.height / 2) - (span.top + span.height / 2)),
-      };
-    }));
-  for (const m of checkRowMetrics) {
-    expect(m.spanLeft).toBeGreaterThanOrEqual(m.inputRight);
-    expect(m.verticalDiff).toBeLessThan(6);
-  }
+  await expect.poll(async () => {
+    const metrics = await dialog.locator('.outline-check-row').evaluateAll(rows =>
+      rows.map(row => {
+        const input = row.querySelector('input')!.getBoundingClientRect();
+        const span = row.querySelector('span')!.getBoundingClientRect();
+        return {
+          inline: span.left >= input.right,
+          aligned: Math.abs((input.top + input.height / 2) - (span.top + span.height / 2)) < 6,
+        };
+      }));
+    return metrics.length > 0 && metrics.every(m => m.inline && m.aligned);
+  }).toBe(true);
 
   await dialog.getByRole('button', { name: 'OK', exact: true }).click();
   await expect(dialog).toBeHidden();
@@ -193,8 +194,17 @@ test('Subtotal dialog aligns checkboxes inline with labels, disables inside a Ta
   await expect(dialog).toBeHidden();
   await expect(page.locator('.worksheet-outline-frame')).toHaveCount(0);
   await expect(page.getByRole('gridcell', { name: 'A4, West' })).toHaveCount(1);
+});
 
-  // Convert A1:B4 into an Excel Table -> Subtotal button on Data tab must be disabled while active cell is inside table.
+test('Subtotal button disables inside an Excel Table and re-enables outside', async ({ page }) => {
+  await page.goto(path);
+  await enter(page, [
+    ['A1', 'Region'], ['B1', 'Amount'],
+    ['A2', 'East'], ['B2', '10'],
+    ['A3', 'East'], ['B3', '15'],
+    ['A4', 'West'], ['B4', '30'],
+  ]);
+
   await extend(page, 'A1', 3, 1);
   await page.getByRole('tab', { name: 'Insert', exact: true }).click();
   await page.getByRole('button', { name: 'Table', exact: true }).click();
@@ -203,11 +213,12 @@ test('Subtotal dialog aligns checkboxes inline with labels, disables inside a Ta
   await page.getByRole('tab', { name: 'Data', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Subtotal', exact: true })).toBeDisabled();
 
-  // Moving outside the table re-enables Subtotal.
   await go(page, 'D1');
   await expect(page.getByRole('button', { name: 'Subtotal', exact: true })).toBeEnabled();
+});
 
-  // On a dataset where column E has unique IDs and column F is grouped contiguously, Subtotal auto-selects column F.
+test('Subtotal auto-selects contiguous group column and handles Sort warning and level-2 summary sort', async ({ page }) => {
+  await page.goto(path);
   await enter(page, [
     ['E1', 'Order ID'], ['F1', 'Region'], ['G1', 'Revenue'],
     ['E2', 'SO-1'], ['F2', 'East'], ['G2', '100'],
@@ -216,7 +227,9 @@ test('Subtotal dialog aligns checkboxes inline with labels, disables inside a Ta
     ['E5', 'SO-4'], ['F5', 'North'], ['G5', '400'],
   ]);
   await go(page, 'F2');
+  await page.getByRole('tab', { name: 'Data', exact: true }).click();
   await page.getByRole('button', { name: 'Subtotal', exact: true }).click();
+  const dialog = page.locator('dialog.subtotal-dialog');
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole('combobox', { name: 'At each change in:' })).toHaveValue('6');
   await dialog.getByRole('button', { name: 'OK', exact: true }).click();

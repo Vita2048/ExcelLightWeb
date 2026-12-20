@@ -371,7 +371,7 @@ type DrawingDragState =
       readonly pointerId: number;
       readonly drawingId: DocumentId;
       readonly mode: 'adjustShape';
-      readonly key: 'adj1' | 'adj2';
+      readonly key: string;
       readonly preset: ShapePreset;
       readonly centerClient: { readonly x: number; readonly y: number };
       readonly width: number;
@@ -1304,7 +1304,7 @@ export function DrawingOverlay({
   function beginShapeAdjustDrag(
     event: PointerEvent<HTMLDivElement>,
     drawing: ShapeObject,
-    key: 'adj1' | 'adj2',
+    key: string,
     bounds: FigureRect,
   ) {
     if (event.button !== 0 || !event.isPrimary || rangePicking) return;
@@ -2386,6 +2386,9 @@ export function DrawingOverlay({
                           {seg.shade === 'darken' && !seg.noFill && shapeFill !== 'none' && (
                             <path d={seg.d} fill="rgba(0, 0, 0, 0.22)" fillRule={seg.fillRule} stroke="none" />
                           )}
+                          {seg.shade === 'lighten' && !seg.noFill && shapeFill !== 'none' && (
+                            <path d={seg.d} fill="rgba(255, 255, 255, 0.22)" fillRule={seg.fillRule} stroke="none" />
+                          )}
                         </g>
                       ))}
                     </g>
@@ -2663,6 +2666,9 @@ export function DrawingOverlay({
                       />
                       {seg.shade === 'darken' && !seg.noFill && shapeFill !== 'none' && (
                         <path d={seg.d} fill="rgba(0, 0, 0, 0.22)" fillRule={seg.fillRule} stroke="none" />
+                      )}
+                      {seg.shade === 'lighten' && !seg.noFill && shapeFill !== 'none' && (
+                        <path d={seg.d} fill="rgba(255, 255, 255, 0.22)" fillRule={seg.fillRule} stroke="none" />
                       )}
                     </g>
                   ))}

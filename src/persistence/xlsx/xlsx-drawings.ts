@@ -39,6 +39,7 @@ import {
   type ConnectorRouting,
   type ShapePreset,
 } from '../../core/shape-geometry';
+import { getEcmaPresetAdjustmentNames } from '../../core/ecma376-geometry';
 import { normalizeTextRuns, resolvedTextRuns } from '../../core/shape-text-runs';
 import { documentLimits, type AxisDimension, type DocumentId, type IdFactory, type SheetDocument, type WorkbookDocument } from '../../core/workbook';
 import { ordinalNameKey } from '../../core/workbook-validation';
@@ -1469,8 +1470,12 @@ export function importDrawings(
           const xfrm = readXfrm(firstChild(spPr, 'xfrm'));
           const flipH = parentFlipH !== Boolean(xfrm?.flipH);
           const flipV = parentFlipV !== Boolean(xfrm?.flipV);
+          const effectiveRect: PixelRect =
+            !groupId && xfrm && xfrm.cx > 0 && xfrm.cy > 0
+              ? { x: rect.x, y: rect.y, width: xfrm.cx / emuPerPx, height: xfrm.cy / emuPerPx }
+              : rect;
           const placement = pixelRectToPlacement(
-            rect,
+            effectiveRect,
             sheetMeta.id,
             axis,
             mode,
@@ -1549,8 +1554,12 @@ export function importDrawings(
           const xfrm = readXfrm(firstChild(spPr, 'xfrm'));
           const flipH = parentFlipH !== Boolean(xfrm?.flipH);
           const flipV = parentFlipV !== Boolean(xfrm?.flipV);
+          const effectiveRect: PixelRect =
+            !groupId && xfrm && xfrm.cx > 0 && xfrm.cy > 0
+              ? { x: rect.x, y: rect.y, width: xfrm.cx / emuPerPx, height: xfrm.cy / emuPerPx }
+              : rect;
           const placement = pixelRectToPlacement(
-            rect,
+            effectiveRect,
             sheetMeta.id,
             axis,
             mode,
@@ -1591,7 +1600,7 @@ export function importDrawings(
               const num = Number(match[1]);
               if (!Number.isFinite(num)) continue;
               const key = (nameRaw === 'adj' ? 'adj1' : nameRaw).slice(0, 64);
-              adjEntries.push([key, clamp(Math.round((num / 100_000) * 10_000) / 10_000, -100, 100)]);
+              adjEntries.push([key, clamp(Math.round((num / 100_000) * 10_000) / 10_000, -360, 360)]);
             }
             if (adjEntries.length > 0) {
               adjustments = Object.fromEntries(adjEntries);
@@ -2236,9 +2245,13 @@ export function buildWorkbookDrawingsExport(document: WorkbookDocument): Workboo
           geomXml = `<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/><a:pathLst>${pathsXml}</a:pathLst></a:custGeom>`;
         } else {
           const ooxmlPrst = isTextBox ? 'rect' : item.preset;
+          const avNames = getEcmaPresetAdjustmentNames(ooxmlPrst);
+          const mapSingleAdj = avNames !== undefined && avNames.includes('adj') && !avNames.includes('adj1');
           const avXml = item.adjustments && Object.keys(item.adjustments).length > 0
-            ? `<a:avLst>${Object.entries(item.adjustments).map(([k, v]) =>
-              `<a:gd name="${escapeAttribute(k)}" fmla="val ${Math.round(v * 100_000)}"/>`).join('')}</a:avLst>`
+            ? `<a:avLst>${Object.entries(item.adjustments).map(([k, v]) => {
+              const name = mapSingleAdj && k === 'adj1' ? 'adj' : k;
+              return `<a:gd name="${escapeAttribute(name)}" fmla="val ${Math.round(v * 100_000)}"/>`;
+            }).join('')}</a:avLst>`
             : '<a:avLst/>';
           geomXml = `<a:prstGeom prst="${escapeAttribute(ooxmlPrst)}">${avXml}</a:prstGeom>`;
         }

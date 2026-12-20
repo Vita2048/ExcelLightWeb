@@ -51,6 +51,7 @@ import {
   type AxisDimension, type CellCache, type CellContent, type CellDocument, type CellExtent, type CellReference,
   type CellStyle, type Coordinate, type DocumentId, type FigurePlacement, type PythonFigure, type SheetDocument, type WorkbookDocument,
 } from './workbook';
+import { isValidWorkbookIdentifier } from './workbook-names';
 
 const pythonBindingReference = /^=(?:(?:'(?:[^']|'')+'|[^!']+)!)?\$?[A-Za-z]+\$?[0-9]+(?::\$?[A-Za-z]+\$?[0-9]+)?$/u;
 
@@ -925,8 +926,7 @@ function validateNames(document: WorkbookDocument, addId: (id: DocumentId) => vo
   const nonTableUpperNames = new Set<string>();
   const tables: WorkbookDocument['names'][number][] = [];
   for (const entry of document.names) {
-    requireDocument(entry && typeof entry.name === 'string' && /^[A-Za-z_][A-Za-z_0-9]{0,254}$/u.test(entry.name) &&
-      !/^(?:[a-z]+[0-9]+|r[0-9]*c[0-9]*|r|c)$/iu.test(entry.name), 'Invalid workbook name.');
+    requireDocument(entry && typeof entry.name === 'string' && isValidWorkbookIdentifier(entry.name), 'Invalid workbook name.');
     addId(entry.id);
     if (entry.scopeSheetId !== undefined) {
       requireDocument(!entry.isTable, 'Tables must have workbook scope.');
@@ -1548,7 +1548,7 @@ function validateDrawingAdjustments(adjustments: unknown, label: string): void {
   requireDocument(entries.length <= 16, `Too many ${label} adjustments.`);
   for (const [key, val] of entries) {
     requireDocument(key.length > 0 && validText(key, 64), `Invalid ${label} adjustment key.`);
-    requireDocument(typeof val === 'number' && Number.isFinite(val) && val >= -100 && val <= 100,
+    requireDocument(typeof val === 'number' && Number.isFinite(val) && val >= -360 && val <= 360,
       `Invalid ${label} adjustment value.`);
   }
 }

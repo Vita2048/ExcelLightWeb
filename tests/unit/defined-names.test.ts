@@ -8,7 +8,7 @@ import { WorkbookSession } from '../../src/application/workbook-session';
 import { calculateNative } from '../../src/calculation/native-calculator';
 import { findCell, newWorkbook, type CellDocument, type SheetDocument, type WorkbookName } from '../../src/core/workbook';
 import {
-  inferCreateFromSelectionDefaults, matchingTableStructuredReference, planCreateNamesFromSelection, sanitizeDefinedName,
+  inferCreateFromSelectionDefaults, isValidWorkbookIdentifier, matchingTableStructuredReference, planCreateNamesFromSelection, sanitizeDefinedName,
 } from '../../src/core/workbook-names';
 import { loadNativePackage, saveNativePackage } from '../../src/persistence/native';
 
@@ -395,5 +395,17 @@ describe('defined names: Create from Selection, Apply Names, Paste List, and Spa
     expect(matchingTableStructuredReference(session.active, sheetId, { row: 1, column: 1, rows: 3, columns: 2 })).toBe('Orders[#All]');
     expect(matchingTableStructuredReference(session.active, sheetId, { row: 1, column: 1, rows: 1, columns: 2 })).toBe('Orders[#Headers]');
     expect(matchingTableStructuredReference(session.active, sheetId, { row: 2, column: 2, rows: 1, columns: 1 })).toBeUndefined();
+  });
+
+  it('accepts default Excel table names while still rejecting valid A1 and R1C1 references', () => {
+    expect(isValidWorkbookIdentifier('Table1')).toBe(true);
+    expect(isValidWorkbookIdentifier('Table2')).toBe(true);
+    expect(isValidWorkbookIdentifier('Sales2025')).toBe(true);
+    expect(isValidWorkbookIdentifier('XFE1')).toBe(true);
+    expect(isValidWorkbookIdentifier('A1')).toBe(false);
+    expect(isValidWorkbookIdentifier('XFD1048576')).toBe(false);
+    expect(isValidWorkbookIdentifier('R1C1')).toBe(false);
+    expect(isValidWorkbookIdentifier('R')).toBe(false);
+    expect(isValidWorkbookIdentifier('C')).toBe(false);
   });
 });

@@ -266,20 +266,35 @@ export interface CreateNameCandidate {
   readonly existing?: WorkbookName;
 }
 
-const reservedDefinedNamePattern = /^(?:[a-z]+[0-9]+|r[0-9]*c[0-9]*|r|c)$/iu;
+const r1c1ReservedPattern = /^(?:r[0-9]*c[0-9]*|r|c)$/iu;
+const a1CandidatePattern = /^([A-Za-z]{1,3})([1-9][0-9]*)$/u;
 const validDefinedNamePattern = /^[A-Za-z_][A-Za-z_0-9]{0,254}$/u;
+
+export function isReservedWorkbookName(name: string): boolean {
+  if (r1c1ReservedPattern.test(name)) return true;
+  const match = a1CandidatePattern.exec(name);
+  if (!match) return false;
+  let col = 0;
+  for (const ch of match[1]!.toUpperCase()) col = col * 26 + (ch.charCodeAt(0) - 64);
+  const row = Number(match[2]);
+  return col <= 16_384 && row <= 1_048_576;
+}
+
+export function isValidWorkbookIdentifier(name: string): boolean {
+  return validDefinedNamePattern.test(name) && !isReservedWorkbookName(name);
+}
 
 export function sanitizeDefinedName(raw: string): string | undefined {
   const trimmed = raw.trim();
   if (!trimmed) return undefined;
   let name = trimmed.replace(/[^A-Za-z0-9_]/gu, '_');
   if (/^[0-9]/u.test(name)) name = '_' + name;
-  if (reservedDefinedNamePattern.test(name)) name += '_';
+  if (isReservedWorkbookName(name)) name += '_';
   if (name.length > 255) {
     name = name.slice(0, 255);
-    if (reservedDefinedNamePattern.test(name)) name = name.slice(0, 254) + '_';
+    if (isReservedWorkbookName(name)) name = name.slice(0, 254) + '_';
   }
-  if (!validDefinedNamePattern.test(name) || reservedDefinedNamePattern.test(name)) return undefined;
+  if (!isValidWorkbookIdentifier(name)) return undefined;
   return name;
 }
 

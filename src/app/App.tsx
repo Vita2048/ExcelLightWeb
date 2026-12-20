@@ -6613,7 +6613,9 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     // Excel shows run formatting in the cell only. The formula bar stays plain text.
     const showRich = surface === 'inline' && !!draft && draft.formatted && !formulaDraft;
     const baseStyle = draft ? draft.originalStyle : resolvedCellStyle(sheet, selection.anchor, cell);
-    const presented = draft && !formulaDraft ? editing.richPresentation() : undefined;
+    const presented = draft && !formulaDraft && (draft.formatted || draft.runs?.length || draft.typingStyle)
+      ? editing.richPresentation()
+      : undefined;
     return {
       surface,
       active: editing.draft?.surface === surface,
@@ -7782,7 +7784,22 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   };
   const activeCell = findCell(sheet, selection.anchor);
   const activeStyle = resolvedCellStyle(sheet, selection.anchor, activeCell);
-  const runPresentation = editing.draft ? editing.richPresentation() : undefined;
+  const hasRichDraft = Boolean(
+    editing.draft && (editing.draft.formatted || editing.draft.runs?.length || editing.draft.typingStyle),
+  );
+  const runPresentation = useMemo(
+    () => (hasRichDraft ? editing.richPresentation() : undefined),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [hasRichDraft, editing.draft],
+  );
+  const ribbonFontMixed = useMemo(() => {
+    const mixed = runPresentation?.mixed;
+    if (!mixed) return undefined;
+    return mixed.fontFamily || mixed.fontSize || mixed.bold || mixed.italic ||
+      mixed.underline || mixed.strikethrough || mixed.textRgb || mixed.script
+      ? mixed
+      : undefined;
+  }, [runPresentation]);
   const ribbonStyle = useMemo(() => {
     if (runPresentation) return { ...activeStyle, ...runPresentation.style };
     const activeShape = selectedShapes.at(-1);
@@ -7856,7 +7873,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
 
       <Ribbon inert={backstageOpen || !!workspaceConflict} fileBackstageOpen={backstageOpen} onFileBackstage={ribbonHandlers.onFileBackstage} onFocusGrid={ribbonHandlers.onFocusGrid}
         onAlign={ribbonHandlers.onAlign} onMerge={ribbonHandlers.onMerge} merged={activeMerged} borders={ribbonBorders}
-        cell={activeCell} style={ribbonStyle} fontMixed={runPresentation?.mixed} onNumberFormat={ribbonHandlers.onNumberFormat} onAppearance={ribbonHandlers.onAppearance}
+        cell={activeCell} style={ribbonStyle} fontMixed={ribbonFontMixed} onNumberFormat={ribbonHandlers.onNumberFormat} onAppearance={ribbonHandlers.onAppearance}
         onStepFontSize={ribbonHandlers.onStepFontSize} onAppearanceError={ribbonHandlers.onAppearanceError} onFormatDialog={ribbonHandlers.onFormatDialog}
         painter={painterMode} onPainter={ribbonHandlers.onPainter} view={view} onView={ribbonHandlers.onView}
         onEdit={ribbonHandlers.onEdit} hasRichClipboard={editing.clipboardRange !== null} canPaste={editing.canPaste} onPasteSpecial={ribbonHandlers.onPasteSpecial} onStructure={ribbonHandlers.onStructure}
