@@ -970,7 +970,7 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
       entry.lastKey = currentKey;
       entry.bodyKey = undefined;
     }
-  } else if (currentKey && entry?.lastKey && bodyKeysEqual(entry.lastKey, currentKey)) {
+  } else if (currentKey && entry?.lastKey && bodySceneEqual(entry.lastKey, currentKey)) {
     const bodyCanvas = entry.bodyCanvas ?? document.createElement('canvas');
     if (bodyCanvas.width !== pixelsWide) bodyCanvas.width = pixelsWide;
     if (bodyCanvas.height !== pixelsHigh) bodyCanvas.height = pixelsHigh;

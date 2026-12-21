@@ -30,13 +30,35 @@ export function usePythonExecution(session: WorkbookSession, locale: string,
     scheduler.current = instance;
     const hasPython = session.active.sheets.some(s => s.cells.some(c => c.content.kind === 'python'));
     let preloadTimer: number | undefined;
+    let listenersAttached = false;
+    const activityEvents = ['keydown', 'pointerdown', 'wheel', 'paste', 'scroll'] as const;
+    const removeActivityListeners = () => {
+      if (!listenersAttached) return;
+      listenersAttached = false;
+      for (const name of activityEvents) {
+        window.removeEventListener(name, scheduleIdlePreload, { capture: true });
+      }
+    };
+    const scheduleIdlePreload = () => {
+      if (preloadTimer !== undefined) window.clearTimeout(preloadTimer);
+      preloadTimer = window.setTimeout(() => {
+        preloadTimer = undefined;
+        removeActivityListeners();
+        void instance.preloadRuntime();
+      }, 3000);
+    };
     if (hasPython) {
       void instance.preloadRuntime();
     } else {
-      preloadTimer = window.setTimeout(() => { void instance.preloadRuntime(); }, 8000);
+      listenersAttached = true;
+      for (const name of activityEvents) {
+        window.addEventListener(name, scheduleIdlePreload, { passive: true, capture: true });
+      }
+      scheduleIdlePreload();
     }
     return () => {
       if (preloadTimer !== undefined) window.clearTimeout(preloadTimer);
+      removeActivityListeners();
       instance.dispose();
       if (scheduler.current === instance) scheduler.current = undefined;
     };

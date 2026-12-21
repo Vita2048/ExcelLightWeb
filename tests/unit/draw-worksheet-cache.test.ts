@@ -316,4 +316,50 @@ describe('drawWorksheet static body cache', () => {
     expect(vTexts).not.toContain('R2C2');
     expect(vTexts).not.toContain('R3C2');
   });
+
+  it('builds bodyCanvas during continuous scrolling after the first paint of a fresh sheet', () => {
+    const { offscreen, createElementStub } = installDomStubs();
+    const main = makeMockCanvas();
+    const base = emptySheet('sheet-1', 'Sheet1');
+    const cells: CellDocument[] = [];
+    let id = 1;
+    for (let row = 1; row <= 12; row++) {
+      for (let col = 1; col <= 8; col++) {
+        cells.push({
+          id: `c-${id++}`,
+          row,
+          column: col,
+          content: { kind: 'text', value: `R${row}C${col}` },
+        });
+      }
+    }
+    const sheet = ownDto({ ...base, cells });
+    const staleCells = new Set<string>();
+    const calculatingCells = new Set<string>();
+    const rowAxis = new GridAxis(100, gridMetrics.row, sheet.rows, 1, 0);
+    const columnAxis = new GridAxis(26, gridMetrics.column, sheet.columns, 1, 0);
+    const axes = { rowAxis, columnAxis, staleCells, calculatingCells };
+
+    // Frame 0: initial paint at y=0 (no cache yet).
+    drawWorksheet(main.canvas, makeFrame(sheet, { row: 1, column: 1 }, { ...axes, view: { x: 0, y: 0, width: 400, height: 200 } }));
+    expect(createElementStub).not.toHaveBeenCalled();
+
+    // Frame 1: scrolls immediately to y=26 -> builds bodyCanvas via bodySceneEqual.
+    main.drawImage.mockClear();
+    drawWorksheet(main.canvas, makeFrame(sheet, { row: 1, column: 1 }, { ...axes, view: { x: 0, y: gridMetrics.row, width: 400, height: 200 } }));
+    expect(createElementStub).toHaveBeenCalledTimes(1);
+    expect(main.drawImage).toHaveBeenCalledTimes(1);
+
+    // Frame 2: scrolls to y=52 -> hits incremental scroll-blit.
+    main.drawImage.mockClear();
+    offscreen.ctx.drawImage.mockClear();
+    offscreen.fillText.mockClear();
+    drawWorksheet(main.canvas, makeFrame(sheet, { row: 1, column: 1 }, { ...axes, view: { x: 0, y: gridMetrics.row * 2, width: 400, height: 200 } }));
+    expect(offscreen.ctx.drawImage).toHaveBeenCalledTimes(1);
+    expect(main.drawImage).toHaveBeenCalledTimes(1);
+    const texts = offscreen.fillText.mock.calls.map(call => call[0]);
+    expect(texts).toContain('R9C1');
+    expect(texts).not.toContain('R3C1');
+    expect(texts).not.toContain('R4C1');
+  });
 });

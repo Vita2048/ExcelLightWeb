@@ -474,6 +474,8 @@ export function Worksheet(props: WorksheetProps) {
   const fitStart = useRef<Coordinate | null>(null);
   const frame = useRef(0);
   const scrollRaf = useRef(0);
+  const scrollViewTimer = useRef(0);
+  const hasScrollTrackedOverlaysRef = useRef(false);
   const shrinkTimer = useRef(0);
   const pointerHeld = useRef(false);
   const arrowHoldRef = useRef<'down' | 'right' | null>(null);
@@ -784,6 +786,10 @@ export function Worksheet(props: WorksheetProps) {
       cancelAnimationFrame(scrollRaf.current);
       scrollRaf.current = 0;
     }
+    if (scrollViewTimer.current) {
+      window.clearTimeout(scrollViewTimer.current);
+      scrollViewTimer.current = 0;
+    }
     lastScroll.current = { left: node.scrollLeft, top: node.scrollTop };
     const origin = scrollOrigin(node);
     const next = { x: origin.x, y: origin.y, width: node.clientWidth, height: node.clientHeight };
@@ -838,26 +844,46 @@ export function Worksheet(props: WorksheetProps) {
     const targetCanvas = canvas.current;
     if (scene && targetCanvas) {
       const sel = latestSelectionRef.current;
+      const nextRows = rows.projected(next.y, next.height - top);
+      const nextCols = columns.projected(next.x, next.width - left);
       drawWorksheet(targetCanvas, {
         ...scene,
         selection: sel.selection,
         areas: sel.areas,
         view: next,
-        rows: rows.projected(next.y, next.height - top),
-        columns: columns.projected(next.x, next.width - left),
+        rows: nextRows,
+        columns: nextCols,
       });
+      latestViewportRef.current = { view: next, rows: nextRows, columns: nextCols };
       lastPaintedRef.current = { scene, selection: sel.selection, view: next };
     }
-    if (!scrollRaf.current) {
-      scrollRaf.current = requestAnimationFrame(() => {
-        scrollRaf.current = 0;
+    if (hasScrollTrackedOverlaysRef.current) {
+      if (scrollViewTimer.current) {
+        window.clearTimeout(scrollViewTimer.current);
+        scrollViewTimer.current = 0;
+      }
+      if (!scrollRaf.current) {
+        scrollRaf.current = requestAnimationFrame(() => {
+          scrollRaf.current = 0;
+          const cur = scroll.current;
+          if (!cur) return;
+          const curOrigin = scrollOrigin(cur);
+          const curView = { x: curOrigin.x, y: curOrigin.y, width: cur.clientWidth, height: cur.clientHeight };
+          setView(current => current.x === curView.x && current.y === curView.y &&
+            current.width === curView.width && current.height === curView.height ? current : curView);
+        });
+      }
+    } else {
+      window.clearTimeout(scrollViewTimer.current);
+      scrollViewTimer.current = window.setTimeout(() => {
+        scrollViewTimer.current = 0;
         const cur = scroll.current;
         if (!cur) return;
         const curOrigin = scrollOrigin(cur);
         const curView = { x: curOrigin.x, y: curOrigin.y, width: cur.clientWidth, height: cur.clientHeight };
         setView(current => current.x === curView.x && current.y === curView.y &&
           current.width === curView.width && current.height === curView.height ? current : curView);
-      });
+      }, 120);
     }
     scheduleShrink();
   }
@@ -1050,6 +1076,10 @@ export function Worksheet(props: WorksheetProps) {
     if (scrollRaf.current) {
       cancelAnimationFrame(scrollRaf.current);
       scrollRaf.current = 0;
+    }
+    if (scrollViewTimer.current) {
+      window.clearTimeout(scrollViewTimer.current);
+      scrollViewTimer.current = 0;
     }
     lastScroll.current = { left: finalLeft, top: finalTop };
     const next = {
@@ -1573,6 +1603,7 @@ export function Worksheet(props: WorksheetProps) {
       media.removeEventListener('change', invalidateColors);
       cancelAnimationFrame(frame.current);
       cancelAnimationFrame(scrollRaf.current);
+      window.clearTimeout(scrollViewTimer.current);
       window.clearTimeout(shrinkTimer.current);
     };
   }, []);
@@ -1725,6 +1756,20 @@ export function Worksheet(props: WorksheetProps) {
     separator, props.referenceArea, props.copyArea, props.formulaHighlights, props.tables, conditionalFormats, sparklines, invalidValidationCells,
     errorIndicatorCells, props.errorIndicatorColor, props.auditArrows, pageBreakPreviewState, props.borderTool, props.borderPen, borderPreview, resizePreview, rowHeader, palette]);
   paintSceneRef.current = paintSceneArgs;
+  hasScrollTrackedOverlaysRef.current = Boolean(
+    props.editor ||
+    props.figures?.length || figureDraft ||
+    props.charts?.length ||
+    props.drawings?.length ||
+    props.inkStrokes?.length ||
+    sheet.comments?.length || props.editingComment ||
+    sheet.dataValidations?.length ||
+    sheet.filter ||
+    props.tables?.length ||
+    props.auditArrows?.length ||
+    pageBreakPreviewState ||
+    errorIndicatorCells?.size
+  );
   latestSelectionRef.current = { selection, areas };
   latestViewportRef.current = { view, rows: rowTracks, columns: columnTracks };
 
