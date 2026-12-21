@@ -1,4 +1,10 @@
 import {
+  CSE_PARTIAL_EDIT_MESSAGE,
+  cseExtentOf,
+  extentContainsPoint,
+  isMultiCellCseAnchor,
+} from '../core/cse-arrays';
+import {
   INVALID_PROTECTION_PASSWORD_MESSAGE,
   ProtectionError,
   verifyProtectionPassword,
@@ -491,6 +497,56 @@ export class WorkbookSession {
     requireDocument(Array.isArray(edits), 'Missing cell edits.');
     const sheetIds = new Set(document.sheets.map(sheet => sheet.id));
     const seen = new Set<string>();
+    // Guard against partial mutations of multi-cell legacy CSE array blocks.
+    const editedBySheet = new Map<string, Map<number, CellEdit>>();
+    for (const edit of edits) {
+      if (!edit?.target) continue;
+      let map = editedBySheet.get(edit.target.sheetId);
+      if (!map) editedBySheet.set(edit.target.sheetId, map = new Map());
+      map.set(cellKey(edit.target), edit);
+    }
+    for (const [sheetId, editedCells] of editedBySheet) {
+      const sheet = document.sheets.find(s => s.id === sheetId);
+      if (!sheet) continue;
+      for (const cell of sheet.cells) {
+        if (!isMultiCellCseAnchor(cell)) continue;
+        const cseBox = cseExtentOf(cell)!;
+        const anchorKey = cellKey(cell);
+        let touchesBlock = false;
+        let touchesChild = false;
+        let allCellsEdited = true;
+        for (let r = cseBox.row; r < cseBox.row + cseBox.rows; r++) {
+          for (let c = cseBox.column; c < cseBox.column + cseBox.columns; c++) {
+            const key = cellKey({ row: r, column: c });
+            const edit = editedCells.get(key);
+            if (!edit) {
+              allCellsEdited = false;
+              continue;
+            }
+            if (key === anchorKey) {
+              if (!equalDto(edit.content, cell.content)) touchesBlock = true;
+            } else {
+              const priorChild = findReferencedCell(document, { sheetId, row: r, column: c });
+              if (!priorChild || !equalDto(edit.content, priorChild.content)) {
+                touchesBlock = true;
+                touchesChild = true;
+              }
+            }
+          }
+        }
+        if (touchesBlock && !allCellsEdited) {
+          // Allow replacing the anchor formula itself ONLY if no partial child edits exist.
+          const anchorEdit = editedCells.get(anchorKey);
+          const anchorKeepsSameCse =
+            anchorEdit !== undefined &&
+            anchorEdit.content.kind === 'formula' &&
+            equalDto(anchorEdit.content.arrayExtent, cell.content.kind === 'formula' ? cell.content.arrayExtent : undefined);
+          if (!anchorKeepsSameCse || touchesChild) {
+            throw new DocumentError(CSE_PARTIAL_EDIT_MESSAGE);
+          }
+        }
+      }
+    }
     const changes: CellChange[] = [];
     for (const edit of edits) {
       requireDocument(edit?.target, 'Missing edit target.');

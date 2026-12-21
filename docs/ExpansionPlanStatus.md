@@ -16,14 +16,15 @@ Live status tracker for [ExpansionPlan.md](ExpansionPlan.md). Update after every
 
 ## Current Baseline
 
-Latest baseline recorded on **2026-12-21** (after Sprint 5.1 Allow Edit Ranges & OOXML `<protectedRanges>`) for regression comparison:
+Latest baseline recorded on **2026-12-21** (after Sprint 5.1 Allow Edit Ranges, fractional dimension validation fix, and full legacy CSE array formula support) for regression comparison:
 
 - `npm run typecheck` -> exit 0
-- `node C:/Temp/ExcelLightWeb/node_modules/vitest/vitest.mjs run` -> `114/114` files (`2926` passed, `2` pre-existing skipped in `tests/parity/native-formulas.test.ts`, `0` failed; `xlsx-import.test.ts` updated for `securityDescriptor` and re-run `19/19` passed)
-- `npm run build` -> exit 0 (`73` files, `46.94 MiB` uncompressed / `34.34 MiB` gzip)
+- `node C:/Temp/ExcelLightWeb/node_modules/vitest/vitest.mjs run` -> exit 0 (`115/115` files: `2931` passed, `2` pre-existing skipped in `tests/parity/native-formulas.test.ts`, `0` failed)
+- `npm run build` -> exit 0 (`73` files, `46.95 MiB` uncompressed / `34.34 MiB` gzip)
 - `npx playwright test tests/e2e/protection.spec.ts --project=chromium` -> exit 0 (`7/7` passed)
-- `npm run test:performance` -> unrun for Sprint 5.1 (prior Sprint 4.5 baseline: `8/8` passed)
-- `npm run test:worksheet` -> unrun for Sprint 5.1 (prior Sprint 4.5 baseline: `12/12` passed across Chromium, Firefox, and WebKit)
+- `npx playwright test tests/e2e/cse-arrays.spec.ts --project=chromium` -> exit 0 (`1/1` passed)
+- `npm run test:performance` -> unrun (prior Sprint 4.5 baseline: `8/8` passed)
+- `npm run test:worksheet` -> unrun (prior Sprint 4.5 baseline: `12/12` passed across Chromium, Firefox, and WebKit)
 
 ## Open Risks
 

@@ -605,7 +605,7 @@ it('imports supported Excel 365 dynamic array formulas (1x1 and multi-cell spill
     .toEqual({ kind: 'text', value: 'North' });
 });
 
-it('keeps unsupported dynamic arrays external and still flags legacy CSE array formulas', async () => {
+it('keeps unsupported dynamic arrays external and imports supported legacy CSE array formulas', async () => {
   const pkgUnsupportedDynamic = await packageOf({
     '[Content_Types].xml': dynamicContentTypes,
     'xl/workbook.xml': workbookXml('<sheet name="Sheet1" sheetId="1" r:id="rId1"/>'),
@@ -626,14 +626,22 @@ it('keeps unsupported dynamic arrays external and still flags legacy CSE array f
   expect(a2Static.content).toEqual({ kind: 'text', value: 'y' });
   expect(a2Static.spillOwner).toBeUndefined();
 
-  // Legacy CSE array formula (no cm / XLDAPR metadata) still reports array-formula.
+  // Valid legacy CSE array formula (no cm / XLDAPR metadata) imports natively without array-formula warnings.
   const pkgLegacyCse = await simplePackage(worksheetXml(
     '<row r="1"><c r="A1"><f t="array" ref="A1:A2">SUM(B1:B2*C1:C2)</f><v>5</v></c></row>',
   ));
   const cseRes = await importXlsx(pkgLegacyCse);
-  expect(cseRes.report.has('array-formula')).toBe(true);
-  expect(cseRes.report.has('unsupported-formulas')).toBe(true);
-  expect(cell(cseRes.document.sheets[0]!, 1, 1)?.requiresExternalCalculation).toBe(true);
+  expect(cseRes.report.has('array-formula')).toBe(false);
+  expect(cseRes.report.has('unsupported-formulas')).toBe(false);
+  const cseAnchor = cell(cseRes.document.sheets[0]!, 1, 1)!;
+  expect(cseAnchor.requiresExternalCalculation).toBeUndefined();
+  expect(cseAnchor.content).toEqual({
+    kind: 'formula',
+    source: '=SUM(B1:B2*C1:C2)',
+    arrayExtent: { rows: 2, columns: 1 },
+  });
+  expect(cseAnchor.spillExtent).toEqual({ rows: 2, columns: 1 });
+  expect(cell(cseRes.document.sheets[0]!, 2, 1)?.spillOwner).toBe(cseAnchor.id);
 });
 
 it('imports workbook theme/indexed colors and Excel 14.5pt defaultRowHeight without theme-font or default-dimensions warnings', async () => {
@@ -736,6 +744,26 @@ it('retains custom sheet defaultRowHeight and defaultColWidth across .xlsx and .
   expect(reimported.document.sheets[0]!.defaultRowHeight).toBe(40);
   expect(reimported.document.sheets[0]!.defaultColumnWidth).toBe(131);
   expect(reimported.document.sheets[0]!.rows).toEqual([{ index: 2, size: 20, hidden: false }]);
+});
+
+it('accepts fractional defaultRowHeight and defaultColWidth values across import, validation, and .exlt v1 round-trips', async () => {
+  const pkg = await simplePackage(
+    '<?xml version="1.0" encoding="UTF-8"?>' +
+    '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    '<sheetFormatPr defaultColWidth="11.53515625" defaultRowHeight="12.8" zeroHeight="false" outlineLevelRow="0" outlineLevelCol="0"/>' +
+    '<sheetData><row r="1"><c r="A1"><v>42</v></c></row></sheetData>' +
+    '</worksheet>',
+  );
+
+  const imported = await importXlsx(pkg);
+  expect(imported.report.has('default-dimensions')).toBe(false);
+  expect(imported.report.has('dimension-limits')).toBe(false);
+  const sheet = imported.document.sheets[0]!;
+  expect(sheet.defaultRowHeight).toBeCloseTo(12.8 / 0.75, 10);
+  expect(sheet.defaultColumnWidth).toBeCloseTo(11.53515625 * 7 + 5, 10);
+
+  const nativeSaved = await saveNativePackage(imported.document);
+  expect(await loadNativePackage(nativeSaved)).toEqual(imported.document);
 });
 
 it('round-trips AutoFilter checklists, custom predicates, top10, averages, color filters, and sort state cleanly', async () => {

@@ -172,6 +172,7 @@ import {
   unprotectWorkbook,
   updateProtectedRange,
 } from '../application/protection-commands';
+import { cseExtentOf, findCseAnchorAt, isMultiCellCseAnchor } from '../core/cse-arrays';
 import {
   canSelectCell,
   findFirstSelectableCell,
@@ -6736,15 +6737,24 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       : undefined;
     let displayValue = editing.draft?.text ?? (isCellFormulaHidden(sheet, selection.anchor, cell) ? '' : editing.editorText(cell));
     let ghostFormula = false;
-    if (!editing.draft && surface === 'formula' && cell?.spillKind === 'formula' && cell.spillOwner) {
-      const spillAnchor = sheet.cells.find(c => c.id === cell.spillOwner);
+    if (!editing.draft && surface === 'formula') {
+      const cseAnchor = findCseAnchorAt(sheet, selection.anchor);
       if (
-        spillAnchor?.content.kind === 'formula' &&
-        !isCellFormulaHidden(sheet, spillAnchor, spillAnchor) &&
+        cseAnchor?.content.kind === 'formula' &&
+        !isCellFormulaHidden(sheet, cseAnchor, cseAnchor) &&
         !isCellFormulaHidden(sheet, selection.anchor, cell)
       ) {
-        displayValue = presentFormula(spillAnchor.content.source, ',', separator);
-        ghostFormula = true;
+        displayValue = `{${presentFormula(cseAnchor.content.source, ',', separator)}}`;
+      } else if (cell?.spillKind === 'formula' && cell.spillOwner) {
+        const spillAnchor = sheet.cells.find(c => c.id === cell.spillOwner);
+        if (
+          spillAnchor?.content.kind === 'formula' &&
+          !isCellFormulaHidden(sheet, spillAnchor, spillAnchor) &&
+          !isCellFormulaHidden(sheet, selection.anchor, cell)
+        ) {
+          displayValue = presentFormula(spillAnchor.content.source, ',', separator);
+          ghostFormula = true;
+        }
       }
     }
     return {
@@ -6755,8 +6765,17 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       label: surface === 'inline' ? 'Edit ' + address(editing.draft!.target) : 'Formula bar',
       onStart: () => editing.begin(activeTarget, surface),
       onChange: editing.update,
-      onCommit: (key, reverse) => {
+      onCommit: (key, reverse, cse) => {
         const target = editing.draft?.target ?? activeTarget;
+        if (cse && editing.draft?.text.trim().startsWith('=')) {
+          const primary = ranges()[0]!;
+          const existingCse = findCseAnchorAt(sheet, target);
+          const cseRange = primary.rows * primary.columns === 1 && existingCse && isMultiCellCseAnchor(existingCse)
+            ? { sheetId: sheet.id, ...cseExtentOf(existingCse)! }
+            : primary;
+          if (editing.commitCse(cseRange)) finishEditor(target, key, reverse);
+          return;
+        }
         if (editing.commit()) finishEditor(target, key, reverse);
       },
       onBlur: () => editing.blur(surface),

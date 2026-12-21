@@ -22,7 +22,7 @@ Tiers 1–4 are complete. Tier 5 is scheduled in Sprints 5.1–5.7 below.
 - **VBA Macros (`.xlsm`), ActiveX & COM Add-ins** *(automation is covered by `=PY`)*.
 - **Power Query / External DB & Web Connections**: `WEBSERVICE`, `STOCKHISTORY`, `RTD`, `CUBE*` (×7), `FIELDVALUE`, `COPILOT`, `TRANSLATE`, `DETECTLANGUAGE`, `CALL`, `REGISTER.ID`, `IMPORTCSV`, `IMPORTTEXT`, `IMAGE`.
 - **Real-time cloud co-authoring / OneDrive AutoSave** *(browser-local, zero-backend architecture)*.
-- **Remaining niche formula/parser edge cases**: trim-reference operator (`A1.:.E10`), 3D sheet references (`Sheet1:Sheet3!A1`), legacy CSE array formula evaluation, circular iterative calculation, and calendar-step `FORECAST.ETS` timelines.
+- **Remaining niche formula/parser edge cases**: trim-reference operator (`A1.:.E10`), 3D sheet references (`Sheet1:Sheet3!A1`), circular iterative calculation, and calendar-step `FORECAST.ETS` timelines.
 
 ## 2. Cross-Phase Invariants
 

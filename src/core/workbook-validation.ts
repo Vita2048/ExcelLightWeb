@@ -136,8 +136,20 @@ export function validateCellValue(value: CellContent | CellCache, cache = false)
     case 'blank':
       return requireDocument(!cache, 'Invalid calculation cache.');
     case 'formula':
-      return requireDocument(!cache && validText(value.source, limits.formulaLength) &&
+      requireDocument(!cache && validText(value.source, limits.formulaLength) &&
         value.source.length >= 2 && value.source.startsWith('='), 'A formula must start with = and have valid source text.');
+      if (value.arrayExtent !== undefined) {
+        const ext = value.arrayExtent;
+        requireDocument(
+          typeof ext === 'object' && ext !== null && !Array.isArray(ext) &&
+          Object.keys(ext).every(k => k === 'rows' || k === 'columns') &&
+          inRange(ext.rows, 1, limits.rows) &&
+          inRange(ext.columns, 1, limits.columns) &&
+          ext.rows * ext.columns <= 100_000,
+          'Invalid CSE array formula extent.',
+        );
+      }
+      return;
     case 'python': {
       validateId(value.blockId);
       requireDocument(!cache && validText(value.source, limits.pythonSourceBytes) &&
@@ -1044,11 +1056,11 @@ function validateSheets(document: WorkbookDocument, addId: (id: DocumentId) => v
     validateSheetProtection(sheet.protection);
     validateProtectedRanges(sheet.protectedRanges, addId);
     if (sheet.defaultRowHeight !== undefined) {
-      requireDocument(Number.isFinite(sheet.defaultRowHeight) && inRange(sheet.defaultRowHeight, 4, 4096),
+      requireDocument(Number.isFinite(sheet.defaultRowHeight) && sheet.defaultRowHeight >= 4 && sheet.defaultRowHeight <= 4096,
         'Default row height must be between 4 and 4096.');
     }
     if (sheet.defaultColumnWidth !== undefined) {
-      requireDocument(Number.isFinite(sheet.defaultColumnWidth) && inRange(sheet.defaultColumnWidth, 4, 4096),
+      requireDocument(Number.isFinite(sheet.defaultColumnWidth) && sheet.defaultColumnWidth >= 4 && sheet.defaultColumnWidth <= 4096,
         'Default column width must be between 4 and 4096.');
     }
     requireDocument(sheet.frozenPanes && inRange(sheet.frozenPanes.rows, 0, limits.rows - 1) &&
@@ -1076,6 +1088,7 @@ function validateSheets(document: WorkbookDocument, addId: (id: DocumentId) => v
     }
 
     const addresses = new Set<number>();
+    const cseBoxes: CellExtent[] = [];
     for (const cell of sheet.cells) {
       requireDocument(cell && isCoordinate(cell), 'Cell is outside the sheet.');
       const key = cellKey(cell);
@@ -1097,6 +1110,25 @@ function validateSheets(document: WorkbookDocument, addId: (id: DocumentId) => v
       validateCellValue(cell.content);
       if (cell.content.kind === 'formula') {
         requireDocument(++formulas <= limits.formulas, 'A workbook may contain at most 10,000 formulas.');
+        if (cell.content.arrayExtent !== undefined) {
+          const ext: CellExtent = {
+            row: cell.row,
+            column: cell.column,
+            rows: cell.content.arrayExtent.rows,
+            columns: cell.content.arrayExtent.columns,
+          };
+          requireDocument(
+            ext.row + ext.rows - 1 <= limits.rows && ext.column + ext.columns - 1 <= limits.columns,
+            'CSE array formula exceeds worksheet bounds.',
+          );
+          if (ext.rows * ext.columns > 1) {
+            requireDocument(
+              !sheet.merges.some(merge => overlaps(merge, ext)),
+              'CSE array formula cannot overlap merged cells.',
+            );
+          }
+          cseBoxes.push(ext);
+        }
       }
       if (cell.content.kind === 'python') {
         requireDocument(!blocks.has(cell.content.blockId), 'Duplicate Python block identity.');
@@ -1112,6 +1144,11 @@ function validateSheets(document: WorkbookDocument, addId: (id: DocumentId) => v
       if (cell.style !== undefined) validateStyle(cell.style);
       if (cell.richText !== undefined) validateCellRichText(cell);
       if (cell.cache !== undefined) validateCellValue(cell.cache, true);
+    }
+    for (let index = 0; index < cseBoxes.length; index++) {
+      for (let other = index + 1; other < cseBoxes.length; other++) {
+        requireDocument(!overlaps(cseBoxes[index]!, cseBoxes[other]!), 'CSE array formulas cannot overlap.');
+      }
     }
   }
 }

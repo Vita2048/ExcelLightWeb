@@ -22,7 +22,7 @@ export interface RichCellEditorProps {
   readonly onStart: () => void;
   readonly onEdit: (text: string, selection: TextSelection) => void;
   readonly onSelection: (selection: TextSelection, keepTyping: boolean) => void;
-  readonly onCommit: (move?: AfterEditKey, reverse?: boolean) => void;
+  readonly onCommit: (move?: AfterEditKey, reverse?: boolean, cse?: boolean) => void;
   readonly onBlur: () => void;
   readonly onCancel: () => void;
   readonly onComposition: (active: boolean) => void;
@@ -109,7 +109,8 @@ export function RichCellEditor(props: RichCellEditorProps) {
     } else if (key === 'Enter' || key === 'Tab') {
       event.preventDefault();
       event.stopPropagation();
-      props.onCommit(key, event.shiftKey);
+      const isCse = key === 'Enter' && (event.ctrlKey || event.metaKey) && event.shiftKey;
+      props.onCommit(key, event.shiftKey, isCse);
     } else if (props.direct && key === 'F2') {
       event.preventDefault();
       props.onKeepCaret();

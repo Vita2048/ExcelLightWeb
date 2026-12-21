@@ -603,6 +603,48 @@ export function evaluateNative(inputs: ReturnType<typeof indexNativeInputs>, gra
     return { cache: anchorCache, spill: { rows, columns, cells } };
   }
 
+  function materializeCseResult(
+    sheet: SheetDocument,
+    anchor: CellDocument,
+    boxRows: number,
+    boxCols: number,
+    srcRows: number,
+    srcCols: number,
+    srcAt: (r: number, c: number) => Scalar,
+  ): { cache: CellCache; spill?: FormulaSpillResult } {
+    const cells: (CellCache | null)[] = new Array(boxRows * boxCols);
+    const scalars: Scalar[] = new Array(boxRows * boxCols);
+    for (let r = 0; r < boxRows; r++) {
+      for (let c = 0; c < boxCols; c++) {
+        const sr = srcRows === 1 ? 0 : (r < srcRows ? r : -1);
+        const sc = srcCols === 1 ? 0 : (c < srcCols ? c : -1);
+        const val: Scalar = sr < 0 || sc < 0 ? error('#N/A') : srcAt(sr, sc);
+        const index = r * boxCols + c;
+        scalars[index] = val;
+        cells[index] = val === null ? null : scalarCache(val);
+      }
+    }
+    const anchorCache = cells[0] ?? { kind: 'number', value: 0 };
+    if (boxRows * boxCols <= 1) {
+      return { cache: anchorCache };
+    }
+    if (!previewMode) {
+      let targetLive = liveSheetSpills.get(sheet.id);
+      if (!targetLive) liveSheetSpills.set(sheet.id, targetLive = new Map());
+      const clearedSet = clearedSheetSpills.get(sheet.id);
+      for (let r = 0; r < boxRows; r++) {
+        for (let c = 0; c < boxCols; c++) {
+          if (r === 0 && c === 0) continue;
+          const key = cellKey({ row: anchor.row + r, column: anchor.column + c });
+          clearedSet?.delete(key);
+          targetLive.set(key, { ownerId: anchor.id, value: scalars[r * boxCols + c] ?? null });
+        }
+      }
+      liveSpills.set(anchor.id, { rows: boxRows, columns: boxCols });
+    }
+    return { cache: anchorCache, spill: { rows: boxRows, columns: boxCols, cells } };
+  }
+
   const updates: CacheUpdate[] = [];
   for (const node of order) {
     if (selected && !selected.has(node)) continue;
@@ -612,6 +654,7 @@ export function evaluateNative(inputs: ReturnType<typeof indexNativeInputs>, gra
     const cell: CellDocument = isSyntheticCf
       ? { id: node.id, row: target.row, column: target.column, content: { kind: 'blank' } }
       : inputs.get(target.sheetId)!.cells.get(cellKey(target))!;
+    const cseExtent = !isSyntheticCf && cell.content.kind === 'formula' ? cell.content.arrayExtent : undefined;
     if (!isSyntheticCf) clearAnchorSpill(target.sheetId, cell);
 
     let cache: CellCache | undefined;
@@ -619,13 +662,28 @@ export function evaluateNative(inputs: ReturnType<typeof indexNativeInputs>, gra
 
     if (diagnostic === 'unsupported') {
       diagnostics.set(cell.id, 'Unsupported function or reference');
-      cache = error('#NAME?');
+      const errCache = error('#NAME?');
+      if (cseExtent && cseExtent.rows * cseExtent.columns > 1) {
+        ({ cache, spill } = materializeCseResult(sheet, cell, cseExtent.rows, cseExtent.columns, 1, 1, () => errCache));
+      } else {
+        cache = errCache;
+      }
     } else if (cycles.has(node)) {
       diagnostics.set(cell.id, 'Circular reference');
-      cache = error('#REF!');
+      const errCache = error('#REF!');
+      if (cseExtent && cseExtent.rows * cseExtent.columns > 1) {
+        ({ cache, spill } = materializeCseResult(sheet, cell, cseExtent.rows, cseExtent.columns, 1, 1, () => errCache));
+      } else {
+        cache = errCache;
+      }
     } else if (!expression) {
       diagnostics.set(cell.id, 'Malformed formula');
-      cache = error('#VALUE!');
+      const errCache = error('#VALUE!');
+      if (cseExtent && cseExtent.rows * cseExtent.columns > 1) {
+        ({ cache, spill } = materializeCseResult(sheet, cell, cseExtent.rows, cseExtent.columns, 1, 1, () => errCache));
+      } else {
+        cache = errCache;
+      }
     } else {
       const scalar = (value: FormulaValue): Scalar => {
         if (isOmitted(value)) return null;
@@ -1017,7 +1075,25 @@ export function evaluateNative(inputs: ReturnType<typeof indexNativeInputs>, gra
       };
 
       const raw = evaluateInEnv(expression, emptyEnv, true, 0);
-      if (isLambda(raw)) {
+      if (cseExtent) {
+        if (isLambda(raw)) {
+          ({ cache, spill } = materializeCseResult(sheet, cell, cseExtent.rows, cseExtent.columns, 1, 1, () => error('#CALC!')));
+        } else if (isArray(raw)) {
+          ({ cache, spill } = materializeCseResult(sheet, cell, cseExtent.rows, cseExtent.columns, raw.rows, raw.columns, (r, c) => raw.at(r, c)));
+        } else if (isRange(raw)) {
+          if (raw.length !== 1) {
+            ({ cache, spill } = materializeCseResult(sheet, cell, cseExtent.rows, cseExtent.columns, 1, 1, () => error('#VALUE!')));
+          } else {
+            const area = raw[0]!;
+            const rows = area.bottom - area.top + 1;
+            const columns = area.right - area.left + 1;
+            ({ cache, spill } = materializeCseResult(sheet, cell, cseExtent.rows, cseExtent.columns, rows, columns, (r, c) => read(area, area.top + r, area.left + c)));
+          }
+        } else {
+          const scalarVal = scalar(raw);
+          ({ cache, spill } = materializeCseResult(sheet, cell, cseExtent.rows, cseExtent.columns, 1, 1, () => scalarVal));
+        }
+      } else if (isLambda(raw)) {
         cache = error('#CALC!');
       } else if (isArray(raw)) {
         if (raw.rows * raw.columns > 1) {

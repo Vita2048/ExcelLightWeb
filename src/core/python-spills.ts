@@ -199,7 +199,9 @@ export function applyFormulaSpillUpdates(document: WorkbookDocument, updates: re
       if (!spill || spill.rows * spill.columns <= 1) continue;
       requireDocument(spill.cells.length === spill.rows * spill.columns, 'Formula spill payload length mismatch.');
       const currentAnchor = occupied.get(cellKey(anchor))!;
-      if (!canSpillInto(document, sheet, occupied, currentAnchor, spill.rows, spill.columns)) {
+      const cseExtent = currentAnchor.content.kind === 'formula' ? currentAnchor.content.arrayExtent : undefined;
+      const isMatchingCse = cseExtent !== undefined && cseExtent.rows === spill.rows && cseExtent.columns === spill.columns;
+      if (!isMatchingCse && !canSpillInto(document, sheet, occupied, currentAnchor, spill.rows, spill.columns)) {
         const { spillExtent: _drop, ...rest } = currentAnchor;
         occupied.set(cellKey(anchor), { ...rest, cache: { kind: 'error', value: '#SPILL!' } });
         continue;

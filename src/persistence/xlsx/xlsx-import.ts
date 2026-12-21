@@ -544,10 +544,6 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
       if (formulaRecord?.kind === 'shared' && formulaRecord.si && formulaRecord.text) {
         masters.set(formulaRecord.si, record);
       }
-      const isDynamicArray = formulaRecord?.kind === 'array' && cm !== undefined && dynamicArrayCm.has(cm);
-      if (formulaRecord?.kind === 'array' && !isDynamicArray) {
-        report.add(exchangeCodes.arrayFormula, `${sheetName}!${address} is an array formula. Its text is kept and it is not evaluated.`);
-      }
       rawCells.push(record);
     }
   }
@@ -567,37 +563,83 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
     rawByCoord.set(cellKey(record), record);
   }
   const anchorSpills = new Map<number, { readonly id: DocumentId; readonly extent: SpillDimensions }>();
+  const cseArrayAnchors = new Map<number, { readonly id: DocumentId; readonly extent: SpillDimensions }>();
   const spillOwnerByCoord = new Map<number, { readonly ownerId: DocumentId; readonly row: number; readonly column: number }>();
   for (const record of rawCells) {
-    const isDynamicArray = record.formula?.kind === 'array' && record.cm !== undefined && dynamicArrayCm.has(record.cm);
-    if (!isDynamicArray || !record.formula?.ref || !record.formula.text) continue;
+    if (record.formula?.kind !== 'array') continue;
+    const isDynamicArray = record.cm !== undefined && dynamicArrayCm.has(record.cm);
+    if (!record.formula.text) {
+      if (!isDynamicArray) {
+        report.add(exchangeCodes.arrayFormula, `${sheetName}!${record.address} is an array formula. Its text is kept and it is not evaluated.`);
+      }
+      continue;
+    }
     const normalized = stripXlfnPrefixes(record.formula.text.startsWith('=') ? record.formula.text.slice(1) : record.formula.text);
     const source = normalizeStructuredReferencesForImport('=' + normalized, tables, sheetId, record.row, record.column);
-    if (source.length > documentLimits.formulaLength) continue;
-    if (formulaNeedsExternalCalculation(source, tables, sheetId, record.row, record.column)) continue;
-    const area = parseArea(record.formula.ref);
-    if (!area || area.row !== record.row || area.column !== record.column) continue;
-    if (area.rows * area.columns <= 1 || area.rows * area.columns > 100_000) continue;
-    if (area.row + area.rows - 1 > documentLimits.rows || area.column + area.columns - 1 > documentLimits.columns) continue;
-    if (merges.some(merge => overlaps(merge, area))) continue;
-    if (tables.some(table => table.isTable && !table.area.invalid && table.area.sheetId === sheetId && overlaps(table.area, area))) continue;
-    let canClaim = true;
+    if (source.length > documentLimits.formulaLength) {
+      if (!isDynamicArray) {
+        report.add(exchangeCodes.arrayFormula, `${sheetName}!${record.address} is an array formula. Its text is kept and it is not evaluated.`);
+      }
+      continue;
+    }
+    const isExternal = formulaNeedsExternalCalculation(source, tables, sheetId, record.row, record.column);
+    if (isDynamicArray && isExternal) continue;
+    const area = record.formula.ref
+      ? parseArea(record.formula.ref)
+      : (!isDynamicArray ? { row: record.row, column: record.column, rows: 1, columns: 1 } : undefined);
+    const validArea = area !== undefined &&
+      area.row === record.row &&
+      area.column === record.column &&
+      area.rows >= 1 && area.columns >= 1 &&
+      area.rows * area.columns <= 100_000 &&
+      area.row + area.rows - 1 <= documentLimits.rows &&
+      area.column + area.columns - 1 <= documentLimits.columns;
+    if (!validArea) {
+      if (!isDynamicArray) {
+        report.add(exchangeCodes.arrayFormula, `${sheetName}!${record.address} is an array formula. Its text is kept and it is not evaluated.`);
+      }
+      continue;
+    }
+    if (!isDynamicArray && area.rows * area.columns === 1) {
+      const anchorKey = cellKey(record);
+      if (spillOwnerByCoord.has(anchorKey) || anchorSpills.has(anchorKey) || cseArrayAnchors.has(anchorKey)) {
+        report.add(exchangeCodes.arrayFormula, `${sheetName}!${record.address} is an array formula. Its text is kept and it is not evaluated.`);
+        continue;
+      }
+      cseArrayAnchors.set(anchorKey, { id: makeId(), extent: { rows: 1, columns: 1 } });
+      continue;
+    }
+    if (area.rows * area.columns <= 1) continue;
+    const conflictsWithStructure =
+      merges.some(merge => overlaps(merge, area)) ||
+      tables.some(table => table.isTable && !table.area.invalid && table.area.sheetId === sheetId && overlaps(table.area, area));
+    let canClaim = !conflictsWithStructure;
     for (let r = area.row; r < area.row + area.rows && canClaim; r++) {
       for (let c = area.column; c < area.column + area.columns; c++) {
         const key = cellKey({ row: r, column: c });
         if (r === record.row && c === record.column) {
-          if (spillOwnerByCoord.has(key) || anchorSpills.has(key)) { canClaim = false; break; }
+          if (spillOwnerByCoord.has(key) || anchorSpills.has(key) || cseArrayAnchors.has(key)) { canClaim = false; break; }
           continue;
         }
-        if (spillOwnerByCoord.has(key) || anchorSpills.has(key) || rawByCoord.get(key)?.formula !== undefined) {
+        if (spillOwnerByCoord.has(key) || anchorSpills.has(key) || cseArrayAnchors.has(key) || rawByCoord.get(key)?.formula !== undefined) {
           canClaim = false;
           break;
         }
       }
     }
-    if (!canClaim) continue;
+    if (!canClaim) {
+      if (!isDynamicArray) {
+        report.add(exchangeCodes.arrayFormula, `${sheetName}!${record.address} is an array formula. Its text is kept and it is not evaluated.`);
+      }
+      continue;
+    }
     const anchorId = makeId();
-    anchorSpills.set(cellKey(record), { id: anchorId, extent: { rows: area.rows, columns: area.columns } });
+    const extent = { rows: area.rows, columns: area.columns };
+    if (isDynamicArray) {
+      anchorSpills.set(cellKey(record), { id: anchorId, extent });
+    } else {
+      cseArrayAnchors.set(cellKey(record), { id: anchorId, extent });
+    }
     for (let r = area.row; r < area.row + area.rows; r++) {
       for (let c = area.column; c < area.column + area.columns; c++) {
         if (r === record.row && c === record.column) continue;
@@ -617,6 +659,7 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
     const coord = cellKey(record);
     const spillOwner = spillOwnerByCoord.get(coord)?.ownerId;
     const anchorSpill = anchorSpills.get(coord);
+    const cseAnchor = cseArrayAnchors.get(coord);
     let cache: CellCache | undefined;
     let content: CellDocument['content'];
     let requiresExternal = false;
@@ -647,9 +690,12 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
       if (source.length > documentLimits.formulaLength) {
         throw new PackageException(`Formula at ${sheetName}!${record.address} exceeds ${documentLimits.formulaLength} characters. No document was adopted.`);
       }
-      content = { kind: 'formula', source };
+      content = cseAnchor
+        ? { kind: 'formula', source, arrayExtent: cseAnchor.extent }
+        : { kind: 'formula', source };
       const isDynamicArray = record.formula.kind === 'array' && record.cm !== undefined && dynamicArrayCm.has(record.cm);
-      requiresExternal = requiresExternal || (record.formula.kind === 'array' && !isDynamicArray) ||
+      const isSupportedCse = record.formula.kind === 'array' && cseAnchor !== undefined;
+      requiresExternal = requiresExternal || (record.formula.kind === 'array' && !isDynamicArray && !isSupportedCse) ||
         formulaNeedsExternalCalculation(source, tables, sheetId, record.row, record.column);
       cache = readCellCacheValue(record, shared, use1904, dateFormatted, report);
     } else if (spillOwner !== undefined) {
@@ -702,14 +748,16 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
         'Unsupported/array/external/name formulas retain source and unverified imported caches; they require Excel for calculation.');
     }
     emittedCoords.add(coord);
+    const multiCellCse = cseAnchor && cseAnchor.extent.rows * cseAnchor.extent.columns > 1 ? cseAnchor : undefined;
+    const ownedSpill = !requiresExternal && anchorSpill ? anchorSpill : multiCellCse;
     cells.push({
-      id: !requiresExternal && anchorSpill ? anchorSpill.id : makeId(),
+      id: cseAnchor ? cseAnchor.id : (!requiresExternal && anchorSpill ? anchorSpill.id : makeId()),
       row: record.row, column: record.column, content,
       ...(style ? { style } : {}),
       ...(richText ? { richText } : {}),
       ...(cache ? { cache } : {}),
       ...(requiresExternal ? { requiresExternalCalculation: true } : {}),
-      ...(!requiresExternal && anchorSpill ? { spillExtent: anchorSpill.extent } : {}),
+      ...(ownedSpill ? { spillExtent: ownedSpill.extent } : {}),
       ...(spillOwner !== undefined ? { spillOwner, spillKind: 'formula' as const } : {}),
     });
   }

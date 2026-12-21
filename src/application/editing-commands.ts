@@ -1,4 +1,12 @@
 import { isDimensionEmpty } from '../core/outline';
+import {
+  assertNoCseOverlap,
+  assertNoPartialCseOverlap,
+  CSE_PARTIAL_EDIT_MESSAGE,
+  cseExtentOf,
+  extentsOverlap,
+  isMultiCellCseAnchor,
+} from '../core/cse-arrays';
 import { assertSheetPermission, assertSheetUnlockedForEdit } from '../core/protection';
 import {
   extentContainsCoord,
@@ -197,6 +205,7 @@ export function captureClipboard(basis: WorkbookSnapshot, selection: EditRange, 
     }
   }
   if (cut) {
+    assertNoPartialCseOverlap(sheet, [range]);
     const capturedIds = new Set(cells.filter((c): c is CellDocument => c !== null).map(c => c.id));
     for (const cell of cells) {
       if (!cell) continue;
@@ -402,6 +411,7 @@ export function pasteText(basis: WorkbookSnapshot, target: EditRange, text: stri
   const { sheet, range, tileRows, tileColumns } = destination(basis, target, effRows, effColumns, false);
   const into = box(range);
   assertSheetUnlockedForEdit(sheet, range, unlockedRangesForSheet(basis, sheet.id));
+  assertNoPartialCseOverlap(sheet, [range]);
   requireDocument(!isPivotOccupied(basis, sheet.id, into), 'Cannot paste over a PivotTable.');
 
   const edits: CellEdit[] = [];
@@ -633,7 +643,11 @@ export function pasteBlock(basis: WorkbookSnapshot, target: EditRange, block: Cl
   const writesCells = mode !== 'comments' && mode !== 'validation';
   const mutatesContent = writesCells && mode !== 'formats';
   if (mutatesContent || mode === 'validation') {
+    if (mutatesContent) assertNoPartialCseOverlap(sheet, [range]);
     requireDocument(!isPivotOccupied(basis, sheet.id, into), 'Cannot paste over a PivotTable.');
+  }
+  if (block.cut) {
+    assertNoPartialCseOverlap(sourceSheet, [block.range]);
   }
 
   const sourceTables = tablesOnSheet(basis.document, sourceSheet.id);
@@ -816,6 +830,7 @@ export function pasteBlock(basis: WorkbookSnapshot, target: EditRange, block: Cl
 export function fill(basis: WorkbookSnapshot, range: EditRange, direction: FillDirection, makeId: () => string): SetCellsCommand {
   const sheet = checkedSheet(basis, range);
   assertSheetUnlockedForEdit(sheet, range, unlockedRangesForSheet(basis, sheet.id));
+  assertNoPartialCseOverlap(sheet, [range]);
   requireDocument(!sheet.merges.some(merge => intersection(box(merge), box(range))), 'Unmerge cells before filling this range.');
   const vertical = direction === 'down' || direction === 'up';
   const reverse = direction === 'up' || direction === 'left';
@@ -918,6 +933,11 @@ export function clear(basis: WorkbookSnapshot, selections: readonly EditRange[],
     const areas = bySheet.get(sheet) ?? [];
     areas.push(area);
     bySheet.set(sheet, areas);
+  }
+  if (mode === 'contents' || mode === 'all') {
+    for (const [sheet, sheetAreas] of bySheet) {
+      assertNoPartialCseOverlap(sheet, sheetAreas);
+    }
   }
   if (mode === 'comments') {
     const commentUpdates: { readonly sheetId: string; readonly comments: readonly CellComment[] }[] = [];
@@ -1845,6 +1865,70 @@ function updateHyperlinksForPaste(
     }
   }
   return updates;
+}
+
+export function commitCseArrayFormula(
+  basis: WorkbookSnapshot,
+  range: EditRange,
+  rawSource: string,
+): SetCellsCommand {
+  const sheet = checkedSheet(basis, range);
+  requireDocument(rangeSpanKind(range) === 'cells', 'Select a bounded cell range for an array formula.');
+  requireDocument(range.rows * range.columns <= 100_000, 'Array formula range exceeds 100,000 cells.');
+  assertSheetUnlockedForEdit(sheet, range, unlockedRangesForSheet(basis, sheet.id));
+  assertNoPartialCseOverlap(sheet, [range]);
+
+  const trimmed = rawSource.trim();
+  requireDocument(trimmed.startsWith('=') && trimmed.length >= 2, 'Enter a formula starting with =.');
+  const source = trimmed;
+
+  if (range.rows * range.columns > 1) {
+    requireDocument(
+      !sheet.merges.some(merge => extentsOverlap(merge, range)),
+      'Array formulas are not valid in merged cells.',
+    );
+    requireDocument(
+      !basis.document.names.some(name => name.isTable && !name.area.invalid && name.area.sheetId === sheet.id && extentsOverlap(name.area, range)),
+      'Array formulas cannot overlap a table.',
+    );
+    requireDocument(
+      !(basis.document.pivots ?? []).some(pivot => pivot.target.sheetId === sheet.id && pivot.extent && extentsOverlap(pivot.extent, range)),
+      'Array formulas cannot overlap a PivotTable.',
+    );
+    // Reject overlapping other multi-cell CSE blocks not fully covered by `range` (already checked above),
+    // and reject overlapping active Python anchors/spills.
+    for (const cell of sheet.cells) {
+      if (!extentsOverlap({ row: cell.row, column: cell.column, rows: 1, columns: 1 }, range)) continue;
+      if (cell.content.kind === 'python' || (cell.spillOwner && cell.spillKind === 'python')) {
+        throw new Error('Array formulas cannot overlap a Python cell or spill.');
+      }
+    }
+  }
+
+  const edits: CellEdit[] = [];
+  edits.push({
+    target: point(sheet.id, range.row, range.column),
+    content: { kind: 'formula', source, arrayExtent: { rows: range.rows, columns: range.columns } },
+    preserveStyle: true,
+    preserveRichText: false,
+    resetCache: true,
+  });
+  for (let r = range.row; r < range.row + range.rows; r++) {
+    for (let c = range.column; c < range.column + range.columns; c++) {
+      if (r === range.row && c === range.column) continue;
+      const existing = findCell(sheet, { row: r, column: c });
+      if (existing && (existing.content.kind !== 'blank' || existing.cache !== undefined || existing.spillOwner !== undefined)) {
+        edits.push({
+          target: point(sheet.id, r, c),
+          content: blank,
+          preserveStyle: true,
+          preserveRichText: false,
+          resetCache: true,
+        });
+      }
+    }
+  }
+  return command('Array Formula', edits);
 }
 
 /**

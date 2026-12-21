@@ -2016,8 +2016,20 @@ function readCell(item: unknown, styledRows?: ReadonlySet<number>, styledCols?: 
       break;
     }
     case 'formula': {
-      rejectUnknown(contentElement, 'kind', 'source');
-      content = { kind: 'formula', source: requireString(requireProperty(contentElement, 'source'), 'source') };
+      rejectUnknown(contentElement, 'kind', 'source', 'arrayExtent');
+      const source = requireString(requireProperty(contentElement, 'source'), 'source');
+      let arrayExtent: { readonly rows: number; readonly columns: number } | undefined;
+      if (Object.hasOwn(contentElement, 'arrayExtent') && contentElement.arrayExtent !== null) {
+        const ext = requireObject(contentElement.arrayExtent, 'arrayExtent');
+        rejectUnknown(ext, 'rows', 'columns');
+        const rows = requireInt(requireProperty(ext, 'rows'), 'arrayExtent.rows');
+        const columns = requireInt(requireProperty(ext, 'columns'), 'arrayExtent.columns');
+        if (rows < 1 || columns < 1 || rows * columns > 100_000) {
+          throw new PackageException('Invalid arrayExtent.');
+        }
+        arrayExtent = { rows, columns };
+      }
+      content = arrayExtent ? { kind: 'formula', source, arrayExtent } : { kind: 'formula', source };
       break;
     }
     default:
@@ -2800,6 +2812,9 @@ function serializeCell(cell: CellDocument): Record<string, unknown> {
       break;
     case 'formula':
       content.source = cell.content.source;
+      if (cell.content.arrayExtent !== undefined) {
+        content.arrayExtent = { rows: cell.content.arrayExtent.rows, columns: cell.content.arrayExtent.columns };
+      }
       break;
     case 'blank':
       break;

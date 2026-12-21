@@ -1,3 +1,4 @@
+import { assertNoCseOverlap } from '../core/cse-arrays';
 import { assertSheetPermission, assertSheetUnlockedForEdit } from '../core/protection';
 import { unlockedRangesForSheet } from './workbook-protocol';
 import { cellKey, documentLimits, findCell, type CellExtent, type CellStyle, type IdFactory, type SheetDocument } from '../core/workbook';
@@ -56,6 +57,7 @@ export function proposeMerge(basis: WorkbookSnapshot, selection: EditRange, mode
   const range = expandMerges(selection, sheet);
   assertSheetPermission(sheet, 'formatCells');
   assertSheetUnlockedForEdit(sheet, range, unlockedRangesForSheet(basis, sheet.id));
+  if (mode !== 'unmerge') assertNoCseOverlap(sheet, range);
   const { row, column, rows, columns } = range;
   requireDocument(mode === 'unmerge' || rows * columns <= documentLimits.cells, 'Merge selection is too large.');
   const prior = sheet.merges.filter(merge => !overlapsMerge(merge, range));

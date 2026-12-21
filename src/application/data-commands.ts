@@ -8,6 +8,7 @@ import { applyFlashFill, synthesizeFlashFill } from '../core/flash-fill';
 import { formatCellValue } from '../core/formats/cell-format';
 import { columnLetters, copyReferences } from '../core/formula-references';
 import { columnColors, evaluateFilterMask } from '../core/filter-eval';
+import { assertNoCseOverlap } from '../core/cse-arrays';
 import { assertSheetPermission, assertSheetUnlockedForEdit, isSheetProtected, PROTECTED_SHEET_MESSAGE, ProtectionError } from '../core/protection';
 import { RowMask } from '../core/row-mask';
 import { compactCommentsForDeletedRows, remapCommentsForSort } from '../core/comment';
@@ -264,6 +265,7 @@ export function sortDataMulti(
   requireDocument(sheet, 'The worksheet no longer exists.');
   assertSheetPermission(sheet, 'sort');
   assertSheetUnlockedForEdit(sheet, range, unlockedRangesForSheet(basis, sheet.id));
+  assertNoCseOverlap(sheet, range);
   requireDocument(!sheet.cells.some(cell => extentContains(range, cell) &&
     (cell.spillOwner || cell.content.kind === 'python' && cell.content.block?.spillActive)),
   'Cannot sort a Python spill. Sort the DataFrame in its source or insert a values copy first.');
@@ -523,6 +525,7 @@ export function removeDuplicates(
   const sheet = sheetById(basis.document, range.sheetId);
   requireDocument(sheet, 'The worksheet no longer exists.');
   assertSheetUnlockedForEdit(sheet, range, unlockedRangesForSheet(basis, sheet.id));
+  assertNoCseOverlap(sheet, range);
   requireDocument(
     !sheet.cells.some(cell => extentContains(range, cell) &&
       (cell.spillOwner || cell.spillExtent || (cell.content.kind === 'python' && cell.content.block?.spillActive))),
@@ -1008,6 +1011,7 @@ export function flashFill(
   const sheet = sheetById(basis.document, selection.sheetId);
   requireDocument(sheet, 'The worksheet no longer exists.');
   assertSheetUnlockedForEdit(sheet, selection, unlockedRangesForSheet(basis, sheet.id));
+  assertNoCseOverlap(sheet, selection);
 
   const targetCol = selection.column;
   const located = new Map(sheet.cells.map(cell => [cellKey(cell), cell]));
@@ -1378,6 +1382,7 @@ export function textToColumns(
     options,
   );
   assertSheetUnlockedForEdit(destSheet, outputExtent, unlockedRangesForSheet(basis, destSheet.id));
+  assertNoCseOverlap(destSheet, outputExtent);
 
   requireDocument(
     !destSheet.merges.some(merge => overlaps(merge, outputExtent)),

@@ -4,7 +4,7 @@ import {
   validatePendingCellEdit,
   type PendingValidationOutcome,
 } from '../../application/data-validation-commands';
-import { autoSum, captureClipboard, clear, clipboardText, editorEntryText, expandMerges, fill, parseEntry, pasteBlock, pasteText,
+import { autoSum, captureClipboard, clear, clipboardText, commitCseArrayFormula, editorEntryText, expandMerges, fill, parseEntry, pasteBlock, pasteText,
   type Aggregate, type ClearMode, type ClipboardBlock, type EditRange, type FillDirection, type PasteMode, type PasteOperation, type PasteSpecialOptions,
 } from '../../application/editing-commands';
 import type { WorkbookSession } from '../../application/workbook-session';
@@ -30,6 +30,7 @@ import {
   PROTECTED_SHEET_MESSAGE,
   type ProtectedRange,
 } from '../../core/protection';
+import { findMultiCellCseAnchorAt } from '../../core/cse-arrays';
 import { documentLimits, findReferencedCell, resolvedCellStyle, type CellDocument, type CellExtent, type CellReference, type CellStyle, type Coordinate, type SheetDocument, type WorkbookDocument } from '../../core/workbook';
 import { matchingTableStructuredReference, visibleDefinedNames } from '../../core/workbook-names';
 import { formulaAddress, quoteSheet, type ReferenceBox } from '../../core/formula-references';
@@ -244,6 +245,8 @@ export function useWorksheetEditing(
     }
     const targetSheet = session.active.sheets.find(s => s.id === target.sheetId);
     const original = findReferencedCell(session.active, target);
+    const cseAnchor = targetSheet && replacement === undefined ? findMultiCellCseAnchorAt(targetSheet, target) : undefined;
+    const effectiveOriginal = cseAnchor && cseAnchor.id !== original?.id ? cseAnchor : original;
     const unlockedIds = session.unlockedProtectedRanges(target.sheetId);
     if (targetSheet && !isCellEditableOnProtectedSheet(targetSheet, target, original, unlockedIds)) {
       const lockedRange = findLockedProtectedRangeForCell(targetSheet, target, original, unlockedIds);
@@ -260,7 +263,7 @@ export function useWorksheetEditing(
     cancelInWorkbookClipboard();
     setStatus('');
     const originalStyle = resolvedStyleAt(session.active, target, original);
-    const text = replacement ?? (original?.spillKind === 'formula' ? '' : editorText(original, originalStyle));
+    const text = replacement ?? (original?.spillKind === 'formula' && !cseAnchor ? '' : editorText(effectiveOriginal, originalStyle));
     const sameText = replacement === undefined || replacement === (original?.content.kind === 'text' ? original.content.value : text);
     const runs = original?.content.kind === 'text' && original.richText?.length && sameText ? original.richText : undefined;
     // F2 and double-click open the existing content selected, matching the desktop grid editor.
@@ -918,8 +921,27 @@ export function useWorksheetEditing(
     finally { if (serial === intent.current) focusGrid(); }
   }
 
+  function commitCse(range: EditRange): boolean {
+    const current = liveDraft.current;
+    if (!current) return true;
+    if (composing.current) return false;
+    try {
+      const basis = session.capture();
+      const canonical = presentFormula(current.text, separator, ',');
+      const cmd = commitCseArrayFormula(basis, range, canonical);
+      const outcome = session.execute(cmd);
+      showDraft(null);
+      setStatus('');
+      if (outcome.changed) changed(true);
+      return true;
+    } catch (error) {
+      reject(error);
+      return false;
+    }
+  }
+
   return {
-    draft, status, begin, update, editRichText, setEditorSelection, insertText, commit, commitFormula, cancel, moveHistory, run, pasteSpecial, manualPaste, closeManualPaste, submitManualPaste,
+    draft, status, begin, update, editRichText, setEditorSelection, insertText, commit, commitCse, commitFormula, cancel, moveHistory, run, pasteSpecial, manualPaste, closeManualPaste, submitManualPaste,
     canFormatRuns, richPresentation, applyFontAppearance, stepRunFontSize, restoreEditor, refreshOriginal,
     clipboardRange: clipboardSource?.sessionId === session.sessionId ? clipboardSource.range : null,
     canPaste: (clipboardSource?.sessionId === session.sessionId) || externalClipboard === 'text' || externalClipboard === 'unknown',

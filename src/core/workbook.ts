@@ -249,7 +249,7 @@ export interface SpillDimensions {
 }
 export type CellContent = CellScalar
   | { readonly kind: 'blank' }
-  | { readonly kind: 'formula'; readonly source: string }
+  | { readonly kind: 'formula'; readonly source: string; readonly arrayExtent?: SpillDimensions }
   | { readonly kind: 'python'; readonly blockId: DocumentId; readonly source: string; readonly block?: PythonBlock };
 export interface CellDocument extends Coordinate {
   readonly id: DocumentId;

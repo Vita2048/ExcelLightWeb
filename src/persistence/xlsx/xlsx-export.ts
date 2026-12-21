@@ -205,11 +205,17 @@ function cellXml(cell: CellDocument, styleIndex: number, strings: SharedStrings,
   const content = cell.content;
   if (content.kind === 'formula') {
     const rawFormula = content.source.startsWith('=') ? content.source.slice(1) : content.source;
-    const isDynamic = !cell.requiresExternalCalculation &&
+    const cseExtent = content.arrayExtent;
+    const isDynamic = cseExtent === undefined && !cell.requiresExternalCalculation &&
       (cell.spillExtent !== undefined || isDynamicArrayFormula(content.source));
     let formula: string;
     let cmAttr = '';
-    if (isDynamic) {
+    if (cseExtent !== undefined) {
+      const ref = cseExtent.rows * cseExtent.columns > 1
+        ? `${reference}:${address(cell.row + cseExtent.rows - 1, cell.column + cseExtent.columns - 1)}`
+        : reference;
+      formula = `<f t="array" ref="${ref}">${escapeText(addXlfnPrefixes(rawFormula))}</f>`;
+    } else if (isDynamic) {
       exportState.hasDynamicArrays = true;
       cmAttr = ' cm="1"';
       const ref = cell.spillExtent && cell.spillExtent.rows * cell.spillExtent.columns > 1
