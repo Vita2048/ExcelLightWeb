@@ -1481,6 +1481,10 @@ function importDefinedNames(
       continue;
     }
 
+    if (upperName === '_XLNM._FILTERDATABASE') {
+      continue;
+    }
+
     if (!rawName || !isValidWorkbookIdentifier(rawName)) {
       if (label) omitted.push(label);
       continue;

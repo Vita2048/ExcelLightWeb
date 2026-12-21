@@ -267,12 +267,9 @@ it('imports workbook-scoped and sheet-scoped rectangular defined names cleanly a
     scopeSheetId: document.sheets[1]!.id,
     area: { sheetId: document.sheets[1]!.id, row: 1, column: 1, rows: 1, columns: 1 },
   });
-  // Built-in _xlnm.Print_Area is imported as pageSetup.printArea (not omitted); _xlnm._FilterDatabase is omitted.
+  // Built-in _xlnm.Print_Area is imported as pageSetup.printArea, and _xlnm._FilterDatabase is ignored cleanly.
   expect(document.sheets[0]!.pageSetup?.printArea).toEqual({ row: 1, column: 1, rows: 11, columns: 19 });
-  expect(report.has('defined-names')).toBe(true);
-  expect(report.issues.find(i => i.code === 'defined-names')?.detail).toContain('_xlnm._FilterDatabase');
-  expect(report.issues.find(i => i.code === 'defined-names')?.detail).not.toContain('_xlnm.Print_Area');
-  expect(report.issues.find(i => i.code === 'defined-names')?.detail).not.toContain('East=');
+  expect(report.has('defined-names')).toBe(false);
 
   // Formula referencing imported defined name is natively evaluated rather than flagged external
   const a1 = cell(document.sheets[0]!, 1, 1);
@@ -744,6 +741,24 @@ it('retains custom sheet defaultRowHeight and defaultColWidth across .xlsx and .
   expect(reimported.document.sheets[0]!.defaultRowHeight).toBe(40);
   expect(reimported.document.sheets[0]!.defaultColumnWidth).toBe(131);
   expect(reimported.document.sheets[0]!.rows).toEqual([{ index: 2, size: 20, hidden: false }]);
+});
+
+it('ignores Excel internal _xlnm._FilterDatabase defined name without warning when importing AutoFilter', async () => {
+  const pkg = await packageOf({
+    '[Content_Types].xml': contentTypes,
+    'xl/workbook.xml': workbookXml(
+      '<sheet name="Data" sheetId="1" r:id="rId1"/>',
+      '<definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">Data!$A$1:$F$11</definedName></definedNames>',
+    ),
+    'xl/_rels/workbook.xml.rels': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+    'xl/worksheets/sheet1.xml': worksheetXml('<row r="1"><c r="A1"><v>1</v></c></row>')
+      .replace('</worksheet>', '<autoFilter ref="A1:F11"/></worksheet>'),
+  });
+  const imported = await importXlsx(pkg);
+  expect(imported.report.has('defined-names')).toBe(false);
+  expect(imported.document.sheets[0]!.filter).toEqual({ row: 1, column: 1, rows: 11, columns: 6, criteria: [] });
 });
 
 it('accepts fractional defaultRowHeight and defaultColWidth values across import, validation, and .exlt v1 round-trips', async () => {

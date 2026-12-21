@@ -34,6 +34,78 @@ function asTable(value: FormulaValue, ctx: FunctionContext): TableSource | Formu
   return { rows: 1, columns: 1, at: () => scalar };
 }
 
+function binarySearchApprox(
+  key: Exclude<Scalar, FormulaError | null>,
+  readAt: (i: number) => Scalar,
+  hiInit: number,
+  ascending: boolean,
+): number | undefined {
+  let lo = 0;
+  let hi = hiInit;
+  let found: number | undefined;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    let probe = mid;
+    let candidate: Scalar = null;
+    while (probe >= lo) {
+      const val = readAt(probe);
+      if (val !== null && !isError(val) && typeof val === typeof key) {
+        candidate = val;
+        break;
+      }
+      probe--;
+    }
+    if (probe < lo) {
+      lo = mid + 1;
+      continue;
+    }
+    const comparison = compare(candidate, key);
+    if (ascending ? comparison <= 0 : comparison >= 0) {
+      found = probe;
+      lo = mid + 1;
+    } else {
+      hi = probe - 1;
+    }
+  }
+  return found;
+}
+
+function binarySearchX(
+  key: Exclude<Scalar, FormulaError>,
+  readAt: (i: number) => Scalar,
+  hiInit: number,
+  matchMode: number,
+  ascending: boolean,
+): number | undefined {
+  let lo = 0;
+  let hi = hiInit;
+  let bestApprox: number | undefined;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    let probe = mid;
+    let cand: Scalar = null;
+    while (probe >= lo) {
+      const val = readAt(probe);
+      if (val !== null && !isError(val) && (key === null || typeof val === typeof key)) {
+        cand = val;
+        break;
+      }
+      probe--;
+    }
+    if (probe < lo) {
+      lo = mid + 1;
+      continue;
+    }
+    const cmp = compare(cand, key);
+    if (cmp === 0) return probe;
+    if (matchMode === -1 && cmp < 0) bestApprox = probe;
+    if (matchMode === 1 && cmp > 0) bestApprox = probe;
+    if (ascending ? cmp < 0 : cmp > 0) lo = mid + 1;
+    else hi = probe - 1;
+  }
+  return bestApprox;
+}
+
 function gridLookup(vertical: boolean, args: readonly FormulaExpression[], ctx: FunctionContext): Scalar {
   if (args.length < 3 || args.length > 4) return error('#VALUE!');
   const key = ctx.scalar(ctx.evaluate(args[0]!));
@@ -57,33 +129,39 @@ function gridLookup(vertical: boolean, args: readonly FormulaExpression[], ctx: 
   const headerAt = (i: number) => vertical ? table.at(i, 0) : table.at(0, i);
   const resultAt = (i: number) => vertical ? table.at(i, offset) : table.at(offset, i);
 
+  if (approximate) {
+    let hi = lineLen - 1;
+    if (vertical && table.range && lineLen > 1024) {
+      const area = table.range;
+      let maxOffset = -1;
+      for (const entry of ctx.entries({ sheetId: area.sheetId, top: area.top, bottom: area.bottom, left: area.left, right: area.left })) {
+        const off = entry.row - area.top;
+        if (off > maxOffset) maxOffset = off;
+      }
+      if (maxOffset < 0) return error('#N/A');
+      hi = maxOffset;
+    }
+    const found = binarySearchApprox(key, headerAt, hi, true);
+    return found === undefined ? error('#N/A') : resultAt(found);
+  }
+
   if (vertical && table.range) {
     const area = table.range;
-    let foundRow: number | undefined;
     for (const entry of ctx.entries(area)) {
       if (entry.column !== area.left) continue;
       const candidate = entry.value;
       if (candidate === null || isError(candidate)) continue;
-      if (approximate && typeof key !== typeof candidate) continue;
-      const comparison = compare(candidate, key);
-      if (!approximate && comparison === 0) return table.at(entry.row - area.top, offset);
-      if (approximate && comparison <= 0) foundRow = entry.row;
-      if (approximate && comparison > 0) break;
+      if (compare(candidate, key) === 0) return table.at(entry.row - area.top, offset);
     }
-    return foundRow === undefined ? error('#N/A') : table.at(foundRow - area.top, offset);
+    return error('#N/A');
   }
 
-  let found: number | undefined;
   for (let i = 0; i < lineLen; i++) {
     const candidate = headerAt(i);
     if (candidate === null || isError(candidate)) continue;
-    if (approximate && typeof key !== typeof candidate) continue;
-    const comparison = compare(candidate, key);
-    if (!approximate && comparison === 0) return resultAt(i);
-    if (approximate && comparison <= 0) found = i;
-    if (approximate && comparison > 0) break;
+    if (compare(candidate, key) === 0) return resultAt(i);
   }
-  return found === undefined ? error('#N/A') : resultAt(found);
+  return error('#N/A');
 }
 
 function sparseEntries(table: TableSource, horizontal: boolean, ctx: FunctionContext): { index: number; value: Scalar }[] | undefined {
@@ -127,6 +205,17 @@ function findXIndex(
   if (matchMode === 2 && Math.abs(searchMode) === 2) return error('#VALUE!');
   if (length <= 0) return error('#N/A');
 
+  if (Math.abs(searchMode) === 2) {
+    const ascending = searchMode === 2;
+    let hi = length - 1;
+    if (sparse && length > 1000) {
+      if (sparse.length === 0) return error('#N/A');
+      hi = sparse[sparse.length - 1]!.index;
+    }
+    const idx = binarySearchX(key, readAt, hi, matchMode, ascending);
+    return idx === undefined ? error('#N/A') : idx;
+  }
+
   if (sparse && length > 1000) {
     if (matchMode === 2) {
       const matcher = wildcard(ctx.text(key));
@@ -168,33 +257,6 @@ function findXIndex(
       if (typeof cand === 'string' && matcher(cand)) return i;
     }
     return error('#N/A');
-  }
-
-  if (Math.abs(searchMode) === 2) {
-    const ascending = searchMode === 2;
-    let lo = 0, hi = length - 1;
-    let bestExact: number | undefined;
-    let bestApprox: number | undefined;
-    while (lo <= hi) {
-      const mid = (lo + hi) >>> 1;
-      const cand = readAt(mid);
-      if (cand === null || isError(cand)) {
-        // Skip empty slots by probing inward; binary search assumes contiguous sorted values.
-        lo = mid + 1;
-        continue;
-      }
-      const cmp = compare(cand, key);
-      if (cmp === 0) {
-        bestExact = mid;
-        break;
-      }
-      if (matchMode === -1 && cmp < 0) bestApprox = mid;
-      if (matchMode === 1 && cmp > 0) bestApprox = mid;
-      if (ascending ? cmp < 0 : cmp > 0) lo = mid + 1;
-      else hi = mid - 1;
-    }
-    if (bestExact !== undefined) return bestExact;
-    return bestApprox === undefined ? error('#N/A') : bestApprox;
   }
 
   const step = searchMode === -1 ? -1 : 1;
@@ -409,29 +471,12 @@ export const lookupFunctions: readonly FunctionSpec[] = [
 
       if (key === null) return error('#N/A');
       const ascending = matchType > 0;
-      let best: number | undefined;
+      let hi = len - 1;
       if (sparse) {
-        for (const item of sparse) {
-          const cand = item.value;
-          if (cand === null || isError(cand) || typeof cand !== typeof key) continue;
-          const cmp = compare(cand, key);
-          if (ascending ? cmp <= 0 : cmp >= 0) best = item.index;
-          else break;
-        }
-        return best === undefined ? error('#N/A') : best + 1;
+        if (sparse.length === 0) return error('#N/A');
+        hi = sparse[sparse.length - 1]!.index;
       }
-      for (let i = 0; i < len; i++) {
-        const cand = readAt(i);
-        if (cand === null || isError(cand) || typeof cand !== typeof key) continue;
-        const cmp = compare(cand, key);
-        if (ascending) {
-          if (cmp <= 0) best = i;
-          else break;
-        } else {
-          if (cmp >= 0) best = i;
-          else break;
-        }
-      }
+      const best = binarySearchApprox(key, readAt, hi, ascending);
       return best === undefined ? error('#N/A') : best + 1;
     },
   },
@@ -472,27 +517,19 @@ export const lookupFunctions: readonly FunctionSpec[] = [
         readResult = i => useRows ? first.at(i, first.columns - 1) : first.at(first.rows - 1, i);
       }
 
-      let found: number | undefined;
+      let hi = searchLen - 1;
       if (searchLen > 1000 && first.range) {
         const horiz = !args[2] ? first.rows < first.columns : first.rows === 1 && first.columns > 1;
+        let maxOffset = -1;
         for (const entry of ctx.entries(first.range)) {
           if (!args[2] && (horiz ? entry.row !== first.range.top : entry.column !== first.range.left)) continue;
           const idx = horiz ? entry.column - first.range.left : entry.row - first.range.top;
-          const cand = entry.value;
-          if (cand === null || isError(cand) || typeof cand !== typeof key) continue;
-          const cmp = compare(cand, key);
-          if (cmp <= 0) found = idx;
-          else break;
+          if (idx > maxOffset) maxOffset = idx;
         }
-        return found === undefined ? error('#N/A') : readResult(found);
+        if (maxOffset < 0) return error('#N/A');
+        hi = maxOffset;
       }
-      for (let i = 0; i < searchLen; i++) {
-        const cand = readKey(i);
-        if (cand === null || isError(cand) || typeof cand !== typeof key) continue;
-        const cmp = compare(cand, key);
-        if (cmp <= 0) found = i;
-        else break;
-      }
+      const found = binarySearchApprox(key, readKey, hi, true);
       return found === undefined ? error('#N/A') : readResult(found);
     },
   },
