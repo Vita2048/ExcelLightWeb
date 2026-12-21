@@ -19,7 +19,8 @@ import {
 import type { EditRuleInitialPreset } from './EditRuleDialog';
 
 export interface ConditionalFormattingRibbonProps {
-  readonly areas: readonly CellExtent[];
+  readonly areas?: readonly CellExtent[];
+  readonly getAreas?: (() => readonly CellExtent[]) | undefined;
   readonly inTable: boolean;
   readonly inPivot: boolean;
   readonly onOpenQuickDialog: (kind: QuickConditionalFormatKind) => void;
@@ -28,6 +29,7 @@ export interface ConditionalFormattingRibbonProps {
   readonly onApplyRule: (input: ConditionalFormatRuleInput) => void;
   readonly onPreviewRule: (input: ConditionalFormatRuleInput | undefined) => void;
   readonly onClearRules: (scope: 'selection' | 'sheet' | 'table' | 'pivot') => void;
+  readonly disabled?: boolean;
 }
 
 type SubmenuId =
@@ -245,7 +247,7 @@ export function ConditionalFormattingRibbon(props: ConditionalFormattingRibbonPr
   const onPreviewRef = useRef(props.onPreviewRule);
   onPreviewRef.current = props.onPreviewRule;
 
-  const areas = props.areas;
+  const areas = open ? (props.getAreas ? props.getAreas() : props.areas ?? []) : [];
 
   const mainItems: readonly TextMenuItem[] = [
     { label: 'Highlight Cells Rules', icon: <GridBadgeIcon badge="≤" />, submenu: 'highlight' },
@@ -552,7 +554,7 @@ export function ConditionalFormattingRibbon(props: ConditionalFormattingRibbonPr
   const isGallery = submenu?.id === 'dataBars' || submenu?.id === 'colorScales' || submenu?.id === 'iconSets';
 
   return (
-    <fieldset>
+    <fieldset disabled={props.disabled}>
       <legend>Styles</legend>
       <button
         type="button"

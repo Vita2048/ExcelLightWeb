@@ -73,7 +73,9 @@ export interface RibbonItem {
 }
 
 export function RibbonFlyout({ label, caption, icon, iconNode, items, large = false, disabled = false, preserveFocus = false }: {
-  label: string; caption?: ReactNode; icon?: string; iconNode?: ReactNode; items: readonly RibbonItem[]; large?: boolean;
+  label: string; caption?: ReactNode; icon?: string; iconNode?: ReactNode;
+  items: readonly RibbonItem[] | (() => readonly RibbonItem[]);
+  large?: boolean;
   disabled?: boolean; preserveFocus?: boolean;
 }) {
   const id = useId();
@@ -193,6 +195,7 @@ export function RibbonFlyout({ label, caption, icon, iconNode, items, large = fa
   // The accessible name keeps the visible caption, so a changing value like the Number
   // Format sample still satisfies label-in-name while the command stays identifiable.
   const accessibleName = typeof caption === 'string' && caption !== '' && caption !== label ? label + ' ' + caption : label;
+  const resolvedItems = open ? (typeof items === 'function' ? items() : items) : undefined;
   return <>
     <button type="button" ref={trigger} className={'ribbon-command' + (large ? ' ribbon-large' : '')} aria-label={accessibleName}
       disabled={disabled}
@@ -206,9 +209,9 @@ export function RibbonFlyout({ label, caption, icon, iconNode, items, large = fa
       {iconNode ? iconNode : icon && <RibbonGlyph name={icon} size={large ? 30 : 18} />}
       {caption ?? label}<span className="ribbon-chevron" aria-hidden="true" />
     </button>
-    {open && createPortal(<>
-      <div ref={menu} id={id} role="menu" aria-label={label} className="ribbon-flyout" onKeyDown={event => handleMenu(event, items)}>
-        {rows(items)}
+    {open && resolvedItems && createPortal(<>
+      <div ref={menu} id={id} role="menu" aria-label={label} className="ribbon-flyout" onKeyDown={event => handleMenu(event, resolvedItems)}>
+        {rows(resolvedItems)}
       </div>
       {submenu?.item.children && <div ref={childMenu} role="menu" aria-label={submenu.item.label} className="ribbon-flyout"
         onKeyDown={event => handleMenu(event, submenu.item.children!, true)}>{rows(submenu.item.children)}</div>}

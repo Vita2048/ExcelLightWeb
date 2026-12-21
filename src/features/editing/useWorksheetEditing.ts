@@ -24,6 +24,7 @@ import {
   type CellRunStyleQuery,
   type CellTextRun,
 } from '../../core/rich-text';
+import { isCellLocked, isSheetProtected, PROTECTED_SHEET_MESSAGE } from '../../core/protection';
 import { documentLimits, findReferencedCell, resolvedCellStyle, type CellDocument, type CellExtent, type CellReference, type CellStyle, type Coordinate, type SheetDocument, type WorkbookDocument } from '../../core/workbook';
 import { matchingTableStructuredReference, visibleDefinedNames } from '../../core/workbook-names';
 import { formulaAddress, quoteSheet, type ReferenceBox } from '../../core/formula-references';
@@ -235,12 +236,17 @@ export function useWorksheetEditing(
       }
       return;
     }
+    const targetSheet = session.active.sheets.find(s => s.id === target.sheetId);
+    const original = findReferencedCell(session.active, target);
+    if (targetSheet && isSheetProtected(targetSheet) && isCellLocked(targetSheet, target, original)) {
+      setStatus(PROTECTED_SHEET_MESSAGE);
+      return;
+    }
     intent.current++;
     cancelInWorkbookClipboard();
     setStatus('');
-    const original = findReferencedCell(session.active, target);
     const originalStyle = resolvedStyleAt(session.active, target, original);
-    const text = replacement ?? editorText(original, originalStyle);
+    const text = replacement ?? (original?.spillKind === 'formula' ? '' : editorText(original, originalStyle));
     const sameText = replacement === undefined || replacement === (original?.content.kind === 'text' ? original.content.value : text);
     const runs = original?.content.kind === 'text' && original.richText?.length && sameText ? original.richText : undefined;
     // F2 and double-click open the existing content selected, matching the desktop grid editor.

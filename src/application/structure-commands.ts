@@ -24,6 +24,7 @@ import {
 } from '../core/sparkline';
 import { intersection, rewriteSheetReferences, sameSheet, shiftReferences, type ReferenceBox } from '../core/formula-references';
 import { isDimensionEmpty } from '../core/outline';
+import { assertSheetPermission, assertSheetUnlockedForEdit, assertWorkbookStructureUnlocked } from '../core/protection';
 import { documentLimits, emptySheet, type AxisDimension, type CellDocument, type CellExtent,
   type DocumentId, type IdFactory, type SheetDocument, type WorkbookName } from '../core/workbook';
 import { ordinalNameKey, requireDocument } from '../core/workbook-validation';
@@ -41,6 +42,7 @@ export type SheetChange =
   | { kind: 'place'; before: string; copy: boolean };
 
 export function changeSheet(basis: WorkbookSnapshot, id: string, change: SheetChange, makeId: IdFactory) {
+  assertWorkbookStructureUnlocked(basis.document);
   const { document } = basis;
   let sheets = [...document.sheets];
   let names = document.names;
@@ -343,11 +345,24 @@ export function editAxis(basis: WorkbookSnapshot, id: string, edit: AxisEdit): S
   validateAxisEdit(edit);
   const target = basis.document.sheets.find(sheet => sheet.id === id);
   requireDocument(target, 'The worksheet no longer exists.');
+  if (edit.axis === 'row') {
+    assertSheetPermission(target, edit.delete ? 'deleteRows' : 'insertRows');
+  } else {
+    assertSheetPermission(target, edit.delete ? 'deleteColumns' : 'insertColumns');
+  }
   const key = edit.axis === 'row' ? 'rows' : 'columns';
   const other = edit.axis === 'row' ? 'column' : 'row';
   const affected = edit.axis === 'row'
     ? { top: edit.start, bottom: axisLimit(edit.axis), left: edit.lane?.[0] ?? 1, right: edit.lane?.[1] ?? documentLimits.columns }
     : { left: edit.start, right: axisLimit(edit.axis), top: edit.lane?.[0] ?? 1, bottom: edit.lane?.[1] ?? documentLimits.rows };
+  if (edit.lane) {
+    assertSheetUnlockedForEdit(target, {
+      row: affected.top,
+      column: affected.left,
+      rows: affected.bottom - affected.top + 1,
+      columns: affected.right - affected.left + 1,
+    });
+  }
   requireDocument(!edit.lane || !target.merges.some(merge => intersection(box(merge), affected)),
     'Unmerge cells before shifting this lane.');
   const tables = tablesOnSheet(basis.document, id);
@@ -509,6 +524,7 @@ export function changeDimensions(basis: WorkbookSnapshot, id: string, axis: Axis
   changes: readonly AxisDimension[]): StructureCommand {
   const target = basis.document.sheets.find(sheet => sheet.id === id);
   requireDocument(target, 'The worksheet no longer exists.');
+  assertSheetPermission(target, axis === 'row' ? 'formatRows' : 'formatColumns');
   const key = axis === 'row' ? 'rows' : 'columns';
   const dimensions = new Map(target[key].map(dimension => [dimension.index, dimension]));
   for (const patch of changes) {

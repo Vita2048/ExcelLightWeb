@@ -1,4 +1,5 @@
 import { formatCellValue } from '../core/formats/cell-format';
+import { assertSheetPermission } from '../core/protection';
 import { columnLetters, copyReferences, parseFormula } from '../core/formula-references';
 import {
   computeOutlineGroups, effectiveOutlineSettings, isDimensionEmpty, outlineLimits, type OutlineGroup,
@@ -122,6 +123,7 @@ export function groupAxis(
   ranges: readonly AxisRange[],
 ): StructureCommand | undefined {
   const sheet = sheetOrThrow(basis.document, sheetId);
+  assertSheetPermission(sheet, axis === 'row' ? 'formatRows' : 'formatColumns');
   const maxIndex = axisMax(axis);
   const normalized = normalizeRanges(ranges, maxIndex);
   const key = axis === 'row' ? 'rows' : 'columns';

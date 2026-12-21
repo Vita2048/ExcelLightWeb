@@ -51,11 +51,15 @@ describe('Sprint 1.3 dynamic array spills and shared spill ownership', () => {
     expect(findCell(sheet, at(2, 2))?.spillKind).toBe('formula');
     expect(findCell(sheet, at(2, 2))?.spillOwner).toBe(findCell(sheet, at(1, 1))!.id);
 
-    // Generated spill child is read-only.
-    expect(() => session.execute({
+    // Editing a formula spill child detaches spill ownership so the anchor can report #SPILL!.
+    session.execute({
       kind: 'set-cells',
       edits: [{ target: at(2, 2), content: { kind: 'number', value: 99 } }],
-    })).toThrow(/read-only/i);
+    });
+    expect(findCell(session.active.sheets[0]!, at(2, 2))?.content).toEqual({ kind: 'number', value: 99 });
+    expect(findCell(session.active.sheets[0]!, at(2, 2))?.spillOwner).toBeUndefined();
+    expect(session.undo()).toBe(true);
+    expect(findCell(session.active.sheets[0]!, at(2, 2))?.spillOwner).toBe(findCell(session.active.sheets[0]!, at(1, 1))!.id);
 
     // Clearing the anchor removes owned spill children, and undo restores cleanly.
     session.execute({

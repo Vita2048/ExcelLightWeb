@@ -50,11 +50,13 @@ export function InsertIllustrationsRibbon({
   onSelectShapeTool,
   activeShapeToolId,
   onFocusGrid,
+  disabled,
 }: {
   readonly onSelectPictureFile: (file: File, mode: PictureInsertMode) => void;
   readonly onSelectShapeTool?: (item: ShapeGalleryItem) => void;
   readonly activeShapeToolId?: string;
   readonly onFocusGrid?: () => void;
+  readonly disabled?: boolean;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const shapesButtonRef = useRef<HTMLButtonElement>(null);
@@ -92,7 +94,7 @@ export function InsertIllustrationsRibbon({
   }
 
   return (
-    <fieldset>
+    <fieldset disabled={disabled}>
       <legend>Illustrations</legend>
       <input
         ref={inputRef}

@@ -3,6 +3,7 @@ import type { AuditArrow } from '../calculation/formula-auditing';
 import type { EvaluatedSparkline, SheetSparklineResult } from '../calculation/sparkline';
 import { findSparklineAt } from '../core/sparkline';
 import { defaultHyperlinkTextRgb } from '../core/hyperlink';
+import { isCellFormulaHidden } from '../core/protection';
 import { cellKey, findCell, findColumnStyle, findRowStyle, type CellBorder, type CellDocument, type CellExtent, type CellStyle, type SheetDocument, type WorkbookName } from '../core/workbook';
 import { mergeAt } from '../application/border-commands';
 import { cellBorders, type BorderSegment } from '../core/formats/borders';
@@ -89,6 +90,78 @@ interface CachedTheme {
 
 const themeCache = new WeakMap<HTMLCanvasElement, CachedTheme>();
 
+interface BodyCacheKey {
+  readonly pixelsWide: number;
+  readonly pixelsHigh: number;
+  readonly ratio: number;
+  readonly sheet: SheetDocument;
+  readonly viewX: number;
+  readonly viewY: number;
+  readonly viewWidth: number;
+  readonly viewHeight: number;
+  readonly rowAxis: GridAxis;
+  readonly columnAxis: GridAxis;
+  readonly scale: number;
+  readonly headings: boolean;
+  readonly gridlines: boolean;
+  readonly showFormulas: boolean;
+  readonly separator: ',' | ';';
+  readonly staleCells: ReadonlySet<string>;
+  readonly calculatingCells: ReadonlySet<string>;
+  readonly tables: readonly WorkbookName[] | undefined;
+  readonly conditionalFormats: SheetConditionalFormatResult | undefined;
+  readonly sparklines: SheetSparklineResult | undefined;
+  readonly invalidValidationCells: ReadonlySet<number> | undefined;
+  readonly errorIndicatorCells: ReadonlySet<number> | undefined;
+  readonly errorIndicatorColor: string | undefined;
+  readonly frozenRows: number;
+  readonly frozenColumns: number;
+  readonly frozenHeight: number;
+  readonly frozenWidth: number;
+  readonly rowHeaderWidth: number;
+  readonly theme: CachedTheme;
+}
+
+interface CachedBodyState {
+  lastKey?: BodyCacheKey;
+  bodyCanvas?: HTMLCanvasElement;
+  bodyKey?: BodyCacheKey | undefined;
+}
+
+const bodyCache = new WeakMap<HTMLCanvasElement, CachedBodyState>();
+
+function bodyKeysEqual(a: BodyCacheKey, b: BodyCacheKey): boolean {
+  return a.pixelsWide === b.pixelsWide
+    && a.pixelsHigh === b.pixelsHigh
+    && a.ratio === b.ratio
+    && a.sheet === b.sheet
+    && a.viewX === b.viewX
+    && a.viewY === b.viewY
+    && a.viewWidth === b.viewWidth
+    && a.viewHeight === b.viewHeight
+    && a.rowAxis === b.rowAxis
+    && a.columnAxis === b.columnAxis
+    && a.scale === b.scale
+    && a.headings === b.headings
+    && a.gridlines === b.gridlines
+    && a.showFormulas === b.showFormulas
+    && a.separator === b.separator
+    && a.staleCells === b.staleCells
+    && a.calculatingCells === b.calculatingCells
+    && a.tables === b.tables
+    && a.conditionalFormats === b.conditionalFormats
+    && a.sparklines === b.sparklines
+    && a.invalidValidationCells === b.invalidValidationCells
+    && a.errorIndicatorCells === b.errorIndicatorCells
+    && a.errorIndicatorColor === b.errorIndicatorColor
+    && a.frozenRows === b.frozenRows
+    && a.frozenColumns === b.frozenColumns
+    && a.frozenHeight === b.frozenHeight
+    && a.frozenWidth === b.frozenWidth
+    && a.rowHeaderWidth === b.rowHeaderWidth
+    && a.theme === b.theme;
+}
+
 function resolveTheme(canvas: HTMLCanvasElement, version: number | undefined): CachedTheme {
   if (version !== undefined) {
     const cached = themeCache.get(canvas);
@@ -151,14 +224,57 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
   const line = (position: number) => Math.round(position * ratio) / ratio - 1 / ratio;
   const font = (size: number, weight = '') => `${weight ? weight + ' ' : ''}${size * scale}px ${fontFamily}`;
 
-  context.fillStyle = sheetColor;
-  context.fillRect(0, 0, width, height);
+  const hideSelection = Boolean(
+    frame.sheet.protection?.enabled &&
+    !frame.sheet.protection.selectLockedCells &&
+    !frame.sheet.protection.selectUnlockedCells,
+  );
+  const singleCellSelection = areas.length === 1 && areas[0]!.top === areas[0]!.bottom && areas[0]!.left === areas[0]!.right;
+  const canUseBodyCache = !forced && (hideSelection || singleCellSelection) && typeof document !== 'undefined';
+  const currentKey: BodyCacheKey | undefined = canUseBodyCache ? {
+    pixelsWide,
+    pixelsHigh,
+    ratio,
+    sheet: frame.sheet,
+    viewX: frame.view.x,
+    viewY: frame.view.y,
+    viewWidth: frame.view.width,
+    viewHeight: frame.view.height,
+    rowAxis: frame.rowAxis,
+    columnAxis: frame.columnAxis,
+    scale,
+    headings,
+    gridlines: frame.gridlines,
+    showFormulas: frame.showFormulas,
+    separator: frame.separator,
+    staleCells: frame.staleCells,
+    calculatingCells: frame.calculatingCells,
+    tables: frame.tables,
+    conditionalFormats: frame.conditionalFormats,
+    sparklines: frame.sparklines,
+    invalidValidationCells: frame.invalidValidationCells,
+    errorIndicatorCells: frame.errorIndicatorCells,
+    errorIndicatorColor: frame.errorIndicatorColor,
+    frozenRows: frame.frozenRows,
+    frozenColumns: frame.frozenColumns,
+    frozenHeight: frame.frozenHeight,
+    frozenWidth: frame.frozenWidth,
+    rowHeaderWidth: frame.rowHeaderWidth,
+    theme,
+  } : undefined;
+  const entry = currentKey ? bodyCache.get(canvas) : undefined;
+  const bodyCacheHit = Boolean(currentKey && entry?.bodyCanvas && entry.bodyKey && bodyKeysEqual(entry.bodyKey, currentKey));
+
   const splitX = Math.min(width, left + frame.frozenWidth), splitY = Math.min(height, top + frame.frozenHeight);
   const groups = (tracks: readonly Track[], frozen: number, start: number, split: number, end: number) =>
     [{ tracks: tracks.filter(track => track.index <= frozen), start, end: split },
       { tracks: tracks.filter(track => track.index > frozen), start: split, end }].filter(group => group.tracks.length && group.start < group.end);
   const rowGroups = groups(frame.rows, frame.frozenRows, top, splitY, height);
   const columnGroups = groups(frame.columns, frame.frozenColumns, left, splitX, width);
+  if (!bodyCacheHit) {
+    context.fillStyle = sheetColor;
+    context.fillRect(0, 0, width, height);
+  }
   const firstVisibleRow = frame.rows[0]?.index ?? 0;
   const lastVisibleRow = frame.rows.at(-1)?.index ?? 0;
   const firstVisibleCol = frame.columns[0]?.index ?? 0;
@@ -231,6 +347,12 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
     const commentIndicatorRects: { x: number; y: number; width: number; height: number }[] = [];
     const errorIndicatorRects: { x: number; y: number; width: number; height: number }[] = [];
     const singleArea = areas.length === 1 ? areas[0] : undefined;
+    const hideSelection = Boolean(
+      frame.sheet.protection?.enabled &&
+      !frame.sheet.protection.selectLockedCells &&
+      !frame.sheet.protection.selectUnlockedCells,
+    );
+    const drawSelectionTint = includeSelectionTint && !hideSelection;
     for (const row of rows) {
       const rowStyle = findRowStyle(frame.sheet, row.index);
       for (const column of columns) {
@@ -248,8 +370,8 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
         const borderStyle = cf?.dxf?.borders || cf?.dxf?.borderDetails
           ? applyConditionalFormatStyle(authoredStyle, cf)
           : authoredStyle;
-        const selected = includeSelectionTint ? (singleArea ? includes(singleArea, cellPoint) : areas.some(area => includes(area, cellPoint))) : false;
-        const active = includeSelectionTint ? (cellPoint.row === selection.anchor.row && cellPoint.column === selection.anchor.column) : false;
+        const selected = drawSelectionTint ? (singleArea ? includes(singleArea, cellPoint) : areas.some(area => includes(area, cellPoint))) : false;
+        const active = drawSelectionTint ? (cellPoint.row === selection.anchor.row && cellPoint.column === selection.anchor.column) : false;
         const rect = merge ? extentRect(merge, row, column) :
           { x: x(column), y: y(row), width: column.size, height: row.size };
         if (borderStyle && (borderStyle.borders || borderStyle.borderDetails)) {
@@ -388,15 +510,20 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
     for (const entry of sparklineEntries) {
       drawSparkline(target, entry.sparkline, entry.rect, scale, forced);
     }
-    const defaultFont = cellFont(undefined, fontFamily, scale).css;
+    const defaultFontInfo = cellFont(undefined, fontFamily, scale);
+    const defaultFont = defaultFontInfo.css;
     target.font = defaultFont;
     target.direction = 'ltr';
     target.textBaseline = 'middle';
     for (const { cell, style, numberFormat, cf, x: cellX, y: cellY, width, height, selected, active, isMerged, isCenterContinuous } of entries) {
-      const { text: label, color } = presentCell(cell, frame.showFormulas, frame.separator, numberFormat);
-      const value = displayCellValue(cell, frame.showFormulas);
+      const cellShowFormulas = frame.showFormulas && !isCellFormulaHidden(frame.sheet, cell, cell);
+      const { text: label, color } = presentCell(cell, cellShowFormulas, frame.separator, numberFormat);
+      const value = displayCellValue(cell, cellShowFormulas);
       const hasIcon = Boolean(cf?.icon);
       const hideValue = Boolean(cf?.icon?.showIconOnly || cf?.dataBar?.showValue === false);
+      const isCalculating = frame.calculatingCells.has(cell.id);
+      const isStale = frame.staleCells.has(cell.id);
+      if (hideValue && !hasIcon && !isCalculating && !isStale) continue;
       const direction = isCenterContinuous || hasIcon
         ? null
         : canCellOverflow(style, value?.kind ?? 'blank', isMerged, frame.showFormulas);
@@ -422,7 +549,43 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
         clipWidth = bounds.clipWidth;
         if (clipWidth <= 0) continue;
       }
-      clip(target, clipX, cellY, clipWidth, height);
+      const hasDefaultHyperlinkLook = cell.style === undefined && Boolean(hyperlinkKeys?.has(cellKey(cell)));
+      const renderStyle = hasDefaultHyperlinkLook
+        ? { ...(style ?? {}), underline: true, textRgb: style?.textRgb ?? defaultHyperlinkTextRgb }
+        : style;
+      const authoredColor = color ?? renderStyle?.textRgb;
+      const fillColor = forced
+        ? (selected && !active ? 'HighlightText' : hasDefaultHyperlinkLook ? 'LinkText' : textColor)
+        : authoredColor ? '#' + authoredColor : usesLightPaper(renderStyle) ? '#1b1b1b' : textColor;
+      const richOptions: RichTextDrawOptions | undefined =
+        !frame.showFormulas && cell.content.kind === 'text' && cell.richText?.length && label === cell.content.value
+          ? { runs: cell.richText, defaultColor: fillColor, forcedColors: forced }
+          : undefined;
+      const needsClip = Boolean(
+        hasIcon ||
+        direction ||
+        hideValue ||
+        richOptions ||
+        renderStyle?.textRotation ||
+        renderStyle?.wrap ||
+        renderStyle?.shrinkToFit ||
+        renderStyle?.underline ||
+        renderStyle?.strikethrough ||
+        renderStyle?.fontFamily ||
+        renderStyle?.fontSize ||
+        renderStyle?.bold ||
+        renderStyle?.italic ||
+        renderStyle?.script ||
+        renderStyle?.readingOrder ||
+        (renderStyle?.alignment && renderStyle.alignment !== 'left' && renderStyle.alignment !== 'right' && renderStyle.alignment !== 'center') ||
+        (renderStyle?.verticalAlignment && renderStyle.verticalAlignment !== 'top' && renderStyle.verticalAlignment !== 'center' && renderStyle.verticalAlignment !== 'bottom') ||
+        isCalculating ||
+        isStale ||
+        !/^[\x20-\x7e]*$/u.test(label) ||
+        label.length * defaultFontInfo.size * 0.72 > width - 6 * scale ||
+        defaultFontInfo.size * 1.2 > height,
+      );
+      if (needsClip) clip(target, clipX, cellY, clipWidth, height);
       const iconSize = cf?.icon ? Math.max(8, Math.min(14 * scale, height - 4 * scale, width - 4 * scale)) : 0;
       if (cf?.icon && iconSize >= 4) {
         const iconX = cf.icon.showIconOnly ? cellX + (width - iconSize) / 2 : cellX + 3 * scale;
@@ -430,21 +593,10 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
         drawConditionalIcon(target, cf.icon, iconX, iconY, iconSize, forced);
       }
       if (!hideValue) {
-        const hasDefaultHyperlinkLook = cell.style === undefined && Boolean(hyperlinkKeys?.has(cellKey(cell)));
-        const renderStyle = hasDefaultHyperlinkLook
-          ? { ...(style ?? {}), underline: true, textRgb: style?.textRgb ?? defaultHyperlinkTextRgb }
-          : style;
         const textBox = cf?.icon && iconSize >= 4
           ? { x: cellX + iconSize + 4 * scale, y: cellY, width: Math.max(0, width - iconSize - 4 * scale), height }
           : { x: cellX, y: cellY, width, height };
-        const authoredColor = color ?? renderStyle?.textRgb;
-        target.fillStyle = forced
-          ? (selected && !active ? 'HighlightText' : hasDefaultHyperlinkLook ? 'LinkText' : textColor)
-          : authoredColor ? '#' + authoredColor : usesLightPaper(renderStyle) ? '#1b1b1b' : textColor;
-        const richOptions: RichTextDrawOptions | undefined =
-          !frame.showFormulas && cell.content.kind === 'text' && cell.richText?.length && label === cell.content.value
-            ? { runs: cell.richText, defaultColor: String(target.fillStyle), forcedColors: forced }
-            : undefined;
+        target.fillStyle = fillColor;
         if (renderStyle?.textRotation) {
           target.save();
           drawAlignedText(target, label, renderStyle, fontFamily, scale,
@@ -455,7 +607,7 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
             textBox, value?.kind ?? 'blank', defaultFont, 'ltr', richOptions);
         }
       }
-      if (frame.calculatingCells.has(cell.id)) {
+      if (isCalculating) {
         target.strokeStyle = accent;
         target.lineWidth = 1.6;
         target.setLineDash([]);
@@ -463,7 +615,7 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
         target.arc(cellX + width - 7, cellY + 7, 3, -Math.PI * 0.42, Math.PI * 1.28);
         target.stroke();
       }
-      if (frame.staleCells.has(cell.id)) {
+      if (isStale) {
         target.strokeStyle = forced ? target.fillStyle : staleColor;
         target.lineWidth = 1;
         target.setLineDash([3, 2]);
@@ -472,7 +624,7 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
         target.lineTo(cellX + width - 2, cellY + height - 3);
         target.stroke();
       }
-      target.restore();
+      if (needsClip) target.restore();
     }
 
     if (bordered.length) {
@@ -579,7 +731,12 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
       if (lastColumn.index === area.right) { context.moveTo(rightEdge, topEdge); context.lineTo(rightEdge, bottomEdge); }
       context.stroke();
     };
-    const spillArea = formulaSpillArea(frame.sheet, selection.anchor);
+    const hideSelection = Boolean(
+      frame.sheet.protection?.enabled &&
+      !frame.sheet.protection.selectLockedCells &&
+      !frame.sheet.protection.selectUnlockedCells,
+    );
+    const spillArea = hideSelection ? undefined : formulaSpillArea(frame.sheet, selection.anchor);
     if (spillArea) {
       context.save();
       context.strokeStyle = forced ? 'Highlight' : accent;
@@ -587,7 +744,7 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
       outline(spillArea, 1.5);
       context.restore();
     }
-    const activeSparkline = frame.sparklines ? findSparklineAt(frame.sheet, selection.anchor) : undefined;
+    const activeSparkline = !hideSelection && frame.sparklines ? findSparklineAt(frame.sheet, selection.anchor) : undefined;
     if (activeSparkline && activeSparkline.group.sparklines.length > 1) {
       context.save();
       context.strokeStyle = forced ? 'Highlight' : '#5B9BD5';
@@ -603,18 +760,20 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
       }
       context.restore();
     }
-    context.strokeStyle = accent;
-    for (const area of areas) outline(area);
-    const activeRow = rows.find(row => row.index === selection.anchor.row);
-    const activeColumn = columns.find(column => column.index === selection.anchor.column);
-    const activeMerge = mergeAt(frame.sheet, selection.anchor.row, selection.anchor.column);
-    const mergeRow = activeMerge && rows.find(track => track.index >= activeMerge.row && track.index < activeMerge.row + activeMerge.rows);
-    const mergeColumn = activeMerge && columns.find(track => track.index >= activeMerge.column && track.index < activeMerge.column + activeMerge.columns);
-    const activeRect = activeMerge ? mergeRow && mergeColumn && extentRect(activeMerge, mergeRow, mergeColumn) :
-      activeRow && activeColumn && { x: x(activeColumn), y: y(activeRow), width: activeColumn.size, height: activeRow.size };
-    if (activeRect) {
-      context.lineWidth = 2;
-      context.strokeRect(activeRect.x + 1, activeRect.y + 1, Math.max(0, activeRect.width - 2), Math.max(0, activeRect.height - 2));
+    if (!hideSelection) {
+      context.strokeStyle = accent;
+      for (const area of areas) outline(area);
+      const activeRow = rows.find(row => row.index === selection.anchor.row);
+      const activeColumn = columns.find(column => column.index === selection.anchor.column);
+      const activeMerge = mergeAt(frame.sheet, selection.anchor.row, selection.anchor.column);
+      const mergeRow = activeMerge && rows.find(track => track.index >= activeMerge.row && track.index < activeMerge.row + activeMerge.rows);
+      const mergeColumn = activeMerge && columns.find(track => track.index >= activeMerge.column && track.index < activeMerge.column + activeMerge.columns);
+      const activeRect = activeMerge ? mergeRow && mergeColumn && extentRect(activeMerge, mergeRow, mergeColumn) :
+        activeRow && activeColumn && { x: x(activeColumn), y: y(activeRow), width: activeColumn.size, height: activeRow.size };
+      if (activeRect) {
+        context.lineWidth = 2;
+        context.strokeRect(activeRect.x + 1, activeRect.y + 1, Math.max(0, activeRect.width - 2), Math.max(0, activeRect.height - 2));
+      }
     }
     if (frame.formulaHighlights?.length) {
       for (const highlight of frame.formulaHighlights) {
@@ -700,6 +859,51 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
     }
   }
 
+  let bodyBlitted = false;
+  if (currentKey && bodyCacheHit && entry?.bodyCanvas) {
+    context.setTransform(1, 0, 0, 1, 0, 0);
+    context.drawImage(entry.bodyCanvas, 0, 0);
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    bodyBlitted = true;
+  } else if (currentKey && entry?.lastKey && bodyKeysEqual(entry.lastKey, currentKey)) {
+    const bodyCanvas = entry.bodyCanvas ?? document.createElement('canvas');
+    if (bodyCanvas.width !== pixelsWide) bodyCanvas.width = pixelsWide;
+    if (bodyCanvas.height !== pixelsHigh) bodyCanvas.height = pixelsHigh;
+    const bodyCtx = bodyCanvas.getContext('2d');
+    if (bodyCtx) {
+      bodyCtx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      bodyCtx.fillStyle = sheetColor;
+      bodyCtx.fillRect(0, 0, width, height);
+      for (const rowGroup of rowGroups) for (const columnGroup of columnGroups) {
+        const isFrozenColPane = columnGroup.tracks[0]!.index <= frame.frozenColumns;
+        const minPaneCol = isFrozenColPane ? 1 : frame.frozenColumns + 1;
+        const maxPaneCol = isFrozenColPane
+          ? frame.frozenColumns
+          : (frame.columnAxis.last?.index ?? columnGroup.tracks.at(-1)!.index);
+        clip(bodyCtx, columnGroup.start, rowGroup.start, columnGroup.end - columnGroup.start, rowGroup.end - rowGroup.start);
+        drawPaneBody(bodyCtx, rowGroup.tracks, columnGroup.tracks, false, columnGroup.start, columnGroup.end, minPaneCol, maxPaneCol);
+        bodyCtx.restore();
+      }
+      entry.bodyCanvas = bodyCanvas;
+      entry.bodyKey = currentKey;
+      entry.lastKey = currentKey;
+      context.setTransform(1, 0, 0, 1, 0, 0);
+      context.drawImage(bodyCanvas, 0, 0);
+      context.setTransform(ratio, 0, 0, ratio, 0, 0);
+      bodyBlitted = true;
+    } else {
+      entry.lastKey = currentKey;
+      entry.bodyKey = undefined;
+    }
+  } else if (currentKey) {
+    if (entry) {
+      entry.lastKey = currentKey;
+      entry.bodyKey = undefined;
+    } else {
+      bodyCache.set(canvas, { lastKey: currentKey });
+    }
+  }
+
   for (const rowGroup of rowGroups) for (const columnGroup of columnGroups) {
     const isFrozenColPane = columnGroup.tracks[0]!.index <= frame.frozenColumns;
     const minPaneCol = isFrozenColPane ? 1 : frame.frozenColumns + 1;
@@ -707,7 +911,9 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
       ? frame.frozenColumns
       : (frame.columnAxis.last?.index ?? columnGroup.tracks.at(-1)!.index);
     clip(context, columnGroup.start, rowGroup.start, columnGroup.end - columnGroup.start, rowGroup.end - rowGroup.start);
-    drawPaneBody(context, rowGroup.tracks, columnGroup.tracks, true, columnGroup.start, columnGroup.end, minPaneCol, maxPaneCol);
+    if (!bodyBlitted) {
+      drawPaneBody(context, rowGroup.tracks, columnGroup.tracks, true, columnGroup.start, columnGroup.end, minPaneCol, maxPaneCol);
+    }
     drawPaneOverlay(rowGroup.tracks, columnGroup.tracks);
     if (frame.pageBreakPreview) {
       drawPageBreakPreviewOverlay(context, {

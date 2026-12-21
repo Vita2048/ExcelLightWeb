@@ -270,7 +270,7 @@ export function removeOrphanedFormulaSpillCells(document: WorkbookDocument): Wor
       }
       if (cell.spillExtent && !validOwners.has(cell.id)) {
         changed = sheetChanged = true;
-        const { spillExtent: _drop, ...rest } = cell;
+        const { spillExtent: _drop, cache: _dropCache, ...rest } = cell;
         return [rest];
       }
       return [cell];

@@ -40,6 +40,13 @@ import {
   type InkStroke,
 } from './ink';
 import {
+  protectionLimits,
+  sheetPermissionKeys,
+  type ProtectionPassword,
+  type SheetProtection,
+  type WorkbookProtection,
+} from './protection';
+import {
   cellRunStyleKeys,
   richTextLimits,
   type CellRunStyle,
@@ -231,6 +238,8 @@ function validateStyle(style: CellStyle): void {
     inRange(style.textRotation, -90, 90), 'Invalid text rotation.');
   requireDocument(style.indent === undefined || inRange(style.indent, 0, 250), 'Invalid indent.');
   requireDocument(style.readingOrder === undefined || ['ltr', 'rtl'].includes(style.readingOrder), 'Invalid text direction.');
+  requireDocument(style.locked === undefined || typeof style.locked === 'boolean', 'Invalid cell locked flag.');
+  requireDocument(style.hidden === undefined || typeof style.hidden === 'boolean', 'Invalid cell hidden flag.');
   requireDocument(style.borders === undefined ||
     /^[trbl]{0,4}$/u.test(style.borders) && new Set(style.borders).size === style.borders.length, 'Invalid borders.');
   requireDocument(style.numberFormat === undefined || validText(style.numberFormat, limits.numberFormatLength) &&
@@ -688,6 +697,57 @@ function validateBreaks(breaks: readonly number[] | undefined, maxIndex: number,
   }
 }
 
+function validateProtectionPassword(password: ProtectionPassword | undefined, label: string): void {
+  if (password === undefined) return;
+  requireDocument(typeof password === 'object' && password !== null && !Array.isArray(password), `Invalid ${label}.`);
+  const allowed = new Set(['algorithm', 'hash', 'salt', 'spinCount']);
+  requireDocument(Object.keys(password).every(k => allowed.has(k)), `Invalid ${label} property.`);
+  requireDocument(
+    password.algorithm === 'SHA-512' || password.algorithm === 'SHA-256' || password.algorithm === 'legacy-xor',
+    `Invalid ${label} algorithm.`,
+  );
+  requireDocument(
+    typeof password.hash === 'string' && password.hash.length > 0 && password.hash.length <= protectionLimits.maxHashLength,
+    `Invalid ${label} hash.`,
+  );
+  if (password.algorithm === 'legacy-xor') {
+    requireDocument(/^[0-9A-Fa-f]{4}$/u.test(password.hash), `Invalid legacy ${label} hash.`);
+  }
+  if (password.salt !== undefined) {
+    requireDocument(
+      typeof password.salt === 'string' && password.salt.length <= protectionLimits.maxSaltLength,
+      `Invalid ${label} salt.`,
+    );
+  }
+  if (password.spinCount !== undefined) {
+    requireDocument(
+      Number.isInteger(password.spinCount) && password.spinCount >= 0 && password.spinCount <= protectionLimits.maxSpinCount,
+      `Invalid ${label} spinCount.`,
+    );
+  }
+}
+
+function validateSheetProtection(protection: SheetProtection | undefined): void {
+  if (protection === undefined) return;
+  requireDocument(typeof protection === 'object' && protection !== null && !Array.isArray(protection), 'Invalid sheet protection.');
+  const allowed = new Set<string>(['enabled', 'password', ...sheetPermissionKeys]);
+  requireDocument(Object.keys(protection).every(k => allowed.has(k)), 'Invalid sheet protection property.');
+  requireDocument(protection.enabled === true, 'Sheet protection enabled must be true.');
+  validateProtectionPassword(protection.password, 'sheet protection password');
+  for (const key of sheetPermissionKeys) {
+    requireDocument(typeof protection[key] === 'boolean', `Invalid sheet protection flag ${key}.`);
+  }
+}
+
+function validateWorkbookProtection(protection: WorkbookProtection | undefined): void {
+  if (protection === undefined) return;
+  requireDocument(typeof protection === 'object' && protection !== null && !Array.isArray(protection), 'Invalid workbook protection.');
+  const allowed = new Set(['lockStructure', 'password']);
+  requireDocument(Object.keys(protection).every(k => allowed.has(k)), 'Invalid workbook protection property.');
+  requireDocument(protection.lockStructure === true, 'Workbook protection lockStructure must be true.');
+  validateProtectionPassword(protection.password, 'workbook protection password');
+}
+
 function validatePageSetup(setup: SheetPageSetup | undefined): void {
   if (setup === undefined) return;
   requireDocument(typeof setup === 'object' && setup !== null && !Array.isArray(setup), 'Invalid page setup.');
@@ -948,6 +1008,7 @@ function validateSheets(document: WorkbookDocument, addId: (id: DocumentId) => v
     validateHyperlinks(sheet.hyperlinks);
     validateInkStrokes(sheet.inkStrokes, addId);
     validatePageSetup(sheet.pageSetup);
+    validateSheetProtection(sheet.protection);
     if (sheet.defaultRowHeight !== undefined) {
       requireDocument(Number.isFinite(sheet.defaultRowHeight) && inRange(sheet.defaultRowHeight, 4, 4096),
         'Default row height must be between 4 and 4096.');
@@ -1967,6 +2028,7 @@ export function validateWorkbook(document: WorkbookDocument): void {
   validatePivots(document, addId);
   validateCharts(document, addId);
   validateMediaAndDrawings(document, addId);
+  validateWorkbookProtection(document.protection);
   validateSpills(document);
   validateFigures(document);
 }

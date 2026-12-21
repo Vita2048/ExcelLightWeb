@@ -13,7 +13,7 @@ import type { Coordinate, DocumentId, SheetDocument, WorkbookDocument } from '..
 import { evaluateSheetConditionalFormats, type SheetConditionalFormatResult } from '../../calculation/conditional-format';
 import { evaluateSheetSparklines, type SheetSparklineResult } from '../../calculation/sparkline';
 import { columnName } from '../../grid/grid-geometry';
-import type { GridSelection } from '../../grid/grid-selection';
+import { includes, selectionAreas, type GridSelection } from '../../grid/grid-selection';
 import { detectMeasurementUnit } from './measurement-unit';
 import { PrintChartRasterizer } from './PrintChartRasterizer';
 import {
@@ -57,6 +57,7 @@ export interface PageLayoutViewProps {
   readonly onHeaderFooterEditChange: (next: HeaderFooterEditState | undefined) => void;
   readonly onUpdateHeaderFooter: (next: PageHeaderFooter) => void;
   readonly onSelectCell: (coord: Coordinate) => void;
+  readonly onContextMenuCell?: (x: number, y: number, coord: Coordinate) => void;
   readonly onFocusGrid: () => void;
 }
 
@@ -248,6 +249,7 @@ export function PageLayoutView({
   onHeaderFooterEditChange,
   onUpdateHeaderFooter,
   onSelectCell,
+  onContextMenuCell,
   onFocusGrid,
 }: PageLayoutViewProps) {
   const [mediaImages, setMediaImages] = useState<ReadonlyMap<DocumentId, HTMLImageElement>>(() => new Map());
@@ -552,14 +554,11 @@ export function PageLayoutView({
     });
   }, [headerFooterInsertRequest, headerFooterEdit, resolvedSetup.headerFooter, onUpdateHeaderFooter]);
 
-  const handlePaperClick = (
+  const hitTestPaperCell = (
     e: MouseEvent<HTMLDivElement>,
     pageSpec: PrintPageSpec,
     geom: PageGeometry,
-  ) => {
-    // Ignore clicks on header/footer interactive zones/editors
-    if ((e.target as HTMLElement).closest('.page-layout-hf-zone, .page-layout-hf-editor')) return;
-    if (headerFooterEdit) onHeaderFooterEditChange(undefined);
+  ): Coordinate => {
     const rect = e.currentTarget.getBoundingClientRect();
     const xPaper = (e.clientX - rect.left) / zoomScale;
     const yPaper = (e.clientY - rect.top) / zoomScale;
@@ -600,20 +599,67 @@ export function PageLayoutView({
       }
     }
 
-    onSelectCell({ row: clickedRow, column: clickedCol });
+    return { row: clickedRow, column: clickedCol };
+  };
+
+  const handlePaperClick = (
+    e: MouseEvent<HTMLDivElement>,
+    pageSpec: PrintPageSpec,
+    geom: PageGeometry,
+  ) => {
+    // Ignore clicks on header/footer interactive zones/editors
+    if ((e.target as HTMLElement).closest('.page-layout-hf-zone, .page-layout-hf-editor')) return;
+    if (headerFooterEdit) onHeaderFooterEditChange(undefined);
+    onSelectCell(hitTestPaperCell(e, pageSpec, geom));
     onFocusGrid();
   };
 
-  const handleGhostClick = (rPage: number, cPage: number) => {
+  const handlePaperContextMenu = (
+    e: MouseEvent<HTMLDivElement>,
+    pageSpec: PrintPageSpec,
+    geom: PageGeometry,
+  ) => {
+    if ((e.target as HTMLElement).closest('.page-layout-hf-zone, .page-layout-hf-editor')) return;
+    if (!onContextMenuCell) return;
+    e.preventDefault();
     if (headerFooterEdit) onHeaderFooterEditChange(undefined);
+    const coord = hitTestPaperCell(e, pageSpec, geom);
+    if (!selectionAreas(selection).some(area => includes(area, coord))) {
+      onSelectCell(coord);
+    }
+    onContextMenuCell(e.clientX, e.clientY, coord);
+  };
+
+  const ghostCellCoord = (rPage: number, cPage: number): Coordinate => {
     const colStart = cPage < colPageCount
       ? (pageMatrix.get(`0:${cPage}`)?.extent.column ?? pagination.printableArea.column)
       : lastColEnd;
     const rowStart = rPage < rowPageCount
       ? (pageMatrix.get(`${rPage}:0`)?.extent.row ?? pagination.printableArea.row)
       : lastRowEnd;
-    onSelectCell({ row: Math.max(1, rowStart), column: Math.max(1, colStart) });
+    return { row: Math.max(1, rowStart), column: Math.max(1, colStart) };
+  };
+
+  const handleGhostClick = (rPage: number, cPage: number) => {
+    if (headerFooterEdit) onHeaderFooterEditChange(undefined);
+    onSelectCell(ghostCellCoord(rPage, cPage));
     onFocusGrid();
+  };
+
+  const handleGhostContextMenu = (
+    e: MouseEvent<HTMLDivElement>,
+    rPage: number,
+    cPage: number,
+  ) => {
+    if ((e.target as HTMLElement).closest('.page-layout-hf-zone, .page-layout-hf-editor')) return;
+    if (!onContextMenuCell) return;
+    e.preventDefault();
+    if (headerFooterEdit) onHeaderFooterEditChange(undefined);
+    const coord = ghostCellCoord(rPage, cPage);
+    if (!selectionAreas(selection).some(area => includes(area, coord))) {
+      onSelectCell(coord);
+    }
+    onContextMenuCell(e.clientX, e.clientY, coord);
   };
 
   const renderHeaderFooterBand = (
@@ -906,6 +952,7 @@ export function PageLayoutView({
                       className="page-layout-sheet is-ghost"
                       style={{ width: `${paperW}px`, height: `${paperH}px` }}
                       onClick={() => handleGhostClick(rPage, cPage)}
+                      onContextMenu={e => handleGhostContextMenu(e, rPage, cPage)}
                     >
                       {renderHeaderFooterBand(undefined, 'header', '', '', '')}
                       <span className="page-layout-ghost-label">Click to add data</span>
@@ -953,6 +1000,7 @@ export function PageLayoutView({
                     data-page-number={pageSpec.pageNumber}
                     style={{ width: `${paperW}px`, height: `${paperH}px` }}
                     onClick={e => handlePaperClick(e, pageSpec, geom)}
+                    onContextMenu={e => handlePaperContextMenu(e, pageSpec, geom)}
                   >
                     <PageLayoutCanvas
                       jobPage={jobPage}

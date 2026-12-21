@@ -124,6 +124,25 @@ test('exports an imported XLSX with a reviewed report without clearing its unsav
   await expect(page.locator('.status-bar .edit-status')).toContainText('XLSX export download started');
 });
 
+test('prompts for a workbook name on the first Save after opening an XLSX file', async ({ page }) => {
+  await disableFileSystemPickers(page);
+  await page.goto(appPath);
+  await expect(page.getByRole('grid')).toBeVisible();
+  await page.getByRole('tab', { name: 'File' }).click();
+  await chooseFile(page, xlsxFixture);
+  await expect(page.locator('.workbook-title')).toHaveText('showcase_data');
+
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  const saveDialog = page.getByRole('dialog', { name: 'Save to this browser' });
+  await expect(saveDialog).toBeVisible();
+  const nameInput = saveDialog.getByRole('textbox', { name: 'Workbook name' });
+  await expect(nameInput).toHaveValue('showcase_data');
+  await nameInput.fill('My Saved Sales');
+  await saveDialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(saveDialog).toBeHidden();
+  await expect(page.locator('.workbook-title')).toHaveText('My Saved Sales');
+});
+
 async function pageSetupXlsxBuffer(): Promise<Buffer> {
   const parts = new Map<string, Uint8Array<ArrayBuffer>>([
     ['[Content_Types].xml', encodeXml(

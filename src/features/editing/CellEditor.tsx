@@ -22,6 +22,7 @@ export interface CellEditorProps {
   readonly surface: EditSurface;
   readonly active: boolean;
   readonly value: string;
+  readonly ghostFormula?: boolean;
   readonly label: string;
   readonly onStart: () => void;
   readonly onChange: (text: string) => void;
@@ -421,7 +422,7 @@ export function CellEditor(props: CellEditorProps) {
       )}
       {hasHighlights && <div key="backdrop" ref={backdrop} className="formula-highlight-backdrop" aria-hidden="true">{renderedTokens}</div>}
       <textarea key="editor" ref={node} rows={props.surface === 'inline' ? Math.max(1, props.value.split(/\r\n|\r|\n/).length) : 1}
-        className={(props.surface === 'inline' ? 'inline-cell-input' : 'formula-value') + (hasHighlights ? ' has-highlights' : '')}
+        className={(props.surface === 'inline' ? 'inline-cell-input' : 'formula-value') + (hasHighlights ? ' has-highlights' : '') + (props.ghostFormula && !props.active ? ' is-ghost-formula' : '')}
         aria-label={props.label}
         aria-describedby={hint ? tipId : undefined}
         aria-controls={autoComplete ? listId : undefined}

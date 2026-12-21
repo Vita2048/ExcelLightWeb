@@ -1,4 +1,5 @@
 import { isDimensionEmpty } from '../core/outline';
+import { assertSheetPermission, assertSheetUnlockedForEdit } from '../core/protection';
 import {
   extentContainsCoord,
   sortComments,
@@ -400,6 +401,7 @@ export function pasteText(basis: WorkbookSnapshot, target: EditRange, text: stri
   const effColumns = transpose ? rawRows : rawColumns;
   const { sheet, range, tileRows, tileColumns } = destination(basis, target, effRows, effColumns, false);
   const into = box(range);
+  assertSheetUnlockedForEdit(sheet, range);
   requireDocument(!isPivotOccupied(basis, sheet.id, into), 'Cannot paste over a PivotTable.');
 
   const edits: CellEdit[] = [];
@@ -614,6 +616,16 @@ export function pasteBlock(basis: WorkbookSnapshot, target: EditRange, block: Cl
     basis, target, effRows, effColumns, block.cut,
   );
   const sourceSheet = checkedSheet(basis, block.range);
+  if (mode === 'formats') {
+    assertSheetPermission(sheet, 'formatCells');
+  } else if (mode === 'comments') {
+    assertSheetPermission(sheet, 'objects');
+  } else {
+    assertSheetUnlockedForEdit(sheet, range);
+  }
+  if (block.cut) {
+    assertSheetUnlockedForEdit(sourceSheet, block.range);
+  }
   const from = box(block.range), into = box(range);
   const dr = range.row - block.range.row, dc = range.column - block.range.column;
   if (block.cut && sourceSheet === sheet && dr === 0 && dc === 0) return command('Move cells', []);
@@ -803,6 +815,7 @@ export function pasteBlock(basis: WorkbookSnapshot, target: EditRange, block: Cl
 
 export function fill(basis: WorkbookSnapshot, range: EditRange, direction: FillDirection, makeId: () => string): SetCellsCommand {
   const sheet = checkedSheet(basis, range);
+  assertSheetUnlockedForEdit(sheet, range);
   requireDocument(!sheet.merges.some(merge => intersection(box(merge), box(range))), 'Unmerge cells before filling this range.');
   const vertical = direction === 'down' || direction === 'up';
   const reverse = direction === 'up' || direction === 'left';
@@ -891,6 +904,16 @@ export function clear(basis: WorkbookSnapshot, selections: readonly EditRange[],
   for (const selection of selections) {
     const sheet = checkedSheet(basis, selection);
     const area = expandMerges(selection, sheet);
+    if (mode === 'formats') {
+      assertSheetPermission(sheet, 'formatCells');
+    } else if (mode === 'comments') {
+      assertSheetPermission(sheet, 'objects');
+    } else if (mode === 'contents' || mode === 'hyperlinks') {
+      assertSheetUnlockedForEdit(sheet, area);
+    } else {
+      assertSheetUnlockedForEdit(sheet, area);
+      assertSheetPermission(sheet, 'formatCells');
+    }
     if (mode !== 'contents' && mode !== 'comments' && mode !== 'hyperlinks' && rangeSpanKind(area) !== 'cells') hasAxisSpan = true;
     const areas = bySheet.get(sheet) ?? [];
     areas.push(area);
@@ -1299,6 +1322,7 @@ export function autoSum(basis: WorkbookSnapshot, range: EditRange, aggregate: Ag
   }
   requireDocument(row <= worksheetViewport.rows && column <= worksheetViewport.columns, 'AutoSum destination is outside the current grid view.');
   requireDocument(!occupied(row, column), 'AutoSum destination must be blank.');
+  assertSheetUnlockedForEdit(sheet, { row, column, rows: 1, columns: 1 });
   const target = point(sheet.id, row, column);
   return { target, command: command('AutoSum', [{ target, content: {
     kind: 'formula', source: '=' + aggregate + '(' + formulaAddress(first) + ':' + formulaAddress(last) + ')',
@@ -1835,6 +1859,7 @@ export function setCellRichText(
   label = 'Format Text',
 ): SetCellsCommand {
   const sheet = checkedSheet(basis, { ...target, rows: 1, columns: 1 });
+  assertSheetUnlockedForEdit(sheet, { row: target.row, column: target.column, rows: 1, columns: 1 });
   const existing = findCell(sheet, target);
   const baseStyle = resolvedCellStyle(sheet, target, existing);
   const content: CellContent = text === '' ? blank : { kind: 'text', value: text };

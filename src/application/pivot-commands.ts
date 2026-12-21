@@ -1,4 +1,5 @@
 import { collectFieldCollapsibleKeys, evaluatePivotTable, extractPivotCellDrillDown } from '../calculation/pivot-engine';
+import { assertSheetPermission, assertSheetUnlockedForEdit } from '../core/protection';
 import {
   nextPivotName,
   type PivotAxisField,
@@ -191,6 +192,10 @@ export function createPivotTable(
   makeId: IdFactory,
 ): StructureCommand {
   const name = (input.name ?? nextPivotName(basis.document)).trim();
+  const targetSheet = basis.document.sheets.find(s => s.id === input.target.sheetId);
+  if (targetSheet) {
+    assertSheetUnlockedForEdit(targetSheet, { row: input.target.row, column: input.target.column, rows: 1, columns: 1 });
+  }
   requireDocument(name.length > 0 && name.length <= 255, 'PivotTable requires a valid name.');
   const nameKey = ordinalNameKey(name);
   requireDocument(
@@ -241,6 +246,8 @@ export function updatePivotLayout(
 ): StructureCommand {
   const current = (basis.document.pivots ?? []).find(item => item.id === pivotId);
   requireDocument(current, 'PivotTable no longer exists.');
+  const targetSheet = basis.document.sheets.find(s => s.id === current.target.sheetId);
+  if (targetSheet) assertSheetPermission(targetSheet, 'pivotTables');
   const updated: PivotTableDocument = { ...current, ...patch, id: current.id };
   return {
     kind: 'structure',
@@ -256,6 +263,8 @@ export function refreshPivotTable(
 ): StructureCommand {
   const current = (basis.document.pivots ?? []).find(item => item.id === pivotId);
   requireDocument(current, 'PivotTable no longer exists.');
+  const targetSheet = basis.document.sheets.find(s => s.id === current.target.sheetId);
+  if (targetSheet) assertSheetPermission(targetSheet, 'pivotTables');
   return {
     kind: 'structure',
     label: 'Refresh PivotTable',

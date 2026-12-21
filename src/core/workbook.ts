@@ -163,6 +163,8 @@ export interface CellStyle {
   readonly shrinkToFit?: boolean;
   readonly readingOrder?: string;
   readonly justifyLastLine?: boolean;
+  readonly locked?: boolean;
+  readonly hidden?: boolean;
 }
 
 export const formulaErrors = Object.freeze(['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!', '#N/A', '#SPILL!', '#CALC!'] as const);
@@ -236,6 +238,7 @@ import type { CellHyperlink } from './hyperlink';
 import type { InkStroke } from './ink';
 import type { SheetPageSetup } from './page-setup';
 import type { PivotTableDocument } from './pivot';
+import type { SheetProtection, WorkbookProtection } from './protection';
 import type { CellTextRun } from './rich-text';
 import type { SparklineGroup } from './sparkline';
 
@@ -277,6 +280,7 @@ export interface SheetDocument {
   readonly hyperlinks?: readonly CellHyperlink[];
   readonly inkStrokes?: readonly InkStroke[];
   readonly pageSetup?: SheetPageSetup;
+  readonly protection?: SheetProtection;
   readonly defaultRowHeight?: number;
   readonly defaultColumnWidth?: number;
   readonly hidden?: boolean;
@@ -291,6 +295,7 @@ export interface WorkbookDocument {
   readonly charts?: readonly ChartDocument[];
   readonly media?: readonly MediaAsset[];
   readonly drawings?: readonly DrawingObject[];
+  readonly protection?: WorkbookProtection;
 }
 
 export function emptySheet(id: DocumentId, name: string): SheetDocument {

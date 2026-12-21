@@ -247,14 +247,16 @@ export function InsertChartsRibbon({
   onAllCharts,
   onInsertChart,
   onInsertPivotChart,
+  disabled,
 }: {
   readonly onRecommendedCharts: () => void;
   readonly onAllCharts: (category?: ChartDialogCategory) => void;
   readonly onInsertChart: (chartType: ChartType, comboPreset?: ComboPresetId) => void;
   readonly onInsertPivotChart?: () => void;
+  readonly disabled?: boolean;
 }) {
   return (
-    <fieldset className="insert-charts-group">
+    <fieldset className="insert-charts-group" disabled={disabled}>
       <legend>Charts</legend>
       <button
         type="button"

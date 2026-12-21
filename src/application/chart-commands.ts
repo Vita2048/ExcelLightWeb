@@ -13,6 +13,7 @@ import {
   type ChartType,
 } from '../core/chart';
 import type { Coordinate, DocumentId, IdFactory, WorkbookDocument } from '../core/workbook';
+import { assertSheetPermission } from '../core/protection';
 import { ordinalNameKey, requireDocument } from '../core/workbook-validation';
 import { nextSheetFloatingZIndex, reorderSheetFloating } from './drawing-commands';
 import type { WorkbookSnapshot } from './workbook-protocol';
@@ -71,7 +72,9 @@ export function createChart(
   const nameKey = ordinalNameKey(name);
   const existing = document.charts ?? [];
   requireDocument(!existing.some(item => ordinalNameKey(item.name) === nameKey), 'A chart with this name already exists.');
-  requireDocument(document.sheets.some(sheet => sheet.id === input.placement.sheetId), 'Chart target worksheet no longer exists.');
+  const targetSheet = document.sheets.find(sheet => sheet.id === input.placement.sheetId);
+  requireDocument(targetSheet, 'Chart target worksheet no longer exists.');
+  assertSheetPermission(targetSheet, 'objects');
 
   if (input.source.kind === 'table') {
     const tableId = input.source.tableId;
@@ -149,6 +152,8 @@ export function updateChart(
   const existing = basis.document.charts ?? [];
   const current = existing.find(item => item.id === chartId);
   requireDocument(current, 'Chart no longer exists.');
+  const ownerSheet = basis.document.sheets.find(sheet => sheet.id === current.placement.sheetId);
+  if (ownerSheet) assertSheetPermission(ownerSheet, 'objects');
   let nextName = current.name;
   if (patch.name !== undefined) {
     nextName = patch.name.trim();
@@ -181,6 +186,8 @@ export function moveResizeChart(
   const existing = basis.document.charts ?? [];
   const current = existing.find(item => item.id === chartId);
   requireDocument(current, 'Chart no longer exists.');
+  const ownerSheet = basis.document.sheets.find(sheet => sheet.id === current.placement.sheetId);
+  if (ownerSheet) assertSheetPermission(ownerSheet, 'objects');
   const updated: ChartDocument = {
     ...current,
     placement: { ...current.placement, ...placementPatch },
@@ -200,6 +207,8 @@ export function reorderChart(
   const existing = basis.document.charts ?? [];
   const current = existing.find(item => item.id === chartId);
   requireDocument(current, 'Chart no longer exists.');
+  const ownerSheet = basis.document.sheets.find(sheet => sheet.id === current.placement.sheetId);
+  if (ownerSheet) assertSheetPermission(ownerSheet, 'objects');
   const sheetId = current.placement.sheetId;
   const nextDoc = reorderSheetFloating(
     basis.document,
@@ -223,7 +232,11 @@ export function moveChartToSheet(
   const existing = basis.document.charts ?? [];
   const current = existing.find(item => item.id === chartId);
   requireDocument(current, 'Chart no longer exists.');
-  requireDocument(basis.document.sheets.some(sheet => sheet.id === targetSheetId), 'Destination worksheet no longer exists.');
+  const sourceSheet = basis.document.sheets.find(sheet => sheet.id === current.placement.sheetId);
+  if (sourceSheet) assertSheetPermission(sourceSheet, 'objects');
+  const targetSheet = basis.document.sheets.find(sheet => sheet.id === targetSheetId);
+  requireDocument(targetSheet, 'Destination worksheet no longer exists.');
+  assertSheetPermission(targetSheet, 'objects');
   const docWithoutChart: WorkbookDocument = {
     ...basis.document,
     charts: existing.filter(item => item.id !== chartId),
@@ -250,7 +263,10 @@ export function moveChartToSheet(
 
 export function deleteChart(basis: WorkbookSnapshot, chartId: DocumentId): StructureCommand {
   const existing = basis.document.charts ?? [];
-  requireDocument(existing.some(item => item.id === chartId), 'Chart no longer exists.');
+  const current = existing.find(item => item.id === chartId);
+  requireDocument(current, 'Chart no longer exists.');
+  const ownerSheet = basis.document.sheets.find(sheet => sheet.id === current.placement.sheetId);
+  if (ownerSheet) assertSheetPermission(ownerSheet, 'objects');
   return {
     kind: 'structure',
     label: 'Delete Chart',

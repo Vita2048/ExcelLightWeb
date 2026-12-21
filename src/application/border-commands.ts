@@ -1,6 +1,7 @@
 import { cellBorders, draftEdges, setBorder, withBorders, type BorderDraft, type BorderEdge,
   type BorderPreset, type BorderSegment, type CellBorders, type DraftEdge } from '../core/formats/borders';
 import { isDimensionEmpty } from '../core/outline';
+import { assertSheetPermission } from '../core/protection';
 import { cellKey, documentLimits as limits, findCell, findColumnStyle, findRowStyle, inRange, resolvedCellStyle,
   type AxisDimension, type CellBorder, type CellDocument, type CellExtent, type CellStyle, type SheetDocument } from '../core/workbook';
 import { equalDto } from '../core/workbook-delta';
@@ -382,6 +383,7 @@ export function applyAxisBorderChanges(
 export function applyBorderPreset(basis: WorkbookSnapshot, range: EditRange, preset: BorderPreset, pen: CellBorder | null,
   color?: string): WorkbookCommand {
   const sheet = checkedSheet(basis, range);
+  assertSheetPermission(sheet, 'formatCells');
   const area = expandMerges(range, sheet);
   if (rangeSpanKind(area) !== 'cells') return presetBorderCommand(basis, sheet, area, preset, pen, color);
   requireDocument(area.rows * area.columns <= limits.cells, 'Border selection is too large.');
@@ -392,6 +394,7 @@ export function applyBorderStroke(basis: WorkbookSnapshot, sheetId: string, segm
   pen: CellBorder | null): SetCellsCommand {
   const sheet = basis.document.sheets.find(sheet => sheet.id === sheetId);
   requireDocument(sheet && segments.length <= 26_000, 'Border stroke is too large or outside the worksheet.');
+  assertSheetPermission(sheet, 'formatCells');
   return sharedBorderCommand(sheet, segments.map(segment => ({ ...segment, pen })), pen ? 'Draw borders' : 'Erase borders');
 }
 

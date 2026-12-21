@@ -17,6 +17,7 @@ import { findDataValidationAt } from '../core/data-validation';
 import type { BorderMode, BorderSegment } from '../core/formats/borders';
 import type { CommentGeometry } from '../application/comment-commands';
 import { findHyperlinkAt, type CellHyperlink } from '../core/hyperlink';
+import { canSelectCell, findNextSelectableCell, hasSheetPermission, isCellFormulaHidden, isSheetProtected } from '../core/protection';
 import { mergeAt } from '../application/border-commands';
 import { CommentOverlay, type EditingCommentState } from '../features/comments/CommentOverlay';
 import { describeConditionalFormat } from './conditional-format-rendering';
@@ -437,14 +438,15 @@ const ProjectedRow = memo(function ProjectedRow({
         const parts = [statusDesc, linkDesc, cfSummary, sparkSummary, dvDesc].filter(Boolean);
         const ariaDesc = parts.length > 0 ? parts.join('; ') : undefined;
         const numberFormat = cf?.dxf?.numberFormat ?? resolvedCellStyle(sheet, point, cell)?.numberFormat;
-        const value = cellDisplay(cell, showFormulas, separator, numberFormat);
+        const cellShowFormulas = showFormulas && !isCellFormulaHidden(sheet, point, cell);
+        const value = cellDisplay(cell, cellShowFormulas, separator, numberFormat);
         const labelAddress = address(point);
         const selected = selectedColumn === -1 ? false :
           selectedColumn > 0 ? column === selectedColumn :
           areas!.some(area => includes(area, point));
         return <div key={column} id={idPrefix + '-' + labelAddress} role="gridcell" aria-colindex={column} aria-rowspan={merge?.rows} aria-colspan={merge?.columns}
           aria-selected={selected}
-          aria-readonly={cell?.spillOwner ? 'true' : undefined}
+          aria-readonly={cell?.spillOwner && cell.spillKind !== 'formula' ? 'true' : undefined}
           aria-description={ariaDesc}
           data-cf={cf ? 'true' : undefined}
           data-sparkline={spark ? spark.group.type : undefined}
@@ -457,6 +459,7 @@ const ProjectedRow = memo(function ProjectedRow({
 export function Worksheet(props: WorksheetProps) {
   const { sheet, selection, onSelection, onAdjacentSheet, zoom, headings, gridlines, showFormulas,
     staleCells, calculatingCells, separator } = props;
+  const objectsLocked = !hasSheetPermission(sheet, 'objects');
   const scroll = useRef<HTMLDivElement>(null);
   const spacerRef = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -762,7 +765,7 @@ export function Worksheet(props: WorksheetProps) {
       return undefined;
     }
     if (projectionView.x === view.x && projectionView.y === view.y) return undefined;
-    const timer = window.setTimeout(() => setProjectionView(view), 80);
+    const timer = window.setTimeout(() => setProjectionView(view), 150);
     return () => window.clearTimeout(timer);
   }, [view, projectionView.x, projectionView.y, projectionView.width, projectionView.height]);
   const rowTracks = useMemo(() => rows.projected(view.y, view.height - top), [rows, view.y, view.height, top]);
@@ -1079,7 +1082,12 @@ export function Worksheet(props: WorksheetProps) {
       if (keepFocus) focus();
     },
     moveAfterEdit(point, key, reverse) {
-      const next = navigate(sheet, rows, columns, point, key, false, reverse, 1) ?? point;
+      let next = navigate(sheet, rows, columns, point, key, false, reverse, 1) ?? point;
+      if (isSheetProtected(sheet) && !canSelectCell(sheet, next)) {
+        const dRow = key === 'ArrowDown' || (key === 'Enter' && !reverse) ? 1 : key === 'ArrowUp' || (key === 'Enter' && reverse) ? -1 : 0;
+        const dCol = key === 'ArrowRight' || (key === 'Tab' && !reverse) ? 1 : key === 'ArrowLeft' || (key === 'Tab' && reverse) ? -1 : 0;
+        next = findNextSelectableCell(sheet, point, dRow, dCol) ?? point;
+      }
       if (onSelection(singleSelection(next))) reveal(next);
     },
     alignDrawingsPlacement(pictures, alignment) {
@@ -2343,7 +2351,7 @@ export function Worksheet(props: WorksheetProps) {
             hitIds.push(d.id);
           }
         }
-        props.onSelectDrawings?.(hitIds);
+        if (!objectsLocked) props.onSelectDrawings?.(hitIds);
       }
       return;
     }
@@ -2501,10 +2509,16 @@ export function Worksheet(props: WorksheetProps) {
     }
     if (control && key === 'Enter') return;
     const extend = shiftKey && key !== 'Enter' && key !== 'Tab';
-    const point = navigate(sheet, rows, columns, extend ? selection.end : anchor, key, control, shiftKey,
+    const origin = extend ? selection.end : anchor;
+    let point = navigate(sheet, rows, columns, origin, key, control, shiftKey,
       Math.max(1, rowTracks.length - 1));
+    if (point && isSheetProtected(sheet) && !canSelectCell(sheet, point)) {
+      const dRow = key === 'ArrowDown' || (key === 'Enter' && !shiftKey) ? 1 : key === 'ArrowUp' || (key === 'Enter' && shiftKey) ? -1 : 0;
+      const dCol = key === 'ArrowRight' || (key === 'Tab' && !shiftKey) ? 1 : key === 'ArrowLeft' || (key === 'Tab' && shiftKey) ? -1 : 0;
+      point = findNextSelectableCell(sheet, origin, dRow, dCol);
+    }
     if (!point) {
-      if (props.rangePicking) event.preventDefault();
+      if (props.rangePicking || isSheetProtected(sheet)) event.preventDefault();
       return;
     }
     event.preventDefault();
@@ -3153,14 +3167,14 @@ export function Worksheet(props: WorksheetProps) {
         })()}
       </div>
       {((props.charts && props.charts.length > 0) || props.chartRangeHandle || (props.drawings && props.drawings.length > 0) || drawPreview || marqueePreview || (props.inkActiveTool !== undefined && props.inkActiveTool !== 'select') || (props.inkStrokes !== undefined && props.inkStrokes.length > 0)) && (
-        <div ref={floatingLayerRef} className="worksheet-floating-layer">
+        <div ref={floatingLayerRef} className="worksheet-floating-layer" style={objectsLocked ? { pointerEvents: 'none' } : undefined}>
           {((props.charts && props.charts.length > 0) || props.chartRangeHandle) && (
             <ChartOverlay
               workbook={props.document}
               charts={props.charts ?? []}
               selectedChartIds={selectedChartIds}
               selectedElement={props.selectedChartElement}
-              rangePicking={!!props.rangePicking || !!props.pendingDrawTool}
+              rangePicking={!!props.rangePicking || !!props.pendingDrawTool || objectsLocked}
               canGroup={!!props.canGroupDrawings}
               canRegroup={!!props.canRegroupDrawings}
               canUngroup={!!props.canUngroupDrawings}
@@ -3224,7 +3238,7 @@ export function Worksheet(props: WorksheetProps) {
               suppressGroupFrame={Boolean(props.isSingleMixedGroup)}
               drawingBoxOverrides={floatingPreview?.drawingBoxes}
               drawingRotationOverrides={floatingPreview?.drawingRotations}
-              rangePicking={!!props.rangePicking || !!props.pendingDrawTool}
+              rangePicking={!!props.rangePicking || !!props.pendingDrawTool || objectsLocked}
               rows={rows}
               columns={columns}
               scale={scale}
@@ -3277,7 +3291,7 @@ export function Worksheet(props: WorksheetProps) {
               hasClipboardInk={!!(props.hasClipboardFloating ?? props.hasClipboardInk)}
               inkPointsOverrides={floatingPreview?.inkPoints}
               suppressSelectionBox={Boolean(props.isSingleMixedGroup)}
-              rangePicking={!!props.rangePicking || !!props.pendingDrawTool}
+              rangePicking={!!props.rangePicking || !!props.pendingDrawTool || objectsLocked}
               rows={rows}
               columns={columns}
               scale={scale}

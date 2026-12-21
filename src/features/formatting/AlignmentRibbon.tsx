@@ -9,9 +9,9 @@ const rotations = [
 ] as const;
 const mergeIcons = { center: 'merge', across: 'across', cells: 'cells', unmerge: 'unmerge' } as const;
 
-export const AlignmentRibbon = memo(function AlignmentRibbon({ style, merged, onAlign, onMerge, onDialog }: {
+export const AlignmentRibbon = memo(function AlignmentRibbon({ style, merged, onAlign, onMerge, onDialog, disabled }: {
   style: CellStyle | undefined; merged: boolean; onAlign: (action: AlignmentAction) => void;
-  onMerge: (mode: MergeMode) => void; onDialog: () => void;
+  onMerge: (mode: MergeMode) => void; onDialog: () => void; disabled?: boolean;
 }) {
   const [last, setLast] = useState<Exclude<MergeMode, 'unmerge'>>('center');
   function choice(kind: 'horizontal' | 'vertical', label: string, value: string, icon = value) {
@@ -19,7 +19,7 @@ export const AlignmentRibbon = memo(function AlignmentRibbon({ style, merged, on
     return <button type="button" aria-label={label} title={label} aria-pressed={current === value}
       onClick={() => onAlign({ kind, value })}><RibbonGlyph name={'alignment:' + icon} /></button>;
   }
-  return <fieldset className="alignment-ribbon">
+  return <fieldset className="alignment-ribbon" disabled={disabled}>
     <legend>Alignment</legend>
     <div className="alignment-ribbon-body">
       <div className="ribbon-stack">

@@ -1,3 +1,4 @@
+import { assertSheetPermission } from '../core/protection';
 import type { FigurePlacement, WorkbookDocument } from '../core/workbook';
 import { validateWorkbook } from '../core/workbook-validation';
 
@@ -11,6 +12,7 @@ function ownerCell(document: WorkbookDocument, ownerId: string) {
 
 export function putFigurePlacement(document: WorkbookDocument, ownerId: string, placement: FigurePlacement): WorkbookDocument {
   const { sheet, cell, block } = ownerCell(document, ownerId);
+  assertSheetPermission(sheet, 'objects');
   if (!block.lastFigure) throw new Error('Run a Figure result before placing it.');
   const current = block.placements ?? [];
   const existing = current.find(item => item.id === placement.id);
@@ -28,6 +30,11 @@ export function removeFigurePlacement(document: WorkbookDocument, placementId: s
   let found = false;
   const sheets = document.sheets.map(sheet => {
     let changed = false;
+    const cell = sheet.cells.find(cell => {
+      if (cell.content.kind !== 'python' || !cell.content.block?.placements?.some(item => item.id === placementId)) return false;
+      return true;
+    });
+    if (cell) assertSheetPermission(sheet, 'objects');
     const cells = sheet.cells.map(cell => {
       if (cell.content.kind !== 'python' || !cell.content.block?.placements?.some(item => item.id === placementId)) return cell;
       const block = cell.content.block;

@@ -405,10 +405,8 @@ export class WorkbookSession {
       validateCellValue(content);
       if (edit.cellId !== undefined) validateId(edit.cellId);
       const prior = findReferencedCell(document, target);
-      requireDocument(!prior?.spillOwner || equalDto(content, prior.content),
-        prior?.spillKind === 'formula'
-          ? 'Generated cell is read-only; edit its formula anchor instead.'
-          : 'Generated cell is read-only; edit its Python anchor instead.');
+      requireDocument(!prior?.spillOwner || prior.spillKind === 'formula' || equalDto(content, prior.content),
+        'Generated cell is read-only; edit its Python anchor instead.');
       const style = edit.preserveStyle === false ? edit.style : prior?.style;
       const sameContent = equalDto(content, prior?.content);
       const richText =
@@ -424,7 +422,7 @@ export class WorkbookSession {
       const external = edit.requiresExternalCalculation || sameContent && prior?.requiresExternalCalculation;
       requireDocument(!external || content.kind === 'formula', 'External calculation requires a formula.');
       const cache = !edit.resetCache && (sameContent || content.kind === 'formula') ? prior?.cache : undefined;
-      if (content.kind === 'blank' && style === undefined) {
+      if (content.kind === 'blank' && style === undefined && !(sameContent && !edit.resetCache && prior?.spillOwner)) {
         if (prior) changes.push({ target });
         continue;
       }
@@ -434,6 +432,8 @@ export class WorkbookSession {
         ...(richText !== undefined && { richText }),
         ...(cache && { cache }),
         ...(external && { requiresExternalCalculation: true }),
+        ...(sameContent && !edit.resetCache && prior?.spillOwner && { spillOwner: prior.spillOwner }),
+        ...(sameContent && !edit.resetCache && prior?.spillKind && { spillKind: prior.spillKind }),
         ...(sameContent && !edit.resetCache && prior?.spillExtent && { spillExtent: prior.spillExtent }),
       };
       if (!equalDto(prior, after)) changes.push({ target, after });

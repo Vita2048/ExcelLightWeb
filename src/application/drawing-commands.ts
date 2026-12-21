@@ -1,4 +1,5 @@
 import type { ChartDocument } from '../core/chart';
+import { assertSheetPermission } from '../core/protection';
 import {
   decodeBase64Bytes,
   encodeBase64Bytes,
@@ -93,6 +94,37 @@ function replaceDrawingsAndMedia(
   media: readonly MediaAsset[] | undefined = document.media,
   charts: readonly ChartDocument[] | undefined = document.charts,
 ): WorkbookDocument {
+  const touchedSheetIds = new Set<DocumentId>();
+  const oldDrawings = new Map((document.drawings ?? []).map(d => [d.id, d]));
+  const newDrawings = new Map(drawings.map(d => [d.id, d]));
+  for (const [id, oldD] of oldDrawings) {
+    const newD = newDrawings.get(id);
+    if (!newD || newD !== oldD) {
+      touchedSheetIds.add(oldD.placement.sheetId);
+      if (newD) touchedSheetIds.add(newD.placement.sheetId);
+    }
+  }
+  for (const [id, newD] of newDrawings) {
+    if (!oldDrawings.has(id)) touchedSheetIds.add(newD.placement.sheetId);
+  }
+  if (charts !== document.charts) {
+    const oldCharts = new Map((document.charts ?? []).map(c => [c.id, c]));
+    const newCharts = new Map((charts ?? []).map(c => [c.id, c]));
+    for (const [id, oldC] of oldCharts) {
+      const newC = newCharts.get(id);
+      if (!newC || newC !== oldC) {
+        touchedSheetIds.add(oldC.placement.sheetId);
+        if (newC) touchedSheetIds.add(newC.placement.sheetId);
+      }
+    }
+    for (const [id, newC] of newCharts) {
+      if (!oldCharts.has(id)) touchedSheetIds.add(newC.placement.sheetId);
+    }
+  }
+  for (const sheetId of touchedSheetIds) {
+    const sheet = document.sheets.find(s => s.id === sheetId);
+    if (sheet) assertSheetPermission(sheet, 'objects');
+  }
   const prunedMedia = pruneUnreferencedMedia(media, drawings);
   const { drawings: _prevDrawings, media: _prevMedia, charts: _prevCharts, ...rest } = document;
   return {
@@ -144,10 +176,9 @@ export function insertPicture(
   makeId: IdFactory,
 ): StructureCommand {
   const { document } = basis;
-  requireDocument(
-    document.sheets.some(sheet => sheet.id === input.placement.sheetId),
-    'Picture target worksheet no longer exists.',
-  );
+  const targetSheet = document.sheets.find(sheet => sheet.id === input.placement.sheetId);
+  requireDocument(targetSheet, 'Picture target worksheet no longer exists.');
+  assertSheetPermission(targetSheet, 'objects');
   const existingDrawings = document.drawings ?? [];
   requireDocument(
     existingDrawings.length < mediaLimits.maxDrawingsPerWorkbook,

@@ -12,6 +12,9 @@ import { BorderTab } from './BorderTab';
 import type { BorderEditorState } from '../../application/border-commands';
 import type { BorderDraft } from '../../core/formats/borders';
 import { FillTab, FontTab } from './AppearanceTabs';
+import { ProtectionTab } from '../protection/ProtectionTab';
+import type { SelectionProtectionState } from '../../application/protection-commands';
+import type { ProtectionPatch } from '../../application/style-commands';
 import { DialogActions, DialogTabs, ModalDialog } from '../dialogs';
 
 const numericCategories: ReadonlySet<NumberCategory> = new Set(['Number', 'Currency', 'Accounting', 'Percentage', 'Scientific']);
@@ -19,7 +22,7 @@ const localeCategories: ReadonlySet<NumberCategory> = new Set(['Date', 'Time', '
 const localeNames = new Intl.DisplayNames(['en'], { type: 'language' });
 const localeLabel = (tag: string) => localeNames.of(tag) ?? tag;
 
-const tabs = ['Number', 'Alignment', 'Font', 'Border', 'Fill'] as const;
+const tabs = ['Number', 'Alignment', 'Font', 'Border', 'Fill', 'Protection'] as const;
 const availableTabs = tabs;
 export type FormatTab = typeof availableTabs[number];
 
@@ -27,7 +30,7 @@ function available(item: typeof tabs[number]): item is FormatTab {
   return availableTabs.some(tab => tab === item);
 }
 
-export function FormatCellsDialog({ cell, style = cell?.style, locale, usedCodes, initialTab, allowedTabs, conditionalFormatMode = false, borderEditor, mergeEnabled, merged, onSubmit, onCancel }: {
+export function FormatCellsDialog({ cell, style = cell?.style, locale, usedCodes, initialTab, allowedTabs, conditionalFormatMode = false, borderEditor, mergeEnabled, merged, protectionState, onSubmit, onCancel }: {
   cell: CellDocument | undefined;
   style?: CellStyle | undefined;
   locale: string;
@@ -38,7 +41,8 @@ export function FormatCellsDialog({ cell, style = cell?.style, locale, usedCodes
   borderEditor: BorderEditorState | undefined;
   mergeEnabled: boolean;
   merged: boolean | undefined;
-  onSubmit: (patch: AppearancePatch, code: string | undefined, borders: BorderDraft, alignment: AlignmentPatch, merge: boolean | undefined) => string | undefined;
+  protectionState?: SelectionProtectionState | undefined;
+  onSubmit: (patch: AppearancePatch, code: string | undefined, borders: BorderDraft, alignment: AlignmentPatch, merge: boolean | undefined, protection?: ProtectionPatch) => string | undefined;
   onCancel: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -49,6 +53,7 @@ export function FormatCellsDialog({ cell, style = cell?.style, locale, usedCodes
   const [borders, setBorders] = useState<BorderDraft>({});
   const [alignment, setAlignment] = useState<AlignmentPatch>({});
   const [merge, setMerge] = useState<boolean>();
+  const [protection, setProtection] = useState<ProtectionPatch>({});
   const [patch, setPatch] = useState<AppearancePatch>({});
   const [family, setFamily] = useState(conditionalFormatMode ? '' : (style?.fontFamily ?? 'Segoe UI'));
   const [size, setSize] = useState(conditionalFormatMode ? '' : String(style?.fontSize ?? 11));
@@ -119,7 +124,7 @@ export function FormatCellsDialog({ cell, style = cell?.style, locale, usedCodes
       rawBody
       onSubmit={event => {
         event.preventDefault();
-        if (valid) setError(onSubmit(patch, touched ? code : undefined, borders, alignment, merge) ?? '');
+        if (valid) setError(onSubmit(patch, touched ? code : undefined, borders, alignment, merge, protection) ?? '');
       }}
       onCancel={onCancel}
       subHeader={
@@ -238,6 +243,15 @@ export function FormatCellsDialog({ cell, style = cell?.style, locale, usedCodes
         <div role="tabpanel" id={tabId + '-panel-Fill'} aria-labelledby={tabId + '-Fill'} hidden={tab !== 'Fill'}>
           {tab === 'Fill' && <FillTab style={appearance} onChange={updatePatch} />}
         </div>
+        {visibleTabs.includes('Protection') && (
+          <div role="tabpanel" id={tabId + '-panel-Protection'} aria-labelledby={tabId + '-Protection'} hidden={tab !== 'Protection'}>
+            <ProtectionTab
+              locked={protection.locked !== undefined ? protection.locked : (protectionState?.locked ?? (style?.locked ?? true))}
+              hidden={protection.hidden !== undefined ? protection.hidden : (protectionState?.hidden ?? (style?.hidden ?? false))}
+              onChange={change => setProtection(current => ({ ...current, ...change }))}
+            />
+          </div>
+        )}
         {(!valid || error) && <p role="alert">{error || (!validFont ? 'Enter a font name and a size from 6 to 72 points.' :
           isNumeric && !validDecimals ? 'Enter decimal places from 0 to 10.' : 'Enter a valid Excel number format (1–128 characters).')}</p>}
       </div>

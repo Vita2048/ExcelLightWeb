@@ -21,6 +21,7 @@ export interface DrawRibbonProps {
     slotId: string,
     patch: Partial<Pick<DrawPenSlot, 'colorRgb' | 'effect' | 'width' | 'opacity'>>,
   ) => void;
+  readonly disabled?: boolean;
 }
 
 function SelectCursorToolIcon() {
@@ -173,6 +174,7 @@ export function DrawRibbon({
   onSelectTool,
   onSelectPenSlot,
   onUpdatePenSlot,
+  disabled,
 }: DrawRibbonProps) {
   const [openSlotId, setOpenSlotId] = useState<string | undefined>(undefined);
   const triggerRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -219,7 +221,7 @@ export function DrawRibbon({
 
   return (
     <>
-      <fieldset className="draw-ribbon-group">
+      <fieldset className="draw-ribbon-group" disabled={disabled}>
         <legend>Drawing Tools</legend>
         <div className="draw-tools-strip" role="toolbar" aria-label="Drawing Tools">
           <button

@@ -4,22 +4,27 @@ import { commaStyle, currencyChoices, currencies, currencyFormat, formatName, pr
 import type { NumberFormatChange } from '../../application/number-format-command';
 import { RibbonFlyout, RibbonGlyph } from '../shell/RibbonFlyout';
 
-export function NumberRibbon({ cell, style = cell?.style, onFormat, onDialog }: {
-  cell: CellDocument | undefined;
+export function NumberRibbon({ cell, getCell, style = cell?.style, onFormat, onDialog, disabled }: {
+  cell?: CellDocument | undefined;
+  getCell?: (() => CellDocument | undefined) | undefined;
   style?: CellStyle | undefined;
   onFormat: (change: NumberFormatChange) => void;
   onDialog: () => void;
+  disabled?: boolean;
 }) {
   const tools = [['Percentage', { code: presets.Percentage }], ['Comma Style', { code: commaStyle }],
     ['Increase Decimal', { decimals: 1 }], ['Decrease Decimal', { decimals: -1 }]] as const;
-  return <fieldset className="number-ribbon"><legend>Number</legend>
+  return <fieldset className="number-ribbon" disabled={disabled}><legend>Number</legend>
     <div className="ribbon-stack number-ribbon-stack">
-      <RibbonFlyout label="Number Format" caption={formatName(style?.numberFormat)} items={[
-        ...Object.entries(presets).map(([label, code]) => ({ label, icon: label,
-          detail: label === 'General' ? 'No specific format' : formatCellValue(cell, code).text,
-          select: () => onFormat({ code }) })),
-        { label: 'More Number Formats…', select: onDialog },
-      ]} />
+      <RibbonFlyout label="Number Format" caption={formatName(style?.numberFormat)} items={() => {
+        const current = getCell ? getCell() : cell;
+        return [
+          ...Object.entries(presets).map(([label, code]) => ({ label, icon: label,
+            detail: label === 'General' ? 'No specific format' : formatCellValue(current, code).text,
+            select: () => onFormat({ code }) })),
+          { label: 'More Number Formats…', select: onDialog },
+        ];
+      }} />
       <div className="ribbon-tools">
         <RibbonFlyout label="Currency" caption="" icon="Currency" items={currencies.map(currency => ({
           label: currencyChoices[currency], icon: 'Currency', select: () => onFormat({ code: currencyFormat(currency) }),

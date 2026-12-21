@@ -6,6 +6,7 @@ import {
   type ConditionalFormatRule,
 } from '../core/conditional-format';
 import { columnLetters, parseFormula, referenceBox } from '../core/formula-references';
+import { assertSheetPermission } from '../core/protection';
 import type { CellExtent, DocumentId, IdFactory, SheetDocument, WorkbookDocument } from '../core/workbook';
 import { ordinalNameKey, requireDocument, validateExtent } from '../core/workbook-validation';
 import type { WorkbookSnapshot } from './workbook-protocol';
@@ -30,6 +31,7 @@ function replaceSheetConditionalFormats(
   sheetId: DocumentId,
   rules: readonly ConditionalFormatRule[],
 ): WorkbookDocument {
+  assertSheetPermission(sheetById(document, sheetId), 'formatCells');
   const normalized = normalizeRulePriorities(rules.map(normalizeRuleStyle));
   return {
     ...document,

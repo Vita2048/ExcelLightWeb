@@ -19,10 +19,14 @@ export const structureLabels: Record<StructureAction, string> = {
   'hide-row': 'Hide Rows', 'hide-column': 'Hide Columns', 'show-row': 'Unhide Rows', 'show-column': 'Unhide Columns',
 };
 
-export function StructureRibbon({ onAction }: { onAction: (action: StructureAction) => void }) {
+export function StructureRibbon({ onAction, disabledActions }: {
+  onAction: (action: StructureAction) => void;
+  disabledActions?: ReadonlySet<StructureAction>;
+}) {
   function entry(action: StructureAction, group?: string): RibbonItem {
     const label = structureLabels[action];
-    return { label, icon: label.replace('…', '...'), ...(group && { group }), select: () => onAction(action) };
+    const disabled = disabledActions?.has(action) ?? false;
+    return { label, icon: label.replace('…', '...'), ...(group && { group }), ...(disabled && { disabled: true }), select: () => onAction(action) };
   }
   return <fieldset className="cells-ribbon"><legend>Cells</legend>
     <RibbonFlyout label="Insert" icon="Insert" large items={(['insert-cells', 'insert-row', 'insert-column', 'insert-sheet'] as const).map(action => entry(action))} />

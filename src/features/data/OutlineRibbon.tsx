@@ -11,6 +11,7 @@ export interface OutlineRibbonProps {
   readonly onHideDetail: () => void;
   readonly onOpenSettings: () => void;
   readonly onFocusGrid?: (() => void) | undefined;
+  readonly disabled?: boolean;
 }
 
 export function OutlineRibbon({
@@ -24,9 +25,10 @@ export function OutlineRibbon({
   onHideDetail,
   onOpenSettings,
   onFocusGrid,
+  disabled,
 }: OutlineRibbonProps) {
   return (
-    <fieldset className="outline-ribbon">
+    <fieldset className="outline-ribbon" disabled={disabled}>
       <legend>Outline</legend>
       <div className="ribbon-stack outline-split-stack">
         <button

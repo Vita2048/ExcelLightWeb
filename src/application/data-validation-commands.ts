@@ -12,6 +12,9 @@ import {
   type DataValidationRule,
 } from '../core/data-validation';
 import {
+  assertSheetUnlockedForEdit,
+} from '../core/protection';
+import {
   findCell,
   resolvedCellStyle,
   type CellExtent,
@@ -81,6 +84,7 @@ export function setDataValidation(
     `Data validation requires between 1 and ${dataValidationLimits.areasPerRule} range areas.`);
   for (const area of areas) {
     validateExtent(area);
+    assertSheetUnlockedForEdit(sheet, area);
   }
   const base = clearDataValidationsInExtents(sheet.dataValidations, areas);
   const next = hasRuleEffect(input)
@@ -107,6 +111,9 @@ export function updateDataValidationRule(
   const existing = sheet.dataValidations ?? [];
   const target = existing.find(r => r.id === ruleId);
   requireDocument(target, 'The data validation rule no longer exists.');
+  for (const area of (patch.sqref ?? target.sqref)) {
+    assertSheetUnlockedForEdit(sheet, area);
+  }
 
   const next: DataValidationRule[] = [];
   for (const rule of existing) {
@@ -141,11 +148,19 @@ export function clearDataValidation(
 ): StructureCommand {
   const sheet = sheetById(basis.document, sheetId);
   if (scope === 'sheet') {
+    for (const rule of sheet.dataValidations ?? []) {
+      for (const area of rule.sqref) {
+        assertSheetUnlockedForEdit(sheet, area);
+      }
+    }
     return {
       kind: 'structure',
       label: 'Clear data validation',
       document: replaceSheetDataValidations(basis.document, sheetId, []),
     };
+  }
+  for (const area of scope.ranges) {
+    assertSheetUnlockedForEdit(sheet, area);
   }
   const remaining = clearDataValidationsInExtents(sheet.dataValidations, scope.ranges);
   return {
@@ -216,6 +231,7 @@ export function commitValidatedCellEdit(
   options?: CommitValidatedEditOptions,
 ): CommitValidatedEditResult {
   const sheet = sheetById(basis.document, target.sheetId);
+  assertSheetUnlockedForEdit(sheet, { row: target.row, column: target.column, rows: 1, columns: 1 });
   const validation = validatePendingCellEdit(basis.document, target.sheetId, target, rawText, options);
   if (!validation.allowed && (validation.errorStyle === 'stop' || !options?.confirmWarning)) {
     return { ok: false, violation: validation };

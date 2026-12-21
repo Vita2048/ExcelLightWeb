@@ -1,4 +1,5 @@
 import { isDimensionEmpty } from '../core/outline';
+import { assertSheetPermission } from '../core/protection';
 import { propagateCellFontStyleToRuns } from '../core/rich-text';
 import { cellKey, documentLimits, findCell, findColumnStyle, findRowStyle, ownDto, resolvedCellStyle,
   type AxisDimension, type CellDocument, type CellStyle, type SheetDocument,
@@ -16,12 +17,29 @@ import type { CellEdit, SetCellsCommand, StructureCommand, WorkbookCommand } fro
 
 export { rangeSpanKind, type SelectionSpanKind };
 
+export interface ProtectionPatch {
+  readonly locked?: boolean;
+  readonly hidden?: boolean;
+}
+
 function normalizeStyle(style: CellStyle | undefined): CellStyle | undefined {
   return style && Object.keys(style).length ? style : undefined;
 }
 
 function reconcileCellStyle(style: CellStyle | undefined, inherited: CellStyle | undefined): CellStyle | undefined {
-  const normalized = normalizeStyle(style);
+  let candidate = style;
+  if (candidate) {
+    // Strip default locked: true / hidden: false when inherited style doesn't override them.
+    if (candidate.locked === true && inherited?.locked !== false) {
+      const { locked: _l, ...rest } = candidate;
+      candidate = rest;
+    }
+    if (candidate.hidden === false && inherited?.hidden !== true) {
+      const { hidden: _h, ...rest } = candidate;
+      candidate = rest;
+    }
+  }
+  const normalized = normalizeStyle(candidate);
   if (normalized) return equalDto(normalized, inherited) ? undefined : normalized;
   return inherited ? {} : undefined;
 }
@@ -29,8 +47,13 @@ function reconcileCellStyle(style: CellStyle | undefined, inherited: CellStyle |
 export function changeStyles(basis: WorkbookSnapshot, ranges: readonly EditRange[], label: string,
   update: (style: CellStyle | undefined, row: number, column: number, area: EditRange) => CellStyle | undefined,
   includeMerges = true, clearRichText = false): WorkbookCommand {
+  const checkedSheets = new Set<string>();
   const hasAxisRange = ranges.some(range => {
-    checkedSheet(basis, range);
+    const sheet = checkedSheet(basis, range);
+    if (!checkedSheets.has(sheet.id)) {
+      assertSheetPermission(sheet, 'formatCells');
+      checkedSheets.add(sheet.id);
+    }
     return rangeSpanKind(range) !== 'cells';
   });
   if (!hasAxisRange) {
@@ -238,15 +261,22 @@ export function changeStyles(basis: WorkbookSnapshot, ranges: readonly EditRange
 }
 
 export function formatStyles(basis: WorkbookSnapshot, ranges: readonly EditRange[], patch: AppearancePatch,
-  numberCode?: string, borders: BorderDraft = {}, alignment: AlignmentPatch = {}): WorkbookCommand {
+  numberCode?: string, borders: BorderDraft = {}, alignment: AlignmentPatch = {}, protection: ProtectionPatch = {}): WorkbookCommand {
   requireDocument(numberCode === undefined || isNumberFormat(numberCode), 'Enter a valid Excel number format.');
   const withBorder = Object.keys(borders).length > 0;
   const hasAxisRange = ranges.some(range => rangeSpanKind(range) !== 'cells');
   const sheets = new Map(basis.document.sheets.map(sheet => [sheet.id, sheet]));
   const applyNonBorders = (style: CellStyle | undefined): CellStyle => {
     const appearance = updateAppearance(style, patch);
-    const aligned = Object.keys(alignment).length ? Object.fromEntries(Object.entries({ ...appearance, ...alignment })
+    let aligned = Object.keys(alignment).length ? Object.fromEntries(Object.entries({ ...appearance, ...alignment })
       .filter(([, value]) => value !== undefined)) as CellStyle : appearance;
+    if (protection.locked !== undefined || protection.hidden !== undefined) {
+      aligned = {
+        ...aligned,
+        ...(protection.locked !== undefined && { locked: protection.locked }),
+        ...(protection.hidden !== undefined && { hidden: protection.hidden }),
+      };
+    }
     if (numberCode === undefined || numberCode === style?.numberFormat) return aligned;
     const { numberFormat: _prior, ...rest } = aligned;
     return /^general$/iu.test(numberCode) ? rest : { ...rest, numberFormat: numberCode };

@@ -7,6 +7,7 @@ import {
   sortComments,
   type CellComment,
 } from '../core/comment';
+import { assertSheetPermission } from '../core/protection';
 import {
   isCoordinate,
   type CellExtent,
@@ -71,6 +72,7 @@ export function setCellComment(
   input: CommentInput,
 ): StructureCommand {
   const sheet = sheetById(basis.document, sheetId);
+  assertSheetPermission(sheet, 'objects');
   const anchor = resolveCommentAnchor(sheet, coord);
   requireDocument(isCoordinate(anchor), 'Comment coordinate is outside workbook limits.');
   const existing = findCommentAt(sheet, anchor);
@@ -107,6 +109,7 @@ export function deleteComments(
   extents: readonly CellExtent[],
 ): StructureCommand | undefined {
   const sheet = sheetById(basis.document, sheetId);
+  assertSheetPermission(sheet, 'objects');
   if (!sheet.comments?.length || extents.length === 0) return undefined;
   const remaining = sheet.comments.filter(comment => !extents.some(extent => extentContainsCoord(extent, comment)));
   if (remaining.length === sheet.comments.length) return undefined;
@@ -124,6 +127,7 @@ export function setCommentVisibility(
   visible: boolean,
 ): StructureCommand | undefined {
   const sheet = sheetById(basis.document, sheetId);
+  assertSheetPermission(sheet, 'objects');
   const anchor = resolveCommentAnchor(sheet, coord);
   const existing = findCommentAt(sheet, anchor);
   if (!existing || Boolean(existing.visible) === visible) return undefined;
@@ -169,6 +173,7 @@ export function moveResizeComment(
   geometry: Partial<CommentGeometry>,
 ): StructureCommand | undefined {
   const sheet = sheetById(basis.document, sheetId);
+  assertSheetPermission(sheet, 'objects');
   const anchor = resolveCommentAnchor(sheet, coord);
   const existing = findCommentAt(sheet, anchor);
   if (!existing) return undefined;

@@ -8,6 +8,7 @@ import {
   sortHyperlinks,
   type CellHyperlink,
 } from '../core/hyperlink';
+import { assertSheetPermission } from '../core/protection';
 import {
   cellKey,
   DocumentError,
@@ -81,6 +82,7 @@ export function setHyperlink(
   input: HyperlinkInput,
 ): SetCellsCommand {
   const sheet = sheetById(basis.document, sheetId);
+  assertSheetPermission(sheet, 'insertHyperlinks');
   const anchor = resolveHyperlinkAnchor(sheet, coord);
   requireDocument(isCoordinate(anchor), 'Hyperlink coordinate is outside workbook limits.');
 
@@ -269,6 +271,7 @@ export function removeHyperlinks(
   options?: { readonly clearStyle?: boolean },
 ): SetCellsCommand | undefined {
   const sheet = sheetById(basis.document, sheetId);
+  assertSheetPermission(sheet, 'insertHyperlinks');
   if (!sheet.hyperlinks?.length || extents.length === 0) return undefined;
   const removed: CellHyperlink[] = [];
   const remaining: CellHyperlink[] = [];

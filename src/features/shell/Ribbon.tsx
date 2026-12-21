@@ -47,6 +47,8 @@ import type { PivotTableDocument } from '../../core/pivot';
 import { DataSortFilterRibbon, SortFilterHomeMenu, type FilterCommands } from '../data/DataRibbon';
 import { OutlineRibbon, type OutlineRibbonProps } from '../data/OutlineRibbon';
 import { ReviewCommentsRibbon, type ReviewCommentsRibbonProps } from '../comments/ReviewCommentsRibbon';
+import { ReviewProtectRibbon, type ReviewProtectRibbonProps } from '../protection/ReviewProtectRibbon';
+import type { SheetProtection } from '../../core/protection';
 
 const families = ['File', 'Home', 'Insert', 'Draw', 'Page Layout', 'Formulas', 'Data', 'Review', 'View'] as const;
 type Family = typeof families[number];
@@ -78,7 +80,8 @@ interface RibbonProps {
   readonly hasRichClipboard?: boolean;
   readonly canPaste?: boolean;
   readonly onPasteSpecial?: () => void;
-  readonly cell: CellDocument | undefined;
+  readonly cell?: CellDocument | undefined;
+  readonly getCell?: (() => CellDocument | undefined) | undefined;
   readonly style?: CellStyle | undefined;
   readonly fontMixed?: FontMixedState | undefined;
   readonly borders: BorderRibbonProps;
@@ -155,6 +158,8 @@ interface RibbonProps {
     readonly onClearCircles: () => void;
   };
   readonly comments?: ReviewCommentsRibbonProps;
+  readonly protection?: ReviewProtectRibbonProps;
+  readonly sheetProtection?: SheetProtection | undefined;
   readonly auditing?: FormulaAuditingRibbonProps;
 }
 
@@ -389,10 +394,10 @@ function AutoSum({ onEdit }: { onEdit: RibbonProps['onEdit'] }) {
 }
 
 export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBackstage, onFocusGrid, onAlign, onMerge, merged, view, onView, onZoomToSelection, onZoomDialog, frozen, onFreeze, onEdit, hasRichClipboard = false, canPaste = true, onPasteSpecial, onStructure, calculationMode,
-  onCalculationMode, onCalculate, pythonOpen, onPython, recentFunctions, onInsertFunction, onOpenInsertFunctionDialog, cell, style = cell?.style, fontMixed, onNumberFormat, onAppearance, onStepFontSize, onAppearanceError, onFormatDialog, painter, onPainter, borders, conditionalFormatting,
+  onCalculationMode, onCalculate, pythonOpen, onPython, recentFunctions, onInsertFunction, onOpenInsertFunctionDialog, cell, getCell, style = cell?.style, fontMixed, onNumberFormat, onAppearance, onStepFontSize, onAppearanceError, onFormatDialog, painter, onPainter, borders, conditionalFormatting,
   activeTable, onTableRename, onTableResize, onTableChangeDesign, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onInsertPictureFile, onSelectShapeTool, activeShapeToolId, onRecommendedCharts, onAllCharts, onInsertSparkline, onInsertHyperlink, sparklineRibbon, headerFooterRibbon, chartRibbon, pictureRibbon, shapeRibbon, drawRibbon, pageLayout, onExitDrawTab, selectionPaneOpen, onToggleSelectionPane, selectObjectsMode, onToggleSelectObjects, pivotRibbon,
   definedNames, activeSheetId, onNameManagerClick, onDefineNameClick, onApplyNamesClick, onUseInFormula, onPasteNamesClick, onCreateFromSelectionClick,
-  filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter, onFlashFill, onRemoveDuplicates, onTextToColumns, outline, onFind, onReplace, dataValidation, comments, auditing }: RibbonProps) {
+  filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter, onFlashFill, onRemoveDuplicates, onTextToColumns, outline, onFind, onReplace, dataValidation, comments, protection, sheetProtection, auditing }: RibbonProps) {
   const [active, setActive] = useState<string>('Home');
   const [trackedTableId, setTrackedTableId] = useState<string | undefined>(undefined);
   const [knownTables, setKnownTables] = useState<ReadonlySet<string>>(() => new Set());
@@ -419,6 +424,53 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
   const onFontDialog = useCallback(() => onFormatDialog('Font'), [onFormatDialog]);
   const onAlignmentDialog = useCallback(() => onFormatDialog('Alignment'), [onFormatDialog]);
   const borderRibbonNode = useMemo(() => <BorderRibbon {...borders} />, [borders]);
+  const isSheetProtected = Boolean(sheetProtection?.enabled);
+  const canFormatCells = !isSheetProtected || Boolean(sheetProtection?.formatCells);
+  const canFormatColumns = !isSheetProtected || Boolean(sheetProtection?.formatColumns);
+  const canFormatRows = !isSheetProtected || Boolean(sheetProtection?.formatRows);
+  const canInsertColumns = !isSheetProtected || Boolean(sheetProtection?.insertColumns);
+  const canInsertRows = !isSheetProtected || Boolean(sheetProtection?.insertRows);
+  const canDeleteColumns = !isSheetProtected || Boolean(sheetProtection?.deleteColumns);
+  const canDeleteRows = !isSheetProtected || Boolean(sheetProtection?.deleteRows);
+  const canInsertHyperlinks = !isSheetProtected || Boolean(sheetProtection?.insertHyperlinks);
+  const canSort = !isSheetProtected || Boolean(sheetProtection?.sort);
+  const canAutoFilter = !isSheetProtected || Boolean(sheetProtection?.autoFilter);
+  const canPivot = !isSheetProtected || Boolean(sheetProtection?.pivotTables);
+  const canObjects = !isSheetProtected || Boolean(sheetProtection?.objects);
+  const workbookProtected = Boolean(protection?.workbookProtected);
+  const disabledStructureActions = useMemo(() => {
+    const set = new Set<StructureAction>();
+    if (isSheetProtected) {
+      set.add('insert-cells');
+      set.add('delete-cells');
+    }
+    if (!canInsertRows) set.add('insert-row');
+    if (!canInsertColumns) set.add('insert-column');
+    if (!canDeleteRows) set.add('delete-row');
+    if (!canDeleteColumns) set.add('delete-column');
+    if (!canFormatRows) {
+      set.add('size-row');
+      set.add('fit-row');
+      set.add('hide-row');
+      set.add('show-row');
+    }
+    if (!canFormatColumns) {
+      set.add('size-column');
+      set.add('fit-column');
+      set.add('hide-column');
+      set.add('show-column');
+    }
+    if (!canFormatCells) set.add('format-cells');
+    if (workbookProtected) {
+      set.add('insert-sheet');
+      set.add('delete-sheet');
+      set.add('rename-sheet');
+      set.add('place-sheet');
+      set.add('hide-sheet');
+      set.add('unhide-sheet');
+    }
+    return set;
+  }, [isSheetProtected, canInsertRows, canInsertColumns, canDeleteRows, canDeleteColumns, canFormatRows, canFormatColumns, canFormatCells, workbookProtected]);
   const sortedDefinedNames = useMemo(() => {
     const byKey = new Map<string, WorkbookName>();
     for (const entry of definedNames ?? []) {
@@ -780,7 +832,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
           ) : name === 'Shape Format' && shapeRibbon ? (
             <ShapeFormatRibbon {...shapeRibbon} />
           ) : name === 'Draw' && drawRibbon ? (
-            <DrawRibbon {...drawRibbon} />
+            <DrawRibbon {...drawRibbon} disabled={!canObjects} />
           ) : name === 'Sparkline' && sparklineRibbon ? (
             <SparklineRibbon {...sparklineRibbon} />
           ) : name === 'Header & Footer' && headerFooterRibbon ? (
@@ -793,9 +845,10 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
                   label="PivotTable"
                   icon="PivotTable"
                   large
+                  disabled={!canPivot}
                   items={[{ label: 'From Table/Range', icon: 'Table', select: onPivotTableClick ?? (() => {}) }]}
                 />
-                <button type="button" className="ribbon-command ribbon-large" onClick={onTableClick}>
+                <button type="button" className="ribbon-command ribbon-large" disabled={isSheetProtected} onClick={onTableClick}>
                   <RibbonGlyph name="Table" size={32} />Table
                 </button>
               </fieldset>
@@ -804,19 +857,22 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
                 {...(onSelectShapeTool && { onSelectShapeTool })}
                 {...(activeShapeToolId !== undefined && { activeShapeToolId })}
                 {...(onFocusGrid && { onFocusGrid })}
+                disabled={!canObjects}
               />
               <InsertChartsRibbon
                 onRecommendedCharts={onRecommendedCharts ?? (() => {})}
                 onAllCharts={onAllCharts ?? (() => {})}
                 onInsertChart={onInsertChart ?? (() => {})}
                 onInsertPivotChart={onInsertPivotChart ?? (() => {})}
+                disabled={!canObjects}
               />
               <InsertSparklinesRibbon
                 onInsertSparkline={onInsertSparkline ?? (() => {})}
+                disabled={!canObjects}
               />
               <fieldset>
                 <legend>Links</legend>
-                <button type="button" className="ribbon-command ribbon-large" onClick={onInsertHyperlink}>
+                <button type="button" className="ribbon-command ribbon-large" disabled={!canInsertHyperlinks} onClick={onInsertHyperlink}>
                   <RibbonGlyph name="Link" size={30} />Link
                 </button>
               </fieldset>
@@ -827,6 +883,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
                   className="ribbon-command ribbon-large"
                   aria-label="Text Box"
                   aria-pressed={activeShapeToolId === 'textBox'}
+                  disabled={!canObjects}
                   onClick={() => {
                     const item = findShapeGalleryItem('textBox');
                     if (item) onSelectShapeTool?.(item);
@@ -916,18 +973,20 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
                 <button type="button" className="ribbon-command" onClick={() => onEdit({ kind: 'copy' })}><RibbonGlyph name="copy" />Copy</button>
                 <div className="ribbon-split">
                   <button type="button" className="ribbon-command" title="Double-click to keep painting" aria-pressed={painter !== undefined}
+                    disabled={!canFormatCells}
                     onClick={event => onPainter(event.detail > 1)}><RibbonGlyph name="painter" />Format Painter</button>
                   <button type="button" aria-label="Lock Format Painter" title="Lock Format Painter" aria-pressed={painter === 'locked'}
+                    disabled={!canFormatCells}
                     onClick={() => onPainter(true)}><RibbonGlyph name="lock" size={12} /></button>
                 </div>
               </div>
             </fieldset>
             <FontRibbon style={style} mixed={fontMixed} onApply={onAppearance} onStepFontSize={onStepFontSize} onInvalid={onAppearanceError} borders={borderRibbonNode}
-              onDialog={onFontDialog} />
-            <AlignmentRibbon style={style} merged={merged} onAlign={onAlign} onMerge={onMerge} onDialog={onAlignmentDialog} />
-            <NumberRibbon cell={cell} style={style} onFormat={onNumberFormat} onDialog={() => onStructure('format-cells')} />
-            {conditionalFormatting && <ConditionalFormattingRibbon {...conditionalFormatting} />}
-            <StructureRibbon onAction={onStructure} />
+              onDialog={onFontDialog} disabled={!canFormatCells} />
+            <AlignmentRibbon style={style} merged={merged} onAlign={onAlign} onMerge={onMerge} onDialog={onAlignmentDialog} disabled={!canFormatCells} />
+            <NumberRibbon cell={cell} getCell={getCell} style={style} onFormat={onNumberFormat} onDialog={() => onStructure('format-cells')} disabled={!canFormatCells} />
+            {conditionalFormatting && <ConditionalFormattingRibbon {...conditionalFormatting} disabled={!canFormatCells} />}
+            <StructureRibbon onAction={onStructure} disabledActions={disabledStructureActions} />
             <fieldset>
               <legend>Editing</legend><div className="ribbon-stack">
               <AutoSum onEdit={onEdit} />
@@ -942,11 +1001,12 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
               ]} />
               </div>
               <SortFilterHomeMenu filter={filter} onSort={onSort} onToggleFilter={onToggleFilter}
-                onClearFilter={onClearFilter} onReapplyFilter={onReapplyFilter} />
+                onClearFilter={onClearFilter} onReapplyFilter={onReapplyFilter}
+                sortDisabled={!canSort} filterToggleDisabled={isSheetProtected} filterUseDisabled={!canAutoFilter} />
               <RibbonFlyout label="Find & Select" caption={<>Find &amp;<br />Select</>} icon="Find & Select" large items={[
                 { label: 'Find...', icon: 'Find...', select: onFind },
                 { label: 'Replace...', icon: 'Replace...', select: onReplace },
-                { label: 'Select Objects', divider: true, iconNode: <SelectObjectsMenuItemIcon />, checked: Boolean(selectObjectsMode), select: () => onToggleSelectObjects?.() },
+                { label: 'Select Objects', divider: true, iconNode: <SelectObjectsMenuItemIcon />, checked: Boolean(selectObjectsMode), disabled: !canObjects, select: () => onToggleSelectObjects?.() },
                 { label: 'Selection Pane...', iconNode: <SelectionPaneMenuItemIcon />, checked: Boolean(selectionPaneOpen), select: () => onToggleSelectionPane?.() },
               ]} />
             </fieldset>
@@ -1132,8 +1192,9 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
             </fieldset>
           </> : name === 'Data' ? <>
             <DataSortFilterRibbon filter={filter} onSort={onSort} onToggleFilter={onToggleFilter}
-              onClearFilter={onClearFilter} onReapplyFilter={onReapplyFilter} />
-            <fieldset>
+              onClearFilter={onClearFilter} onReapplyFilter={onReapplyFilter}
+              sortDisabled={!canSort} filterToggleDisabled={isSheetProtected} filterUseDisabled={!canAutoFilter} />
+            <fieldset disabled={isSheetProtected}>
               <legend>Data Tools</legend>
               <button type="button" className="ribbon-command ribbon-large" onClick={onTextToColumns}>
                 <RibbonGlyph name="Text to Columns" size={32} />Text to<br />Columns
@@ -1156,9 +1217,10 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
                 ]}
               />
             </fieldset>
-            {outline && <OutlineRibbon {...outline} onFocusGrid={onFocusGrid} />}
+            {outline && <OutlineRibbon {...outline} onFocusGrid={onFocusGrid} disabled={isSheetProtected} />}
           </> : name === 'Review' ? <>
             {comments && <ReviewCommentsRibbon {...comments} />}
+            {protection && <ReviewProtectRibbon {...protection} />}
           </> : null}
           </div>
         );

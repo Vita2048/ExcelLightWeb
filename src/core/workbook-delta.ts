@@ -39,6 +39,7 @@ export function sameAuthoredWorkbook(left: WorkbookDocument, right: WorkbookDocu
       !equalDto(left.charts ?? [], right.charts ?? []) ||
       !equalDto(left.media ?? [], right.media ?? []) ||
       !equalDto(left.drawings ?? [], right.drawings ?? []) ||
+      !equalDto(left.protection, right.protection) ||
       left.sheets.length !== right.sheets.length) return false;
   return left.sheets.every((sheet, index) => {
     const other = right.sheets[index]!;
@@ -264,6 +265,7 @@ export function diffWorkbook(before: WorkbookDocument, after: WorkbookDocument):
       !equalDto(before.charts ?? [], after.charts ?? []) ||
       !equalDto(before.media ?? [], after.media ?? []) ||
       !equalDto(before.drawings ?? [], after.drawings ?? []) ||
+      !equalDto(before.protection, after.protection) ||
       before.sheets.length !== after.sheets.length ||
       before.sheets.some((sheet, i) => sheet !== after.sheets[i] &&
         !equalDto(exactSheetState(sheet), exactSheetState(after.sheets[i]!)))) {
@@ -272,6 +274,7 @@ export function diffWorkbook(before: WorkbookDocument, after: WorkbookDocument):
         equalDto(before.charts ?? [], after.charts ?? []) &&
         equalDto(before.media ?? [], after.media ?? []) &&
         equalDto(before.drawings ?? [], after.drawings ?? []) &&
+        equalDto(before.protection, after.protection) &&
         before.sheets.length === after.sheets.length) {
       const compact = diffSheetStates(before, after);
       if (compact) return compact;

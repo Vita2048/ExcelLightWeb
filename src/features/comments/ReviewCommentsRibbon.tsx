@@ -11,6 +11,7 @@ export interface ReviewCommentsRibbonProps {
   readonly onNextComment: () => void;
   readonly onToggleCommentVisible: () => void;
   readonly onToggleShowAllComments: () => void;
+  readonly editDisabled?: boolean;
 }
 
 export function ReviewCommentsRibbon({
@@ -24,6 +25,7 @@ export function ReviewCommentsRibbon({
   onNextComment,
   onToggleCommentVisible,
   onToggleShowAllComments,
+  editDisabled = false,
 }: ReviewCommentsRibbonProps) {
   return (
     <fieldset className="comments-ribbon">
@@ -32,6 +34,7 @@ export function ReviewCommentsRibbon({
         type="button"
         className="ribbon-command ribbon-large"
         title={activeHasComment ? 'Edit Comment (Shift+F2)' : 'New Comment (Shift+F2)'}
+        disabled={editDisabled}
         onClick={onNewOrEditComment}
       >
         <RibbonGlyph name={activeHasComment ? 'Edit Comment' : 'New Comment'} size={30} />
@@ -40,7 +43,7 @@ export function ReviewCommentsRibbon({
       <button
         type="button"
         className="ribbon-command ribbon-large"
-        disabled={!selectionHasComment}
+        disabled={!selectionHasComment || editDisabled}
         onClick={onDeleteComment}
       >
         <RibbonGlyph name="Delete Comment" size={30} />

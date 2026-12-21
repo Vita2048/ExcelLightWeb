@@ -123,6 +123,9 @@ describe('Dialog design system consistency', () => {
       'src/features/formulas/FormulaAuditingDialogs.tsx',
       // Sprint 4.1
       'src/features/page-layout/PageSetupDialog.tsx',
+      // Sprint 4.4
+      'src/features/protection/ProtectSheetDialog.tsx',
+      'src/features/protection/ProtectWorkbookDialog.tsx',
     ];
     for (const relPath of modalDialogFiles) {
       const source = readFileSync(resolve(root, relPath), 'utf8');

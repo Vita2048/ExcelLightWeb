@@ -274,7 +274,7 @@ test('Format Cells tabs keep desktop order and edited panes on a narrow viewport
   await grid.press('Control+1');
   const dialog = page.getByRole('dialog', { name: 'Format Cells' });
   const tabs = dialog.getByRole('tablist');
-  await expect(tabs.getByRole('tab')).toHaveText(['Number', 'Alignment', 'Font', 'Border', 'Fill']);
+  await expect(tabs.getByRole('tab')).toHaveText(['Number', 'Alignment', 'Font', 'Border', 'Fill', 'Protection']);
   await expect(tabs.getByRole('tab', { name: 'Alignment' })).toBeEnabled();
   await expect(tabs.getByRole('tab', { name: 'Border' })).toBeEnabled();
   await tabs.getByRole('tab', { name: 'Number' }).focus();
@@ -351,7 +351,7 @@ test('Format Cells keeps constant height across tabs and fits Fill without verti
   const initialBox = (await dialog.boundingBox())!;
 
   const tabs = dialog.getByRole('tablist');
-  for (const tabName of ['Alignment', 'Font', 'Border', 'Fill']) {
+  for (const tabName of ['Alignment', 'Font', 'Border', 'Fill', 'Protection']) {
     await tabs.getByRole('tab', { name: tabName, exact: true }).click();
     const box = (await dialog.boundingBox())!;
     expect(Math.abs(box.height - initialBox.height)).toBeLessThanOrEqual(1);

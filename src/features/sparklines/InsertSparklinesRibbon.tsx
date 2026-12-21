@@ -42,11 +42,13 @@ export function WinLossSparklineGlyph() {
 
 export function InsertSparklinesRibbon({
   onInsertSparkline,
+  disabled,
 }: {
   readonly onInsertSparkline: (type: SparklineType) => void;
+  readonly disabled?: boolean;
 }) {
   return (
-    <fieldset className="sparklines-ribbon">
+    <fieldset className="sparklines-ribbon" disabled={disabled}>
       <legend>Sparklines</legend>
       <button
         type="button"

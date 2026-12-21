@@ -1,4 +1,5 @@
 import { rewriteChartFormulaRefs } from '../core/chart';
+import { assertSheetUnlockedForEdit } from '../core/protection';
 import { normalizeRulePriorities, rewriteConditionalFormatFormulas, withConditionalFormats } from '../core/conditional-format';
 import { rewriteDataValidationRuleFormulas, withDataValidations } from '../core/data-validation';
 import { rewriteSparklineGroupFormulas, withSparklineGroups } from '../core/sparkline';
@@ -262,6 +263,7 @@ export function createTable(basis: WorkbookSnapshot, entry: WorkbookName, hasHea
     headerRow: true, totalRow: false } };
   const { area } = table;
   const sheet = checkTableSpace(document, table);
+  assertSheetUnlockedForEdit(sheet, area);
   const populated = sheet.cells.some(cell => overlaps(area, { ...cell, rows: 1, columns: 1 }) && cell.content.kind !== 'blank');
   if (!hasHeaders && populated) {
     document = editAxis(basis, sheet.id, { axis: 'row', start: area.row, count: 1,

@@ -19,7 +19,7 @@ function cell(page: Page, address: string, value: string) {
   return page.getByRole('gridcell', { name: address + ', ' + value, exact: true });
 }
 
-test('spills dynamic array results, renders spill border, enforces read-only children, and recovers from #SPILL!', async ({ page }) => {
+test('spills dynamic array results, renders spill border, and turns obstructed spill into #SPILL!', async ({ page }) => {
   await page.goto(path);
   await enter(page, 'A1', '=MAKEARRAY(2,2,LAMBDA(r,c,r*10+c))');
 
@@ -33,18 +33,21 @@ test('spills dynamic array results, renders spill border, enforces read-only chi
 
   await go(page, 'B2');
   await expect(grid).toHaveAttribute('data-spill-range', 'A1:B2');
-  await expect(cell(page, 'B2', '22')).toHaveAttribute('aria-readonly', 'true');
+  // Downstream spill-ref consumer A1# recalculates.
+  await enter(page, 'D1', '=SUM(A1#)');
+  await expect(cell(page, 'D1', '66')).toBeAttached();
 
-  // Attempting to overwrite a spilled cell keeps its generated value and shows the read-only error.
+  // Overwriting a formula spill child produces #SPILL! on the anchor (matching Excel), and deleting recovers.
+  await go(page, 'B2');
   const editor = page.getByRole('textbox', { name: 'Formula bar' });
   await editor.fill('99');
   await editor.press('Enter');
-  await expect(page.getByRole('status').filter({ hasText: /read-only/i })).toBeVisible();
-  await page.keyboard.press('Escape');
+  await expect(cell(page, 'B2', '99')).toBeAttached();
+  await expect(cell(page, 'A1', '#SPILL!')).toBeAttached();
+  await go(page, 'B2');
+  await page.keyboard.press('Delete');
+  await expect(cell(page, 'A1', '11')).toBeAttached();
   await expect(cell(page, 'B2', '22')).toBeAttached();
-
-  // Downstream spill-ref consumer A1# recalculates.
-  await enter(page, 'D1', '=SUM(A1#)');
   await expect(cell(page, 'D1', '66')).toBeAttached();
 
   // Collision with a blocker produces #SPILL!, then clearing the blocker recovers automatically.

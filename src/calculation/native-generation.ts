@@ -106,13 +106,22 @@ export function runNativeGeneration(document: WorkbookDocument, scope: NativeCal
     const { target, id } = node;
     const priorNode = previous?.graph.nodes.get(id);
     const ownCell = inputs.get(target.sheetId)!.cells.get(cellKey(target))!;
+    const priorCell = previous?.inputs.get(target.sheetId)?.cells.get(cellKey(target));
+    const spillRange = ownCell.spillExtent ?? priorCell?.spillExtent;
     if (!priorNode || !equalDto(priorNode.target, target) ||
-        !equalDto(previous!.inputs.get(target.sheetId)?.cells.get(cellKey(target))?.content, ownCell.content) ||
+        !equalDto(priorCell?.content, ownCell.content) ||
         !equalDto(priorNode.ranges, node.ranges) || priorNode.diagnostic !== node.diagnostic ||
         previous!.graph.cycles.has(priorNode) !== graph.cycles.has(node) ||
         previous!.stale.has(priorNode) || !ownCell.cache || !equalDto(previous!.caches.get(id), ownCell.cache) ||
         (pivotsChanged && node.usesGetPivotData) ||
         (ownCell.cache.kind === 'error' && ownCell.cache.value === '#SPILL!' && (changed.get(target.sheetId)?.length ?? 0) > 0) ||
+        (spillRange !== undefined && !cellsIn(changed.get(target.sheetId) ?? [], {
+          sheetId: target.sheetId,
+          top: target.row,
+          left: target.column,
+          bottom: target.row + spillRange.rows - 1,
+          right: target.column + spillRange.columns - 1,
+        }).next().done) ||
         node.ranges.some(range => (node.containsSubtotal && visibilityChanged.has(range.sheetId)) ||
           !cellsIn(changed.get(range.sheetId) ?? [], range).next().done)) {
       stale.add(node);

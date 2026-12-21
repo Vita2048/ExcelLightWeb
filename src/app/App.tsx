@@ -155,7 +155,28 @@ import {
   type CommentGeometry,
 } from '../application/comment-commands';
 import type { EditingCommentState } from '../features/comments/CommentOverlay';
+import { presentFormula } from '../features/formulas/formula-presentation';
 import type { ReviewCommentsRibbonProps } from '../features/comments/ReviewCommentsRibbon';
+import type { ReviewProtectRibbonProps } from '../features/protection/ReviewProtectRibbon';
+import { ProtectSheetDialog } from '../features/protection/ProtectSheetDialog';
+import { ProtectWorkbookDialog } from '../features/protection/ProtectWorkbookDialog';
+import {
+  protectSheet,
+  protectWorkbook,
+  querySelectionProtection,
+  unprotectSheet,
+  unprotectWorkbook,
+} from '../application/protection-commands';
+import {
+  canSelectCell,
+  findFirstSelectableCell,
+  hasSheetPermission,
+  isCellFormulaHidden,
+  isSheetProtected,
+  isWorkbookStructureProtected,
+  PROTECTED_SHEET_MESSAGE,
+  ProtectionError,
+} from '../core/protection';
 import {
   findHyperlinkAt,
   parseInternalLocation,
@@ -394,6 +415,8 @@ interface ActiveFileContext {
   readonly source: 'untitled' | 'native' | 'xlsx' | 'recovery';
   /** Imported XLSX provenance survives a native Save As for this session, so Export stays XLSX. */
   readonly importedXlsx?: boolean;
+  /** Prompt for a browser-local workbook name on the first Save after importing an .xlsx file. */
+  readonly needsSaveName?: boolean;
   readonly sourceFileName?: string;
   readonly fileHandle?: WorkspaceFileHandle;
   /** Imported XLSX file identity only; XLSX Export refuses to write over this file. */
@@ -523,6 +546,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const [fileBusy, setFileBusy] = useState(false);
   const fileBusyRef = useRef(false);
   const recoveryEpoch = useRef(0);
+  const lastInteractionAt = useRef(0);
   const [fileStatus, setFileStatus] = useState('');
   const [recoveryStatus, setRecoveryStatus] = useState('');
   const [storageError, setStorageError] = useState('');
@@ -693,6 +717,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     repeatRowsDraft?: string;
     repeatColsDraft?: string;
   }>();
+  const [protectSheetDialog, setProtectSheetDialog] = useState<'protect' | 'unprotect'>();
+  const [protectWorkbookDialog, setProtectWorkbookDialog] = useState<'protect' | 'unprotect'>();
   const [subtotalDialog, setSubtotalDialog] = useState<{ basis: WorkbookSnapshot; range: CellExtent }>();
   const [filterMenu, setFilterMenu] = useState<{
     basis: WorkbookSnapshot; column: number; header: string; textColumn: boolean; values: readonly FilterValue[];
@@ -1083,12 +1109,26 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   }, [session, snapshot]);
 
   useEffect(() => {
+    lastInteractionAt.current = performance.now();
+  }, [selection, editing.draft]);
+
+  useEffect(() => {
     if (!preferencesReady || !session.isDirty || workspaceConflict || pendingRecovery ||
         workspaceLease.current?.activeId !== snapshot.document.id) return;
     const captured = snapshot;
     const epoch = ++recoveryEpoch.current;
+    const scheduledAt = performance.now();
     let live = true;
-    const timer = window.setTimeout(() => {
+    let timer = 0;
+    const runRecovery = () => {
+      if (!live) return;
+      const now = performance.now();
+      const idleFor = now - lastInteractionAt.current;
+      const waited = now - scheduledAt;
+      if (idleFor < 900 && waited < 5000) {
+        timer = window.setTimeout(runRecovery, Math.max(50, Math.min(900 - idleFor, 5000 - waited)));
+        return;
+      }
       void (async () => {
         try {
           const packageBlob = await saveNativePackage(captured.document);
@@ -1108,7 +1148,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           setStorageError('Local recovery is unavailable. Export a backup to keep a portable copy. ' + message);
         }
       })();
-    }, 900);
+    };
+    timer = window.setTimeout(runRecovery, 900);
     return () => { live = false; window.clearTimeout(timer); };
   }, [activeFile.name, localStore, pendingRecovery, preferencesReady, session, snapshot, workspaceConflict]);
 
@@ -1388,7 +1429,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   }
 
   async function saveCurrentWithName(): Promise<boolean> {
-    if (activeFile.source !== 'untitled') return saveCurrent();
+    if (activeFile.source !== 'untitled' && !activeFile.needsSaveName) return saveCurrent();
     const name = await askSaveAsName('browser-save');
     return name === null ? false : saveAsLocally(name);
   }
@@ -1423,7 +1464,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     pythonExecution.adopted();
     const active: ActiveFileContext = {
       name: record.name, source: saved ? (record.source === 'xlsx' ? 'xlsx' : 'native') : 'recovery',
-      ...(record.source === 'xlsx' && saved ? { importedXlsx: true } : {}),
+      ...(record.source === 'xlsx' && saved ? { importedXlsx: true, needsSaveName: true } : {}),
       ...(record.fileHandle && { fileHandle: record.fileHandle }),
       ...(sourceFileHandle && { sourceFileHandle }),
       ...(record.fileSize !== undefined && { fileSize: record.fileSize }),
@@ -1688,6 +1729,10 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
 
   function setSelection(next: GridSelection): boolean {
     if (!rangePicker && !python.barrier()) return false;
+    if (!rangePicker && isSheetProtected(sheet)) {
+      if (!sheet.protection!.selectLockedCells && !sheet.protection!.selectUnlockedCells) return false;
+      if (!canSelectCell(sheet, next.anchor)) return false;
+    }
     if (rangePicker) {
       setSelections(current => new Map(current).set(sheet.id, next));
       const selArea = selectionAreas(next)[0];
@@ -5899,6 +5944,10 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     editing.selectionChanged();
     const basis = session.capture();
     if (action === 'format-cells') {
+      if (!hasSheetPermission(sheet, 'formatCells')) {
+        editing.reject(new ProtectionError(PROTECTED_SHEET_MESSAGE));
+        return;
+      }
       setBrush(undefined);
       setBorderTool(undefined);
       if (tab === 'Border' && target.ranges.length !== 1) {
@@ -6670,10 +6719,24 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     const presented = draft && !formulaDraft && (draft.formatted || draft.runs?.length || draft.typingStyle)
       ? editing.richPresentation()
       : undefined;
+    let displayValue = editing.draft?.text ?? (isCellFormulaHidden(sheet, selection.anchor, cell) ? '' : editing.editorText(cell));
+    let ghostFormula = false;
+    if (!editing.draft && surface === 'formula' && cell?.spillKind === 'formula' && cell.spillOwner) {
+      const spillAnchor = sheet.cells.find(c => c.id === cell.spillOwner);
+      if (
+        spillAnchor?.content.kind === 'formula' &&
+        !isCellFormulaHidden(sheet, spillAnchor, spillAnchor) &&
+        !isCellFormulaHidden(sheet, selection.anchor, cell)
+      ) {
+        displayValue = presentFormula(spillAnchor.content.source, ',', separator);
+        ghostFormula = true;
+      }
+    }
     return {
       surface,
       active: editing.draft?.surface === surface,
-      value: editing.draft?.text ?? editing.editorText(cell),
+      value: displayValue,
+      ...(ghostFormula && { ghostFormula: true }),
       label: surface === 'inline' ? 'Edit ' + address(editing.draft!.target) : 'Formula bar',
       onStart: () => editing.begin(activeTarget, surface),
       onChange: editing.update,
@@ -7100,8 +7163,10 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onFocusGrid: () => pageLayoutCallbacksRef.current.onFocusGrid(),
   }), [sheet.pageSetup, locale, view]);
 
+  const inActiveTable = activeTable !== undefined;
+  const inActivePivot = Boolean(activePivot?.extent);
   const outlineRibbonProps = useMemo(() => ({
-    subtotalDisabled: activeTable !== undefined,
+    subtotalDisabled: inActiveTable,
     onGroup: ribbonHandlers.onOutlineGroup,
     onAutoOutline: ribbonHandlers.onAutoOutline,
     onUngroup: ribbonHandlers.onOutlineUngroup,
@@ -7110,7 +7175,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onShowDetail: ribbonHandlers.onShowDetail,
     onHideDetail: ribbonHandlers.onHideDetail,
     onOpenSettings: ribbonHandlers.onOpenOutlineSettings,
-  }), [activeTable, ribbonHandlers]);
+  }), [inActiveTable, ribbonHandlers]);
   const ribbonBorders = useMemo(() => ({
     action: borderAction, style: lineStyle, color: lineColor, mode: borderTool?.mode,
     onAction: ribbonHandlers.onBorderAction, onStyle: ribbonHandlers.onBorderStyle,
@@ -7190,17 +7255,19 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onPreviewRule: setPreviewCfInput,
     onClearRules: handleClearCfRules,
   };
+  const cfSelectionExtentsRef = useRef(cfSelectionExtents);
+  cfSelectionExtentsRef.current = cfSelectionExtents;
   const conditionalFormattingRibbon = useMemo<ConditionalFormattingRibbonProps>(() => ({
-    areas: cfSelectionExtents,
-    inTable: Boolean(activeTable),
-    inPivot: Boolean(activePivot?.extent),
+    getAreas: () => cfSelectionExtentsRef.current,
+    inTable: inActiveTable,
+    inPivot: inActivePivot,
     onOpenQuickDialog: kind => cfCallbacksRef.current.onOpenQuickDialog(kind),
     onOpenNewRule: preset => cfCallbacksRef.current.onOpenNewRule(preset),
     onOpenManageRules: () => cfCallbacksRef.current.onOpenManageRules(),
     onApplyRule: input => cfCallbacksRef.current.onApplyRule(input),
     onPreviewRule: input => cfCallbacksRef.current.onPreviewRule(input),
     onClearRules: scope => cfCallbacksRef.current.onClearRules(scope),
-  }), [cfSelectionExtents, activeTable, activePivot?.extent]);
+  }), [inActiveTable, inActivePivot]);
 
   const commentCallbacksRef = useRef({
     onNewOrEditComment: () => handleInsertOrEditComment(),
@@ -7413,13 +7480,53 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     selectionHasComment,
     sheetHasComments,
     showAllComments,
+    editDisabled: !hasSheetPermission(sheet, 'objects'),
     onNewOrEditComment: () => commentCallbacksRef.current.onNewOrEditComment(),
     onDeleteComment: () => commentCallbacksRef.current.onDeleteComment(),
     onPreviousComment: () => commentCallbacksRef.current.onPreviousComment(),
     onNextComment: () => commentCallbacksRef.current.onNextComment(),
     onToggleCommentVisible: () => commentCallbacksRef.current.onToggleCommentVisible(),
     onToggleShowAllComments: () => commentCallbacksRef.current.onToggleShowAllComments(),
-  }), [activeHasComment, selectionHasComment, sheetHasComments, showAllComments]);
+  }), [activeHasComment, selectionHasComment, sheetHasComments, showAllComments, sheet]);
+
+  const sheetProtected = isSheetProtected(sheet);
+  const workbookProtected = isWorkbookStructureProtected(snapshot.document);
+  const protectionRibbonProps = useMemo<ReviewProtectRibbonProps>(() => ({
+    sheetProtected,
+    workbookProtected,
+    onProtectSheet: () => {
+      if (!editing.commit()) return;
+      if (!isSheetProtected(sheet)) {
+        setProtectSheetDialog('protect');
+        return;
+      }
+      if (!sheet.protection?.password) {
+        try {
+          const basis = session.capture();
+          applyStructure(basis, unprotectSheet(basis, sheet.id));
+          scheduleFocusGrid();
+        } catch (error) { editing.reject(error); }
+        return;
+      }
+      setProtectSheetDialog('unprotect');
+    },
+    onProtectWorkbook: () => {
+      if (!editing.commit()) return;
+      if (!isWorkbookStructureProtected(session.active)) {
+        setProtectWorkbookDialog('protect');
+        return;
+      }
+      if (!session.active.protection?.password) {
+        try {
+          const basis = session.capture();
+          applyStructure(basis, unprotectWorkbook(basis));
+          scheduleFocusGrid();
+        } catch (error) { editing.reject(error); }
+        return;
+      }
+      setProtectWorkbookDialog('unprotect');
+    },
+  }), [sheetProtected, workbookProtected, sheet]);
 
   const pivotRibbonProps = useMemo(() => (
     activePivot
@@ -8005,6 +8112,9 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   toggleSelectObjectsRef.current = handleToggleSelectObjects;
   const stableToggleSelectObjects = useCallback(() => toggleSelectObjectsRef.current(), []);
   const activeCell = findCell(sheet, selection.anchor);
+  const activeCellRef = useRef(activeCell);
+  activeCellRef.current = activeCell;
+  const getActiveCell = useCallback(() => activeCellRef.current, []);
   const activeStyle = resolvedCellStyle(sheet, selection.anchor, activeCell);
   const hasRichDraft = Boolean(
     editing.draft && (editing.draft.formatted || editing.draft.runs?.length || editing.draft.typingStyle),
@@ -8096,7 +8206,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
 
       <Ribbon inert={backstageOpen || !!workspaceConflict} fileBackstageOpen={backstageOpen} onFileBackstage={ribbonHandlers.onFileBackstage} onFocusGrid={ribbonHandlers.onFocusGrid}
         onAlign={ribbonHandlers.onAlign} onMerge={ribbonHandlers.onMerge} merged={activeMerged} borders={ribbonBorders}
-        cell={activeCell} style={ribbonStyle} fontMixed={ribbonFontMixed} onNumberFormat={ribbonHandlers.onNumberFormat} onAppearance={ribbonHandlers.onAppearance}
+        getCell={getActiveCell} style={ribbonStyle} fontMixed={ribbonFontMixed} onNumberFormat={ribbonHandlers.onNumberFormat} onAppearance={ribbonHandlers.onAppearance}
         onStepFontSize={ribbonHandlers.onStepFontSize} onAppearanceError={ribbonHandlers.onAppearanceError} onFormatDialog={ribbonHandlers.onFormatDialog}
         painter={painterMode} onPainter={ribbonHandlers.onPainter} view={view} onView={ribbonHandlers.onView}
         onEdit={ribbonHandlers.onEdit} hasRichClipboard={editing.clipboardRange !== null} canPaste={editing.canPaste} onPasteSpecial={ribbonHandlers.onPasteSpecial} onStructure={ribbonHandlers.onStructure}
@@ -8188,6 +8298,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         conditionalFormatting={conditionalFormattingRibbon}
         dataValidation={dataValidationRibbonProps}
         comments={commentsRibbonProps}
+        protection={protectionRibbonProps}
+        sheetProtection={sheet.protection}
         auditing={auditingRibbonProps}
       />
 
@@ -8408,6 +8520,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             onExitInkTool={() => { setDrawTool('select'); focusGrid(); }}
             onHeaderFit={(axis, index) => openStructure(`fit-${axis}`, targetHeader(axis, index))}
             onHeaderResize={(axis, index) => {
+              if (!hasSheetPermission(sheet, axis === 'row' ? 'formatRows' : 'formatColumns')) return;
               if (!python.barrier() || !editing.commit()) return;
               const captured = session.capture();
               const indexes = indexesFor(targetHeader(axis, index), axis);
@@ -8469,6 +8582,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
               locale={locale}
               separator={separator}
               onSelectCell={coord => setSelection(singleSelection(coord))}
+              onContextMenuCell={(x, y, coord) => openGridMenu(x, y, undefined, undefined, coord)}
               headerFooterEdit={headerFooterEdit}
               headerFooterInsertRequest={headerFooterInsertRequest}
               onHeaderFooterEditChange={setHeaderFooterEdit}
@@ -8699,7 +8813,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
                   data-drop-after={showIndicator && sheetDrag.dropIndex === visibleSheets.length && index === visibleSheets.length - 1 ? 'true' : undefined}
                   onMouseDown={keepEditorOnSheetClick}
                   onPointerDown={event => {
-                    if (event.button !== 0 || !event.isPrimary || visibleSheets.length < 2) return;
+                    if (event.button !== 0 || !event.isPrimary || visibleSheets.length < 2 || workbookProtected) return;
                     sheetDragRef.current = {
                       sheetId: item.id,
                       pointerId: event.pointerId,
@@ -8756,7 +8870,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
                     }
                   }}>{item.name}</button>);
             })()}
-            <button type="button" aria-label="New sheet" disabled={sheets.length >= 10} onClick={() => {
+            <button type="button" aria-label="New sheet" disabled={sheets.length >= 10 || workbookProtected} onClick={() => {
               if (!editing.commit()) return;
               const basis = session.capture();
               if (basis.document.sheets.length >= 10) return;
@@ -8930,6 +9044,15 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         disabledActions={[
           ...(hiddenSheetCount === 0 ? ['unhide-sheet' as const] : []),
           ...(visibleSheets.length <= 1 ? ['hide-sheet' as const, 'delete-sheet' as const] : []),
+          ...(workbookProtected ? sheetMenuActions : []),
+          ...(isSheetProtected(sheet) ? ['insert-cells' as const, 'delete-cells' as const] : []),
+          ...(!hasSheetPermission(sheet, 'formatCells') ? ['format-cells' as const] : []),
+          ...(!hasSheetPermission(sheet, 'insertRows') ? ['insert-row' as const] : []),
+          ...(!hasSheetPermission(sheet, 'deleteRows') ? ['delete-row' as const] : []),
+          ...(!hasSheetPermission(sheet, 'formatRows') ? ['size-row' as const, 'fit-row' as const, 'hide-row' as const, 'show-row' as const] : []),
+          ...(!hasSheetPermission(sheet, 'insertColumns') ? ['insert-column' as const] : []),
+          ...(!hasSheetPermission(sheet, 'deleteColumns') ? ['delete-column' as const] : []),
+          ...(!hasSheetPermission(sheet, 'formatColumns') ? ['size-column' as const, 'fit-column' as const, 'hide-column' as const, 'show-column' as const] : []),
         ].filter(action => menu.actions.includes(action))}
         pasteSpecialActions={(() => {
           if (menu.target.id !== sheet.id || !menu.target.ranges.length) return undefined;
@@ -9006,12 +9129,14 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         commentActions={(() => {
           if (menu.target.id !== sheet.id || !menu.target.ranges.length) return undefined;
           if (menu.actions.some(a => a.endsWith('-row') || a.endsWith('-column') || a.endsWith('-sheet'))) return undefined;
+          const canEditObjects = hasSheetPermission(sheet, 'objects');
           const anchor = resolveCommentAnchor(sheet, { row: menu.target.ranges[0]!.row, column: menu.target.ranges[0]!.column });
           const existing = findCommentAt(sheet, anchor);
           if (!existing) {
             return [{
               label: 'Insert Comment',
               icon: 'New Comment',
+              disabled: !canEditObjects,
               onSelect: () => handleInsertOrEditComment(anchor),
             }];
           }
@@ -9019,11 +9144,13 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             {
               label: 'Edit Comment',
               icon: 'Edit Comment',
+              disabled: !canEditObjects,
               onSelect: () => handleInsertOrEditComment(anchor),
             },
             {
               label: 'Delete Comment',
               icon: 'Delete Comment',
+              disabled: !canEditObjects,
               onSelect: () => handleDeleteComments([{ row: anchor.row, column: anchor.column, rows: 1, columns: 1 }]),
             },
             {
@@ -9036,12 +9163,14 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         hyperlinkActions={(() => {
           if (menu.target.id !== sheet.id || !menu.target.ranges.length) return undefined;
           if (menu.actions.some(a => a.endsWith('-row') || a.endsWith('-column') || a.endsWith('-sheet'))) return undefined;
+          const canEditLinks = hasSheetPermission(sheet, 'insertHyperlinks');
           const anchor = resolveHyperlinkAnchor(sheet, { row: menu.target.ranges[0]!.row, column: menu.target.ranges[0]!.column });
           const existing = findHyperlinkAt(sheet, anchor);
           if (!existing) {
             return [{
               label: 'Link...',
               icon: 'Link',
+              disabled: !canEditLinks,
               onSelect: () => handleOpenHyperlinkDialog(anchor),
             }];
           }
@@ -9049,6 +9178,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             {
               label: 'Edit Hyperlink...',
               icon: 'Edit Hyperlink',
+              disabled: !canEditLinks,
               onSelect: () => handleOpenHyperlinkDialog(anchor),
             },
             {
@@ -9059,6 +9189,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             {
               label: 'Remove Hyperlink',
               icon: 'Remove Hyperlink',
+              disabled: !canEditLinks,
               onSelect: () => handleRemoveHyperlink(menu.target.ranges, sheet.id),
             },
           ];
@@ -9145,6 +9276,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           usedCodes={usedNumberCodes} initialTab={formatDraft.tab} borderEditor={borderEditor}
           mergeEnabled={formatDraft.ranges.length === 1} merged={formatDraft.ranges.length === 1 ?
             mergeState(draftSheet!, formatDraft.ranges[0]!) : undefined}
+          protectionState={draftSheet ? querySelectionProtection(draftSheet, formatDraft.ranges) : undefined}
         onCancel={() => {
           const rich = formatDraft.richEdit;
           const surface = editing.draft?.surface;
@@ -9156,8 +9288,9 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             });
           } else scheduleFocusGrid();
         }}
-        onSubmit={(patch, code, borders, alignment, merge) => {
+        onSubmit={(patch, code, borders, alignment, merge, protection) => {
           try {
+            const protectionPatch = protection ?? {};
             if (formatDraft.richEdit && editing.draft) {
               const fontPatch: AppearancePatch = {};
               const rest: AppearancePatch = {};
@@ -9167,7 +9300,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
               }
               if (Object.keys(fontPatch).length) editing.applyFontAppearance(fontPatch);
               editing.suspendBlur(false);
-              const cellLevel = merge !== undefined || code !== undefined || Object.keys(rest).length > 0 || Object.keys(borders).length > 0 || Object.keys(alignment).length > 0;
+              const cellLevel = merge !== undefined || code !== undefined || Object.keys(rest).length > 0 || Object.keys(borders).length > 0 || Object.keys(alignment).length > 0 || Object.keys(protectionPatch).length > 0;
               if (merge !== undefined) {
                 requireDocument(session.isCurrentAuthored(formatDraft.basis), 'The workbook changed. Open the command again.');
                 if (!editing.commit()) return 'Commit the cell edit before merging.';
@@ -9179,7 +9312,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
                 requireDocument(session.isCurrentAuthored(formatDraft.basis), 'The workbook changed. Open the command again.');
                 if (!editing.commit()) return 'The cell edit could not be saved.';
                 const basis = session.capture();
-                applyStyleCommand(formatStyles(basis, formatDraft.ranges, rest, code, borders, alignment));
+                applyStyleCommand(formatStyles(basis, formatDraft.ranges, rest, code, borders, alignment, protectionPatch));
                 setFormatDraft(undefined);
                 scheduleFocusGrid();
                 return;
@@ -9192,15 +9325,92 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
               requestMerge(formatDraft.basis, formatDraft.ranges[0]!, merge ? 'cells' : 'unmerge', { patch, code, borders, alignment });
               return;
             }
-            if (code !== undefined || Object.keys(patch).length || Object.keys(borders).length || Object.keys(alignment).length) {
+            if (code !== undefined || Object.keys(patch).length || Object.keys(borders).length || Object.keys(alignment).length || Object.keys(protectionPatch).length) {
               const basis = currentAuthoredBasis(formatDraft.basis);
-              applyStyleCommand(formatStyles(basis, formatDraft.ranges, patch, code, borders, alignment));
+              applyStyleCommand(formatStyles(basis, formatDraft.ranges, patch, code, borders, alignment, protectionPatch));
             }
             setFormatDraft(undefined);
             scheduleFocusGrid();
           } catch (error) { return error instanceof Error ? error.message : 'The number format could not be applied.'; }
         }} />;
       })()}
+      {protectSheetDialog && (
+        <ProtectSheetDialog
+          mode={protectSheetDialog}
+          onProtect={(options, password) => {
+            try {
+              const basis = session.capture();
+              const cmd = protectSheet(basis, sheet.id, options, password);
+              applyStructure(basis, cmd);
+              const nextSheet = cmd.document.sheets.find(s => s.id === sheet.id);
+              if (nextSheet?.protection && !nextSheet.protection.objects) {
+                setSelectedChartIds([]);
+                setSelectedDrawingIds([]);
+                setSelectedInkIds([]);
+                setSelectObjectsMode(false);
+                setPendingDrawTool(undefined);
+                setPendingFigureOwner(undefined);
+                setDrawTool('select');
+              }
+              if (nextSheet?.protection && !canSelectCell(nextSheet, selection.anchor)) {
+                const first = findFirstSelectableCell(nextSheet);
+                if (first) setSelections(current => new Map(current).set(sheet.id, singleSelection(first)));
+              }
+              setProtectSheetDialog(undefined);
+              scheduleFocusGrid();
+              return undefined;
+            } catch (error) {
+              return error instanceof Error ? error.message : String(error);
+            }
+          }}
+          onUnprotect={password => {
+            try {
+              const basis = session.capture();
+              applyStructure(basis, unprotectSheet(basis, sheet.id, password));
+              setProtectSheetDialog(undefined);
+              scheduleFocusGrid();
+              return undefined;
+            } catch (error) {
+              return error instanceof Error ? error.message : String(error);
+            }
+          }}
+          onCancel={() => {
+            setProtectSheetDialog(undefined);
+            scheduleFocusGrid();
+          }}
+        />
+      )}
+      {protectWorkbookDialog && (
+        <ProtectWorkbookDialog
+          mode={protectWorkbookDialog}
+          onProtect={password => {
+            try {
+              const basis = session.capture();
+              applyStructure(basis, protectWorkbook(basis, password));
+              setProtectWorkbookDialog(undefined);
+              scheduleFocusGrid();
+              return undefined;
+            } catch (error) {
+              return error instanceof Error ? error.message : String(error);
+            }
+          }}
+          onUnprotect={password => {
+            try {
+              const basis = session.capture();
+              applyStructure(basis, unprotectWorkbook(basis, password));
+              setProtectWorkbookDialog(undefined);
+              scheduleFocusGrid();
+              return undefined;
+            } catch (error) {
+              return error instanceof Error ? error.message : String(error);
+            }
+          }}
+          onCancel={() => {
+            setProtectWorkbookDialog(undefined);
+            scheduleFocusGrid();
+          }}
+        />
+      )}
       {mergeConfirmation && <MergeConfirmation onConfirm={mergeConfirmation.confirm} onCancel={() => {
         setMergeConfirmation(undefined);
         if (!formatDraft) scheduleFocusGrid();

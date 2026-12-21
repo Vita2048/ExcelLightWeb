@@ -64,6 +64,13 @@ import {
   type SparklineAxisScaleType, type SparklineColors, type SparklineEmptyCellMode,
   type SparklineGroup, type SparklineItem, type SparklineType,
 } from '../../core/sparkline';
+import {
+  sheetPermissionKeys,
+  type ProtectionHashAlgorithm,
+  type ProtectionPassword,
+  type SheetProtection,
+  type WorkbookProtection,
+} from '../../core/protection';
 import { DocumentError, documentLimits, formulaErrors, ownDto } from '../../core/workbook';
 import { equalDto } from '../../core/workbook-delta';
 import { migrateDetachedHeaders } from '../../core/workbook-names';
@@ -318,7 +325,7 @@ function readDocument(
   }
 
   const workbookRoot = requireObject(workbook, 'workbook.json');
-  rejectUnknown(workbookRoot, 'workbookId', 'sheets', 'names', 'pivots', 'charts', 'media', 'drawings');
+  rejectUnknown(workbookRoot, 'workbookId', 'sheets', 'names', 'pivots', 'charts', 'media', 'drawings', 'protection');
 
   if (requireGuid(requireProperty(workbookRoot, 'workbookId'), 'workbookId') !== workbookId) {
     throw new PackageException('Workbook id does not match the manifest.');
@@ -432,6 +439,8 @@ function readDocument(
     }
   }
 
+  const protection = readWorkbookProtection(workbookRoot);
+
   const doc: WorkbookDocument = {
     id: workbookId,
     formatVersion: 1,
@@ -442,6 +451,7 @@ function readDocument(
     ...(charts && charts.length > 0 ? { charts } : {}),
     ...(media && media.length > 0 ? { media } : {}),
     ...(drawings && drawings.length > 0 ? { drawings } : {}),
+    ...(protection !== undefined ? { protection } : {}),
   };
 
   return migrateDetachedHeaders(doc);
@@ -1347,7 +1357,7 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
     rootObj,
     'sheetId', 'name', 'cells', 'rows', 'columns', 'outline', 'filter', 'sortState', 'freeze', 'merges',
     'conditionalFormats', 'sparklineGroups', 'dataValidations', 'comments', 'hyperlinks', 'inkStrokes',
-    'pageSetup', 'defaultRowHeight', 'defaultColumnWidth', 'hidden',
+    'pageSetup', 'protection', 'defaultRowHeight', 'defaultColumnWidth', 'hidden',
   );
 
   const id = requireGuid(requireProperty(rootObj, 'sheetId'), 'sheetId');
@@ -1380,6 +1390,7 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
   const hyperlinks = readHyperlinks(rootObj);
   const inkStrokes = readInkStrokes(rootObj);
   const pageSetup = readPageSetup(rootObj);
+  const protection = readSheetProtection(rootObj);
   const defaultRowHeight = Object.hasOwn(rootObj, 'defaultRowHeight') ? requireFinite(rootObj.defaultRowHeight, 'defaultRowHeight') : undefined;
   const defaultColumnWidth = Object.hasOwn(rootObj, 'defaultColumnWidth') ? requireFinite(rootObj.defaultColumnWidth, 'defaultColumnWidth') : undefined;
   const hidden = Object.hasOwn(rootObj, 'hidden') ? requireBool(rootObj.hidden, 'hidden') : false;
@@ -1418,7 +1429,65 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
     ...(hyperlinks !== undefined && hyperlinks.length > 0 ? { hyperlinks } : {}),
     ...(inkStrokes !== undefined && inkStrokes.length > 0 ? { inkStrokes } : {}),
     ...(pageSetup !== undefined ? { pageSetup } : {}),
+    ...(protection !== undefined ? { protection } : {}),
   };
+}
+
+function readProtectionPassword(raw: unknown, label: string): ProtectionPassword {
+  const obj = requireObject(raw, label);
+  rejectUnknown(obj, 'algorithm', 'hash', 'salt', 'spinCount');
+  const algorithm = requireString(requireProperty(obj, 'algorithm'), `${label}.algorithm`);
+  if (algorithm !== 'SHA-512' && algorithm !== 'SHA-256' && algorithm !== 'legacy-xor') {
+    throw new PackageException(`Invalid ${label}.algorithm.`);
+  }
+  const hash = requireString(requireProperty(obj, 'hash'), `${label}.hash`);
+  const salt = Object.hasOwn(obj, 'salt') && obj.salt !== null
+    ? requireString(obj.salt, `${label}.salt`)
+    : undefined;
+  const spinCount = Object.hasOwn(obj, 'spinCount') && obj.spinCount !== null
+    ? requireInt(obj.spinCount, `${label}.spinCount`)
+    : undefined;
+  return {
+    algorithm: algorithm as ProtectionHashAlgorithm,
+    hash,
+    ...(salt !== undefined ? { salt } : {}),
+    ...(spinCount !== undefined ? { spinCount } : {}),
+  };
+}
+
+function readWorkbookProtection(root: Record<string, unknown>): WorkbookProtection | undefined {
+  if (!Object.hasOwn(root, 'protection') || root.protection === null) return undefined;
+  const obj = requireObject(root.protection, 'workbook.protection');
+  rejectUnknown(obj, 'lockStructure', 'password');
+  const lockStructure = requireBool(requireProperty(obj, 'lockStructure'), 'workbook.protection.lockStructure');
+  if (!lockStructure) throw new PackageException('workbook.protection.lockStructure must be true.');
+  const password = Object.hasOwn(obj, 'password') && obj.password !== null
+    ? readProtectionPassword(obj.password, 'workbook.protection.password')
+    : undefined;
+  return {
+    lockStructure: true,
+    ...(password !== undefined ? { password } : {}),
+  };
+}
+
+function readSheetProtection(root: Record<string, unknown>): SheetProtection | undefined {
+  if (!Object.hasOwn(root, 'protection') || root.protection === null) return undefined;
+  const obj = requireObject(root.protection, 'protection');
+  rejectUnknown(obj, 'enabled', 'password', ...sheetPermissionKeys);
+  const enabled = requireBool(requireProperty(obj, 'enabled'), 'protection.enabled');
+  if (!enabled) throw new PackageException('protection.enabled must be true.');
+  const password = Object.hasOwn(obj, 'password') && obj.password !== null
+    ? readProtectionPassword(obj.password, 'protection.password')
+    : undefined;
+  const perms: Record<string, boolean> = {};
+  for (const key of sheetPermissionKeys) {
+    perms[key] = requireBool(requireProperty(obj, key), `protection.${key}`);
+  }
+  return {
+    enabled: true,
+    ...(password !== undefined ? { password } : {}),
+    ...perms,
+  } as SheetProtection;
 }
 
 function readHeaderFooterSection(raw: unknown, label: string): HeaderFooterSection {
@@ -2012,7 +2081,7 @@ function readStyle(obj: Record<string, unknown>, preserveEmpty = false): CellSty
     'bold', 'numberFormat', 'fill', 'fontFamily', 'fontSize', 'italic', 'underline',
     'textRgb', 'borders', 'alignment', 'wrap', 'doubleUnderline', 'verticalAlignment',
     'strikethrough', 'script', 'underlineKind', 'fillDetails', 'borderDetails',
-    'textRotation', 'indent', 'shrinkToFit', 'readingOrder', 'justifyLastLine',
+    'textRotation', 'indent', 'shrinkToFit', 'readingOrder', 'justifyLastLine', 'locked', 'hidden',
   );
 
   const bold = Object.hasOwn(obj, 'bold') ? requireBool(obj.bold, 'bold') : false;
@@ -2054,6 +2123,10 @@ function readStyle(obj: Record<string, unknown>, preserveEmpty = false): CellSty
   const shrinkToFit = Object.hasOwn(obj, 'shrinkToFit') ? requireBool(obj.shrinkToFit, 'shrinkToFit') : false;
   const readingOrder = Object.hasOwn(obj, 'readingOrder') ? requireString(obj.readingOrder, 'readingOrder') : undefined;
   const justifyLastLine = Object.hasOwn(obj, 'justifyLastLine') ? requireBool(obj.justifyLastLine, 'justifyLastLine') : false;
+  const hasLocked = Object.hasOwn(obj, 'locked') && obj.locked !== null;
+  const locked = hasLocked ? requireBool(obj.locked, 'locked') : undefined;
+  const hasHidden = Object.hasOwn(obj, 'hidden') && obj.hidden !== null;
+  const hidden = hasHidden ? requireBool(obj.hidden, 'hidden') : undefined;
 
   const result: CellStyle = {
     ...(bold ? { bold: true } : {}),
@@ -2079,6 +2152,8 @@ function readStyle(obj: Record<string, unknown>, preserveEmpty = false): CellSty
     ...(shrinkToFit ? { shrinkToFit: true } : {}),
     ...(readingOrder ? { readingOrder } : {}),
     ...(justifyLastLine ? { justifyLastLine: true } : {}),
+    ...(locked !== undefined ? { locked } : {}),
+    ...(hidden !== undefined ? { hidden } : {}),
   };
 
   return Object.keys(result).length > 0 || preserveEmpty ? result : undefined;
@@ -2391,6 +2466,9 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
     if (owned.drawings && owned.drawings.length > 0) {
       workbookObj.drawings = owned.drawings;
     }
+    if (owned.protection) {
+      workbookObj.protection = owned.protection;
+    }
     workbookObj.sheets = owned.sheets.map(sheet => ({
       id: sheet.id,
       name: sheet.name,
@@ -2520,6 +2598,10 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
         sheetObj.pageSetup = sheet.pageSetup;
       }
 
+      if (sheet.protection) {
+        sheetObj.protection = sheet.protection;
+      }
+
       if (sheet.defaultRowHeight !== undefined) {
         sheetObj.defaultRowHeight = sheet.defaultRowHeight;
       }
@@ -2570,6 +2652,8 @@ function serializeStyle(s: CellStyle): Record<string, unknown> {
     ...(s.shrinkToFit ? { shrinkToFit: true } : {}),
     ...(s.readingOrder !== undefined ? { readingOrder: s.readingOrder } : {}),
     ...(s.justifyLastLine ? { justifyLastLine: true } : {}),
+    ...(s.locked !== undefined ? { locked: s.locked } : {}),
+    ...(s.hidden !== undefined ? { hidden: s.hidden } : {}),
     ...(s.strikethrough ? { strikethrough: true } : {}),
     ...(s.script !== undefined ? { script: s.script } : {}),
     ...(s.underlineKind !== undefined ? { underlineKind: s.underlineKind } : {}),

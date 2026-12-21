@@ -1,3 +1,4 @@
+import { assertSheetPermission } from '../core/protection';
 import {
   columnLetters, parseFormula, quoteSheet, referenceBox, sameSheet,
 } from '../core/formula-references';
@@ -35,6 +36,7 @@ function replaceSheetSparklineGroups(
   sheetId: DocumentId,
   groups: readonly SparklineGroup[] | undefined,
 ): WorkbookDocument {
+  assertSheetPermission(sheetById(document, sheetId), 'objects');
   return {
     ...document,
     sheets: document.sheets.map(sheet => sheet.id === sheetId ? withSparklineGroups(sheet, groups) : sheet),

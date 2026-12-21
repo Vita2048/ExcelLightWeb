@@ -10,6 +10,7 @@ import {
   type InkTool,
 } from '../core/ink';
 import type { DocumentId, IdFactory, SheetDocument } from '../core/workbook';
+import { assertSheetPermission } from '../core/protection';
 import { requireDocument } from '../core/workbook-validation';
 import { nextSheetFloatingZIndex, reorderSheetFloating } from './drawing-commands';
 import type { WorkbookSession } from './workbook-session';
@@ -113,6 +114,7 @@ export function addInkStroke(
   makeId: IdFactory,
 ): InkStroke {
   const sheet = getSheet(session, sheetId);
+  assertSheetPermission(sheet, 'objects');
   const existing = sheet.inkStrokes ?? [];
   const simplified = simplifyInkPoints(input.points, 1.25, inkLimits.maxPointsPerStroke);
   requireDocument(simplified.length >= 1, 'Ink stroke requires at least one point.');
@@ -146,6 +148,7 @@ export function eraseInkStrokes(
 ): boolean {
   if (strokeIds.length === 0) return false;
   const sheet = getSheet(session, sheetId);
+  assertSheetPermission(sheet, 'objects');
   const existing = sheet.inkStrokes ?? [];
   const remove = new Set(strokeIds);
   const next = existing.filter(s => !remove.has(s.id));
@@ -161,6 +164,7 @@ export function eraseInkStrokes(
 
 export function clearSheetInk(session: WorkbookSession, sheetId: DocumentId): boolean {
   const sheet = getSheet(session, sheetId);
+  assertSheetPermission(sheet, 'objects');
   const existing = sheet.inkStrokes ?? [];
   if (existing.length === 0) return false;
   const outcome = session.execute({
@@ -180,6 +184,7 @@ export function updateInkStrokes(
 ): boolean {
   if (updates.length === 0) return false;
   const sheet = getSheet(session, sheetId);
+  assertSheetPermission(sheet, 'objects');
   const existing = sheet.inkStrokes ?? [];
   const patchMap = new Map(updates.map(u => [u.id, u.patch]));
   let touched = false;
@@ -235,6 +240,7 @@ export function groupInkStrokes(
 ): DocumentId | undefined {
   if (strokeIds.length < 2) return undefined;
   const sheet = getSheet(session, sheetId);
+  assertSheetPermission(sheet, 'objects');
   const existing = sheet.inkStrokes ?? [];
   const targetSet = new Set(strokeIds);
   const targets = existing.filter(s => targetSet.has(s.id));
@@ -257,6 +263,7 @@ export function ungroupInkStrokes(
 ): boolean {
   if (strokeIds.length === 0) return false;
   const sheet = getSheet(session, sheetId);
+  assertSheetPermission(sheet, 'objects');
   const existing = sheet.inkStrokes ?? [];
   const targetSet = new Set(strokeIds);
   const groupIds = new Set(

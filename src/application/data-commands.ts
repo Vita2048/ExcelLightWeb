@@ -8,6 +8,7 @@ import { applyFlashFill, synthesizeFlashFill } from '../core/flash-fill';
 import { formatCellValue } from '../core/formats/cell-format';
 import { columnLetters, copyReferences } from '../core/formula-references';
 import { columnColors, evaluateFilterMask } from '../core/filter-eval';
+import { assertSheetPermission, assertSheetUnlockedForEdit, isSheetProtected, PROTECTED_SHEET_MESSAGE, ProtectionError } from '../core/protection';
 import { RowMask } from '../core/row-mask';
 import { compactCommentsForDeletedRows, remapCommentsForSort } from '../core/comment';
 import {
@@ -228,6 +229,16 @@ function sheetById(document: WorkbookDocument, sheetId: string): SheetDocument |
 export function setFilter(basis: WorkbookSnapshot, sheetId: string, filter: SheetFilter | null): StructureCommand {
   const sheet = sheetById(basis.document, sheetId);
   requireDocument(sheet, 'Sheet no longer exists.');
+  if (isSheetProtected(sheet)) {
+    // Exact Excel semantics: Use AutoFilter lets users filter an existing AutoFilter,
+    // but toggling AutoFilter on or off is always disallowed on a protected sheet.
+    const togglingOn = !sheet.filter && filter !== null;
+    const togglingOff = Boolean(sheet.filter) && filter === null;
+    if (togglingOn || togglingOff) {
+      throw new ProtectionError(PROTECTED_SHEET_MESSAGE);
+    }
+    assertSheetPermission(sheet, 'autoFilter');
+  }
   const { filter: _prior, ...rest } = sheet;
   return {
     kind: 'structure',
@@ -251,6 +262,8 @@ export function sortDataMulti(
   validateExtent(range);
   const sheet = sheetById(basis.document, range.sheetId);
   requireDocument(sheet, 'The worksheet no longer exists.');
+  assertSheetPermission(sheet, 'sort');
+  assertSheetUnlockedForEdit(sheet, range);
   requireDocument(!sheet.cells.some(cell => extentContains(range, cell) &&
     (cell.spillOwner || cell.content.kind === 'python' && cell.content.block?.spillActive)),
   'Cannot sort a Python spill. Sort the DataFrame in its source or insert a values copy first.');
@@ -509,6 +522,7 @@ export function removeDuplicates(
   validateExtent(range);
   const sheet = sheetById(basis.document, range.sheetId);
   requireDocument(sheet, 'The worksheet no longer exists.');
+  assertSheetUnlockedForEdit(sheet, range);
   requireDocument(
     !sheet.cells.some(cell => extentContains(range, cell) &&
       (cell.spillOwner || cell.spillExtent || (cell.content.kind === 'python' && cell.content.block?.spillActive))),
@@ -993,6 +1007,7 @@ export function flashFill(
   requireDocument(selection.columns === 1, 'Select a single cell or single-column range to use Flash Fill.');
   const sheet = sheetById(basis.document, selection.sheetId);
   requireDocument(sheet, 'The worksheet no longer exists.');
+  assertSheetUnlockedForEdit(sheet, selection);
 
   const targetCol = selection.column;
   const located = new Map(sheet.cells.map(cell => [cellKey(cell), cell]));
@@ -1362,6 +1377,7 @@ export function textToColumns(
     destination,
     options,
   );
+  assertSheetUnlockedForEdit(destSheet, outputExtent);
 
   requireDocument(
     !destSheet.merges.some(merge => overlaps(merge, outputExtent)),

@@ -32,7 +32,7 @@ export interface FontMixedState {
   readonly underline?: boolean;
 }
 
-export const FontRibbon = memo(function FontRibbon({ style, mixed, onApply, onStepFontSize, onDialog, onInvalid, borders }: {
+export const FontRibbon = memo(function FontRibbon({ style, mixed, onApply, onStepFontSize, onDialog, onInvalid, borders, disabled }: {
   style: CellStyle | undefined;
   mixed?: FontMixedState | undefined;
   borders: ReactNode;
@@ -40,6 +40,7 @@ export const FontRibbon = memo(function FontRibbon({ style, mixed, onApply, onSt
   onStepFontSize?: ((direction: 1 | -1) => void) | undefined;
   onDialog: () => void;
   onInvalid: (message: string, focus: boolean) => void;
+  disabled?: boolean;
 }) {
   const [lastUnderline, setLastUnderline] = useState<Underline>('Single');
   const [text, setText] = useState<string | undefined>('FF0000');
@@ -56,7 +57,7 @@ export const FontRibbon = memo(function FontRibbon({ style, mixed, onApply, onSt
     const next = direction > 0 ? fontSizes.find(value => value > current) ?? 72 : [...fontSizes].reverse().find(value => value < current) ?? 6;
     onApply({ fontSize: next });
   }
-  return <fieldset className="font-ribbon">
+  return <fieldset className="font-ribbon" disabled={disabled}>
     <legend>Font</legend>
     <div className="font-ribbon-row">
       <FontInput key={'family-' + family} label="Font family" value={family} choices={fontFamilies} onCommit={(value, focus) => {
