@@ -57,7 +57,7 @@ async function protectedXlsxBuffer(): Promise<Buffer> {
       '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
       '<sheetFormatPr defaultRowHeight="14.5"/>' +
       '<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Guarded</t></is></c></row></sheetData>' +
-      '<protectedRanges><protectedRange name="Editable" sqref="A1"/></protectedRanges>' +
+      '<protectedRanges><protectedRange name="Editable" sqref="A1" securityDescriptor="O:BAG:BAD:"/></protectedRanges>' +
       '<sheetProtection sheet="1"/></worksheet>',
     )],
   ]);
