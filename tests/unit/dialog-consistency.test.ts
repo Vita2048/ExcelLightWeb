@@ -126,6 +126,9 @@ describe('Dialog design system consistency', () => {
       // Sprint 4.4
       'src/features/protection/ProtectSheetDialog.tsx',
       'src/features/protection/ProtectWorkbookDialog.tsx',
+      // Sprint 5.1
+      'src/features/protection/AllowEditRangesDialog.tsx',
+      'src/features/protection/UnlockRangePasswordDialog.tsx',
     ];
     for (const relPath of modalDialogFiles) {
       const source = readFileSync(resolve(root, relPath), 'utf8');

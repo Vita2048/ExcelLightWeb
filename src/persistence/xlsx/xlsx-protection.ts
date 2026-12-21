@@ -1,13 +1,17 @@
 import type { Element } from '@xmldom/xmldom';
+import { columnLetters, parseFormula, referenceBox } from '../../core/formula-references';
 import {
   protectionLimits,
+  type ProtectedRange,
   type ProtectionPassword,
   type SheetPermissionKey,
   type SheetProtection,
   type WorkbookProtection,
 } from '../../core/protection';
+import type { CellExtent, IdFactory } from '../../core/workbook';
+import { validateExtent } from '../../core/workbook-validation';
 import { exchangeCodes, type XlsxReport } from './xlsx-report';
-import { attr, escapeAttribute, firstChild, isTruthyAttribute } from './xlsx-xml';
+import { attr, childElements, escapeAttribute, firstChild, isTruthyAttribute } from './xlsx-xml';
 
 /**
  * ECMA-376 Part 1 (18.3.1.85) `<sheetProtection>` stores permissions with inverted semantics:
@@ -165,9 +169,6 @@ function writeOoxmlPasswordAttrs(
 }
 
 export function readSheetProtection(raw: Element, report: XlsxReport): SheetProtection | undefined {
-  if (firstChild(raw, 'protectedRanges')) {
-    report.add(exchangeCodes.protection, 'Allow Edit Ranges (protectedRanges) are not supported and were omitted.');
-  }
   const el = firstChild(raw, 'sheetProtection');
   if (!el || !isTruthyAttribute(el, 'sheet')) return undefined;
 
@@ -233,6 +234,120 @@ export function writeSheetProtectionXml(protection: SheetProtection | undefined)
     if (protection[key]) attrs.push(`${key}="0"`);
   }
   return `<sheetProtection ${attrs.join(' ')}/>`;
+}
+
+function parseProtectedRangeSqref(raw: string | undefined, report: XlsxReport): CellExtent[] | undefined {
+  if (!raw) return undefined;
+  const tokens = raw.trim().split(/\s+/u).filter(Boolean);
+  if (tokens.length === 0) return undefined;
+  if (tokens.length > protectionLimits.maxAreasPerProtectedRange) {
+    report.add(exchangeCodes.protection, 'Some Allow Edit Ranges had more target ranges than supported and were truncated.');
+  }
+  const extents: CellExtent[] = [];
+  for (const token of tokens.slice(0, protectionLimits.maxAreasPerProtectedRange)) {
+    const bang = token.lastIndexOf('!');
+    const body = bang >= 0 ? token.slice(bang + 1) : token;
+    const source = '=' + body;
+    let parsed: ReturnType<typeof parseFormula> | undefined;
+    try { parsed = parseFormula(source); } catch { /* ignore */ }
+    const ref = parsed?.expression.kind === 'reference' ? parsed.expression.reference : undefined;
+    if (
+      !ref ||
+      ref.first.row === undefined ||
+      ref.first.column === undefined ||
+      source.slice(1, ref.start).trim() !== '' ||
+      source.slice(ref.end).trim() !== ''
+    ) {
+      report.add(exchangeCodes.protection, 'Some unsupported or malformed Allow Edit Range references were omitted.');
+      continue;
+    }
+    const box = referenceBox(ref);
+    const extent: CellExtent = {
+      row: box.top,
+      column: box.left,
+      rows: box.bottom - box.top + 1,
+      columns: box.right - box.left + 1,
+    };
+    try {
+      validateExtent(extent);
+      extents.push(extent);
+    } catch {
+      report.add(exchangeCodes.protection, 'Some out-of-bounds Allow Edit Range references were omitted.');
+    }
+  }
+  return extents.length > 0 ? extents : undefined;
+}
+
+function formatProtectedRangeSqref(areas: readonly CellExtent[]): string {
+  return areas.map(area => {
+    const start = `${columnLetters(area.column)}${area.row}`;
+    if (area.rows === 1 && area.columns === 1) return start;
+    const end = `${columnLetters(area.column + area.columns - 1)}${area.row + area.rows - 1}`;
+    return `${start}:${end}`;
+  }).join(' ');
+}
+
+export function readProtectedRanges(
+  raw: Element,
+  makeId: IdFactory,
+  report: XlsxReport,
+): ProtectedRange[] {
+  const container = firstChild(raw, 'protectedRanges');
+  if (!container) return [];
+  const children = childElements(container, 'protectedRange');
+  if (children.length > protectionLimits.maxProtectedRangesPerSheet) {
+    report.add(
+      exchangeCodes.protection,
+      `Worksheet exceeded the limit of ${protectionLimits.maxProtectedRangesPerSheet} Allow Edit Ranges; extras were omitted.`,
+    );
+  }
+  const result: ProtectedRange[] = [];
+  const seenTitles = new Set<string>();
+  for (const el of children.slice(0, protectionLimits.maxProtectedRangesPerSheet)) {
+    if (attr(el, 'securityDescriptor') !== undefined || firstChild(el, 'securityDescriptor')) {
+      report.add(
+        exchangeCodes.protection,
+        'Windows/Active Directory security descriptors on Allow Edit Ranges (securityDescriptor) are not supported and were omitted.',
+      );
+    }
+    const rawName = attr(el, 'name')?.trim() ?? '';
+    if (!rawName || rawName.length > protectionLimits.maxProtectedRangeTitleLength) {
+      report.add(exchangeCodes.protection, 'Some Allow Edit Ranges with invalid names were omitted.');
+      continue;
+    }
+    const titleKey = rawName.toLowerCase();
+    if (seenTitles.has(titleKey)) {
+      report.add(exchangeCodes.protection, 'Duplicate Allow Edit Range titles were omitted.');
+      continue;
+    }
+    const sqref = parseProtectedRangeSqref(attr(el, 'sqref'), report);
+    if (!sqref) {
+      report.add(exchangeCodes.protection, 'Some Allow Edit Ranges without valid cell references were omitted.');
+      continue;
+    }
+    const password = readOoxmlPassword(el, sheetPasswordAttrs, report);
+    seenTitles.add(titleKey);
+    result.push({
+      id: makeId(),
+      title: rawName,
+      sqref,
+      ...(password ? { password } : {}),
+    });
+  }
+  return result;
+}
+
+export function writeProtectedRangesXml(ranges: readonly ProtectedRange[] | undefined): string {
+  if (!ranges || ranges.length === 0) return '';
+  const body = ranges.map(range => {
+    const attrs: string[] = [
+      ...writeOoxmlPasswordAttrs(range.password, sheetPasswordAttrs),
+      `sqref="${escapeAttribute(formatProtectedRangeSqref(range.sqref))}"`,
+      `name="${escapeAttribute(range.title)}"`,
+    ];
+    return `<protectedRange ${attrs.join(' ')}/>`;
+  }).join('');
+  return `<protectedRanges>${body}</protectedRanges>`;
 }
 
 export function writeWorkbookProtectionXml(protection: WorkbookProtection | undefined): string {

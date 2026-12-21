@@ -8,11 +8,15 @@ import { commitValidatedCellEdit } from '../../src/application/data-validation-c
 import { clear, fill } from '../../src/application/editing-commands';
 import { setHyperlink } from '../../src/application/hyperlink-commands';
 import {
+  addProtectedRange,
+  deleteProtectedRange,
   protectSheet,
   protectWorkbook,
   querySelectionProtection,
+  setProtectedRanges,
   unprotectSheet,
   unprotectWorkbook,
+  updateProtectedRange,
 } from '../../src/application/protection-commands';
 import { changeDimensions, changeSheet, editAxis } from '../../src/application/structure-commands';
 import { formatStyles } from '../../src/application/style-commands';
@@ -331,5 +335,107 @@ describe('protection commands and enforcement', () => {
     expect(() => deleteDrawing(session.capture(), shapeId)).toThrow(/protected/i);
     expect(() => updateChart(session.capture(), 'missing-chart', { name: 'X' })).toThrow();
     expect(() => deleteChart(session.capture(), 'missing-chart')).toThrow();
+  });
+
+  it('manages Allow Edit Ranges, session unlock state, edit gating, and .exlt v1 round-trip', async () => {
+    const session = new WorkbookSession(newWorkbook(makeId), { makeId });
+    const sheetId = session.active.sheets[0]!.id;
+    const salt = new Uint8Array(16).fill(11);
+
+    // Add passwordless and password-protected ranges
+    session.execute(addProtectedRange(
+      session.capture(),
+      sheetId,
+      { title: 'Open', sqref: [{ row: 1, column: 1, rows: 2, columns: 1 }] },
+      makeId,
+    ));
+    session.execute(addProtectedRange(
+      session.capture(),
+      sheetId,
+      { title: 'Secret', sqref: [{ row: 1, column: 2, rows: 2, columns: 1 }], password: 'pw!' },
+      makeId,
+      salt,
+    ));
+    const secretId = session.active.sheets[0]!.protectedRanges![1]!.id;
+    expect(session.active.sheets[0]!.protectedRanges).toHaveLength(2);
+
+    // Update range title and password
+    session.execute(updateProtectedRange(
+      session.capture(),
+      sheetId,
+      secretId,
+      { title: 'SecretArea' },
+    ));
+    expect(session.active.sheets[0]!.protectedRanges![1]!.title).toBe('SecretArea');
+
+    // Protect sheet -> modifying protectedRanges is now blocked
+    session.execute(protectSheet(session.capture(), sheetId, defaultSheetProtectionOptions()));
+    expect(() => addProtectedRange(
+      session.capture(),
+      sheetId,
+      { title: 'Blocked', sqref: [{ row: 3, column: 1, rows: 1, columns: 1 }] },
+      makeId,
+    )).toThrow(/protected/i);
+    expect(() => deleteProtectedRange(session.capture(), sheetId, secretId)).toThrow(/protected/i);
+    expect(() => setProtectedRanges(session.capture(), sheetId, [])).toThrow(/protected/i);
+
+    // Passwordless range is immediately editable
+    expect(() => commitValidatedCellEdit(
+      session.capture(),
+      { sheetId, row: 1, column: 1 },
+      'ok',
+      makeId,
+    )).not.toThrow();
+
+    // Password-protected range rejects before unlock
+    expect(() => commitValidatedCellEdit(
+      session.capture(),
+      { sheetId, row: 1, column: 2 },
+      'nope',
+      makeId,
+    )).toThrow(/protected/i);
+
+    // Unlocking is session-scoped: does NOT advance authoredRevision, undoCount, or dirty
+    const beforeUnlock = session.capture();
+    const beforeUndo = session.undoCount;
+    const beforeDirty = session.isDirty;
+    expect(() => session.unlockProtectedRange(sheetId, secretId, 'wrong')).toThrow(/not correct/i);
+    expect(session.unlockProtectedRange(sheetId, secretId, 'pw!')).toBe(true);
+    const afterUnlock = session.capture();
+    expect(afterUnlock.authoredRevision).toBe(beforeUnlock.authoredRevision);
+    expect(session.undoCount).toBe(beforeUndo);
+    expect(session.isDirty).toBe(beforeDirty);
+
+    // Password-unlocked range now accepts edits
+    expect(() => commitValidatedCellEdit(
+      afterUnlock,
+      { sheetId, row: 1, column: 2 },
+      'unlocked',
+      makeId,
+    )).not.toThrow();
+
+    // Locked cell outside all Allow Edit Ranges remains blocked
+    expect(() => commitValidatedCellEdit(
+      afterUnlock,
+      { sheetId, row: 1, column: 3 },
+      'blocked',
+      makeId,
+    )).toThrow(/protected/i);
+
+    // .exlt v1 persistence preserves protectedRanges losslessly
+    const saved = await saveNativePackage(session.active);
+    const loaded = await loadNativePackage(saved);
+    expect(loaded.sheets[0]!.protectedRanges).toHaveLength(2);
+    expect(loaded.sheets[0]!.protectedRanges![0]!.title).toBe('Open');
+    expect(loaded.sheets[0]!.protectedRanges![1]!.title).toBe('SecretArea');
+    expect(loaded.sheets[0]!.protectedRanges![1]!.password?.algorithm).toBe('SHA-512');
+
+    // Unprotecting clears session unlocks
+    session.execute(unprotectSheet(session.capture(), sheetId));
+    expect(session.isProtectedRangeUnlocked(sheetId, secretId)).toBe(false);
+    session.execute(deleteProtectedRange(session.capture(), sheetId, secretId));
+    expect(session.active.sheets[0]!.protectedRanges).toHaveLength(1);
+    session.undo();
+    expect(session.active.sheets[0]!.protectedRanges).toHaveLength(2);
   });
 });

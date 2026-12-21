@@ -65,7 +65,9 @@ import {
   type SparklineGroup, type SparklineItem, type SparklineType,
 } from '../../core/sparkline';
 import {
+  protectionLimits,
   sheetPermissionKeys,
+  type ProtectedRange,
   type ProtectionHashAlgorithm,
   type ProtectionPassword,
   type SheetProtection,
@@ -1357,7 +1359,7 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
     rootObj,
     'sheetId', 'name', 'cells', 'rows', 'columns', 'outline', 'filter', 'sortState', 'freeze', 'merges',
     'conditionalFormats', 'sparklineGroups', 'dataValidations', 'comments', 'hyperlinks', 'inkStrokes',
-    'pageSetup', 'protection', 'defaultRowHeight', 'defaultColumnWidth', 'hidden',
+    'pageSetup', 'protection', 'protectedRanges', 'defaultRowHeight', 'defaultColumnWidth', 'hidden',
   );
 
   const id = requireGuid(requireProperty(rootObj, 'sheetId'), 'sheetId');
@@ -1391,6 +1393,7 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
   const inkStrokes = readInkStrokes(rootObj);
   const pageSetup = readPageSetup(rootObj);
   const protection = readSheetProtection(rootObj);
+  const protectedRanges = readProtectedRanges(rootObj);
   const defaultRowHeight = Object.hasOwn(rootObj, 'defaultRowHeight') ? requireFinite(rootObj.defaultRowHeight, 'defaultRowHeight') : undefined;
   const defaultColumnWidth = Object.hasOwn(rootObj, 'defaultColumnWidth') ? requireFinite(rootObj.defaultColumnWidth, 'defaultColumnWidth') : undefined;
   const hidden = Object.hasOwn(rootObj, 'hidden') ? requireBool(rootObj.hidden, 'hidden') : false;
@@ -1430,6 +1433,7 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
     ...(inkStrokes !== undefined && inkStrokes.length > 0 ? { inkStrokes } : {}),
     ...(pageSetup !== undefined ? { pageSetup } : {}),
     ...(protection !== undefined ? { protection } : {}),
+    ...(protectedRanges !== undefined && protectedRanges.length > 0 ? { protectedRanges } : {}),
   };
 }
 
@@ -1488,6 +1492,39 @@ function readSheetProtection(root: Record<string, unknown>): SheetProtection | u
     ...(password !== undefined ? { password } : {}),
     ...perms,
   } as SheetProtection;
+}
+
+function readProtectedRanges(root: Record<string, unknown>): ProtectedRange[] | undefined {
+  if (!Object.hasOwn(root, 'protectedRanges') || root.protectedRanges === null) return undefined;
+  if (!Array.isArray(root.protectedRanges)) throw new PackageException('protectedRanges must be an array.');
+  if (root.protectedRanges.length > protectionLimits.maxProtectedRangesPerSheet) {
+    throw new PackageException(`protectedRanges exceeds limit of ${protectionLimits.maxProtectedRangesPerSheet}.`);
+  }
+  const result: ProtectedRange[] = [];
+  for (const raw of root.protectedRanges) {
+    const obj = requireObject(raw, 'protectedRange');
+    rejectUnknown(obj, 'id', 'title', 'sqref', 'password');
+    const id = requireGuid(requireProperty(obj, 'id'), 'protectedRange.id');
+    const title = requireString(requireProperty(obj, 'title'), 'protectedRange.title');
+    const rawSqref = requireProperty(obj, 'sqref');
+    if (!Array.isArray(rawSqref) || rawSqref.length === 0) {
+      throw new PackageException('protectedRange.sqref must be a non-empty array.');
+    }
+    if (rawSqref.length > protectionLimits.maxAreasPerProtectedRange) {
+      throw new PackageException(`protectedRange.sqref exceeds limit of ${protectionLimits.maxAreasPerProtectedRange}.`);
+    }
+    const sqref = rawSqref.map(item => readPivotExtent(item, 'protectedRange.sqref'));
+    const password = Object.hasOwn(obj, 'password') && obj.password !== null
+      ? readProtectionPassword(obj.password, 'protectedRange.password')
+      : undefined;
+    result.push({
+      id,
+      title,
+      sqref,
+      ...(password !== undefined ? { password } : {}),
+    });
+  }
+  return result;
 }
 
 function readHeaderFooterSection(raw: unknown, label: string): HeaderFooterSection {
@@ -2600,6 +2637,10 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
 
       if (sheet.protection) {
         sheetObj.protection = sheet.protection;
+      }
+
+      if (sheet.protectedRanges && sheet.protectedRanges.length > 0) {
+        sheetObj.protectedRanges = sheet.protectedRanges;
       }
 
       if (sheet.defaultRowHeight !== undefined) {

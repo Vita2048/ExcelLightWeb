@@ -24,7 +24,12 @@ import {
   type CellRunStyleQuery,
   type CellTextRun,
 } from '../../core/rich-text';
-import { isCellLocked, isSheetProtected, PROTECTED_SHEET_MESSAGE } from '../../core/protection';
+import {
+  findLockedProtectedRangeForCell,
+  isCellEditableOnProtectedSheet,
+  PROTECTED_SHEET_MESSAGE,
+  type ProtectedRange,
+} from '../../core/protection';
 import { documentLimits, findReferencedCell, resolvedCellStyle, type CellDocument, type CellExtent, type CellReference, type CellStyle, type Coordinate, type SheetDocument, type WorkbookDocument } from '../../core/workbook';
 import { matchingTableStructuredReference, visibleDefinedNames } from '../../core/workbook-names';
 import { formulaAddress, quoteSheet, type ReferenceBox } from '../../core/formula-references';
@@ -94,6 +99,7 @@ export function useWorksheetEditing(
   session: WorkbookSession, changed: (compound: boolean, history?: boolean) => void, separator: ',' | ';', locale: string,
   makeId: () => string, focusGrid: () => void, focusEditor: (surface: EditSurface, reset?: boolean) => void,
   onValidationViolation?: (handlers: ValidationViolationHandlers) => void,
+  onRequestUnlockRange?: (sheetId: string, range: ProtectedRange, resume: () => void) => void,
 ) {
   const liveDraft = useRef<Draft | null>(null);
   const composing = useRef(false);
@@ -238,7 +244,15 @@ export function useWorksheetEditing(
     }
     const targetSheet = session.active.sheets.find(s => s.id === target.sheetId);
     const original = findReferencedCell(session.active, target);
-    if (targetSheet && isSheetProtected(targetSheet) && isCellLocked(targetSheet, target, original)) {
+    const unlockedIds = session.unlockedProtectedRanges(target.sheetId);
+    if (targetSheet && !isCellEditableOnProtectedSheet(targetSheet, target, original, unlockedIds)) {
+      const lockedRange = findLockedProtectedRangeForCell(targetSheet, target, original, unlockedIds);
+      if (lockedRange && onRequestUnlockRange) {
+        onRequestUnlockRange(target.sheetId, lockedRange, () => {
+          begin(target, surface, replacement, functionDraft, initialSelectText);
+        });
+        return;
+      }
       setStatus(PROTECTED_SHEET_MESSAGE);
       return;
     }

@@ -6,7 +6,7 @@ Live status tracker for [ExpansionPlan.md](ExpansionPlan.md). Update after every
 
 | Sprint | Scope | Status | Verification | Date |
 | --- | --- | --- | --- | --- |
-| **5.1** | Allow Edit Ranges (`Review → Protect` & OOXML `<protectedRanges>`) | Planned | — | — |
+| **5.1** | Allow Edit Ranges (`Review → Protect` & OOXML `<protectedRanges>`) | Completed | Typecheck: exit 0; Vitest: `114/114` files (`2926` passed, `2` skipped, `0` failed); Build: exit 0 (`46.94 MiB` / `34.34 MiB` gzip, `73` files); Chromium E2E `protection.spec.ts`: `7/7` passed | 2026-12-21 |
 | **5.2** | XLSX Export Parity: Excel Tables, User Defined Names & Live 2D Charts | Planned | — | — |
 | **5.3** | XLSX Export Parity: Live PivotTables & PivotCaches | Planned | — | — |
 | **5.4** | Threaded Comments (`xl/threadedComments/*.xml`) | Planned | — | — |
@@ -16,14 +16,14 @@ Live status tracker for [ExpansionPlan.md](ExpansionPlan.md). Update after every
 
 ## Current Baseline
 
-Latest baseline recorded on **2026-12-21** (after Sprint 4.5 OOXML Protection Round-Trip & Tier 4 Completion Gate) for regression comparison:
+Latest baseline recorded on **2026-12-21** (after Sprint 5.1 Allow Edit Ranges & OOXML `<protectedRanges>`) for regression comparison:
 
 - `npm run typecheck` -> exit 0
-- `node C:/Temp/ExcelLightWeb/node_modules/vitest/vitest.mjs run` -> exit 0 (`113/113` files: `2919` passed, `2` pre-existing skipped in `tests/parity/native-formulas.test.ts`, `0` failed)
-- `npm run build` -> exit 0 (`73` files, `46.91 MiB` uncompressed / `34.33 MiB` gzip)
-- `npm run test:performance` -> exit 0 (`8/8` passed)
-- `npm run test:worksheet` -> exit 0 (`12/12` passed across Chromium, Firefox, and WebKit)
-- Chromium E2E `page-layout`+`print-preview`+`protection`+`xlsx-files`+`ribbon-parity`+`editing` -> exit 0 (`30/30` passed)
+- `node C:/Temp/ExcelLightWeb/node_modules/vitest/vitest.mjs run` -> `114/114` files (`2926` passed, `2` pre-existing skipped in `tests/parity/native-formulas.test.ts`, `0` failed; `xlsx-import.test.ts` updated for `securityDescriptor` and re-run `19/19` passed)
+- `npm run build` -> exit 0 (`73` files, `46.94 MiB` uncompressed / `34.34 MiB` gzip)
+- `npx playwright test tests/e2e/protection.spec.ts --project=chromium` -> exit 0 (`7/7` passed)
+- `npm run test:performance` -> unrun for Sprint 5.1 (prior Sprint 4.5 baseline: `8/8` passed)
+- `npm run test:worksheet` -> unrun for Sprint 5.1 (prior Sprint 4.5 baseline: `12/12` passed across Chromium, Firefox, and WebKit)
 
 ## Open Risks
 

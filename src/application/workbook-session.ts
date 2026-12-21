@@ -1,3 +1,8 @@
+import {
+  INVALID_PROTECTION_PASSWORD_MESSAGE,
+  ProtectionError,
+  verifyProtectionPassword,
+} from '../core/protection';
 import { type CellComment } from '../core/comment';
 import { type ConditionalFormatRule } from '../core/conditional-format';
 import { type DataValidationRule } from '../core/data-validation';
@@ -102,6 +107,8 @@ export class WorkbookSession {
   #historyBytes = 0;
   #requestSerial = 0;
   #nativeRequest: WorkerBasis | undefined;
+  #unlockedProtectedRanges = new Map<DocumentId, Set<DocumentId>>();
+  #unlockedPasswordHashes = new Map<DocumentId, string>();
 
   constructor(document: WorkbookDocument, options: SessionOptions) {
     this.#makeId = options.makeId;
@@ -129,8 +136,62 @@ export class WorkbookSession {
   get historyBytes() { return this.#historyBytes; }
 
   capture(): WorkbookSnapshot {
-    this.#issuedSnapshots.add(this.#active);
-    return this.#active;
+    let snapshot = this.#active;
+    if (this.#unlockedProtectedRanges.size > 0) {
+      const unlocked: Record<DocumentId, readonly DocumentId[]> = {};
+      for (const [sheetId, ids] of this.#unlockedProtectedRanges) {
+        if (ids.size > 0) unlocked[sheetId] = [...ids];
+      }
+      if (Object.keys(unlocked).length > 0) {
+        snapshot = ownDto({ ...snapshot, unlockedProtectedRanges: unlocked });
+      }
+    }
+    this.#issuedSnapshots.add(snapshot);
+    return snapshot;
+  }
+
+  unlockedProtectedRanges(sheetId: DocumentId): ReadonlySet<DocumentId> {
+    const ids = this.#unlockedProtectedRanges.get(sheetId);
+    return ids ? new Set(ids) : new Set();
+  }
+
+  isProtectedRangeUnlocked(sheetId: DocumentId, rangeId: DocumentId): boolean {
+    return this.#unlockedProtectedRanges.get(sheetId)?.has(rangeId) ?? false;
+  }
+
+  unlockProtectedRange(sheetId: DocumentId, rangeId: DocumentId, password: string): boolean {
+    const sheet = this.active.sheets.find(s => s.id === sheetId);
+    requireDocument(sheet, 'The worksheet no longer exists.');
+    const range = sheet.protectedRanges?.find(r => r.id === rangeId);
+    requireDocument(range, 'The Allow Edit Range no longer exists.');
+    if (range.password) {
+      if (!verifyProtectionPassword(password, range.password)) {
+        throw new ProtectionError(INVALID_PROTECTION_PASSWORD_MESSAGE);
+      }
+    }
+    let set = this.#unlockedProtectedRanges.get(sheetId);
+    if (!set) {
+      set = new Set<DocumentId>();
+      this.#unlockedProtectedRanges.set(sheetId, set);
+    }
+    set.add(rangeId);
+    if (range.password) {
+      this.#unlockedPasswordHashes.set(rangeId, `${range.password.algorithm}:${range.password.hash}:${range.password.salt ?? ''}:${range.password.spinCount ?? ''}`);
+    }
+    return true;
+  }
+
+  clearUnlockedProtectedRanges(sheetId?: DocumentId): void {
+    if (sheetId === undefined) {
+      this.#unlockedProtectedRanges.clear();
+      this.#unlockedPasswordHashes.clear();
+      return;
+    }
+    const existing = this.#unlockedProtectedRanges.get(sheetId);
+    if (existing) {
+      for (const id of existing) this.#unlockedPasswordHashes.delete(id);
+      this.#unlockedProtectedRanges.delete(sheetId);
+    }
   }
 
   isCurrent(basis: SnapshotBasis): boolean {
@@ -150,6 +211,8 @@ export class WorkbookSession {
     this.#saved = saved ? snapshot : undefined;
     this.#dirty = !saved;
     this.#nativeRequest = undefined;
+    this.#unlockedProtectedRanges.clear();
+    this.#unlockedPasswordHashes.clear();
     this.#undo.length = 0;
     this.#redo.length = 0;
     this.#historyBytes = 0;
@@ -370,6 +433,37 @@ export class WorkbookSession {
     });
     this.#dirty = dirty;
     this.#nativeRequest = undefined;
+    this.#pruneUnlockedProtectedRanges();
+  }
+
+  #pruneUnlockedProtectedRanges(): void {
+    if (this.#unlockedProtectedRanges.size === 0) return;
+    for (const [sheetId, ids] of [...this.#unlockedProtectedRanges]) {
+      const sheet = this.active.sheets.find(s => s.id === sheetId);
+      if (!sheet || !sheet.protection?.enabled) {
+        for (const id of ids) this.#unlockedPasswordHashes.delete(id);
+        this.#unlockedProtectedRanges.delete(sheetId);
+        continue;
+      }
+      const rangeMap = new Map((sheet.protectedRanges ?? []).map(r => [r.id, r]));
+      for (const id of [...ids]) {
+        const range = rangeMap.get(id);
+        if (!range) {
+          ids.delete(id);
+          this.#unlockedPasswordHashes.delete(id);
+          continue;
+        }
+        const expectedHash = this.#unlockedPasswordHashes.get(id);
+        const currentHash = range.password
+          ? `${range.password.algorithm}:${range.password.hash}:${range.password.salt ?? ''}:${range.password.spinCount ?? ''}`
+          : undefined;
+        if (expectedHash !== currentHash) {
+          ids.delete(id);
+          this.#unlockedPasswordHashes.delete(id);
+        }
+      }
+      if (ids.size === 0) this.#unlockedProtectedRanges.delete(sheetId);
+    }
   }
 
   #moveHistory(from: HistoryEntry[], to: HistoryEntry[], undo: boolean): boolean {

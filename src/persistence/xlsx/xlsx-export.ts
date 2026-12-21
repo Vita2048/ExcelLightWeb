@@ -28,7 +28,7 @@ import {
   writeSheetPageSetupXml,
   writeWorkbookPrintDefinedNamesXml,
 } from './xlsx-page-setup';
-import { writeSheetProtectionXml, writeWorkbookProtectionXml } from './xlsx-protection';
+import { writeProtectedRangesXml, writeSheetProtectionXml, writeWorkbookProtectionXml } from './xlsx-protection';
 import { writeSheetSparklines } from './xlsx-sparklines';
 import { createStyleWriter } from './xlsx-styles';
 import { escapeAttribute, escapeText } from './xlsx-xml';
@@ -409,6 +409,7 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
   const sheetPrXml = sheetPrInner ? `<sheetPr>${sheetPrInner}</sheetPr>` : '';
   const pageSetupXml = writeSheetPageSetupXml(sheet.pageSetup);
   const sheetProtectionXml = writeSheetProtectionXml(sheet.protection);
+  const protectedRangesXml = writeProtectedRangesXml(sheet.protectedRanges);
 
   const defaultRowPoints = sheet.defaultRowHeight === undefined ? 15 : Math.min(maxRowPoints, sheet.defaultRowHeight * .75);
   const defaultColChars = sheet.defaultColumnWidth === undefined ? undefined :
@@ -427,6 +428,7 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
     (columnsXml ? `<cols>${columnsXml}</cols>` : '') +
     `<sheetData>${rowsXml}</sheetData>` +
     sheetProtectionXml +
+    protectedRangesXml +
     autoFilterXml +
     sortStateXml +
     (merges ? `<mergeCells count="${sheet.merges.length}">${merges}</mergeCells>` : '') +

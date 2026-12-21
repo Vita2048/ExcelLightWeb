@@ -29,7 +29,7 @@ import { inferFormulaNumberFormat } from '../core/formats/formula-auto-format';
 import { normalizeCellTextRuns, type CellTextRun } from '../core/rich-text';
 import { requireDocument, validateExtent } from '../core/workbook-validation';
 import { parseEntry } from './editing-commands';
-import type { WorkbookSnapshot } from './workbook-protocol';
+import { unlockedRangesForSheet, type WorkbookSnapshot } from './workbook-protocol';
 import type { SetCellsCommand, StructureCommand } from './workbook-session';
 
 export type DataValidationRuleInput = Omit<DataValidationRule, 'id' | 'sqref'>;
@@ -84,7 +84,7 @@ export function setDataValidation(
     `Data validation requires between 1 and ${dataValidationLimits.areasPerRule} range areas.`);
   for (const area of areas) {
     validateExtent(area);
-    assertSheetUnlockedForEdit(sheet, area);
+    assertSheetUnlockedForEdit(sheet, area, unlockedRangesForSheet(basis, sheet.id));
   }
   const base = clearDataValidationsInExtents(sheet.dataValidations, areas);
   const next = hasRuleEffect(input)
@@ -112,7 +112,7 @@ export function updateDataValidationRule(
   const target = existing.find(r => r.id === ruleId);
   requireDocument(target, 'The data validation rule no longer exists.');
   for (const area of (patch.sqref ?? target.sqref)) {
-    assertSheetUnlockedForEdit(sheet, area);
+    assertSheetUnlockedForEdit(sheet, area, unlockedRangesForSheet(basis, sheet.id));
   }
 
   const next: DataValidationRule[] = [];
@@ -150,7 +150,7 @@ export function clearDataValidation(
   if (scope === 'sheet') {
     for (const rule of sheet.dataValidations ?? []) {
       for (const area of rule.sqref) {
-        assertSheetUnlockedForEdit(sheet, area);
+        assertSheetUnlockedForEdit(sheet, area, unlockedRangesForSheet(basis, sheet.id));
       }
     }
     return {
@@ -160,7 +160,7 @@ export function clearDataValidation(
     };
   }
   for (const area of scope.ranges) {
-    assertSheetUnlockedForEdit(sheet, area);
+    assertSheetUnlockedForEdit(sheet, area, unlockedRangesForSheet(basis, sheet.id));
   }
   const remaining = clearDataValidationsInExtents(sheet.dataValidations, scope.ranges);
   return {
@@ -231,7 +231,7 @@ export function commitValidatedCellEdit(
   options?: CommitValidatedEditOptions,
 ): CommitValidatedEditResult {
   const sheet = sheetById(basis.document, target.sheetId);
-  assertSheetUnlockedForEdit(sheet, { row: target.row, column: target.column, rows: 1, columns: 1 });
+  assertSheetUnlockedForEdit(sheet, { row: target.row, column: target.column, rows: 1, columns: 1 }, unlockedRangesForSheet(basis, sheet.id));
   const validation = validatePendingCellEdit(basis.document, target.sheetId, target, rawText, options);
   if (!validation.allowed && (validation.errorStyle === 'stop' || !options?.confirmWarning)) {
     return { ok: false, violation: validation };

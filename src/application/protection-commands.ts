@@ -4,9 +4,12 @@ import {
   INVALID_PROTECTION_PASSWORD_MESSAGE,
   isCellHidden,
   isCellLocked,
+  isSheetProtected,
+  PROTECTED_SHEET_MESSAGE,
   protectionLimits,
   ProtectionError,
   verifyProtectionPassword,
+  type ProtectedRange,
   type SheetProtection,
   type SheetProtectionPermissions,
   type WorkbookProtection,
@@ -16,7 +19,9 @@ import {
   findColumnStyle,
   findRowStyle,
   ownDto,
+  type CellExtent,
   type DocumentId,
+  type IdFactory,
   type SheetDocument,
   type WorkbookDocument,
 } from '../core/workbook';
@@ -137,6 +142,133 @@ export function unprotectWorkbook(
   const nextDoc = ownDto(rest);
   validateWorkbook(nextDoc);
   return { kind: 'structure', label: 'Unprotect Workbook', document: nextDoc };
+}
+
+export interface ProtectedRangeInput {
+  readonly title: string;
+  readonly sqref: readonly CellExtent[];
+  readonly password?: string;
+}
+
+export interface ProtectedRangeUpdateInput {
+  readonly title?: string;
+  readonly sqref?: readonly CellExtent[];
+  /** `undefined` preserves existing password; `null` or `''` clears it; non-empty hashes a new password. */
+  readonly password?: string | null;
+}
+
+function validateRangePasswordInput(password: string | undefined): void {
+  if (password !== undefined && password.length > 0) {
+    requireDocument(
+      password.length <= protectionLimits.maxPasswordLength,
+      `Password must be at most ${protectionLimits.maxPasswordLength} characters.`,
+    );
+  }
+}
+
+function replaceSheetProtectedRanges(
+  basis: WorkbookSnapshot,
+  sheetId: DocumentId,
+  ranges: readonly ProtectedRange[],
+  label: string,
+): StructureCommand {
+  const sheet = sheetOrThrow(basis.document, sheetId);
+  const { protectedRanges: _prev, ...rest } = sheet;
+  const nextSheet: SheetDocument = ranges.length > 0
+    ? { ...rest, protectedRanges: ranges }
+    : rest;
+  const nextDoc = ownDto({
+    ...basis.document,
+    sheets: basis.document.sheets.map(s => (s.id === sheetId ? nextSheet : s)),
+  });
+  validateWorkbook(nextDoc);
+  return { kind: 'structure', label, document: nextDoc };
+}
+
+export function addProtectedRange(
+  basis: WorkbookSnapshot,
+  sheetId: DocumentId,
+  input: ProtectedRangeInput,
+  makeId: IdFactory,
+  salt?: Uint8Array,
+): StructureCommand {
+  const sheet = sheetOrThrow(basis.document, sheetId);
+  if (isSheetProtected(sheet)) {
+    throw new ProtectionError(PROTECTED_SHEET_MESSAGE);
+  }
+  validateRangePasswordInput(input.password);
+  const title = input.title.trim();
+  const nextRange: ProtectedRange = {
+    id: makeId(),
+    title,
+    sqref: input.sqref,
+    ...(input.password !== undefined && input.password.length > 0
+      ? { password: createProtectionPassword(input.password, salt) }
+      : {}),
+  };
+  const nextRanges = [...(sheet.protectedRanges ?? []), nextRange];
+  return replaceSheetProtectedRanges(basis, sheetId, nextRanges, 'Add Allow Edit Range');
+}
+
+export function updateProtectedRange(
+  basis: WorkbookSnapshot,
+  sheetId: DocumentId,
+  rangeId: DocumentId,
+  input: ProtectedRangeUpdateInput,
+  salt?: Uint8Array,
+): StructureCommand {
+  const sheet = sheetOrThrow(basis.document, sheetId);
+  if (isSheetProtected(sheet)) {
+    throw new ProtectionError(PROTECTED_SHEET_MESSAGE);
+  }
+  const existing = sheet.protectedRanges ?? [];
+  const index = existing.findIndex(r => r.id === rangeId);
+  requireDocument(index >= 0, 'The Allow Edit Range no longer exists.');
+  const current = existing[index]!;
+  if (typeof input.password === 'string') validateRangePasswordInput(input.password);
+  const password = input.password === undefined
+    ? current.password
+    : input.password === null || input.password === ''
+      ? undefined
+      : createProtectionPassword(input.password, salt);
+  const { password: _oldPw, ...base } = current;
+  const updated: ProtectedRange = {
+    ...base,
+    title: input.title !== undefined ? input.title.trim() : current.title,
+    sqref: input.sqref ?? current.sqref,
+    ...(password ? { password } : {}),
+  };
+  const nextRanges = existing.map((r, i) => (i === index ? updated : r));
+  return replaceSheetProtectedRanges(basis, sheetId, nextRanges, 'Modify Allow Edit Range');
+}
+
+export function deleteProtectedRange(
+  basis: WorkbookSnapshot,
+  sheetId: DocumentId,
+  rangeId: DocumentId,
+): StructureCommand {
+  const sheet = sheetOrThrow(basis.document, sheetId);
+  if (isSheetProtected(sheet)) {
+    throw new ProtectionError(PROTECTED_SHEET_MESSAGE);
+  }
+  const existing = sheet.protectedRanges ?? [];
+  const nextRanges = existing.filter(r => r.id !== rangeId);
+  if (nextRanges.length === existing.length) {
+    return { kind: 'structure', label: 'Delete Allow Edit Range', document: basis.document };
+  }
+  return replaceSheetProtectedRanges(basis, sheetId, nextRanges, 'Delete Allow Edit Range');
+}
+
+export function setProtectedRanges(
+  basis: WorkbookSnapshot,
+  sheetId: DocumentId,
+  ranges: readonly ProtectedRange[],
+): StructureCommand {
+  const sheet = sheetOrThrow(basis.document, sheetId);
+  if (isSheetProtected(sheet)) {
+    throw new ProtectionError(PROTECTED_SHEET_MESSAGE);
+  }
+  return replaceSheetProtectedRanges(basis, sheetId, ranges, 'Update Allow Edit Ranges');
 }
 
 export interface SelectionProtectionState {

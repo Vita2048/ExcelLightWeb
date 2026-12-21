@@ -165,3 +165,107 @@ test('shows ghost formula on spill child in Formula Bar and produces #SPILL! whe
   await expect(page.getByRole('gridcell', { name: 'B2, 1', exact: true })).toBeAttached();
   await expect(page.getByRole('gridcell', { name: /A1, #SPILL!/ })).toBeAttached();
 });
+
+test('configures Allow Edit Ranges, edits open range, unlocks password range on protected sheet', async ({ page }) => {
+  await page.goto(path);
+  const grid = page.getByRole('grid');
+  const bar = page.getByRole('textbox', { name: 'Formula bar' });
+
+  await page.getByRole('tab', { name: 'Review', exact: true }).click();
+  await page.getByRole('button', { name: 'Allow Edit Ranges', exact: true }).click();
+
+  const rangesDialog = page.getByRole('dialog', { name: 'Allow Users to Edit Ranges' });
+  await expect(rangesDialog).toBeVisible();
+
+  // Add passwordless range A1:A2
+  await rangesDialog.getByRole('button', { name: 'New…', exact: true }).click();
+  const newDialog = page.getByRole('dialog', { name: 'New Range' });
+  await newDialog.getByLabel('Title:').fill('OpenRange');
+  await newDialog.getByLabel('Refers to cells:').fill('A1:A2');
+  await newDialog.getByRole('button', { name: 'OK', exact: true }).click();
+
+  // Add password-protected range B1:B2
+  await rangesDialog.getByRole('button', { name: 'New…', exact: true }).click();
+  await newDialog.getByLabel('Title:').fill('SecretRange');
+  await newDialog.getByLabel('Refers to cells:').fill('B1:B2');
+  await newDialog.getByLabel('Range password:').fill('rp123');
+  await newDialog.getByRole('button', { name: 'OK', exact: true }).click();
+  const confirmRange = page.getByRole('dialog', { name: 'Confirm Password' });
+  await expect(confirmRange.getByLabel('Reenter password to proceed:')).toBeFocused();
+  await confirmRange.getByLabel('Reenter password to proceed:').fill('rp123');
+  await confirmRange.getByRole('button', { name: 'OK', exact: true }).click();
+
+  await expect(rangesDialog.getByRole('option', { name: /OpenRange/ })).toBeVisible();
+  await expect(rangesDialog.getByRole('option', { name: /SecretRange/ })).toBeVisible();
+
+  // Hand off to Protect Sheet directly from Allow Edit Ranges dialog
+  await rangesDialog.getByRole('button', { name: 'Protect Sheet…', exact: true }).click();
+  const protectDialog = page.getByRole('dialog', { name: 'Protect Sheet' });
+  await expect(protectDialog).toBeVisible();
+  await protectDialog.getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(protectDialog).toBeHidden();
+
+  // Allow Edit Ranges ribbon button is disabled while sheet is protected
+  await expect(page.getByRole('button', { name: 'Allow Edit Ranges', exact: true })).toBeDisabled();
+
+  // Editing passwordless A1 succeeds immediately
+  await bar.fill('OpenOk');
+  await bar.press('Enter');
+  await expect(page.getByRole('gridcell', { name: 'A1, OpenOk', exact: true })).toBeAttached();
+
+  // Move to B1 (password-protected range) and press F2 -> Unlock Range dialog
+  await grid.press('ArrowUp');
+  await grid.press('ArrowRight');
+  await grid.press('F2');
+  const unlockDialog = page.getByRole('dialog', { name: 'Unlock Range' });
+  await expect(unlockDialog).toBeVisible();
+  await unlockDialog.getByLabel(/SecretRange/).fill('wrong');
+  await unlockDialog.getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(unlockDialog.getByRole('alert')).toContainText(/not correct/i);
+  await unlockDialog.getByLabel(/SecretRange/).fill('rp123');
+  await unlockDialog.getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(unlockDialog).toBeHidden();
+
+  // Now editing B1 works directly
+  await bar.fill('SecretOk');
+  await bar.press('Enter');
+  await expect(page.getByRole('gridcell', { name: 'B1, SecretOk', exact: true })).toBeAttached();
+
+  // Move to locked C1 outside both ranges -> still blocked
+  await grid.press('ArrowUp');
+  await grid.press('ArrowRight');
+  await grid.press('F2');
+  await expect(page.getByText(/protected sheet/i)).toBeVisible();
+});
+
+test('preserves New Range dialog and adds range after picking cell via ... button with empty password', async ({ page }) => {
+  await page.goto(path);
+  await page.getByRole('tab', { name: 'Review', exact: true }).click();
+  await page.getByRole('button', { name: 'Allow Edit Ranges', exact: true }).click();
+
+  const rangesDialog = page.getByRole('dialog', { name: 'Allow Users to Edit Ranges' });
+  await rangesDialog.getByRole('button', { name: 'New…', exact: true }).click();
+
+  const newDialog = page.getByRole('dialog', { name: 'New Range' });
+  await newDialog.getByLabel('Title:').fill('PickedRange');
+  await newDialog.getByRole('button', { name: 'Pick cell range', exact: true }).click();
+
+  // Dialog is suspended while picking on the worksheet
+  await expect(newDialog).toBeHidden();
+  const bar = page.locator('.range-picker-floating-panel');
+  await expect(bar).toBeVisible();
+  const grid = page.getByRole('grid');
+  const box = (await grid.boundingBox())!;
+  await page.mouse.click(box.x + 220, box.y + 80);
+  await bar.getByRole('button', { name: 'OK', exact: true }).click();
+
+  // New Range dialog returns with its draft intact and empty password
+  await expect(newDialog).toBeVisible();
+  await expect(newDialog.getByLabel('Title:')).toHaveValue('PickedRange');
+  await expect(newDialog.getByLabel('Range password:')).toHaveValue('');
+  await newDialog.getByRole('button', { name: 'OK', exact: true }).click();
+
+  // List dialog displays the newly added range
+  await expect(rangesDialog).toBeVisible();
+  await expect(rangesDialog.getByRole('option', { name: /PickedRange/ })).toBeVisible();
+});

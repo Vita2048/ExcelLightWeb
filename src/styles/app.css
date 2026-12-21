@@ -7362,15 +7362,142 @@ button:disabled { cursor: default; opacity: .5; }
   padding-left: 4px;
 }
 
+.allow-edit-ranges-dialog {
+  width: min(520px, calc(100vw - 24px));
+}
+
+.allow-edit-ranges-layout {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 12px;
+  align-items: start;
+}
+
+.allow-edit-ranges-main {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.allow-edit-ranges-header {
+  color: var(--text);
+  font-size: 13px;
+}
+
+.allow-edit-ranges-list {
+  display: flex;
+  flex-direction: column;
+  min-height: 140px;
+  max-height: 220px;
+  overflow-y: auto;
+  background: var(--sheet);
+  border: 1px solid var(--dialog-divider);
+  border-radius: 3px;
+}
+
+.allow-edit-ranges-empty {
+  padding: 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.allow-edit-ranges-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 8px;
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.allow-edit-ranges-item.selected {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.allow-edit-ranges-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.allow-edit-ranges-title,
+.allow-edit-ranges-ref {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.allow-edit-ranges-badge {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.allow-edit-ranges-item.selected .allow-edit-ranges-badge {
+  color: #ffffff;
+}
+
+.allow-edit-ranges-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 22px;
+}
+
+.allow-edit-ranges-actions > button {
+  min-width: 84px;
+}
+
+.allow-range-ref-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.allow-range-ref-row > input[type='text'],
+.protect-dialog-fields > input[type='text'] {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  height: 28px;
+  padding: 4px 8px;
+  background: var(--top-field);
+  color: var(--text);
+  border: 1px solid var(--dialog-divider);
+  border-radius: 3px;
+}
+
+.allow-range-ref-row > input[type='text']:focus-visible,
+.protect-dialog-fields > input[type='text']:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
 @media (forced-colors: active) {
   .formula-bar textarea.is-ghost-formula {
     color: GrayText;
   }
 
   .protect-permission-list,
+  .allow-edit-ranges-list,
+  .allow-range-ref-row > input[type='text'],
+  .protect-dialog-fields > input[type='text'],
   .protect-dialog-fields > input[type='password'] {
     background: Canvas;
     border-color: CanvasText;
     color: CanvasText;
+  }
+
+  .allow-edit-ranges-item.selected {
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .allow-edit-ranges-item.selected .allow-edit-ranges-badge {
+    color: HighlightText;
   }
 }

@@ -6,7 +6,10 @@ import {
   createProtectionPassword,
   defaultSheetProtectionOptions,
   findFirstSelectableCell,
+  findLockedProtectedRangeForCell,
+  findLockedProtectedRangeForExtent,
   findNextSelectableCell,
+  isCellEditableOnProtectedSheet,
   isCellFormulaHidden,
   isCellHidden,
   isCellLocked,
@@ -15,6 +18,7 @@ import {
   sha256,
   sha512,
   verifyProtectionPassword,
+  type ProtectedRange,
 } from '../../src/core/protection';
 import { documentLimits, emptySheet, newWorkbook, type SheetDocument, type WorkbookDocument } from '../../src/core/workbook';
 import { diffWorkbook, sameAuthoredWorkbook } from '../../src/core/workbook-delta';
@@ -162,5 +166,74 @@ describe('validation and workbook delta detection', () => {
     expect(sameAuthoredWorkbook(before, after)).toBe(false);
     const delta = diffWorkbook(before, after);
     expect(delta.kind).toBe('structure');
+  });
+
+  it('validates ProtectedRange rules and evaluates editability on protected sheets', () => {
+    const wb = newWorkbook(makeId);
+    const pw = createProtectionPassword('range-pw', new Uint8Array(16).fill(3), 10);
+    const openRange: ProtectedRange = {
+      id: makeId(),
+      title: 'OpenInputs',
+      sqref: [{ row: 2, column: 2, rows: 2, columns: 2 }],
+    };
+    const pwRange: ProtectedRange = {
+      id: makeId(),
+      title: 'ProtectedInputs',
+      sqref: [{ row: 5, column: 1, rows: 1, columns: 2 }],
+      password: pw,
+    };
+    const validDoc: WorkbookDocument = {
+      ...wb,
+      sheets: [{
+        ...wb.sheets[0]!,
+        protection: { enabled: true, ...defaultSheetProtectionOptions() },
+        protectedRanges: [openRange, pwRange],
+      }],
+    };
+    expect(() => validateWorkbook(validDoc)).not.toThrow();
+
+    // Duplicate title (case-insensitive) is rejected
+    const dupDoc: WorkbookDocument = {
+      ...validDoc,
+      sheets: [{
+        ...validDoc.sheets[0]!,
+        protectedRanges: [openRange, { ...pwRange, title: 'openinputs' }],
+      }],
+    };
+    expect(() => validateWorkbook(dupDoc)).toThrow(/Duplicate Allow Edit Range title/i);
+
+    // Empty sqref is rejected
+    const emptySqrefDoc: WorkbookDocument = {
+      ...validDoc,
+      sheets: [{
+        ...validDoc.sheets[0]!,
+        protectedRanges: [{ ...openRange, sqref: [] }],
+      }],
+    };
+    expect(() => validateWorkbook(emptySqrefDoc)).toThrow(/at least one cell range/i);
+
+    const sheet = validDoc.sheets[0]!;
+    expect(isCellEditableOnProtectedSheet(sheet, { row: 1, column: 1 })).toBe(false);
+    expect(isCellEditableOnProtectedSheet(sheet, { row: 2, column: 2 })).toBe(true);
+    expect(rangeHasLockedCell(sheet, { row: 2, column: 2, rows: 2, columns: 2 })).toBe(false);
+    expect(rangeHasLockedCell(sheet, { row: 1, column: 1, rows: 2, columns: 2 })).toBe(true);
+
+    // Password-protected range requires unlock
+    expect(isCellEditableOnProtectedSheet(sheet, { row: 5, column: 1 })).toBe(false);
+    expect(findLockedProtectedRangeForCell(sheet, { row: 5, column: 1 })?.id).toBe(pwRange.id);
+    expect(findLockedProtectedRangeForExtent(sheet, { row: 5, column: 1, rows: 1, columns: 2 })?.id).toBe(pwRange.id);
+    expect(findLockedProtectedRangeForExtent(sheet, { row: 1, column: 1, rows: 5, columns: 2 })).toBeUndefined();
+
+    const unlocked = new Set([pwRange.id]);
+    expect(isCellEditableOnProtectedSheet(sheet, { row: 5, column: 1 }, undefined, unlocked)).toBe(true);
+    expect(rangeHasLockedCell(sheet, { row: 5, column: 1, rows: 1, columns: 2 }, unlocked)).toBe(false);
+    expect(findLockedProtectedRangeForCell(sheet, { row: 5, column: 1 }, undefined, unlocked)).toBeUndefined();
+
+    // Workbook delta detects protectedRanges changes
+    const withoutRanges: WorkbookDocument = {
+      ...wb,
+      sheets: [{ ...wb.sheets[0]!, protection: { enabled: true, ...defaultSheetProtectionOptions() } }],
+    };
+    expect(sameAuthoredWorkbook(withoutRanges, validDoc)).toBe(false);
   });
 });

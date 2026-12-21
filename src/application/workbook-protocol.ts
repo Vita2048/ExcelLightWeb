@@ -1,4 +1,4 @@
-import type { CellCache, CellReference, WorkbookDocument } from '../core/workbook';
+import type { CellCache, CellReference, DocumentId, WorkbookDocument } from '../core/workbook';
 
 export const workbookProtocolVersion = 1;
 
@@ -13,6 +13,15 @@ export interface SnapshotBasis {
 export interface WorkbookSnapshot extends SnapshotBasis {
   readonly authoredRevision: number;
   readonly document: WorkbookDocument;
+  readonly unlockedProtectedRanges?: Readonly<Record<DocumentId, readonly DocumentId[]>>;
+}
+
+export function unlockedRangesForSheet(
+  basis: WorkbookSnapshot | undefined,
+  sheetId: DocumentId,
+): ReadonlySet<DocumentId> | undefined {
+  const ids = basis?.unlockedProtectedRanges?.[sheetId];
+  return ids && ids.length > 0 ? new Set(ids) : undefined;
 }
 
 export interface WorkerBasis extends SnapshotBasis {

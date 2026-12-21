@@ -5,6 +5,7 @@ export interface ReviewProtectRibbonProps {
   readonly workbookProtected: boolean;
   readonly onProtectSheet: () => void;
   readonly onProtectWorkbook: () => void;
+  readonly onAllowEditRanges: () => void;
 }
 
 export function ReviewProtectRibbon({
@@ -12,6 +13,7 @@ export function ReviewProtectRibbon({
   workbookProtected,
   onProtectSheet,
   onProtectWorkbook,
+  onAllowEditRanges,
 }: ReviewProtectRibbonProps) {
   return (
     <fieldset className="protect-ribbon">
@@ -35,6 +37,16 @@ export function ReviewProtectRibbon({
       >
         <RibbonGlyph name={workbookProtected ? 'Unprotect Workbook' : 'Protect Workbook'} size={30} />
         {workbookProtected ? <>Unprotect<br />Workbook</> : <>Protect<br />Workbook</>}
+      </button>
+      <button
+        type="button"
+        className="ribbon-command ribbon-large"
+        disabled={sheetProtected}
+        title="Allow Edit Ranges"
+        onClick={onAllowEditRanges}
+      >
+        <RibbonGlyph name="Allow Edit Ranges" size={30} />
+        Allow Edit<br />Ranges
       </button>
     </fieldset>
   );

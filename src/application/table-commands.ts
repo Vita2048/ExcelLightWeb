@@ -11,7 +11,7 @@ import { lastColumn, lastRow, ownsTableFilter, tableDesign, tableInputExtent, vi
 import { ordinalNameKey, overlaps, requireDocument, validateExtent } from '../core/workbook-validation';
 import { editAxis } from './structure-commands';
 import { renamePythonContent } from '../python/references';
-import type { WorkbookSnapshot } from './workbook-protocol';
+import { unlockedRangesForSheet, type WorkbookSnapshot } from './workbook-protocol';
 import type { StructureCommand } from './workbook-session';
 
 type Extent = WorkbookName['area'];
@@ -263,7 +263,7 @@ export function createTable(basis: WorkbookSnapshot, entry: WorkbookName, hasHea
     headerRow: true, totalRow: false } };
   const { area } = table;
   const sheet = checkTableSpace(document, table);
-  assertSheetUnlockedForEdit(sheet, area);
+  assertSheetUnlockedForEdit(sheet, area, unlockedRangesForSheet(basis, sheet.id));
   const populated = sheet.cells.some(cell => overlaps(area, { ...cell, rows: 1, columns: 1 }) && cell.content.kind !== 'blank');
   if (!hasHeaders && populated) {
     document = editAxis(basis, sheet.id, { axis: 'row', start: area.row, count: 1,

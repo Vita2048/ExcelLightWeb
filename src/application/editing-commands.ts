@@ -43,7 +43,7 @@ import {
 import { effectiveCellStyle } from '../core/table-style';
 import { tableAt, tablesOnSheet } from '../core/workbook-names';
 import { transformPythonBlock } from '../python/references';
-import type { WorkbookSnapshot } from './workbook-protocol';
+import { unlockedRangesForSheet, type WorkbookSnapshot } from './workbook-protocol';
 import type { CellEdit, SetCellsCommand, WorkbookCommand } from './workbook-session';
 
 export type PasteMode =
@@ -401,7 +401,7 @@ export function pasteText(basis: WorkbookSnapshot, target: EditRange, text: stri
   const effColumns = transpose ? rawRows : rawColumns;
   const { sheet, range, tileRows, tileColumns } = destination(basis, target, effRows, effColumns, false);
   const into = box(range);
-  assertSheetUnlockedForEdit(sheet, range);
+  assertSheetUnlockedForEdit(sheet, range, unlockedRangesForSheet(basis, sheet.id));
   requireDocument(!isPivotOccupied(basis, sheet.id, into), 'Cannot paste over a PivotTable.');
 
   const edits: CellEdit[] = [];
@@ -621,10 +621,10 @@ export function pasteBlock(basis: WorkbookSnapshot, target: EditRange, block: Cl
   } else if (mode === 'comments') {
     assertSheetPermission(sheet, 'objects');
   } else {
-    assertSheetUnlockedForEdit(sheet, range);
+    assertSheetUnlockedForEdit(sheet, range, unlockedRangesForSheet(basis, sheet.id));
   }
   if (block.cut) {
-    assertSheetUnlockedForEdit(sourceSheet, block.range);
+    assertSheetUnlockedForEdit(sourceSheet, block.range, unlockedRangesForSheet(basis, sourceSheet.id));
   }
   const from = box(block.range), into = box(range);
   const dr = range.row - block.range.row, dc = range.column - block.range.column;
@@ -815,7 +815,7 @@ export function pasteBlock(basis: WorkbookSnapshot, target: EditRange, block: Cl
 
 export function fill(basis: WorkbookSnapshot, range: EditRange, direction: FillDirection, makeId: () => string): SetCellsCommand {
   const sheet = checkedSheet(basis, range);
-  assertSheetUnlockedForEdit(sheet, range);
+  assertSheetUnlockedForEdit(sheet, range, unlockedRangesForSheet(basis, sheet.id));
   requireDocument(!sheet.merges.some(merge => intersection(box(merge), box(range))), 'Unmerge cells before filling this range.');
   const vertical = direction === 'down' || direction === 'up';
   const reverse = direction === 'up' || direction === 'left';
@@ -909,9 +909,9 @@ export function clear(basis: WorkbookSnapshot, selections: readonly EditRange[],
     } else if (mode === 'comments') {
       assertSheetPermission(sheet, 'objects');
     } else if (mode === 'contents' || mode === 'hyperlinks') {
-      assertSheetUnlockedForEdit(sheet, area);
+      assertSheetUnlockedForEdit(sheet, area, unlockedRangesForSheet(basis, sheet.id));
     } else {
-      assertSheetUnlockedForEdit(sheet, area);
+      assertSheetUnlockedForEdit(sheet, area, unlockedRangesForSheet(basis, sheet.id));
       assertSheetPermission(sheet, 'formatCells');
     }
     if (mode !== 'contents' && mode !== 'comments' && mode !== 'hyperlinks' && rangeSpanKind(area) !== 'cells') hasAxisSpan = true;
@@ -1322,7 +1322,7 @@ export function autoSum(basis: WorkbookSnapshot, range: EditRange, aggregate: Ag
   }
   requireDocument(row <= worksheetViewport.rows && column <= worksheetViewport.columns, 'AutoSum destination is outside the current grid view.');
   requireDocument(!occupied(row, column), 'AutoSum destination must be blank.');
-  assertSheetUnlockedForEdit(sheet, { row, column, rows: 1, columns: 1 });
+  assertSheetUnlockedForEdit(sheet, { row, column, rows: 1, columns: 1 }, unlockedRangesForSheet(basis, sheet.id));
   const target = point(sheet.id, row, column);
   return { target, command: command('AutoSum', [{ target, content: {
     kind: 'formula', source: '=' + aggregate + '(' + formulaAddress(first) + ':' + formulaAddress(last) + ')',
@@ -1859,7 +1859,7 @@ export function setCellRichText(
   label = 'Format Text',
 ): SetCellsCommand {
   const sheet = checkedSheet(basis, { ...target, rows: 1, columns: 1 });
-  assertSheetUnlockedForEdit(sheet, { row: target.row, column: target.column, rows: 1, columns: 1 });
+  assertSheetUnlockedForEdit(sheet, { row: target.row, column: target.column, rows: 1, columns: 1 }, unlockedRangesForSheet(basis, sheet.id));
   const existing = findCell(sheet, target);
   const baseStyle = resolvedCellStyle(sheet, target, existing);
   const content: CellContent = text === '' ? blank : { kind: 'text', value: text };

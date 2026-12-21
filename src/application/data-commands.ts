@@ -34,7 +34,7 @@ import { extentContains, lastColumn, lastRow, ownsTableFilter, tableDesign, tabl
 import { overlaps, requireDocument, validateExtent } from '../core/workbook-validation';
 import { rewritePythonContent } from '../python/references';
 import { parseEntry } from './editing-commands';
-import type { WorkbookSnapshot } from './workbook-protocol';
+import { unlockedRangesForSheet, type WorkbookSnapshot } from './workbook-protocol';
 import type { StructureCommand } from './workbook-session';
 
 // Single-key row sort and one selected-value AutoFilter. Visibility is derived from criteria;
@@ -263,7 +263,7 @@ export function sortDataMulti(
   const sheet = sheetById(basis.document, range.sheetId);
   requireDocument(sheet, 'The worksheet no longer exists.');
   assertSheetPermission(sheet, 'sort');
-  assertSheetUnlockedForEdit(sheet, range);
+  assertSheetUnlockedForEdit(sheet, range, unlockedRangesForSheet(basis, sheet.id));
   requireDocument(!sheet.cells.some(cell => extentContains(range, cell) &&
     (cell.spillOwner || cell.content.kind === 'python' && cell.content.block?.spillActive)),
   'Cannot sort a Python spill. Sort the DataFrame in its source or insert a values copy first.');
@@ -522,7 +522,7 @@ export function removeDuplicates(
   validateExtent(range);
   const sheet = sheetById(basis.document, range.sheetId);
   requireDocument(sheet, 'The worksheet no longer exists.');
-  assertSheetUnlockedForEdit(sheet, range);
+  assertSheetUnlockedForEdit(sheet, range, unlockedRangesForSheet(basis, sheet.id));
   requireDocument(
     !sheet.cells.some(cell => extentContains(range, cell) &&
       (cell.spillOwner || cell.spillExtent || (cell.content.kind === 'python' && cell.content.block?.spillActive))),
@@ -1007,7 +1007,7 @@ export function flashFill(
   requireDocument(selection.columns === 1, 'Select a single cell or single-column range to use Flash Fill.');
   const sheet = sheetById(basis.document, selection.sheetId);
   requireDocument(sheet, 'The worksheet no longer exists.');
-  assertSheetUnlockedForEdit(sheet, selection);
+  assertSheetUnlockedForEdit(sheet, selection, unlockedRangesForSheet(basis, sheet.id));
 
   const targetCol = selection.column;
   const located = new Map(sheet.cells.map(cell => [cellKey(cell), cell]));
@@ -1377,7 +1377,7 @@ export function textToColumns(
     destination,
     options,
   );
-  assertSheetUnlockedForEdit(destSheet, outputExtent);
+  assertSheetUnlockedForEdit(destSheet, outputExtent, unlockedRangesForSheet(basis, destSheet.id));
 
   requireDocument(
     !destSheet.merges.some(merge => overlaps(merge, outputExtent)),

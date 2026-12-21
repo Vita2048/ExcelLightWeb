@@ -238,7 +238,7 @@ import type { CellHyperlink } from './hyperlink';
 import type { InkStroke } from './ink';
 import type { SheetPageSetup } from './page-setup';
 import type { PivotTableDocument } from './pivot';
-import type { SheetProtection, WorkbookProtection } from './protection';
+import type { ProtectedRange, SheetProtection, WorkbookProtection } from './protection';
 import type { CellTextRun } from './rich-text';
 import type { SparklineGroup } from './sparkline';
 
@@ -281,6 +281,7 @@ export interface SheetDocument {
   readonly inkStrokes?: readonly InkStroke[];
   readonly pageSetup?: SheetPageSetup;
   readonly protection?: SheetProtection;
+  readonly protectedRanges?: readonly ProtectedRange[];
   readonly defaultRowHeight?: number;
   readonly defaultColumnWidth?: number;
   readonly hidden?: boolean;

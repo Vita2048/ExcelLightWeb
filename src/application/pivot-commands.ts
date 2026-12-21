@@ -24,7 +24,7 @@ import {
 } from '../core/workbook';
 import { ordinalNameKey, overlaps, requireDocument } from '../core/workbook-validation';
 import { createTable, deleteTableSelection, nextTableName, parseNameExtent } from './table-commands';
-import type { WorkbookSnapshot } from './workbook-protocol';
+import { unlockedRangesForSheet, type WorkbookSnapshot } from './workbook-protocol';
 import type { StructureCommand } from './workbook-session';
 
 export interface CreatePivotInput {
@@ -194,7 +194,11 @@ export function createPivotTable(
   const name = (input.name ?? nextPivotName(basis.document)).trim();
   const targetSheet = basis.document.sheets.find(s => s.id === input.target.sheetId);
   if (targetSheet) {
-    assertSheetUnlockedForEdit(targetSheet, { row: input.target.row, column: input.target.column, rows: 1, columns: 1 });
+    assertSheetUnlockedForEdit(
+      targetSheet,
+      { row: input.target.row, column: input.target.column, rows: 1, columns: 1 },
+      unlockedRangesForSheet(basis, targetSheet.id),
+    );
   }
   requireDocument(name.length > 0 && name.length <= 255, 'PivotTable requires a valid name.');
   const nameKey = ordinalNameKey(name);

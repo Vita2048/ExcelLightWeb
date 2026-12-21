@@ -4,7 +4,7 @@ import { columnLetters } from '../core/formula-references';
 import { assertSheetUnlockedForEdit } from '../core/protection';
 import { documentLimits, findCell, resolvedCellStyle, type CellDocument, type SheetDocument, type WorkbookDocument } from '../core/workbook';
 import { requireDocument } from '../core/workbook-validation';
-import type { WorkbookSnapshot } from './workbook-protocol';
+import { unlockedRangesForSheet, type WorkbookSnapshot } from './workbook-protocol';
 import type { CellEdit, SetCellsCommand } from './workbook-session';
 
 // Find and Replace mirrors EverydayCommands.SearchOptions/Find/Replace: one query, a source or
@@ -126,7 +126,7 @@ export function replaceMatches(basis: WorkbookSnapshot, targets: readonly Search
     const sheet = basis.document.sheets.find(item => item.id === target.sheetId);
     const cell = sheet && findCell(sheet, target);
     requireDocument(sheet && cell, 'Search result is no longer available.');
-    assertSheetUnlockedForEdit(sheet, { row: target.row, column: target.column, rows: 1, columns: 1 });
+    assertSheetUnlockedForEdit(sheet, { row: target.row, column: target.column, rows: 1, columns: 1 }, unlockedRangesForSheet(basis, sheet.id));
     const style = resolvedCellStyle(sheet, target, cell);
     const text = searchText(cell, options.lookIn, style?.numberFormat);
     requireDocument(matches(text, options), 'Search result changed. Find again.');

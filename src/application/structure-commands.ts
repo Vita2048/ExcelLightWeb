@@ -30,7 +30,7 @@ import { documentLimits, emptySheet, type AxisDimension, type CellDocument, type
 import { ordinalNameKey, requireDocument } from '../core/workbook-validation';
 import { lastColumn, lastRow, ownsTableFilter, tableDesign, tablesOnSheet } from '../core/workbook-names';
 import { rewritePythonContent } from '../python/references';
-import type { WorkbookSnapshot } from './workbook-protocol';
+import { unlockedRangesForSheet, type WorkbookSnapshot } from './workbook-protocol';
 import type { StructureCommand } from './workbook-session';
 
 export type SheetChange =
@@ -361,7 +361,7 @@ export function editAxis(basis: WorkbookSnapshot, id: string, edit: AxisEdit): S
       column: affected.left,
       rows: affected.bottom - affected.top + 1,
       columns: affected.right - affected.left + 1,
-    });
+    }, unlockedRangesForSheet(basis, target.id));
   }
   requireDocument(!edit.lane || !target.merges.some(merge => intersection(box(merge), affected)),
     'Unmerge cells before shifting this lane.');

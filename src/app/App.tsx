@@ -158,14 +158,19 @@ import type { EditingCommentState } from '../features/comments/CommentOverlay';
 import { presentFormula } from '../features/formulas/formula-presentation';
 import type { ReviewCommentsRibbonProps } from '../features/comments/ReviewCommentsRibbon';
 import type { ReviewProtectRibbonProps } from '../features/protection/ReviewProtectRibbon';
+import { AllowEditRangesDialog, formatProtectedRangeSqref, type AllowEditRangeOp } from '../features/protection/AllowEditRangesDialog';
 import { ProtectSheetDialog } from '../features/protection/ProtectSheetDialog';
 import { ProtectWorkbookDialog } from '../features/protection/ProtectWorkbookDialog';
+import { UnlockRangePasswordDialog } from '../features/protection/UnlockRangePasswordDialog';
 import {
+  addProtectedRange,
+  deleteProtectedRange,
   protectSheet,
   protectWorkbook,
   querySelectionProtection,
   unprotectSheet,
   unprotectWorkbook,
+  updateProtectedRange,
 } from '../application/protection-commands';
 import {
   canSelectCell,
@@ -176,6 +181,7 @@ import {
   isWorkbookStructureProtected,
   PROTECTED_SHEET_MESSAGE,
   ProtectionError,
+  type ProtectedRange,
 } from '../core/protection';
 import {
   findHyperlinkAt,
@@ -719,6 +725,13 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   }>();
   const [protectSheetDialog, setProtectSheetDialog] = useState<'protect' | 'unprotect'>();
   const [protectWorkbookDialog, setProtectWorkbookDialog] = useState<'protect' | 'unprotect'>();
+  const [allowEditRangesOpen, setAllowEditRangesOpen] = useState(false);
+  const [pickedAllowRangeRef, setPickedAllowRangeRef] = useState<string | undefined>();
+  const [unlockRangeDialog, setUnlockRangeDialog] = useState<{
+    readonly sheetId: string;
+    readonly range: ProtectedRange;
+    readonly resume: () => void;
+  } | undefined>();
   const [subtotalDialog, setSubtotalDialog] = useState<{ basis: WorkbookSnapshot; range: CellExtent }>();
   const [filterMenu, setFilterMenu] = useState<{
     basis: WorkbookSnapshot; column: number; header: string; textColumn: boolean; values: readonly FilterValue[];
@@ -866,7 +879,9 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     if (!reset) return;
     if (el instanceof HTMLTextAreaElement) el.setSelectionRange(el.value.length, el.value.length);
     else restoreEditorSelectionOffsets(el, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER);
-  }, handlers => setValidationViolation(handlers));
+  }, handlers => setValidationViolation(handlers), (sheetId, range, resume) => {
+    setUnlockRangeDialog({ sheetId, range, resume });
+  });
 
   const tables = useMemo(() => tablesOnSheet(snapshot.document, sheet.id), [snapshot.document, sheet.id]);
   const activeTable = useMemo(() => tables.find(t => extentContains(t.area, selection.anchor)), [tables, selection.anchor]);
@@ -7526,6 +7541,12 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       }
       setProtectWorkbookDialog('unprotect');
     },
+    onAllowEditRanges: () => {
+      if (!editing.commit()) return;
+      if (isSheetProtected(sheet)) return;
+      setPickedAllowRangeRef(undefined);
+      setAllowEditRangesOpen(true);
+    },
   }), [sheetProtected, workbookProtected, sheet]);
 
   const pivotRibbonProps = useMemo(() => (
@@ -9376,6 +9397,131 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           }}
           onCancel={() => {
             setProtectSheetDialog(undefined);
+            scheduleFocusGrid();
+          }}
+        />
+      )}
+      {allowEditRangesOpen && (
+        <AllowEditRangesDialog
+          suspended={Boolean(rangePicker)}
+          ranges={sheet.protectedRanges ?? []}
+          defaultRefText={formatProtectedRangeSqref(ranges())}
+          pickedRefText={pickedAllowRangeRef}
+          onClearPickedRef={() => setPickedAllowRangeRef(undefined)}
+          onPickRange={current => {
+            setRangePicker({
+              initial: current,
+              onDone: picked => {
+                setRangePicker(undefined);
+                if (picked) setPickedAllowRangeRef(picked);
+              },
+            });
+          }}
+          onApplyOps={ops => {
+            if (ops.length === 0) {
+              setAllowEditRangesOpen(false);
+              scheduleFocusGrid();
+              return undefined;
+            }
+            try {
+              const basis = session.capture();
+              let working = basis;
+              const idMap = new Map<string, string>();
+              for (const op of ops) {
+                if (op.kind === 'add') {
+                  const realId = makeId();
+                  const cmd = addProtectedRange(working, sheet.id, op, () => realId);
+                  idMap.set(op.localId, realId);
+                  working = { ...working, document: cmd.document };
+                } else if (op.kind === 'update') {
+                  const targetId = idMap.get(op.id) ?? op.id;
+                  const cmd = updateProtectedRange(working, sheet.id, targetId, {
+                    title: op.title,
+                    sqref: op.sqref,
+                    ...(op.password !== undefined ? { password: op.password } : {}),
+                  });
+                  working = { ...working, document: cmd.document };
+                } else {
+                  const targetId = idMap.get(op.id) ?? op.id;
+                  const cmd = deleteProtectedRange(working, sheet.id, targetId);
+                  working = { ...working, document: cmd.document };
+                }
+              }
+              applyStructure(basis, {
+                kind: 'structure',
+                label: 'Allow Edit Ranges',
+                document: working.document,
+              });
+              setAllowEditRangesOpen(false);
+              scheduleFocusGrid();
+              return undefined;
+            } catch (error) {
+              return error instanceof Error ? error.message : String(error);
+            }
+          }}
+          onProtectSheet={ops => {
+            try {
+              if (ops.length > 0) {
+                const basis = session.capture();
+                let working = basis;
+                const idMap = new Map<string, string>();
+                for (const op of ops) {
+                  if (op.kind === 'add') {
+                    const realId = makeId();
+                    const cmd = addProtectedRange(working, sheet.id, op, () => realId);
+                    idMap.set(op.localId, realId);
+                    working = { ...working, document: cmd.document };
+                  } else if (op.kind === 'update') {
+                    const targetId = idMap.get(op.id) ?? op.id;
+                    const cmd = updateProtectedRange(working, sheet.id, targetId, {
+                      title: op.title,
+                      sqref: op.sqref,
+                      ...(op.password !== undefined ? { password: op.password } : {}),
+                    });
+                    working = { ...working, document: cmd.document };
+                  } else {
+                    const targetId = idMap.get(op.id) ?? op.id;
+                    const cmd = deleteProtectedRange(working, sheet.id, targetId);
+                    working = { ...working, document: cmd.document };
+                  }
+                }
+                applyStructure(basis, {
+                  kind: 'structure',
+                  label: 'Allow Edit Ranges',
+                  document: working.document,
+                });
+              }
+              setAllowEditRangesOpen(false);
+              setProtectSheetDialog('protect');
+              return undefined;
+            } catch (error) {
+              return error instanceof Error ? error.message : String(error);
+            }
+          }}
+          onCancel={() => {
+            setAllowEditRangesOpen(false);
+            setPickedAllowRangeRef(undefined);
+            scheduleFocusGrid();
+          }}
+        />
+      )}
+      {unlockRangeDialog && (
+        <UnlockRangePasswordDialog
+          rangeTitle={unlockRangeDialog.range.title}
+          onUnlock={password => {
+            try {
+              session.unlockProtectedRange(unlockRangeDialog.sheetId, unlockRangeDialog.range.id, password);
+              const resume = unlockRangeDialog.resume;
+              setUnlockRangeDialog(undefined);
+              scheduleFocusGrid();
+              requestAnimationFrame(() => resume());
+              return undefined;
+            } catch (error) {
+              return error instanceof Error ? error.message : String(error);
+            }
+          }}
+          onCancel={() => {
+            setUnlockRangeDialog(undefined);
             scheduleFocusGrid();
           }}
         />

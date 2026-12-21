@@ -42,6 +42,7 @@ import {
 import {
   protectionLimits,
   sheetPermissionKeys,
+  type ProtectedRange,
   type ProtectionPassword,
   type SheetProtection,
   type WorkbookProtection,
@@ -748,6 +749,38 @@ function validateWorkbookProtection(protection: WorkbookProtection | undefined):
   validateProtectionPassword(protection.password, 'workbook protection password');
 }
 
+function validateProtectedRanges(ranges: readonly ProtectedRange[] | undefined, addId: (id: DocumentId) => void): void {
+  if (ranges === undefined) return;
+  requireDocument(Array.isArray(ranges), 'Invalid protected ranges.');
+  requireDocument(
+    ranges.length <= protectionLimits.maxProtectedRangesPerSheet,
+    `A worksheet may contain at most ${protectionLimits.maxProtectedRangesPerSheet} Allow Edit Ranges.`,
+  );
+  const allowed = new Set(['id', 'title', 'sqref', 'password']);
+  const seenTitles = new Set<string>();
+  for (const range of ranges) {
+    requireDocument(typeof range === 'object' && range !== null && !Array.isArray(range), 'Invalid protected range.');
+    requireDocument(Object.keys(range).every(k => allowed.has(k)), 'Invalid protected range property.');
+    addId(range.id);
+    requireDocument(
+      typeof range.title === 'string' &&
+      range.title.trim().length > 0 &&
+      range.title.length <= protectionLimits.maxProtectedRangeTitleLength,
+      'Invalid protected range title.',
+    );
+    const key = ordinalNameKey(range.title.trim());
+    requireDocument(!seenTitles.has(key), `Duplicate Allow Edit Range title '${range.title}'.`);
+    seenTitles.add(key);
+    requireDocument(Array.isArray(range.sqref) && range.sqref.length > 0, 'Allow Edit Range must specify at least one cell range.');
+    requireDocument(
+      range.sqref.length <= protectionLimits.maxAreasPerProtectedRange,
+      `Allow Edit Range may specify at most ${protectionLimits.maxAreasPerProtectedRange} areas.`,
+    );
+    for (const extent of range.sqref) validateExtent(extent);
+    validateProtectionPassword(range.password, 'protected range password');
+  }
+}
+
 function validatePageSetup(setup: SheetPageSetup | undefined): void {
   if (setup === undefined) return;
   requireDocument(typeof setup === 'object' && setup !== null && !Array.isArray(setup), 'Invalid page setup.');
@@ -1009,6 +1042,7 @@ function validateSheets(document: WorkbookDocument, addId: (id: DocumentId) => v
     validateInkStrokes(sheet.inkStrokes, addId);
     validatePageSetup(sheet.pageSetup);
     validateSheetProtection(sheet.protection);
+    validateProtectedRanges(sheet.protectedRanges, addId);
     if (sheet.defaultRowHeight !== undefined) {
       requireDocument(Number.isFinite(sheet.defaultRowHeight) && inRange(sheet.defaultRowHeight, 4, 4096),
         'Default row height must be between 4 and 4096.');

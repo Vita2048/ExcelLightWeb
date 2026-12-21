@@ -40,7 +40,7 @@ import {
   readSheetPageSetup,
   type SheetDefinedPrint,
 } from './xlsx-page-setup';
-import { readSheetProtection, readWorkbookProtection } from './xlsx-protection';
+import { readProtectedRanges, readSheetProtection, readWorkbookProtection } from './xlsx-protection';
 import { readSheetSparklines } from './xlsx-sparklines';
 import { readOoxmlRichText, readStyles, type OoxmlRichText } from './xlsx-styles';
 import { readThemeColors } from './xlsx-colors';
@@ -760,6 +760,7 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
       }
     : undefined);
   const protection = readSheetProtection(raw, report);
+  const protectedRanges = readProtectedRanges(raw, makeId, report);
   if (firstChild(raw, 'controls')) {
     report.add(exchangeCodes.drawings,
       'Unsupported drawing constructs (SmartArt, ActiveX, 3D/WordArt effects, or unsupported media formats) were omitted.');
@@ -797,6 +798,7 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
     ...(hyperlinks.length > 0 ? { hyperlinks } : {}),
     ...(pageSetup ? { pageSetup } : {}),
     ...(protection ? { protection } : {}),
+    ...(protectedRanges.length > 0 ? { protectedRanges } : {}),
   };
 }
 

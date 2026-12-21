@@ -8,6 +8,7 @@ import {
   type CellDocument,
   type CellExtent,
   type Coordinate,
+  type DocumentId,
   type SheetDocument,
   type WorkbookDocument,
 } from './workbook';
@@ -55,12 +56,22 @@ export interface WorkbookProtection {
   readonly password?: ProtectionPassword;
 }
 
+export interface ProtectedRange {
+  readonly id: DocumentId;
+  readonly title: string;
+  readonly sqref: readonly CellExtent[];
+  readonly password?: ProtectionPassword;
+}
+
 export const protectionLimits = Object.freeze({
   maxSpinCount: 1_000_000,
   defaultSpinCount: 1_000,
   maxHashLength: 512,
   maxSaltLength: 256,
   maxPasswordLength: 255,
+  maxProtectedRangesPerSheet: 256,
+  maxAreasPerProtectedRange: 64,
+  maxProtectedRangeTitleLength: 255,
 });
 
 export const PROTECTED_SHEET_MESSAGE =
@@ -510,12 +521,146 @@ export function canSelectCell(sheet: SheetDocument, point: Coordinate, cell?: Ce
     : sheet.protection.selectUnlockedCells;
 }
 
+export function pointInExtent(point: Coordinate, extent: CellExtent): boolean {
+  return (
+    point.row >= extent.row &&
+    point.row < extent.row + extent.rows &&
+    point.column >= extent.column &&
+    point.column < extent.column + extent.columns
+  );
+}
+
+export function extentContainedIn(inner: CellExtent, outer: CellExtent): boolean {
+  return (
+    inner.row >= outer.row &&
+    inner.column >= outer.column &&
+    inner.row + inner.rows <= outer.row + outer.rows &&
+    inner.column + inner.columns <= outer.column + outer.columns
+  );
+}
+
+export function pointInProtectedRange(point: Coordinate, range: ProtectedRange): boolean {
+  return range.sqref.some(extent => pointInExtent(point, extent));
+}
+
+function activeAllowedExtents(sheet: SheetDocument, unlockedRangeIds?: ReadonlySet<string>): CellExtent[] {
+  const ranges = sheet.protectedRanges;
+  if (!ranges || ranges.length === 0) return [];
+  const allowed: CellExtent[] = [];
+  for (const range of ranges) {
+    if (!range.password || unlockedRangeIds?.has(range.id)) {
+      for (const extent of range.sqref) allowed.push(extent);
+    }
+  }
+  return allowed;
+}
+
+function pointCoveredByExtents(point: Coordinate, extents: readonly CellExtent[]): boolean {
+  for (const extent of extents) {
+    if (pointInExtent(point, extent)) return true;
+  }
+  return false;
+}
+
+export function isCellEditableByProtectedRange(
+  sheet: SheetDocument,
+  point: Coordinate,
+  unlockedRangeIds?: ReadonlySet<string>,
+): boolean {
+  const ranges = sheet.protectedRanges;
+  if (!ranges || ranges.length === 0) return false;
+  for (const range of ranges) {
+    if (!range.password || unlockedRangeIds?.has(range.id)) {
+      if (pointInProtectedRange(point, range)) return true;
+    }
+  }
+  return false;
+}
+
+export function isCellEditableOnProtectedSheet(
+  sheet: SheetDocument,
+  point: Coordinate,
+  cell?: CellDocument,
+  unlockedRangeIds?: ReadonlySet<string>,
+): boolean {
+  if (!isSheetProtected(sheet)) return true;
+  if (!isCellLocked(sheet, point, cell)) return true;
+  return isCellEditableByProtectedRange(sheet, point, unlockedRangeIds);
+}
+
+export function findLockedProtectedRangeForCell(
+  sheet: SheetDocument,
+  point: Coordinate,
+  cell?: CellDocument,
+  unlockedRangeIds?: ReadonlySet<string>,
+): ProtectedRange | undefined {
+  if (!isSheetProtected(sheet)) return undefined;
+  if (!isCellLocked(sheet, point, cell)) return undefined;
+  if (isCellEditableByProtectedRange(sheet, point, unlockedRangeIds)) return undefined;
+  const ranges = sheet.protectedRanges;
+  if (!ranges || ranges.length === 0) return undefined;
+  for (const range of ranges) {
+    if (range.password && !unlockedRangeIds?.has(range.id) && pointInProtectedRange(point, range)) {
+      return range;
+    }
+  }
+  return undefined;
+}
+
+export function findLockedProtectedRangeForExtent(
+  sheet: SheetDocument,
+  extent: CellExtent,
+  unlockedRangeIds?: ReadonlySet<string>,
+): ProtectedRange | undefined {
+  if (!isSheetProtected(sheet)) return undefined;
+  const ranges = sheet.protectedRanges;
+  if (!ranges || ranges.length === 0) return undefined;
+  if (!rangeHasLockedCell(sheet, extent, unlockedRangeIds)) return undefined;
+  const lockedRanges = ranges.filter(r => r.password && !unlockedRangeIds?.has(r.id));
+  if (lockedRanges.length === 0) return undefined;
+
+  const area = extent.rows * extent.columns;
+  if (area > 10_000) {
+    return findLockedProtectedRangeForCell(sheet, { row: extent.row, column: extent.column }, undefined, unlockedRangeIds);
+  }
+
+  const allowed = activeAllowedExtents(sheet, unlockedRangeIds);
+  const r1 = extent.row;
+  const r2 = extent.row + extent.rows - 1;
+  const c1 = extent.column;
+  const c2 = extent.column + extent.columns - 1;
+  let candidate: ProtectedRange | undefined;
+  for (let r = r1; r <= r2; r++) {
+    for (let c = c1; c <= c2; c++) {
+      const pt = { row: r, column: c };
+      if (!isCellLocked(sheet, pt)) continue;
+      if (pointCoveredByExtents(pt, allowed)) continue;
+      const match = lockedRanges.find(range => pointInProtectedRange(pt, range));
+      if (!match) return undefined;
+      if (!candidate) candidate = match;
+      else if (candidate.id !== match.id && !pointInProtectedRange(pt, candidate)) {
+        return undefined;
+      }
+    }
+  }
+  return candidate;
+}
+
 /**
  * Returns true if any coordinate in `extent` resolves to a locked cell.
  * Handles whole-row, whole-column, and whole-sheet spans in O(sparse cells + styled dims)
  * without iterating 1,048,576 rows.
  */
-export function rangeHasLockedCell(sheet: SheetDocument, extent: CellExtent): boolean {
+export function rangeHasLockedCell(
+  sheet: SheetDocument,
+  extent: CellExtent,
+  unlockedRangeIds?: ReadonlySet<string>,
+): boolean {
+  const allowedExtents = activeAllowedExtents(sheet, unlockedRangeIds);
+  if (allowedExtents.some(allowed => extentContainedIn(extent, allowed))) {
+    return false;
+  }
+
   const r1 = extent.row;
   const r2 = extent.row + extent.rows - 1;
   const c1 = extent.column;
@@ -591,7 +736,8 @@ export function rangeHasLockedCell(sheet: SheetDocument, extent: CellExtent): bo
   if (area <= 10_000) {
     for (let r = r1; r <= r2; r++) {
       for (let c = c1; c <= c2; c++) {
-        if (isCellLocked(sheet, { row: r, column: c })) return true;
+        const pt = { row: r, column: c };
+        if (isCellLocked(sheet, pt) && !pointCoveredByExtents(pt, allowedExtents)) return true;
       }
     }
     return false;
@@ -625,10 +771,15 @@ export function rangeHasLockedCell(sheet: SheetDocument, extent: CellExtent): bo
 export function assertSheetUnlockedForEdit(
   sheet: SheetDocument,
   extent: CellExtent,
-  message: string = PROTECTED_SHEET_MESSAGE,
+  messageOrUnlocked?: string | ReadonlySet<string>,
+  messageArg?: string,
 ): void {
   if (!isSheetProtected(sheet)) return;
-  if (rangeHasLockedCell(sheet, extent)) {
+  const unlockedRangeIds = typeof messageOrUnlocked === 'string' ? undefined : messageOrUnlocked;
+  const message = typeof messageOrUnlocked === 'string'
+    ? messageOrUnlocked
+    : messageArg ?? PROTECTED_SHEET_MESSAGE;
+  if (rangeHasLockedCell(sheet, extent, unlockedRangeIds)) {
     throw new ProtectionError(message);
   }
 }

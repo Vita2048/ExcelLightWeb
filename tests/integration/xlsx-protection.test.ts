@@ -303,7 +303,21 @@ describe('OOXML protection round-trip', () => {
     expect(decode(partsLegacy.get('xl/worksheets/sheet1.xml'))).toContain(`password="${legacyHash}"`);
   });
 
-  it('reports unsupported protection extensions while retaining supported locks', async () => {
+  it('reports unsupported protection extensions while retaining supported locks and protectedRanges', async () => {
+    const sha512Pw = createProtectionPassword('range512', new Uint8Array(16).fill(1), 50);
+    const salt256 = new Uint8Array(16).fill(2);
+    const pwBytes256 = encodeUtf16Le('range256');
+    const combined256 = new Uint8Array(salt256.length + pwBytes256.length);
+    combined256.set(salt256, 0);
+    combined256.set(pwBytes256, salt256.length);
+    const sha256Pw = {
+      algorithm: 'SHA-256' as const,
+      hash: bytesToBase64(sha256(combined256)),
+      salt: bytesToBase64(salt256),
+      spinCount: 0,
+    };
+    const legacyHash = legacyExcelPasswordHash('rng123');
+
     const withProtectedRanges = await importXlsx(await packageOf({
       '[Content_Types].xml': contentTypes,
       'xl/_rels/workbook.xml.rels': workbookRels,
@@ -311,11 +325,52 @@ describe('OOXML protection round-trip', () => {
       'xl/styles.xml': baseStyles,
       'xl/worksheets/sheet1.xml': makeSheetXml(
         '',
-        '<protectedRanges><protectedRange name="Editable" sqref="A1:B2"/></protectedRanges><sheetProtection sheet="1"/>',
+        '<sheetProtection sheet="1"/>' +
+        '<protectedRanges>' +
+        '<protectedRange sqref="A1:B2 D4" name="OpenRange"/>' +
+        `<protectedRange algorithmName="SHA-512" hashValue="${sha512Pw.hash}" saltValue="${sha512Pw.salt}" spinCount="50" sqref="C1:C5" name="Pw512"/>` +
+        `<protectedRange algorithmName="SHA-256" hashValue="${sha256Pw.hash}" saltValue="${sha256Pw.salt}" spinCount="0" sqref="E1:E2" name="Pw256"/>` +
+        `<protectedRange password="${legacyHash}" sqref="F1" name="PwLegacy"/>` +
+        '</protectedRanges>',
       ),
     }));
-    expect(withProtectedRanges.report.has('protection')).toBe(true);
-    expect(withProtectedRanges.document.sheets[0]!.protection?.enabled).toBe(true);
+    expect(withProtectedRanges.report.has('protection')).toBe(false);
+    const importedSheet = withProtectedRanges.document.sheets[0]!;
+    expect(importedSheet.protection?.enabled).toBe(true);
+    expect(importedSheet.protectedRanges).toHaveLength(4);
+    expect(importedSheet.protectedRanges![0]!.title).toBe('OpenRange');
+    expect(importedSheet.protectedRanges![0]!.sqref).toEqual([
+      { row: 1, column: 1, rows: 2, columns: 2 },
+      { row: 4, column: 4, rows: 1, columns: 1 },
+    ]);
+    expect(verifyProtectionPassword('range512', importedSheet.protectedRanges![1]!.password!)).toBe(true);
+    expect(verifyProtectionPassword('range256', importedSheet.protectedRanges![2]!.password!)).toBe(true);
+    expect(verifyProtectionPassword('rng123', importedSheet.protectedRanges![3]!.password!)).toBe(true);
+
+    // Export and re-import round-trip preserves order and passwords without warnings
+    const expRanges = await writeXlsx(withProtectedRanges.document);
+    const expParts = await readProbeParts(expRanges.blob);
+    const sheetXml = decode(expParts.get('xl/worksheets/sheet1.xml'));
+    expect(sheetXml).toMatch(/<sheetProtection[^>]*\/><protectedRanges>.*<\/protectedRanges>/);
+    const reRanges = await importXlsx(expRanges.blob);
+    expect(reRanges.report.has('protection')).toBe(false);
+    expect(reRanges.document.sheets[0]!.protectedRanges).toHaveLength(4);
+    expect(verifyProtectionPassword('range512', reRanges.document.sheets[0]!.protectedRanges![1]!.password!)).toBe(true);
+    expect(verifyProtectionPassword('rng123', reRanges.document.sheets[0]!.protectedRanges![3]!.password!)).toBe(true);
+
+    // Windows/AD securityDescriptor still emits protection notice
+    const withSecurityDescriptor = await importXlsx(await packageOf({
+      '[Content_Types].xml': contentTypes,
+      'xl/_rels/workbook.xml.rels': workbookRels,
+      'xl/workbook.xml': makeWorkbookXml(),
+      'xl/styles.xml': baseStyles,
+      'xl/worksheets/sheet1.xml': makeSheetXml(
+        '',
+        '<sheetProtection sheet="1"/><protectedRanges><protectedRange name="AclRange" sqref="A1:A2" securityDescriptor="O:BAG:BAD:"/></protectedRanges>',
+      ),
+    }));
+    expect(withSecurityDescriptor.report.has('protection')).toBe(true);
+    expect(withSecurityDescriptor.document.sheets[0]!.protectedRanges).toHaveLength(1);
 
     const withFileSharing = await importXlsx(await packageOf({
       '[Content_Types].xml': contentTypes,
