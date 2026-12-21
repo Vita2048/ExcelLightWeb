@@ -130,13 +130,11 @@ interface CachedBodyState {
 
 const bodyCache = new WeakMap<HTMLCanvasElement, CachedBodyState>();
 
-function bodyKeysEqual(a: BodyCacheKey, b: BodyCacheKey): boolean {
+function bodySceneEqual(a: BodyCacheKey, b: BodyCacheKey): boolean {
   return a.pixelsWide === b.pixelsWide
     && a.pixelsHigh === b.pixelsHigh
     && a.ratio === b.ratio
     && a.sheet === b.sheet
-    && a.viewX === b.viewX
-    && a.viewY === b.viewY
     && a.viewWidth === b.viewWidth
     && a.viewHeight === b.viewHeight
     && a.rowAxis === b.rowAxis
@@ -160,6 +158,12 @@ function bodyKeysEqual(a: BodyCacheKey, b: BodyCacheKey): boolean {
     && a.frozenWidth === b.frozenWidth
     && a.rowHeaderWidth === b.rowHeaderWidth
     && a.theme === b.theme;
+}
+
+function bodyKeysEqual(a: BodyCacheKey, b: BodyCacheKey): boolean {
+  return a.viewX === b.viewX
+    && a.viewY === b.viewY
+    && bodySceneEqual(a, b);
 }
 
 function resolveTheme(canvas: HTMLCanvasElement, version: number | undefined): CachedTheme {
@@ -865,6 +869,107 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
     context.drawImage(entry.bodyCanvas, 0, 0);
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
     bodyBlitted = true;
+  } else if (currentKey && entry?.bodyCanvas && entry.bodyKey && bodySceneEqual(entry.bodyKey, currentKey)) {
+    const dx = currentKey.viewX - entry.bodyKey.viewX;
+    const dy = currentKey.viewY - entry.bodyKey.viewY;
+    const isSingleAxisScroll = (dx !== 0 && dy === 0) || (dy !== 0 && dx === 0);
+    const isAligned = Math.abs(dx * ratio - Math.round(dx * ratio)) < 1e-3
+      && Math.abs(dy * ratio - Math.round(dy * ratio)) < 1e-3;
+    const withinViewport = dx !== 0
+      ? Math.abs(dx) < width - splitX
+      : Math.abs(dy) < height - splitY;
+    const bodyCtx = (isSingleAxisScroll && frame.sheet.merges.length === 0 && isAligned && withinViewport)
+      ? entry.bodyCanvas.getContext('2d')
+      : null;
+    if (bodyCtx) {
+      let scrollOk = true;
+      if (dx !== 0) {
+        const dirtyStart = dx > 0 ? Math.max(splitX, width - dx - 2) : splitX;
+        const dirtyEnd = dx > 0 ? width : Math.min(width, splitX - dx + 2);
+        const nonFrozenColGroups = columnGroups.filter(g => g.tracks[0]!.index > frame.frozenColumns);
+        const firstDirtyCol = nonFrozenColGroups
+          .flatMap(g => g.tracks.filter(c => x(c) + c.size >= dirtyStart && x(c) <= dirtyEnd))[0];
+        if (dx > 0 && firstDirtyCol) {
+          for (const rowGroup of rowGroups) {
+            for (const row of rowGroup.tracks) {
+              const cell = findCell(frame.sheet, { row: row.index, column: firstDirtyCol.index });
+              const isBlank = !cell || (cell.content.kind === 'blank' && !(cell.spillKind === 'formula' && cell.cache));
+              if (!isBlank) continue;
+              const blockers = rowBlockersMap.get(row.index);
+              if (blockers?.some(blocker => blocker.column < firstDirtyCol.index)) {
+                scrollOk = false;
+                break;
+              }
+            }
+            if (!scrollOk) break;
+          }
+        }
+        if (scrollOk) {
+          const dxPx = Math.round(dx * ratio);
+          const splitXPx = Math.round(splitX * ratio);
+          const topPx = Math.round(top * ratio);
+          const wPx = pixelsWide - splitXPx;
+          const hPx = pixelsHigh - topPx;
+          const copyW = wPx - Math.abs(dxPx);
+          const srcX = dxPx > 0 ? splitXPx + dxPx : splitXPx;
+          const dstX = dxPx > 0 ? splitXPx : splitXPx - dxPx;
+          bodyCtx.setTransform(1, 0, 0, 1, 0, 0);
+          bodyCtx.drawImage(entry.bodyCanvas, srcX, topPx, copyW, hPx, dstX, topPx, copyW, hPx);
+          bodyCtx.setTransform(ratio, 0, 0, ratio, 0, 0);
+          bodyCtx.fillStyle = sheetColor;
+          bodyCtx.fillRect(dirtyStart, top, dirtyEnd - dirtyStart, height - top);
+          const maxPaneCol = frame.columnAxis.last?.index ?? frame.columns.at(-1)?.index ?? 1;
+          for (const rowGroup of rowGroups) for (const columnGroup of nonFrozenColGroups) {
+            const dirtyCols = columnGroup.tracks.filter(c => x(c) + c.size >= dirtyStart && x(c) <= dirtyEnd);
+            if (!dirtyCols.length) continue;
+            clip(bodyCtx, dirtyStart, rowGroup.start, dirtyEnd - dirtyStart, rowGroup.end - rowGroup.start);
+            drawPaneBody(bodyCtx, rowGroup.tracks, dirtyCols, false, columnGroup.start, columnGroup.end, frame.frozenColumns + 1, maxPaneCol);
+            bodyCtx.restore();
+          }
+        }
+      } else {
+        const dyPx = Math.round(dy * ratio);
+        const leftPx = Math.round(left * ratio);
+        const splitYPx = Math.round(splitY * ratio);
+        const wPx = pixelsWide - leftPx;
+        const hPx = pixelsHigh - splitYPx;
+        const copyH = hPx - Math.abs(dyPx);
+        const srcY = dyPx > 0 ? splitYPx + dyPx : splitYPx;
+        const dstY = dyPx > 0 ? splitYPx : splitYPx - dyPx;
+        const dirtyStart = dy > 0 ? Math.max(splitY, height - dy - 2) : splitY;
+        const dirtyEnd = dy > 0 ? height : Math.min(height, splitY - dy + 2);
+        bodyCtx.setTransform(1, 0, 0, 1, 0, 0);
+        bodyCtx.drawImage(entry.bodyCanvas, leftPx, srcY, wPx, copyH, leftPx, dstY, wPx, copyH);
+        bodyCtx.setTransform(ratio, 0, 0, ratio, 0, 0);
+        bodyCtx.fillStyle = sheetColor;
+        bodyCtx.fillRect(left, dirtyStart, width - left, dirtyEnd - dirtyStart);
+        const nonFrozenRowGroups = rowGroups.filter(g => g.tracks[0]!.index > frame.frozenRows);
+        for (const rowGroup of nonFrozenRowGroups) for (const columnGroup of columnGroups) {
+          const dirtyRows = rowGroup.tracks.filter(r => y(r) + r.size >= dirtyStart && y(r) <= dirtyEnd);
+          if (!dirtyRows.length) continue;
+          const isFrozenColPane = columnGroup.tracks[0]!.index <= frame.frozenColumns;
+          const minPaneCol = isFrozenColPane ? 1 : frame.frozenColumns + 1;
+          const maxPaneCol = isFrozenColPane
+            ? frame.frozenColumns
+            : (frame.columnAxis.last?.index ?? columnGroup.tracks.at(-1)!.index);
+          clip(bodyCtx, columnGroup.start, dirtyStart, columnGroup.end - columnGroup.start, dirtyEnd - dirtyStart);
+          drawPaneBody(bodyCtx, dirtyRows, columnGroup.tracks, false, columnGroup.start, columnGroup.end, minPaneCol, maxPaneCol);
+          bodyCtx.restore();
+        }
+      }
+      if (scrollOk) {
+        entry.bodyKey = currentKey;
+        entry.lastKey = currentKey;
+        context.setTransform(1, 0, 0, 1, 0, 0);
+        context.drawImage(entry.bodyCanvas, 0, 0);
+        context.setTransform(ratio, 0, 0, ratio, 0, 0);
+        bodyBlitted = true;
+      }
+    }
+    if (!bodyBlitted) {
+      entry.lastKey = currentKey;
+      entry.bodyKey = undefined;
+    }
   } else if (currentKey && entry?.lastKey && bodyKeysEqual(entry.lastKey, currentKey)) {
     const bodyCanvas = entry.bodyCanvas ?? document.createElement('canvas');
     if (bodyCanvas.width !== pixelsWide) bodyCanvas.width = pixelsWide;

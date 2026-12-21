@@ -28,8 +28,15 @@ export function usePythonExecution(session: WorkbookSession, locale: string,
     const instance = new MixedPythonScheduler(session, locale, setState,
       snapshot => callbacks.current.onSnapshot(snapshot), paused => callbacks.current.pauseNative(paused));
     scheduler.current = instance;
-    void instance.preloadRuntime();
+    const hasPython = session.active.sheets.some(s => s.cells.some(c => c.content.kind === 'python'));
+    let preloadTimer: number | undefined;
+    if (hasPython) {
+      void instance.preloadRuntime();
+    } else {
+      preloadTimer = window.setTimeout(() => { void instance.preloadRuntime(); }, 8000);
+    }
     return () => {
+      if (preloadTimer !== undefined) window.clearTimeout(preloadTimer);
       instance.dispose();
       if (scheduler.current === instance) scheduler.current = undefined;
     };

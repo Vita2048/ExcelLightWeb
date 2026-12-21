@@ -236,22 +236,22 @@ describe('drawWorksheet static body cache', () => {
     // Prime again on nextSheet.
     drawWorksheet(main.canvas, makeFrame(nextSheet, { row: 1, column: 3 }, { ...axes, staleCells, calculatingCells }));
 
-    // View changed -> invalidates.
+    // Large view jump (>= viewport height) -> invalidates instead of scroll-blitting.
     main.drawImage.mockClear();
     drawWorksheet(main.canvas, makeFrame(nextSheet, { row: 1, column: 3 }, {
       ...axes,
       staleCells,
       calculatingCells,
-      view: { x: 0, y: 20, width: 400, height: 200 },
+      view: { x: 0, y: 500, width: 400, height: 200 },
     }));
     expect(main.drawImage).not.toHaveBeenCalled();
 
-    // Prime again on scrolled view.
+    // Prime again on jumped view.
     drawWorksheet(main.canvas, makeFrame(nextSheet, { row: 1, column: 4 }, {
       ...axes,
       staleCells,
       calculatingCells,
-      view: { x: 0, y: 20, width: 400, height: 200 },
+      view: { x: 0, y: 500, width: 400, height: 200 },
     }));
 
     // Gridlines changed -> invalidates.
@@ -260,9 +260,60 @@ describe('drawWorksheet static body cache', () => {
       ...axes,
       staleCells,
       calculatingCells,
-      view: { x: 0, y: 20, width: 400, height: 200 },
+      view: { x: 0, y: 500, width: 400, height: 200 },
       gridlines: false,
     }));
     expect(main.drawImage).not.toHaveBeenCalled();
+  });
+
+  it('incrementally scroll-blits cached body on single-axis horizontal and vertical scrolls', () => {
+    const { offscreen } = installDomStubs();
+    const main = makeMockCanvas();
+    const base = emptySheet('sheet-1', 'Sheet1');
+    const cells: CellDocument[] = [];
+    let id = 1;
+    for (let row = 1; row <= 12; row++) {
+      for (let col = 1; col <= 8; col++) {
+        cells.push({
+          id: `c-${id++}`,
+          row,
+          column: col,
+          content: { kind: 'text', value: `R${row}C${col}` },
+        });
+      }
+    }
+    const sheet = ownDto({ ...base, cells });
+    const staleCells = new Set<string>();
+    const calculatingCells = new Set<string>();
+    const rowAxis = new GridAxis(100, gridMetrics.row, sheet.rows, 1, 0);
+    const columnAxis = new GridAxis(26, gridMetrics.column, sheet.columns, 1, 0);
+    const axes = { rowAxis, columnAxis, staleCells, calculatingCells };
+
+    // Prime body cache (2 paints at view 0,0).
+    drawWorksheet(main.canvas, makeFrame(sheet, { row: 1, column: 1 }, { ...axes, view: { x: 0, y: 0, width: 400, height: 200 } }));
+    drawWorksheet(main.canvas, makeFrame(sheet, { row: 1, column: 2 }, { ...axes, view: { x: 0, y: 0, width: 400, height: 200 } }));
+
+    // Scroll horizontally by 1 column (96 px).
+    main.drawImage.mockClear();
+    offscreen.ctx.drawImage.mockClear();
+    offscreen.fillText.mockClear();
+    drawWorksheet(main.canvas, makeFrame(sheet, { row: 1, column: 3 }, { ...axes, view: { x: gridMetrics.column, y: 0, width: 400, height: 200 } }));
+    expect(offscreen.ctx.drawImage).toHaveBeenCalledTimes(1);
+    expect(main.drawImage).toHaveBeenCalledTimes(1);
+    const hTexts = offscreen.fillText.mock.calls.map(call => call[0]);
+    expect(hTexts).toContain('R1C5');
+    expect(hTexts).not.toContain('R1C2');
+
+    // Scroll vertically by 1 row (26 px).
+    main.drawImage.mockClear();
+    offscreen.ctx.drawImage.mockClear();
+    offscreen.fillText.mockClear();
+    drawWorksheet(main.canvas, makeFrame(sheet, { row: 2, column: 3 }, { ...axes, view: { x: gridMetrics.column, y: gridMetrics.row, width: 400, height: 200 } }));
+    expect(offscreen.ctx.drawImage).toHaveBeenCalledTimes(1);
+    expect(main.drawImage).toHaveBeenCalledTimes(1);
+    const vTexts = offscreen.fillText.mock.calls.map(call => call[0]);
+    expect(vTexts).toContain('R8C2');
+    expect(vTexts).not.toContain('R2C2');
+    expect(vTexts).not.toContain('R3C2');
   });
 });
