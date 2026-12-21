@@ -22,11 +22,13 @@ import {
   type WorkbookDrawingsExport,
 } from './xlsx-drawings';
 import { buildHyperlinksXml, hyperlinkRelType, type BuiltHyperlinkRelationship } from './xlsx-hyperlinks';
+import { hasApproximateInkExport, inkContentType } from './xlsx-ink';
 import {
   writeSheetPageSetUpPrXml,
   writeSheetPageSetupXml,
   writeWorkbookPrintDefinedNamesXml,
 } from './xlsx-page-setup';
+import { writeSheetProtectionXml, writeWorkbookProtectionXml } from './xlsx-protection';
 import { writeSheetSparklines } from './xlsx-sparklines';
 import { createStyleWriter } from './xlsx-styles';
 import { escapeAttribute, escapeText } from './xlsx-xml';
@@ -82,9 +84,9 @@ export function inspectXlsxExport(document: WorkbookDocument): XlsxReport {
     report.add(exchangeCodes.charts,
       'Charts are omitted from XLSX export. Native .exlt retains live charts.');
   }
-  if (document.sheets.some(sheet => (sheet.inkStrokes?.length ?? 0) > 0)) {
+  if (hasApproximateInkExport(document)) {
     report.add(exchangeCodes.ink,
-      'Freehand ink annotations are omitted from XLSX export. Native .exlt retains all ink strokes.');
+      'Freehand ink effect brushes, pencil texture, or dashed strokes are exported as solid InkML strokes; native .exlt retains full ink styling.');
   }
   if (document.sheets.some(sheet => sheet.cells.some(cell => cell.requiresExternalCalculation))) {
     report.add(exchangeCodes.unsupportedFormulas,
@@ -406,6 +408,7 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
   const sheetPrInner = outlinePrXml + pageSetUpPrXml;
   const sheetPrXml = sheetPrInner ? `<sheetPr>${sheetPrInner}</sheetPr>` : '';
   const pageSetupXml = writeSheetPageSetupXml(sheet.pageSetup);
+  const sheetProtectionXml = writeSheetProtectionXml(sheet.protection);
 
   const defaultRowPoints = sheet.defaultRowHeight === undefined ? 15 : Math.min(maxRowPoints, sheet.defaultRowHeight * .75);
   const defaultColChars = sheet.defaultColumnWidth === undefined ? undefined :
@@ -423,6 +426,7 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
     sheetFormatPrXml +
     (columnsXml ? `<cols>${columnsXml}</cols>` : '') +
     `<sheetData>${rowsXml}</sheetData>` +
+    sheetProtectionXml +
     autoFilterXml +
     sortStateXml +
     (merges ? `<mergeCells count="${sheet.merges.length}">${merges}</mergeCells>` : '') +
@@ -463,13 +467,17 @@ function contentTypesXml(
       `<Override PartName="/xl/comments${sheetNum}.xml" ContentType="${commentsContentType}"/>`).join('') +
     drawingsExport.sheetDrawings.map(d =>
       `<Override PartName="/${escapeAttribute(d.drawingPath)}" ContentType="${drawingContentType}"/>`).join('') +
+    drawingsExport.inkParts.map(ink =>
+      `<Override PartName="/${escapeAttribute(ink.path)}" ContentType="${inkContentType}"/>`).join('') +
     '</Types>';
 }
 
 function workbookXml(document: WorkbookDocument): string {
   return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     `<workbook xmlns="${spreadsheetNamespace}" xmlns:r="${relationshipNamespace}">` +
-    '<workbookPr date1904="0"/><bookViews><workbookView activeTab="0"/></bookViews><sheets>' +
+    '<workbookPr date1904="0"/>' +
+    writeWorkbookProtectionXml(document.protection) +
+    '<bookViews><workbookView activeTab="0"/></bookViews><sheets>' +
     document.sheets.map((sheet, index) =>
       `<sheet name="${escapeAttribute(sheet.name)}" sheetId="${index + 1}" r:id="rId${index + 1}"/>`).join('') +
     '</sheets>' +
@@ -535,6 +543,9 @@ export async function writeXlsx(document: WorkbookDocument): Promise<XlsxExport>
     if (exportState.hasDynamicArrays) await writer.add('xl/metadata.xml', new TextReader(writeDynamicArrayMetadataXml()));
     for (const mediaPart of drawingsExport.mediaParts) {
       await writer.add(mediaPart.path, new Uint8ArrayReader(mediaPart.bytes));
+    }
+    for (const inkPart of drawingsExport.inkParts) {
+      await writer.add(inkPart.path, new TextReader(inkPart.xml));
     }
     for (const drawingPart of drawingsExport.sheetDrawings) {
       await writer.add(drawingPart.drawingPath, new TextReader(drawingPart.xml));

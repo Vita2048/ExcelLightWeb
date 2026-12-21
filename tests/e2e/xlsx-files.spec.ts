@@ -57,6 +57,7 @@ async function protectedXlsxBuffer(): Promise<Buffer> {
       '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
       '<sheetFormatPr defaultRowHeight="14.5"/>' +
       '<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Guarded</t></is></c></row></sheetData>' +
+      '<protectedRanges><protectedRange name="Editable" sqref="A1"/></protectedRanges>' +
       '<sheetProtection sheet="1"/></worksheet>',
     )],
   ]);
@@ -293,4 +294,110 @@ test('opens an XLSX sheet with view="pageLayout" directly in Page Layout view an
   await page.getByRole('navigation', { name: 'Worksheets' }).getByRole('button', { name: 'NormalTab' }).click();
   await expect(page.locator('.page-layout-view')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Normal', exact: true })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('round-trips XLSX sheet, workbook, and cell protection without loss report warnings', async ({ page }) => {
+  await disableFileSystemPickers(page);
+  await page.goto(appPath);
+  await expect(page.getByRole('grid')).toBeVisible();
+
+  const parts = new Map<string, Uint8Array<ArrayBuffer>>([
+    ['[Content_Types].xml', encodeXml(
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+      '<Default Extension="xml" ContentType="application/xml"/>' +
+      '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+      '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
+      '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+      '</Types>',
+    )],
+    ['xl/_rels/workbook.xml.rels', encodeXml(
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+      '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+      '</Relationships>',
+    )],
+    ['xl/styles.xml', encodeXml(
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      '<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>' +
+      '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>' +
+      '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
+      '<cellXfs count="3">' +
+      '<xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>' +
+      '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" applyProtection="1"><protection locked="0"/></xf>' +
+      '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" applyProtection="1"><protection hidden="1"/></xf>' +
+      '</cellXfs></styleSheet>',
+    )],
+    ['xl/workbook.xml', encodeXml(
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+      '<workbookPr date1904="0"/>' +
+      '<workbookProtection lockStructure="1"/>' +
+      '<sheets><sheet name="Protected" sheetId="1" r:id="rId1"/></sheets></workbook>',
+    )],
+    ['xl/worksheets/sheet1.xml', encodeXml(
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      '<sheetData>' +
+      '<row r="1">' +
+      '<c r="A1" t="inlineStr"><is><t>Locked</t></is></c>' +
+      '<c r="B1" s="1" t="inlineStr"><is><t>Editable</t></is></c>' +
+      '<c r="C1" s="2"><f>1+2</f><v>3</v></c>' +
+      '</row>' +
+      '</sheetData>' +
+      '<sheetProtection sheet="1" objects="1" scenarios="1"/>' +
+      '</worksheet>',
+    )],
+  ]);
+  const blob = await writeProbeParts(parts);
+  const buffer = Buffer.from(await blob.arrayBuffer());
+
+  await page.getByRole('tab', { name: 'File' }).click();
+  await chooseFile(page, { name: 'protected-roundtrip.xlsx', mimeType: xlsxMime, buffer });
+  await expect(page.getByRole('dialog', { name: 'XLSX import report' })).toHaveCount(0);
+  await expect(page.locator('.workbook-title')).toHaveText('protected-roundtrip');
+
+  // Review tab shows Unprotect Sheet and Unprotect Workbook active
+  await page.getByRole('tab', { name: 'Review' }).click();
+  await expect(page.getByRole('button', { name: 'Unprotect Sheet' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Unprotect Workbook' })).toBeVisible();
+
+  // Hidden formula cell C1 masks its formula in the formula bar
+  const nameBox = page.getByRole('textbox', { name: 'Name box' });
+  await nameBox.fill('C1');
+  await nameBox.press('Enter');
+  await expect(page.getByRole('textbox', { name: 'Formula bar' })).toHaveValue('');
+
+  // Locked cell A1 blocks editing
+  await nameBox.fill('A1');
+  await nameBox.press('Enter');
+  await page.keyboard.type('Nope');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('gridcell', { name: 'A1, Locked' })).toHaveAttribute('aria-label', 'A1, Locked');
+
+  // Unlocked cell B1 allows editing
+  await nameBox.fill('B1');
+  await nameBox.press('Enter');
+  await page.keyboard.type('Updated');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('gridcell', { name: 'B1, Updated' })).toHaveAttribute('aria-label', 'B1, Updated');
+
+  // Export back to XLSX and confirm protection XML is retained
+  await page.getByRole('tab', { name: 'File' }).click();
+  const downloadPromise = page.waitForEvent('download');
+  await page.getByRole('dialog', { name: 'File Home' }).getByRole('button', { name: 'Export', exact: true }).click();
+  await page.getByRole('dialog', { name: 'XLSX export report' }).getByRole('button', { name: 'Continue' }).click();
+  const download = await downloadPromise;
+  const savedPath = await download.path();
+  expect(savedPath).toBeTruthy();
+  const savedBytes = await readFile(savedPath!);
+  const exportedParts = await readProbeParts(new Blob([savedBytes]));
+  const decoder = new TextDecoder();
+  expect(decoder.decode(exportedParts.get('xl/workbook.xml'))).toContain('<workbookProtection lockStructure="1"/>');
+  expect(decoder.decode(exportedParts.get('xl/worksheets/sheet1.xml'))).toContain('<sheetProtection sheet="1" objects="1" scenarios="1"/>');
+  expect(decoder.decode(exportedParts.get('xl/styles.xml'))).toContain('<protection locked="0"/>');
+  expect(decoder.decode(exportedParts.get('xl/styles.xml'))).toContain('<protection hidden="1"/>');
 });

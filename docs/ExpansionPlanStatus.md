@@ -10,19 +10,18 @@ Live status tracker for [ExpansionPlan.md](ExpansionPlan.md). Update after every
 | **4.2** | Page Break Preview, Print Preview & Browser Print / Export to PDF | Done | `typecheck` exit 0; `vitest run` (`108/108` files, `2877` passed, `2` skipped, `0` failed); `npm run build` exit 0 (`73` files, `46.78 MiB` uncompressed / `34.29 MiB` gzip); Chromium E2E `page-layout`+`ribbon-parity`+`files` (`23/23` passed) + `print-preview` (`2/2` passed after Backstage focus restore) | 2026-12-20 |
 | **4.3** | OOXML Page Setup, Breaks & Print Titles Interchange (`xlsx-import.ts`, `xlsx-export.ts`) | Done | `typecheck` exit 0; `vitest run` (`109/109` files, `2890` passed, `2` skipped, `0` failed); `npm run build` exit 0 (`73` files, `46.85 MiB` uncompressed / `34.31 MiB` gzip); Chromium E2E `xlsx-files` (`3/3` passed) | 2026-12-20 |
 | **4.4** | Cell Protection Flags, Sheet & Workbook Protection Model, Commands & UI Enforcement (`Review → Protect`) | Done | `typecheck` exit 0; `vitest run` (`111/111` files, `2911` passed, `2` skipped, `0` failed); `npm run build` exit 0 (`73` files, `46.90 MiB` uncompressed / `34.33 MiB` gzip); Chromium E2E `protection`+`dynamic-arrays`+`ribbon-parity` (`12/12` passed) | 2026-12-21 |
-| **4.5** | OOXML `<sheetProtection>`, `<workbookProtection>` & Cell `<protection>` Round-Trip + Tier 4 Completion Gate | Pending | — | — |
+| **4.5** | OOXML `<sheetProtection>`, `<workbookProtection>` & Cell `<protection>` Round-Trip + Tier 4 Completion Gate | Done | `typecheck` exit 0; `vitest run` (`113/113` files, `2919` passed, `2` skipped, `0` failed); `npm run build` exit 0 (`73` files, `46.91 MiB` uncompressed / `34.33 MiB` gzip); `test:performance` (`8/8` passed); `test:worksheet` (`12/12` passed across Chromium, Firefox, and WebKit); Chromium E2E `page-layout`+`print-preview`+`protection`+`xlsx-files`+`ribbon-parity`+`editing` (`30/30` passed) | 2026-12-21 |
 
 ## Current Baseline
 
-Latest baseline recorded on **2026-12-21** (after Sprint 4.4 Cell Protection Flags, Sheet & Workbook Protection Model, Commands & UI Enforcement) for regression comparison:
+Latest baseline recorded on **2026-12-21** (after Sprint 4.5 OOXML Protection Round-Trip & Tier 4 Completion Gate) for regression comparison:
 
 - `npm run typecheck` -> exit 0
-- `node C:/Temp/ExcelLightWeb/node_modules/vitest/vitest.mjs run` -> exit 0 (`111/111` files: `2911` passed, `2` pre-existing skipped in `tests/parity/native-formulas.test.ts`, `0` failed)
-- `npm run build` -> exit 0 (`73` files, `46.90 MiB` uncompressed / `34.33 MiB` gzip)
-- Chromium E2E `protection`+`dynamic-arrays` -> exit 0 (`6/6` passed)
-- Prior Sprint 4.4 E2E (`ribbon-parity`, `xlsx-files`, `page-layout`, `appearance`) -> exit 0 (`19/19` passed)
-- Prior Sprint 4.2 E2E (`print-preview`, `page-layout`, `files`, not re-run in Sprint 4.4): `19/19` passed
-- Prior Tier 3 gate (`2026-12-18`, not re-run in Sprint 4.4): `npm run test:performance` (`8/8` passed), `npm run test:worksheet` (`12/12` passed across Chromium, Firefox, and WebKit)
+- `node C:/Temp/ExcelLightWeb/node_modules/vitest/vitest.mjs run` -> exit 0 (`113/113` files: `2919` passed, `2` pre-existing skipped in `tests/parity/native-formulas.test.ts`, `0` failed)
+- `npm run build` -> exit 0 (`73` files, `46.91 MiB` uncompressed / `34.33 MiB` gzip)
+- `npm run test:performance` -> exit 0 (`8/8` passed)
+- `npm run test:worksheet` -> exit 0 (`12/12` passed across Chromium, Firefox, and WebKit)
+- Chromium E2E `page-layout`+`print-preview`+`protection`+`xlsx-files`+`ribbon-parity`+`editing` -> exit 0 (`30/30` passed)
 
 ## Open Risks
 

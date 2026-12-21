@@ -40,6 +40,7 @@ import {
   readSheetPageSetup,
   type SheetDefinedPrint,
 } from './xlsx-page-setup';
+import { readSheetProtection, readWorkbookProtection } from './xlsx-protection';
 import { readSheetSparklines } from './xlsx-sparklines';
 import { readOoxmlRichText, readStyles, type OoxmlRichText } from './xlsx-styles';
 import { readThemeColors } from './xlsx-colors';
@@ -62,6 +63,7 @@ const drawingPart = /^xl\/drawings\/[^/]+\.xml$/iu;
 const vmlDrawingPart = /^xl\/drawings\/[^/]+\.vml$/iu;
 const commentsPart = /^xl\/comments[^/]*\.xml$/iu;
 const drawingRelsPart = /^xl\/drawings\/_rels\/[^/]+\.rels$/iu;
+const inkPart = /^xl\/ink\/[^/]+\.xml$/iu;
 const chartPart = /^xl\/charts\/chart[^/]*\.xml$/iu;
 const metadataPart = /^xl\/metadata[^/]*\.xml$/iu;
 const themePart = /^xl\/theme\/[^/]+\.xml$/iu;
@@ -84,7 +86,7 @@ function isWantedPart(name: string): boolean {
     lower === 'xl/_rels/workbook.xml.rels' || lower === 'xl/sharedstrings.xml' ||
     lower === 'xl/styles.xml' || themePart.test(name) || metadataPart.test(name) || worksheetPart.test(name) ||
     tablePart.test(name) || pivotTablePart.test(name) || pivotRelsPart.test(name) || pivotCacheDefPart.test(name) ||
-    drawingPart.test(name) || vmlDrawingPart.test(name) || commentsPart.test(name) || drawingRelsPart.test(name) || chartPart.test(name) ||
+    drawingPart.test(name) || vmlDrawingPart.test(name) || commentsPart.test(name) || drawingRelsPart.test(name) || inkPart.test(name) || chartPart.test(name) ||
     lower.startsWith('xl/media/') ||
     lower.endsWith('.rels') && lower.startsWith('xl/worksheets/_rels/');
 }
@@ -757,7 +759,7 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
         levels: resolvedFilter.sortLevels,
       }
     : undefined);
-  if (firstChild(raw, 'sheetProtection')) report.add(exchangeCodes.protection, 'Worksheet protection is not retained.');
+  const protection = readSheetProtection(raw, report);
   if (firstChild(raw, 'controls')) {
     report.add(exchangeCodes.drawings,
       'Unsupported drawing constructs (SmartArt, ActiveX, 3D/WordArt effects, or unsupported media formats) were omitted.');
@@ -794,6 +796,7 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
     ...(sparklineGroups.length > 0 ? { sparklineGroups } : {}),
     ...(hyperlinks.length > 0 ? { hyperlinks } : {}),
     ...(pageSetup ? { pageSetup } : {}),
+    ...(protection ? { protection } : {}),
   };
 }
 
@@ -1597,12 +1600,14 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
     return comments.length > 0 ? { ...baseSheet, comments } : baseSheet;
   });
 
+  const workbookProtection = readWorkbookProtection(workbook.root, report);
   const baseDocument: WorkbookDocument = {
     id: makeId(),
     formatVersion: 1,
     dateSystem: '1900',
     sheets,
     names: allNames,
+    ...(workbookProtection ? { protection: workbookProtection } : {}),
   };
 
   const { document: withPivotsDoc, importedPivotParts } = importPivotTables(baseDocument, sheetMetas, parts, styles, makeId);

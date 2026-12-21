@@ -31,6 +31,13 @@ import {
 } from '../../core/drawing';
 import { isFontFamily } from '../../core/formats/appearance';
 import { hyperlinkLimits, isValidHyperlinkTarget } from '../../core/hyperlink';
+import { inkLimits, inkStrokeBounds, type InkStroke } from '../../core/ink';
+import {
+  buildInkContentPartXml,
+  buildInkMlXml,
+  customXmlRelType,
+  parseInkMlPart,
+} from './xlsx-ink';
 import {
   isValidConnectorArrowHead,
   isValidShapePreset,
@@ -191,10 +198,16 @@ export interface ExportedMediaPart {
   readonly bytes: Uint8Array;
 }
 
+export interface ExportedInkPart {
+  readonly path: string;
+  readonly xml: string;
+}
+
 export interface WorkbookDrawingsExport {
   readonly sheetDrawings: readonly ExportedDrawingSheetPart[];
   readonly mediaParts: readonly ExportedMediaPart[];
   readonly mediaExtensions: readonly { readonly extension: string; readonly mimeType: MediaMimeType }[];
+  readonly inkParts: readonly ExportedInkPart[];
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -1299,6 +1312,17 @@ export function importDrawings(
 
   const existingMedia = [...(document.media ?? [])];
   const existingDrawings = [...(document.drawings ?? [])];
+  const inkStrokesBySheetId = new Map<DocumentId, InkStroke[]>();
+  const inkPointsCountBySheetId = new Map<DocumentId, number>();
+  for (const s of document.sheets) {
+    if (s.inkStrokes?.length) {
+      inkStrokesBySheetId.set(s.id, [...s.inkStrokes]);
+      inkPointsCountBySheetId.set(
+        s.id,
+        s.inkStrokes.reduce((sum, st) => sum + st.points.length, 0),
+      );
+    }
+  }
   const mediaByPartKey = new Map<string, MediaAsset>();
   const usedDrawingNames = new Set(existingDrawings.map(d => ordinalNameKey(d.name.trim())));
 
@@ -1834,7 +1858,8 @@ export function importDrawings(
           el.localName === 'sp' ||
           el.localName === 'cxnSp' ||
           el.localName === 'grpSp' ||
-          el.localName === 'graphicFrame');
+          el.localName === 'graphicFrame' ||
+          el.localName === 'AlternateContent');
 
         if (!bounds || contentChildren.length === 0) {
           allNonChartImported = false;
@@ -1843,6 +1868,58 @@ export function importDrawings(
         }
 
         for (const child of contentChildren) {
+          if (child.localName === 'AlternateContent') {
+            const choiceEl = firstChild(child, 'Choice');
+            const contentPartEl = firstChild(choiceEl, 'contentPart');
+            const cpRid = relIdAttr(contentPartEl, 'id');
+            const cpRel = cpRid ? relMap.get(cpRid) : undefined;
+            const inkBytes = cpRel && !cpRel.external ? parts.get(cpRel.target.toLowerCase()) : undefined;
+            if (inkBytes && cpRel && cpRel.target.toLowerCase().startsWith('xl/ink/')) {
+              const nvContentPartPr = firstChild(contentPartEl, 'nvContentPartPr');
+              const cNvPr = firstChild(nvContentPartPr, 'cNvPr');
+              const currentStrokes = inkStrokesBySheetId.get(sheetMeta.id) ?? [];
+              const currentPoints = inkPointsCountBySheetId.get(sheetMeta.id) ?? 0;
+              const name = attr(cNvPr, 'name');
+              const altText = attr(cNvPr, 'descr');
+              const hidden = Boolean(cNvPr && isTruthyAttribute(cNvPr, 'hidden'));
+              const parsedStrokes = parseInkMlPart(
+                inkBytes,
+                bounds.rect,
+                {
+                  ...(name ? { name } : {}),
+                  ...(altText ? { altText } : {}),
+                  ...(hidden ? { hidden } : {}),
+                  zIndex: nextZIndex++,
+                  remainingStrokes: Math.max(0, inkLimits.maxStrokesPerSheet - currentStrokes.length),
+                  remainingPoints: Math.max(0, inkLimits.maxTotalPointsPerSheet - currentPoints),
+                },
+                makeId,
+              );
+              if (parsedStrokes && parsedStrokes.length > 0) {
+                const updated = [...currentStrokes, ...parsedStrokes];
+                inkStrokesBySheetId.set(sheetMeta.id, updated);
+                inkPointsCountBySheetId.set(
+                  sheetMeta.id,
+                  currentPoints + parsedStrokes.reduce((sum, st) => sum + st.points.length, 0),
+                );
+                // Mark any paired <mc:Fallback> raster image as accounted for so no spurious warning fires.
+                const fallbackEl = firstChild(child, 'Fallback');
+                for (const blip of descendantElements(fallbackEl ?? child, 'blip')) {
+                  if (fallbackEl) {
+                    const fbRid = relIdAttr(blip, 'embed');
+                    const fbRel = fbRid ? relMap.get(fbRid) : undefined;
+                    if (fbRel && !fbRel.external) {
+                      importedMediaParts.add(fbRel.target.toLowerCase());
+                    }
+                  }
+                }
+                continue;
+              }
+            }
+            allNonChartImported = false;
+            hasUnsupportedDrawings = true;
+            continue;
+          }
           if (child.localName === 'graphicFrame') {
             const graphicData = descendantElements(child, 'graphicData')[0];
             const uri = (attr(graphicData, 'uri') ?? '').toLowerCase();
@@ -1873,9 +1950,17 @@ export function importDrawings(
     }
   }
 
+  const updatedSheets = inkStrokesBySheetId.size > 0
+    ? document.sheets.map(sheet => {
+        const strokes = inkStrokesBySheetId.get(sheet.id);
+        return strokes && strokes.length > 0 ? { ...sheet, inkStrokes: strokes } : sheet;
+      })
+    : document.sheets;
+
   return {
     document: {
       ...document,
+      sheets: updatedSheets,
       ...(existingMedia.length > 0 ? { media: existingMedia } : {}),
       ...(existingDrawings.length > 0 ? { drawings: existingDrawings } : {}),
     },
@@ -2083,9 +2168,13 @@ function buildTxBodyXml(shape: ShapeObject): string {
 
 export function buildWorkbookDrawingsExport(document: WorkbookDocument): WorkbookDrawingsExport {
   const drawings = document.drawings ?? [];
-  if (drawings.length === 0) {
-    return { sheetDrawings: [], mediaParts: [], mediaExtensions: [] };
+  const hasAnyInk = document.sheets.some(sheet => (sheet.inkStrokes?.length ?? 0) > 0);
+  if (drawings.length === 0 && !hasAnyInk) {
+    return { sheetDrawings: [], mediaParts: [], mediaExtensions: [], inkParts: [] };
   }
+
+  const inkParts: ExportedInkPart[] = [];
+  let nextInkNum = 1;
 
   const mediaById = new Map((document.media ?? []).map(m => [m.id, m]));
   const mediaPartMap = new Map<string, { readonly path: string; readonly extension: string; readonly mimeType: MediaMimeType; readonly bytes: Uint8Array }>();
@@ -2115,7 +2204,9 @@ export function buildWorkbookDrawingsExport(document: WorkbookDocument): Workboo
     const sheetItems = drawings
       .filter(d => d.placement.sheetId === sheet.id)
       .sort((a, b) => (a.placement.zIndex ?? 0) - (b.placement.zIndex ?? 0));
-    if (sheetItems.length === 0) return;
+    const sheetInk = [...(sheet.inkStrokes ?? [])]
+      .sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0));
+    if (sheetItems.length === 0 && sheetInk.length === 0) return;
 
     const drawingNumber = nextDrawingNum++;
     const drawingPath = `xl/drawings/drawing${drawingNumber}.xml`;
@@ -2398,6 +2489,27 @@ export function buildWorkbookDrawingsExport(document: WorkbookDocument): Workboo
       anchorsXml.push(wrapAnchor(rendered.xml, rendered.bounds, item.placement.mode ?? 'moveAndSize'));
     }
 
+    for (const stroke of sheetInk) {
+      const inkNum = nextInkNum++;
+      const inkPath = `xl/ink/ink${inkNum}.xml`;
+      const rId = `rId${nextRelNum++}`;
+      const shapeId = nextShapeNum++;
+      const bounds = inkStrokeBounds(stroke);
+      inkParts.push({ path: inkPath, xml: buildInkMlXml(stroke) });
+      rels.push(
+        `<Relationship Id="${rId}" Type="${customXmlRelType}" Target="../ink/ink${inkNum}.xml"/>`,
+      );
+      const cpXml = buildInkContentPartXml(rId, shapeId, stroke, bounds);
+      const endX = bounds.x + bounds.width;
+      const endY = bounds.y + bounds.height;
+      anchorsXml.push(
+        `<xdr:twoCellAnchor editAs="oneCell">` +
+        `${buildMarkerXml('xdr:from', bounds.x, bounds.y, axis)}` +
+        `${buildMarkerXml('xdr:to', endX, endY, axis)}` +
+        `${cpXml}<xdr:clientData/></xdr:twoCellAnchor>`,
+      );
+    }
+
     const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
       `<xdr:wsDr xmlns:xdr="${xdrNamespace}" xmlns:a="${aNamespace}" xmlns:r="${relationshipNamespace}">` +
       anchorsXml.join('') +
@@ -2429,5 +2541,5 @@ export function buildWorkbookDrawingsExport(document: WorkbookDocument): Workboo
     mimeType,
   }));
 
-  return { sheetDrawings, mediaParts, mediaExtensions };
+  return { sheetDrawings, mediaParts, mediaExtensions, inkParts };
 }

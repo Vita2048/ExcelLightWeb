@@ -194,6 +194,7 @@ it('reports every omitted workbook object family it can detect', async () => {
   const sheet = worksheetXml('<row r="1"><c r="A1"><v>1</v></c></row>',
     '<pane xSplit="1" ySplit="1" topLeftCell="B2" activePane="bottomRight" state="split"/>').replace('</worksheet>',
     '<autoFilter ref="A1:B2"><filterColumn colId="0"><dynamicFilter type="thisQuarter"/></filterColumn></autoFilter>' +
+    '<protectedRanges><protectedRange name="Editable" sqref="A1"/></protectedRanges>' +
     '<sheetProtection sheet="1"/>' +
     '<dataValidations count="1"><dataValidation sqref="A1"><whole/></dataValidation></dataValidations>' +
     '<conditionalFormatting sqref="A1"><cfRule type="cellIs" priority="1"/></conditionalFormatting>' +

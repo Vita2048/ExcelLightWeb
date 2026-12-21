@@ -256,6 +256,7 @@ interface XfRecord {
   readonly borderId: number;
   readonly numFmtId: number;
   readonly alignment?: Element;
+  readonly protection?: Element;
 }
 
 export function readDxfElement(element: Element, report: XlsxReport,
@@ -353,13 +354,20 @@ export function readStyles(
   const fonts = childElements(firstChild(root, 'fonts'), 'font').map(font => readFont(font, report, colorContext));
   const fills = childElements(firstChild(root, 'fills'), 'fill').map(fill => readFill(fill, report, colorContext));
   const borders = childElements(firstChild(root, 'borders'), 'border').map(border => readBorder(border, report, colorContext));
-  const xfs: XfRecord[] = childElements(firstChild(root, 'cellXfs'), 'xf').map(xf => ({
-    fontId: numericAttribute(xf, 'fontId', 0),
-    fillId: numericAttribute(xf, 'fillId', 0),
-    borderId: numericAttribute(xf, 'borderId', 0),
-    numFmtId: numericAttribute(xf, 'numFmtId', 0),
-    ...(firstChild(xf, 'alignment') ? { alignment: firstChild(xf, 'alignment')! } : {}),
-  }));
+  const xfs: XfRecord[] = childElements(firstChild(root, 'cellXfs'), 'xf').map(xf => {
+    const applyProtection = attr(xf, 'applyProtection');
+    const protection = applyProtection === '0' || applyProtection === 'false'
+      ? undefined
+      : firstChild(xf, 'protection');
+    return {
+      fontId: numericAttribute(xf, 'fontId', 0),
+      fillId: numericAttribute(xf, 'fillId', 0),
+      borderId: numericAttribute(xf, 'borderId', 0),
+      numFmtId: numericAttribute(xf, 'numFmtId', 0),
+      ...(firstChild(xf, 'alignment') ? { alignment: firstChild(xf, 'alignment')! } : {}),
+      ...(protection ? { protection } : {}),
+    };
+  });
 
   const cached = new Map<number, CellStyle | undefined>();
   const numberFormatForId = (numFmtId: number | undefined, warn = false): string | undefined => {
@@ -393,6 +401,9 @@ export function readStyles(
     const horizontal = attr(alignment, 'horizontal');
     const vertical = attr(alignment, 'vertical');
     const readingOrder = attr(alignment, 'readingOrder');
+    const protection = xf.protection;
+    const lockedAttr = attr(protection, 'locked');
+    const hiddenAttr = attr(protection, 'hidden');
     const textRotationRaw = alignment ? numericAttribute(alignment, 'textRotation', 0) : 0;
     const textRotation = textRotationRaw === 255 ? 255 : textRotationRaw > 90 ? 90 - textRotationRaw : textRotationRaw;
     const indent = alignment ? numericAttribute(alignment, 'indent', 0) : 0;
@@ -426,6 +437,8 @@ export function readStyles(
       ...(readingOrder === '1' ? { readingOrder: 'ltr' } : readingOrder === '2' ? { readingOrder: 'rtl' } : {}),
       ...(attr(alignment, 'justifyLastLine') === '1' || attr(alignment, 'justifyLastLine') === 'true'
         ? { justifyLastLine: true } : {}),
+      ...(lockedAttr === '0' || lockedAttr === 'false' ? { locked: false } : {}),
+      ...(hiddenAttr === '1' || hiddenAttr === 'true' ? { hidden: true } : {}),
     };
     const result = Object.keys(style).length > 0 ? style : undefined;
     if (font?.shadow) report.add(exchangeCodes.fontEffects, 'Unsupported font effects are omitted.');
@@ -737,6 +750,14 @@ export function createStyleWriter(): StyleWriter {
     return parts.length ? `<alignment ${parts.join(' ')}/>` : '';
   };
 
+  const protectionXml = (style: CellStyle): string => {
+    const parts: string[] = [];
+    if (style.locked === false) parts.push('locked="0"');
+    else if (style.locked === true) parts.push('locked="1"');
+    if (style.hidden === true) parts.push('hidden="1"');
+    return parts.length ? `<protection ${parts.join(' ')}/>` : '';
+  };
+
   const indexOf = (style: CellStyle | undefined): number => {
     if (!style || Object.keys(style).length === 0) return 0;
     const key = JSON.stringify(style);
@@ -747,11 +768,15 @@ export function createStyleWriter(): StyleWriter {
     const fill = fillId(style);
     const border = borderId(style);
     const alignment = alignmentXml(style);
+    const protection = protectionXml(style);
+    const children = alignment + protection;
     const id = xfs.length;
     xfs.push(`<xf numFmtId="${numFmtId}" fontId="${font}" fillId="${fill}" borderId="${border}" xfId="0"` +
       (numFmtId ? ' applyNumberFormat="1"' : '') + (font ? ' applyFont="1"' : '') +
       (fill ? ' applyFill="1"' : '') + (border ? ' applyBorder="1"' : '') +
-      (alignment ? ' applyAlignment="1">' + alignment + '</xf>' : '/>'));
+      (alignment ? ' applyAlignment="1"' : '') +
+      (protection ? ' applyProtection="1"' : '') +
+      (children ? '>' + children + '</xf>' : '/>'));
     xfIndex.set(key, id);
     return id;
   };
