@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import type { EditRange, PasteSpecialOptions } from '../application/editing-commands';
 import { applyNumberFormat, type NumberFormatChange } from '../application/number-format-command';
 import { changeAlignment, mergeState, proposeMerge, type AlignmentAction, type AlignmentPatch, type MergeMode } from '../application/alignment-commands';
@@ -6970,10 +6970,23 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onOpenOutlineSettings: () => ribbonLatest.current.onOpenOutlineSettings(),
     onFocusGrid: () => ribbonLatest.current.onFocusGrid(),
   }), []);
-  const pageLayoutRibbonProps: PageLayoutRibbonProps = useMemo(() => ({
-    pageSetup: sheet.pageSetup,
-    locale,
-    view,
+  const pageLayoutCallbacksRef = useRef({
+    onView: (_patch: Partial<SheetView>) => {},
+    onOrientation: (_orientation: 'portrait' | 'landscape') => {},
+    onPaperSize: (_paperSize: Parameters<typeof setPaperSize>[2]) => {},
+    onMargins: (_margins: Parameters<typeof setPageMargins>[2]) => {},
+    onScaleMode: (_scaleMode: Parameters<typeof setPageScaleMode>[2], _preserveFocus?: boolean) => {},
+    onSetPrintArea: () => {},
+    onClearPrintArea: () => {},
+    onInsertBreak: () => {},
+    onRemoveBreak: () => {},
+    onResetAllBreaks: () => {},
+    onTogglePrintGridlines: (_checked: boolean) => {},
+    onTogglePrintHeadings: (_checked: boolean) => {},
+    onOpenPageSetup: (_tab: PageSetupDialogTab) => {},
+    onFocusGrid: () => {},
+  });
+  pageLayoutCallbacksRef.current = {
     onView: patch => {
       if (patch.workbookView !== undefined) {
         sheetWorkbookViewsRef.current.set(activeSheetIdRef.current, patch.workbookView);
@@ -7066,7 +7079,26 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       setPageSetupDialog({ tab });
     },
     onFocusGrid: scheduleFocusGrid,
-  }), [sheet.pageSetup, sheet.id, view, session, python, editing, applyStructure, ranges, scheduleFocusGrid]);
+  };
+  const pageLayoutRibbonProps: PageLayoutRibbonProps = useMemo(() => ({
+    pageSetup: sheet.pageSetup,
+    locale,
+    view,
+    onView: patch => pageLayoutCallbacksRef.current.onView(patch),
+    onOrientation: orientation => pageLayoutCallbacksRef.current.onOrientation(orientation),
+    onPaperSize: paperSize => pageLayoutCallbacksRef.current.onPaperSize(paperSize),
+    onMargins: margins => pageLayoutCallbacksRef.current.onMargins(margins),
+    onScaleMode: (scaleMode, preserveFocus) => pageLayoutCallbacksRef.current.onScaleMode(scaleMode, preserveFocus),
+    onSetPrintArea: () => pageLayoutCallbacksRef.current.onSetPrintArea(),
+    onClearPrintArea: () => pageLayoutCallbacksRef.current.onClearPrintArea(),
+    onInsertBreak: () => pageLayoutCallbacksRef.current.onInsertBreak(),
+    onRemoveBreak: () => pageLayoutCallbacksRef.current.onRemoveBreak(),
+    onResetAllBreaks: () => pageLayoutCallbacksRef.current.onResetAllBreaks(),
+    onTogglePrintGridlines: checked => pageLayoutCallbacksRef.current.onTogglePrintGridlines(checked),
+    onTogglePrintHeadings: checked => pageLayoutCallbacksRef.current.onTogglePrintHeadings(checked),
+    onOpenPageSetup: tab => pageLayoutCallbacksRef.current.onOpenPageSetup(tab),
+    onFocusGrid: () => pageLayoutCallbacksRef.current.onFocusGrid(),
+  }), [sheet.pageSetup, locale, view]);
 
   const outlineRibbonProps = useMemo(() => ({
     subtotalDisabled: activeTable !== undefined,
@@ -7373,22 +7405,21 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onToggleWatchWindow: () => auditingCallbacksRef.current.onToggleWatchWindow(),
   }), [auditArrows.length, circularReferences, watchWindowOpen]);
 
-  const commentsRibbonProps = useMemo<ReviewCommentsRibbonProps>(() => {
-    const anchor = resolveCommentAnchor(sheet, selection.anchor);
-    const activeComment = findCommentAt(sheet, anchor);
-    return {
-      activeHasComment: Boolean(activeComment),
-      selectionHasComment: hasCommentInExtents(sheet, selectedCellExtents()),
-      sheetHasComments: Boolean(sheet.comments?.length),
-      showAllComments,
-      onNewOrEditComment: () => commentCallbacksRef.current.onNewOrEditComment(),
-      onDeleteComment: () => commentCallbacksRef.current.onDeleteComment(),
-      onPreviousComment: () => commentCallbacksRef.current.onPreviousComment(),
-      onNextComment: () => commentCallbacksRef.current.onNextComment(),
-      onToggleCommentVisible: () => commentCallbacksRef.current.onToggleCommentVisible(),
-      onToggleShowAllComments: () => commentCallbacksRef.current.onToggleShowAllComments(),
-    };
-  }, [sheet, selection, showAllComments]);
+  const sheetHasComments = Boolean(sheet.comments?.length);
+  const activeHasComment = sheetHasComments && Boolean(findCommentAt(sheet, resolveCommentAnchor(sheet, selection.anchor)));
+  const selectionHasComment = sheetHasComments && hasCommentInExtents(sheet, selectedCellExtents());
+  const commentsRibbonProps = useMemo<ReviewCommentsRibbonProps>(() => ({
+    activeHasComment,
+    selectionHasComment,
+    sheetHasComments,
+    showAllComments,
+    onNewOrEditComment: () => commentCallbacksRef.current.onNewOrEditComment(),
+    onDeleteComment: () => commentCallbacksRef.current.onDeleteComment(),
+    onPreviousComment: () => commentCallbacksRef.current.onPreviousComment(),
+    onNextComment: () => commentCallbacksRef.current.onNextComment(),
+    onToggleCommentVisible: () => commentCallbacksRef.current.onToggleCommentVisible(),
+    onToggleShowAllComments: () => commentCallbacksRef.current.onToggleShowAllComments(),
+  }), [activeHasComment, selectionHasComment, sheetHasComments, showAllComments]);
 
   const pivotRibbonProps = useMemo(() => (
     activePivot
@@ -7908,10 +7939,12 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     selectedDrawings,
     selectedFloatingRefs.length,
   ]);
-  const drawRibbonProps: DrawRibbonProps = {
-    activeTool: drawTool,
-    activePenSlotId,
-    penSlots,
+  const drawCallbacksRef = useRef({
+    onSelectTool: (_tool: DrawRibbonProps['activeTool']) => {},
+    onSelectPenSlot: (_slotId: string) => {},
+    onUpdatePenSlot: (_slotId: string, _patch: Parameters<DrawRibbonProps['onUpdatePenSlot']>[1]) => {},
+  });
+  drawCallbacksRef.current = {
     onSelectTool: tool => {
       setPendingDrawTool(undefined);
       setSelectObjectsMode(false);
@@ -7937,6 +7970,40 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       setPenSlots(cur => cur.map(s => (s.id === slotId ? { ...s, ...patch } : s)));
     },
   };
+  const drawRibbonProps = useMemo<DrawRibbonProps>(() => ({
+    activeTool: drawTool,
+    activePenSlotId,
+    penSlots,
+    onSelectTool: tool => drawCallbacksRef.current.onSelectTool(tool),
+    onSelectPenSlot: slotId => drawCallbacksRef.current.onSelectPenSlot(slotId),
+    onUpdatePenSlot: (slotId, patch) => drawCallbacksRef.current.onUpdatePenSlot(slotId, patch),
+  }), [drawTool, activePenSlotId, penSlots]);
+
+  const dataValidationCallbacksRef = useRef({
+    onOpenDialog: () => {},
+    onCircleInvalid: () => {},
+    onClearCircles: () => {},
+  });
+  dataValidationCallbacksRef.current = {
+    onOpenDialog: openDataValidationDialog,
+    onCircleInvalid: handleCircleInvalidData,
+    onClearCircles: handleClearValidationCircles,
+  };
+  const dataValidationCirclesVisible = validationCircleSheets.has(sheet.id);
+  const dataValidationRibbonProps = useMemo(() => ({
+    circlesVisible: dataValidationCirclesVisible,
+    onOpenDialog: () => dataValidationCallbacksRef.current.onOpenDialog(),
+    onCircleInvalid: () => dataValidationCallbacksRef.current.onCircleInvalid(),
+    onClearCircles: () => dataValidationCallbacksRef.current.onClearCircles(),
+  }), [dataValidationCirclesVisible]);
+
+  const handleExitDrawTab = useCallback(() => setDrawTool('select'), []);
+  const toggleSelectionPaneRef = useRef(handleToggleSelectionPane);
+  toggleSelectionPaneRef.current = handleToggleSelectionPane;
+  const stableToggleSelectionPane = useCallback(() => toggleSelectionPaneRef.current(), []);
+  const toggleSelectObjectsRef = useRef(handleToggleSelectObjects);
+  toggleSelectObjectsRef.current = handleToggleSelectObjects;
+  const stableToggleSelectObjects = useCallback(() => toggleSelectObjectsRef.current(), []);
   const activeCell = findCell(sheet, selection.anchor);
   const activeStyle = resolvedCellStyle(sheet, selection.anchor, activeCell);
   const hasRichDraft = Boolean(
@@ -8057,11 +8124,11 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         {...(shapeRibbonProps && { shapeRibbon: shapeRibbonProps })}
         drawRibbon={drawRibbonProps}
         pageLayout={pageLayoutRibbonProps}
-        onExitDrawTab={() => setDrawTool('select')}
+        onExitDrawTab={handleExitDrawTab}
         selectionPaneOpen={selectionPaneOpen}
-        onToggleSelectionPane={handleToggleSelectionPane}
+        onToggleSelectionPane={stableToggleSelectionPane}
         selectObjectsMode={selectObjectsMode}
-        onToggleSelectObjects={handleToggleSelectObjects}
+        onToggleSelectObjects={stableToggleSelectObjects}
         {...(pivotRibbonProps && { pivotRibbon: pivotRibbonProps })}
         {...(view.workbookView === 'pageLayout' && headerFooterEdit ? {
           headerFooterRibbon: ((): HeaderFooterRibbonProps => {
@@ -8119,12 +8186,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         onTextToColumns={ribbonHandlers.onTextToColumns}
         outline={outlineRibbonProps}
         conditionalFormatting={conditionalFormattingRibbon}
-        dataValidation={{
-          circlesVisible: validationCircleSheets.has(sheet.id),
-          onOpenDialog: openDataValidationDialog,
-          onCircleInvalid: handleCircleInvalidData,
-          onClearCircles: handleClearValidationCircles,
-        }}
+        dataValidation={dataValidationRibbonProps}
         comments={commentsRibbonProps}
         auditing={auditingRibbonProps}
       />

@@ -17,6 +17,7 @@ Tiers 1–3 are complete. Later tiers stay high-level until scheduled.
    - **Threaded Comments (`xl/threadedComments/*.xml`)**: Modern reply threads and `@mentions` alongside existing Classic Notes (`F40`).
    - **CSV / TSV Import & Export**: Delimiter/encoding/locale wizard *(requires explicitly lifting the CSV exclusion in [Features.md](Features.md) when scheduled)*.
    - **True 3D Drawing Effects & Extrusion Rendering**: Parametric 3D shape/picture model (`extrusionH`, top/bottom bevel dimensions, contour, 11 materials, 17 light rigs, camera FOV/X-Y-Z rotation), 2D-to-3D mesh/bevel extrusion, shared WebGL2 shading/compositing renderer, full `3-D Format` / `3-D Rotation` Format-pane controls, and full `<a:scene3d>` / `<a:sp3d>` OOXML parity.
+   - **Workbook Themes & Live Re-Theming (`Page Layout → Themes`: `Themes`, `Colors`, `Fonts`, `Effects`)**: Workbook-level `WorkbookTheme` (12-slot color scheme, major/minor font pair, and `<a:fmtScheme>` effect style matrix) with semantic theme-color (`slot` + `tint`) and font-scheme (`major`/`minor`) references alongside RGB/font values across cells, rich text, borders, conditional formatting, sparklines, tables, pivots, charts, and drawings; live re-theming across Canvas, Print, Chart, and Drawing renderers; `.exlt` v1 persistence; and full `xl/theme/theme1.xml` + `theme`/`tint`/`<a:schemeClr>` OOXML import/export *(document content themes only; app shell stays dark-only)*.
 
 ### Permanently Out of Scope
 - **VBA Macros (`.xlsm`), ActiveX & COM Add-ins** *(automation is covered by `=PY`)*.
