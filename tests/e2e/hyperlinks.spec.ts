@@ -53,13 +53,13 @@ async function go(page: Page, address: string) {
   await name.press('Enter');
 }
 
-async function cellCenter(page: Page, row: number, col: number) {
+async function cellCenter(page: Page, row: number, col: number, colWidth = 96, rowHeight = 26) {
   const grid = page.getByRole('grid');
   const header = Number(await grid.getAttribute('data-row-header'));
   const box = (await grid.boundingBox())!;
   return {
-    x: box.x + header + (col - 0.5) * 96,
-    y: box.y + 24 + (row - 0.5) * 26,
+    x: box.x + header + (col - 0.5) * colWidth,
+    y: box.y + 24 + (row - 0.5) * rowHeight,
   };
 }
 
@@ -294,7 +294,7 @@ test('imports, exports, and re-imports XLSX hyperlinks without loss warnings', a
   await expect(page.getByRole('dialog', { name: 'XLSX import report' })).toHaveCount(0);
   await expect(backstage).toHaveCount(0);
 
-  const a1 = await cellCenter(page, 1, 1);
+  const a1 = await cellCenter(page, 1, 1, 64, 20);
   await page.mouse.move(a1.x, a1.y);
   await expect(page.getByRole('tooltip')).toContainText('From XLSX');
 
@@ -306,9 +306,10 @@ test('imports, exports, and re-imports XLSX hyperlinks without loss warnings', a
   await dialog.getByLabel('Address:').fill('https://example.org/roundtrip');
   await dialog.getByRole('button', { name: 'OK', exact: true }).click();
 
-  // Export XLSX (available on workbooks with source === 'xlsx')
+  // Export XLSX via File -> Export
   await page.getByRole('tab', { name: 'File', exact: true }).click();
   await backstage.getByRole('button', { name: 'Export', exact: true }).click();
+  await backstage.getByRole('button', { name: /Excel Workbook \(\.xlsx\)/ }).click();
 
   const exportReport = page.getByRole('dialog', { name: 'XLSX export report' });
   await expect(exportReport).toBeVisible();
@@ -339,7 +340,7 @@ test('imports, exports, and re-imports XLSX hyperlinks without loss warnings', a
   await page.mouse.move(a1.x, a1.y);
   await expect(page.getByRole('tooltip')).toContainText('From XLSX');
 
-  const b1 = await cellCenter(page, 1, 2);
+  const b1 = await cellCenter(page, 1, 2, 64, 20);
   await page.mouse.move(b1.x, b1.y);
   await expect(page.getByRole('tooltip')).toContainText('https://example.org/roundtrip');
 });

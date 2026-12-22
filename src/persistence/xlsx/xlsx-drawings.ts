@@ -82,8 +82,8 @@ const packageRelationshipNamespace = 'http://schemas.openxmlformats.org/package/
 const emuPerPx = 9525;
 const emuPerPt = 12700;
 const angleUnitPerDeg = 60_000;
-const defaultColWidthPx = 64;
-const defaultRowHeightPx = 20;
+const defaultColWidthPx = 96;
+const defaultRowHeightPx = 26;
 
 const presetColorHex: Readonly<Record<string, string>> = {
   black: '000000',

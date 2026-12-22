@@ -467,12 +467,18 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
   const sheetProtectionXml = writeSheetProtectionXml(sheet.protection);
   const protectedRangesXml = writeProtectedRangesXml(sheet.protectedRanges);
 
-  const defaultRowPoints = sheet.defaultRowHeight === undefined ? 15 : Math.min(maxRowPoints, sheet.defaultRowHeight * .75);
-  const defaultColChars = sheet.defaultColumnWidth === undefined ? undefined :
-    Math.min(maxColumnWidth, sheet.defaultColumnWidth < 12 ? sheet.defaultColumnWidth / 12 : (sheet.defaultColumnWidth - 5) / 7);
+  const effectiveDefaultRowPx = sheet.defaultRowHeight ?? 26;
+  const effectiveDefaultColPx = sheet.defaultColumnWidth ?? 96;
+  const defaultRowPoints = Math.min(maxRowPoints, effectiveDefaultRowPx * .75);
+  const defaultColChars = Math.min(
+    maxColumnWidth,
+    effectiveDefaultColPx < 12 ? effectiveDefaultColPx / 12 : (effectiveDefaultColPx - 5) / 7,
+  );
+  const isCustomDefaultRowHeight = defaultRowPoints < 14 || defaultRowPoints > 15.75;
+  const isCustomDefaultColWidth = Math.abs(effectiveDefaultColPx - 64) > .5;
   const sheetFormatPrXml = `<sheetFormatPr defaultRowHeight="${defaultRowPoints}"` +
-    (sheet.defaultRowHeight !== undefined ? ' customHeight="1"' : '') +
-    (defaultColChars !== undefined ? ` defaultColWidth="${defaultColChars}"` : '') +
+    (isCustomDefaultRowHeight ? ' customHeight="1"' : '') +
+    (isCustomDefaultColWidth ? ` defaultColWidth="${defaultColChars}"` : '') +
     (maxRowLevel > 0 ? ` outlineLevelRow="${maxRowLevel}"` : '') +
     (maxColLevel > 0 ? ` outlineLevelCol="${maxColLevel}"` : '') + '/>';
   const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +

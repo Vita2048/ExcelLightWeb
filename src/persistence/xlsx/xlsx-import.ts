@@ -867,29 +867,25 @@ function readDimensions(raw: Element, usedMaxRow: number, usedMaxColumn: number,
   const parsedDefaultRowHeight = rawDefaultRowHeight === undefined ? undefined : Number(rawDefaultRowHeight);
   const sheetDefaultRowPoints = parsedDefaultRowHeight !== undefined && Number.isFinite(parsedDefaultRowHeight) && parsedDefaultRowHeight > 0
     ? parsedDefaultRowHeight : 15;
-  let defaultRowHeight: number | undefined;
-  if (sheetFormatPr !== undefined && parsedDefaultRowHeight !== undefined &&
-    Number.isFinite(parsedDefaultRowHeight) && parsedDefaultRowHeight > 0 &&
-    (isTruthyAttribute(sheetFormatPr, 'customHeight') || parsedDefaultRowHeight < 14 || parsedDefaultRowHeight > 15.75)) {
-    const rawPx = parsedDefaultRowHeight / .75;
-    if (parsedDefaultRowHeight * 1000 < 4000 || rawPx > 4096) {
-      report.add(exchangeCodes.dimensionLimits, 'Dimensions outside native bounds were clamped.');
-    }
-    defaultRowHeight = Math.min(4096, Math.max(4, rawPx));
+  const rawRowPx = sheetDefaultRowPoints / .75;
+  if (sheetDefaultRowPoints * 1000 < 4000 || rawRowPx > 4096) {
+    report.add(exchangeCodes.dimensionLimits, 'Dimensions outside native bounds were clamped.');
   }
+  const defaultRowHeight = Math.min(4096, Math.max(4, rawRowPx));
 
   const rawDefaultColWidth = attr(sheetFormatPr, 'defaultColWidth');
   const parsedDefaultColWidth = rawDefaultColWidth === undefined ? undefined : Number(rawDefaultColWidth);
   const sheetDefaultColWidth = parsedDefaultColWidth !== undefined && Number.isFinite(parsedDefaultColWidth) && parsedDefaultColWidth > 0
     ? parsedDefaultColWidth : 8.43;
-  let defaultColumnWidth: number | undefined;
-  if (parsedDefaultColWidth !== undefined && Number.isFinite(parsedDefaultColWidth) && parsedDefaultColWidth > 0 &&
-    Math.abs(parsedDefaultColWidth - 8.43) > .001) {
+  let defaultColumnWidth: number;
+  if (parsedDefaultColWidth !== undefined && Number.isFinite(parsedDefaultColWidth) && parsedDefaultColWidth > 0) {
     const rawColPx = parsedDefaultColWidth < 1 ? parsedDefaultColWidth * 12 : parsedDefaultColWidth * 7 + 5;
     if (rawColPx < 4 || rawColPx > 4096) {
       report.add(exchangeCodes.dimensionLimits, 'Dimensions outside native bounds were clamped.');
     }
     defaultColumnWidth = Math.min(4096, Math.max(4, rawColPx));
+  } else {
+    defaultColumnWidth = 64;
   }
 
   for (const row of childElements(firstChild(raw, 'sheetData'), 'row')) {

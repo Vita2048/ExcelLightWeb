@@ -281,4 +281,49 @@ describe('XLSX export parity: Live 2D Charts', () => {
     expect(c1.placement.zIndex).toBeLessThan(sun.placement.zIndex!);
     expect(sun.placement.zIndex).toBeLessThan(c2.placement.zIndex!);
   });
+
+  it('preserves oneCellAnchor mode and exact ext for charts imported without editAs', async () => {
+    const makeId = makeGuidFactory();
+    const base = baseDocWithData(makeId);
+    const sheetId = base.sheets[0]!.id;
+    const chart: ChartDocument = {
+      id: makeId(),
+      name: 'Monthly revenue',
+      chartType: 'line',
+      placement: {
+        sheetId,
+        row: 15,
+        column: 13,
+        offsetX: 40,
+        offsetY: 0,
+        width: 348,
+        height: 250,
+        mode: 'moveOnly',
+      },
+      source: { kind: 'range', formula: '=Data!$A$1:$B$4' },
+      seriesBy: 'columns',
+      series: [{ id: makeId(), categoriesRef: '=Data!$A$2:$A$4', valuesRef: '=Data!$B$2:$B$4' }],
+      elements: defaultChartElements('line'),
+      hiddenEmptyMode: 'gaps',
+      showHiddenCells: false,
+      styleId: 1,
+      paletteId: 'colorful-1',
+    };
+
+    const { blob } = await writeXlsx({ ...base, charts: [chart] });
+    const parts = await partsOf(blob);
+    const drawingXml = parts.get('xl/drawings/drawing1.xml')!;
+    expect(drawingXml).toContain('<xdr:oneCellAnchor>');
+    expect(drawingXml).toContain('<xdr:ext cx="3314700" cy="2381250"/>');
+
+    const reimported = await importXlsx(blob, { makeId });
+    const got = reimported.document.charts![0]!;
+    expect(got.placement.mode).toBe('moveOnly');
+    expect(got.placement.row).toBe(15);
+    expect(got.placement.column).toBe(13);
+    expect(got.placement.offsetX).toBeCloseTo(40, 0);
+    expect(got.placement.offsetY).toBeCloseTo(0, 0);
+    expect(got.placement.width).toBe(348);
+    expect(got.placement.height).toBe(250);
+  });
 });

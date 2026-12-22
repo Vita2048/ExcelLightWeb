@@ -1,9 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import { expect, it } from 'vitest';
+import { insertShape } from '../../src/application/drawing-commands';
+import { WorkbookSession } from '../../src/application/workbook-session';
 import { runNativeGeneration } from '../../src/calculation/native-generation';
-import { findCell, type SheetDocument } from '../../src/core/workbook';
+import { findCell, newWorkbook, type SheetDocument } from '../../src/core/workbook';
 import { loadNativePackage, saveNativePackage } from '../../src/persistence/native';
-import { writeProbeParts } from '../../src/persistence/bounded-zip';
+import { readProbeParts, writeProbeParts } from '../../src/persistence/bounded-zip';
 import { importXlsx, writeXlsx } from '../../src/persistence/xlsx';
 
 async function fixture(path: string): Promise<Blob> {
@@ -706,8 +708,8 @@ it('imports workbook theme/indexed colors and Excel 14.5pt defaultRowHeight with
   expect(report.issues).toEqual([]);
 
   const sheet = document.sheets[0]!;
-  expect(sheet.defaultRowHeight).toBeUndefined();
-  expect(sheet.defaultColumnWidth).toBeUndefined();
+  expect(sheet.defaultRowHeight).toBeCloseTo(14.5 / 0.75, 10);
+  expect(sheet.defaultColumnWidth).toBe(64);
   expect(cell(sheet, 1, 1)?.style?.textRgb).toBeUndefined();
   expect(cell(sheet, 1, 2)?.style?.textRgb).toBeUndefined();
   expect(cell(sheet, 1, 3)?.style?.textRgb).toBe('5C8AF0');
@@ -944,4 +946,78 @@ it('imports default Excel table names like Table2 without emitting a tables omis
   expect(document.names).toEqual([
     expect.objectContaining({ name: 'Table2', isTable: true }),
   ]);
+});
+
+it('preserves standard Excel default grid size (20px × 64px) when <sheetFormatPr> omits defaults and round-trips it', async () => {
+  const pkg = await simplePackage(
+    worksheetXml('<row r="1"><c r="A1"><v>1</v></c></row>'),
+  );
+
+  const imported = await importXlsx(pkg);
+  expect(imported.report.has('default-dimensions')).toBe(false);
+  expect(imported.document.sheets[0]!.defaultRowHeight).toBe(20);
+  expect(imported.document.sheets[0]!.defaultColumnWidth).toBe(64);
+
+  const exported = await writeXlsx(imported.document);
+  const parts = await readProbeParts(exported.blob);
+  const sheetXml = new TextDecoder().decode(parts.get('xl/worksheets/sheet1.xml')!);
+  expect(sheetXml).toContain('defaultRowHeight="15"');
+  expect(sheetXml).not.toContain('customHeight="1"');
+  expect(sheetXml).not.toContain('defaultColWidth=');
+
+  const reimported = await importXlsx(exported.blob);
+  expect(reimported.document.sheets[0]!.defaultRowHeight).toBe(20);
+  expect(reimported.document.sheets[0]!.defaultColumnWidth).toBeCloseTo(64, 5);
+});
+
+it('exports native ExcelLightWeb default grid size (96px × 26px) and restores it on re-import', async () => {
+  let n = 0;
+  const makeId = () => `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`;
+  const nativeDoc = newWorkbook(makeId);
+
+  const exported = await writeXlsx(nativeDoc);
+  const parts = await readProbeParts(exported.blob);
+  const sheetXml = new TextDecoder().decode(parts.get('xl/worksheets/sheet1.xml')!);
+  expect(sheetXml).toContain('defaultRowHeight="19.5"');
+  expect(sheetXml).toContain('customHeight="1"');
+  expect(sheetXml).toContain('defaultColWidth="13"');
+
+  const reimported = await importXlsx(exported.blob);
+  expect(reimported.document.sheets[0]!.defaultRowHeight).toBe(26);
+  expect(reimported.document.sheets[0]!.defaultColumnWidth).toBe(96);
+});
+
+it('round-trips a shape on a native ExcelLightWeb sheet (96px × 26px) with matching anchor and pixel size', async () => {
+  let n = 0;
+  const makeId = () => `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`;
+  const base = newWorkbook(makeId);
+  const sheetId = base.sheets[0]!.id;
+  const session = new WorkbookSession(base, { makeId });
+  session.execute(insertShape(session.capture(), {
+    preset: 'star5',
+    placement: {
+      sheetId,
+      row: 4,
+      column: 5,
+      offsetX: 12,
+      offsetY: 8,
+      width: 240,
+      height: 156,
+      mode: 'moveAndSize',
+    },
+  }, makeId));
+
+  const exported = await writeXlsx(session.active);
+  const reimported = await importXlsx(exported.blob);
+  const reSheet = reimported.document.sheets[0]!;
+  expect(reSheet.defaultRowHeight).toBe(26);
+  expect(reSheet.defaultColumnWidth).toBe(96);
+  expect(reimported.document.drawings).toHaveLength(1);
+  const rePlacement = reimported.document.drawings![0]!.placement;
+  expect(rePlacement.row).toBe(4);
+  expect(rePlacement.column).toBe(5);
+  expect(rePlacement.offsetX).toBeCloseTo(12, 0);
+  expect(rePlacement.offsetY).toBeCloseTo(8, 0);
+  expect(rePlacement.width).toBeCloseTo(240, 0);
+  expect(rePlacement.height).toBeCloseTo(156, 0);
 });

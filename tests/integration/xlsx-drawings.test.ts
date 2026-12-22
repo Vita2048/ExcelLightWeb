@@ -745,7 +745,7 @@ describe('OOXML XLSX drawings & media interchange (xl/drawings/ + xl/media/*)', 
     expect(Math.min(...ids)).toBeGreaterThanOrEqual(2);
   });
 
-  it('computes twoCellAnchor end markers using Excel default 64px column and 20px row sizes', async () => {
+  it('computes twoCellAnchor end markers using the sheet default 96px column and 26px row sizes', async () => {
     const makeId = makeGuidFactory();
     const doc = newWorkbook(makeId);
     const sheetId = doc.sheets[0]!.id;
@@ -762,8 +762,8 @@ describe('OOXML XLSX drawings & media interchange (xl/drawings/ + xl/media/*)', 
     const { blob } = await writeXlsx(withShape);
     const rawParts = await readZipEntries(blob);
     const drawingXml = new TextDecoder().decode(rawParts.get('xl/drawings/drawing1.xml')!);
-    // 215 / 64 = 3.359 -> to col 3; 100 / 20 = 5 -> to row 5
-    expect(drawingXml).toContain('<xdr:to><xdr:col>3</xdr:col>');
-    expect(drawingXml).toContain('<xdr:row>5</xdr:row>');
+    // 215 / 96 = 2.239 -> to col 2; 100 / 26 = 3.846 -> to row 3
+    expect(drawingXml).toContain('<xdr:to><xdr:col>2</xdr:col>');
+    expect(drawingXml).toContain('<xdr:row>3</xdr:row>');
   });
 });

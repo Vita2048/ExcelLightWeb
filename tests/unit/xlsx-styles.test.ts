@@ -127,7 +127,9 @@ it('preserves merges, explicit dimensions and both freeze axes', async () => {
   const sheet = loaded.sheets[0]!;
   expect(sheet.merges).toEqual([{ row: 1, column: 1, rows: 2, columns: 2 }]);
   expect(sheet.frozenPanes).toEqual({ rows: 1, columns: 2 });
-  expect(sheet.rows).toEqual([{ index: 2, size: 40, hidden: false }, { index: 3, size: 26, hidden: true }]);
+  expect(sheet.defaultRowHeight).toBe(26);
+  expect(sheet.defaultColumnWidth).toBe(96);
+  expect(sheet.rows).toEqual([{ index: 2, size: 40, hidden: false }, { index: 3, hidden: true }]);
   expect(sheet.columns).toEqual([{ index: 1, size: 124, hidden: false }, { index: 3, size: 61, hidden: true }]);
 });
 

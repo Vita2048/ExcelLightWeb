@@ -22,7 +22,15 @@ import {
   type ChartTrendlineType,
   type ChartType,
 } from '../../core/chart';
-import { documentLimits, findCell, type DocumentId, type IdFactory, type WorkbookDocument } from '../../core/workbook';
+import {
+  documentLimits,
+  findCell,
+  type AxisDimension,
+  type DocumentId,
+  type IdFactory,
+  type SheetDocument,
+  type WorkbookDocument,
+} from '../../core/workbook';
 import {
   attr,
   childElements,
@@ -181,11 +189,31 @@ function readAnchorMarker(marker: Element | undefined): {
   };
 }
 
-function readAnchorPlacement(anchorEl: Element, sheetId: DocumentId): ChartPlacement {
+function axisSpanPx(
+  dimensions: readonly AxisDimension[],
+  defaultSize: number,
+  from1: number,
+  to1: number,
+): number {
+  if (from1 === to1) return 0;
+  const overrides = new Map(dimensions.map(d => [d.index, d]));
+  const start = Math.min(from1, to1);
+  const end = Math.max(from1, to1);
+  let total = 0;
+  for (let i = start; i < end; i++) {
+    const dim = overrides.get(i);
+    if (dim?.hidden) continue;
+    total += dim?.size ?? defaultSize;
+  }
+  return to1 >= from1 ? total : -total;
+}
+
+function readAnchorPlacement(anchorEl: Element, sheetId: DocumentId, sheet?: SheetDocument): ChartPlacement {
   const editAs = attr(anchorEl, 'editAs');
-  const mode: ChartPlacementMode = editAs === 'absolute'
+  const tag = anchorEl.localName;
+  const mode: ChartPlacementMode = tag === 'absoluteAnchor' || editAs === 'absolute'
     ? 'freeFloating'
-    : editAs === 'oneCell'
+    : tag === 'oneCellAnchor' || editAs === 'oneCell'
       ? 'moveOnly'
       : 'moveAndSize';
 
@@ -198,8 +226,10 @@ function readAnchorPlacement(anchorEl: Element, sheetId: DocumentId): ChartPlace
   let height = 300;
   if (toEl) {
     const to = readAnchorMarker(toEl);
-    const w = (to.column - from.column) * defaultColWidthPx + (to.offsetX - from.offsetX);
-    const h = (to.row - from.row) * defaultRowHeightPx + (to.offsetY - from.offsetY);
+    const defaultCol = sheet?.defaultColumnWidth ?? defaultColWidthPx;
+    const defaultRow = sheet?.defaultRowHeight ?? defaultRowHeightPx;
+    const w = axisSpanPx(sheet?.columns ?? [], defaultCol, from.column, to.column) + (to.offsetX - from.offsetX);
+    const h = axisSpanPx(sheet?.rows ?? [], defaultRow, from.row, to.row) + (to.offsetY - from.offsetY);
     if (w >= 40) width = w;
     if (h >= 40) height = h;
   } else if (extEl) {
@@ -699,7 +729,8 @@ export function importCharts(
             hasUnsupportedCharts = true;
             continue;
           }
-          const placement = readAnchorPlacement(anchorEl, sheetMeta.id);
+          const sheet = nextDoc.sheets.find(s => s.id === sheetMeta.id);
+          const placement = readAnchorPlacement(anchorEl, sheetMeta.id, sheet);
           const parsed = parseChartXml(nextDoc, chartBytes, placement, makeId);
           if (!parsed) {
             hasUnsupportedCharts = true;
