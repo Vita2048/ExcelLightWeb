@@ -1593,8 +1593,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     setFileStatus(`New workbook from ${title}.`);
   }
 
-  async function exportWorkbook() {
-    if (activeFile.importedXlsx || activeFile.source === 'xlsx') return exportXlsxWorkbook();
+  async function exportExltWorkbook() {
     const captured = session.capture();
     const packageBlob = await saveNativePackage(captured.document);
     const suggestedName = (activeFile.name || 'Book1') + '.exlt';
@@ -1707,7 +1706,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             if (name !== null) await saveAsLocally(name);
           }
           break;
-        case 'export': await exportWorkbook(); break;
+        case 'exportXlsx': await exportXlsxWorkbook(); break;
+        case 'exportExlt': await exportExltWorkbook(); break;
         case 'close': await createBlankWorkbook(true); break;
       }
     });

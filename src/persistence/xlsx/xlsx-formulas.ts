@@ -208,3 +208,64 @@ export function normalizeStructuredReferencesForImport(
   }
   return out;
 }
+
+/**
+ * Serializes shorthand structured references (`[@Col]`, `[@[Unit Price]]`, bare `[Col]`)
+ * into OOXML-valid `Table[[#This Row],[Col]]` syntax for XLSX export.
+ */
+export function serializeStructuredReferencesForExport(
+  source: string,
+  tables: readonly WorkbookName[],
+  sheetId: string,
+  row: number,
+  column: number,
+): string {
+  if (!source.includes('[')) return source;
+  const hasEq = source.startsWith('=');
+  const normalized = hasEq ? source : '=' + source;
+  let parsed: ReturnType<typeof parseFormula>;
+  try {
+    parsed = parseFormula(normalized);
+  } catch {
+    return source;
+  }
+  if (parsed.structuredReferences.length === 0) return source;
+
+  const enclosingTable = tables.find(
+    entry =>
+      entry.isTable &&
+      !entry.area.invalid &&
+      entry.area.sheetId === sheetId &&
+      row >= entry.area.row &&
+      row <= lastRow(entry.area) &&
+      column >= entry.area.column &&
+      column <= lastColumn(entry.area),
+  );
+
+  const edits: { readonly start: number; readonly end: number; readonly text: string }[] = [];
+  for (const ref of parsed.structuredReferences) {
+    if (!ref.specifiers.includes('@') && ref.table !== undefined) continue;
+    const tableName = ref.table ?? enclosingTable?.name ?? '';
+    const specs = ref.specifiers.map(s => (s === '@' ? '#This Row' : s));
+    const items = specs.map(s => `[${s}]`);
+    if (ref.startColumn !== undefined && ref.endColumn !== undefined) {
+      items.push(`[${escapeStructuredColumn(ref.startColumn)}]:[${escapeStructuredColumn(ref.endColumn)}]`);
+    } else if (ref.startColumn !== undefined) {
+      items.push(`[${escapeStructuredColumn(ref.startColumn)}]`);
+    }
+    const replacement =
+      items.length === 1 && ref.endColumn === undefined
+        ? `${tableName}${items[0]}`
+        : `${tableName}[${items.join(',')}]`;
+    const offset = hasEq ? 0 : 1;
+    edits.push({ start: ref.start - offset, end: ref.end - offset, text: replacement });
+  }
+  if (edits.length === 0) return source;
+
+  edits.sort((a, b) => b.start - a.start);
+  let out = source;
+  for (const edit of edits) {
+    out = out.slice(0, edit.start) + edit.text + out.slice(edit.end);
+  }
+  return out;
+}

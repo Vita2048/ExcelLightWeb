@@ -1,0 +1,200 @@
+import { describe, expect, it } from 'vitest';
+import { createPivotTable } from '../../src/application/pivot-commands';
+import { WorkbookSession } from '../../src/application/workbook-session';
+import { newWorkbook, type WorkbookDocument } from '../../src/core/workbook';
+import { readProbeParts } from '../../src/persistence/bounded-zip';
+import { importXlsx, inspectXlsxExport, writeXlsx } from '../../src/persistence/xlsx';
+
+function makeGuidFactory() {
+  let n = 0;
+  return () => `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`;
+}
+
+async function partsOf(blob: Blob): Promise<ReadonlyMap<string, string>> {
+  const raw = await readProbeParts(blob);
+  return new Map([...raw].map(([name, bytes]) => [name, new TextDecoder().decode(bytes)]));
+}
+
+describe('XLSX export parity: Live PivotTables & PivotCaches', () => {
+  it('round-trips a table-backed PivotTable with rows, columns, page filter, multiple aggregations, showValuesAs, layout, and styles', async () => {
+    const makeId = makeGuidFactory();
+    const base = newWorkbook(makeId);
+    const sheetId = base.sheets[0]!.id;
+    const doc: WorkbookDocument = {
+      ...base,
+      sheets: [{
+        ...base.sheets[0]!,
+        name: 'Sales',
+        cells: [
+          { id: makeId(), row: 1, column: 1, content: { kind: 'text', value: 'Region' } },
+          { id: makeId(), row: 1, column: 2, content: { kind: 'text', value: 'Category' } },
+          { id: makeId(), row: 1, column: 3, content: { kind: 'text', value: 'Year' } },
+          { id: makeId(), row: 1, column: 4, content: { kind: 'text', value: 'Revenue' } },
+          { id: makeId(), row: 2, column: 1, content: { kind: 'text', value: 'East' } },
+          { id: makeId(), row: 2, column: 2, content: { kind: 'text', value: 'Furniture' } },
+          { id: makeId(), row: 2, column: 3, content: { kind: 'number', value: 2024 } },
+          { id: makeId(), row: 2, column: 4, content: { kind: 'number', value: 100 } },
+          { id: makeId(), row: 3, column: 1, content: { kind: 'text', value: 'East' } },
+          { id: makeId(), row: 3, column: 2, content: { kind: 'text', value: 'Tech' } },
+          { id: makeId(), row: 3, column: 3, content: { kind: 'number', value: 2025 } },
+          { id: makeId(), row: 3, column: 4, content: { kind: 'number', value: 300 } },
+          { id: makeId(), row: 4, column: 1, content: { kind: 'text', value: 'West' } },
+          { id: makeId(), row: 4, column: 2, content: { kind: 'text', value: 'Furniture' } },
+          { id: makeId(), row: 4, column: 3, content: { kind: 'number', value: 2025 } },
+          { id: makeId(), row: 4, column: 4, content: { kind: 'number', value: 200 } },
+        ],
+      }],
+      names: [{
+        id: makeId(),
+        name: 'SalesTable',
+        area: { sheetId, row: 1, column: 1, rows: 4, columns: 4 },
+        isTable: true,
+        design: { style: 'Blue', headerRow: true, totalRow: false, filterButton: true },
+      }],
+    };
+    const tableId = doc.names[0]!.id;
+    const session = new WorkbookSession(doc, { makeId });
+    session.execute(createPivotTable(session.capture(), {
+      source: { kind: 'table', tableId },
+      target: { sheetId, row: 1, column: 6 },
+      filters: [{ fieldName: 'Year', hiddenItems: ['2024'] }],
+      rows: [{ fieldName: 'Category', sort: { direction: 'desc' }, subtotal: 'none' }],
+      columns: [{ fieldName: 'Region', sort: { direction: 'asc' } }],
+      values: [
+        { id: makeId(), fieldName: 'Revenue', aggregation: 'sum', numberFormat: '$#,##0' },
+        { id: makeId(), fieldName: 'Revenue', customName: '% Share', aggregation: 'sum', showValuesAs: 'percentOfGrandTotal', numberFormat: '0.0%' },
+      ],
+      reportLayout: 'tabular',
+      subtotals: 'bottom',
+      grandTotals: { rows: true, columns: false },
+      style: 'Green',
+      styleOptions: { rowHeaders: true, columnHeaders: true, bandedRows: true, bandedColumns: false },
+    }, makeId));
+
+    const inspected = inspectXlsxExport(session.active);
+    expect(inspected.has('pivots')).toBe(false);
+    expect(inspected.issues.find(i => i.code === 'omitted-objects')?.detail).not.toContain('Pivots');
+
+    const { blob, report } = await writeXlsx(session.active);
+    expect(report.has('pivots')).toBe(false);
+    const parts = await partsOf(blob);
+
+    expect(parts.get('[Content_Types].xml')).toContain('PartName="/xl/pivotTables/pivotTable1.xml"');
+    expect(parts.get('[Content_Types].xml')).toContain('PartName="/xl/pivotCache/pivotCacheDefinition1.xml"');
+    expect(parts.get('[Content_Types].xml')).toContain('PartName="/xl/pivotCache/pivotCacheRecords1.xml"');
+    expect(parts.get('xl/workbook.xml')).toContain('<pivotCaches><pivotCache cacheId="1"');
+    expect(parts.get('xl/pivotCache/pivotCacheDefinition1.xml')).toContain('<worksheetSource name="SalesTable"/>');
+    expect(parts.get('xl/pivotCache/pivotCacheDefinition1.xml')).toContain('refreshOnLoad="1"');
+
+    const ptXml = parts.get('xl/pivotTables/pivotTable1.xml')!;
+    expect(ptXml).toContain('compact="0"');
+    expect(ptXml).toContain('outline="0"');
+    expect(ptXml).toContain('showDataAs="percentOfTotal"');
+    expect(ptXml).toContain('name="PivotStyleMedium7"');
+    expect(ptXml).toContain('showRowStripes="1"');
+
+    const reimported = await importXlsx(blob, { makeId });
+    expect(reimported.report.has('pivots')).toBe(false);
+    expect(reimported.document.pivots).toHaveLength(1);
+    const got = reimported.document.pivots![0]!;
+    expect(got.source.kind).toBe('table');
+    expect(got.reportLayout).toBe('tabular');
+    expect(got.subtotals).toBe('bottom');
+    expect(got.grandTotals).toEqual({ rows: true, columns: false });
+    expect(got.style).toBe('Green');
+    expect(got.styleOptions).toMatchObject({ bandedRows: true, bandedColumns: false });
+    expect(got.rows[0]).toMatchObject({ fieldName: 'Category', sort: { direction: 'desc' }, subtotal: 'none' });
+    expect(got.columns[0]).toMatchObject({ fieldName: 'Region', sort: { direction: 'asc' } });
+    expect(got.filters[0]).toMatchObject({ fieldName: 'Year', hiddenItems: ['2024'] });
+    expect(got.values).toHaveLength(2);
+    expect(got.values[0]).toMatchObject({ fieldName: 'Revenue', aggregation: 'sum', numberFormat: '$#,##0' });
+    expect(got.values[1]).toMatchObject({ customName: '% Share', showValuesAs: 'percentOfGrandTotal', numberFormat: '0.0%' });
+  });
+
+  it('round-trips a range-backed PivotTable with outline layout and multiple aggregations', async () => {
+    const makeId = makeGuidFactory();
+    const base = newWorkbook(makeId);
+    const sheetId = base.sheets[0]!.id;
+    const doc: WorkbookDocument = {
+      ...base,
+      sheets: [{
+        ...base.sheets[0]!,
+        name: 'Data',
+        cells: [
+          { id: makeId(), row: 1, column: 1, content: { kind: 'text', value: 'Team' } },
+          { id: makeId(), row: 1, column: 2, content: { kind: 'text', value: 'Score' } },
+          { id: makeId(), row: 2, column: 1, content: { kind: 'text', value: 'Alpha' } },
+          { id: makeId(), row: 2, column: 2, content: { kind: 'number', value: 10 } },
+          { id: makeId(), row: 3, column: 1, content: { kind: 'text', value: 'Beta' } },
+          { id: makeId(), row: 3, column: 2, content: { kind: 'number', value: 20 } },
+        ],
+      }],
+    };
+    const session = new WorkbookSession(doc, { makeId });
+    session.execute(createPivotTable(session.capture(), {
+      source: { kind: 'range', area: { sheetId, row: 1, column: 1, rows: 3, columns: 2 } },
+      target: { sheetId, row: 1, column: 4 },
+      rows: [{ fieldName: 'Team' }],
+      values: [
+        { id: makeId(), fieldName: 'Score', aggregation: 'average' },
+        { id: makeId(), fieldName: 'Score', aggregation: 'count' },
+      ],
+      reportLayout: 'outline',
+      valuesInRows: true,
+    }, makeId));
+
+    const { blob, report } = await writeXlsx(session.active);
+    expect(report.has('pivots')).toBe(false);
+    const parts = await partsOf(blob);
+    expect(parts.get('xl/pivotCache/pivotCacheDefinition1.xml')).toContain('<worksheetSource ref="A1:B3" sheet="Data"/>');
+
+    const reimported = await importXlsx(blob, { makeId });
+    expect(reimported.report.has('pivots')).toBe(false);
+    const got = reimported.document.pivots![0]!;
+    expect(got.source.kind).toBe('range');
+    expect(got.reportLayout).toBe('outline');
+    expect(got.valuesInRows).toBe(true);
+    expect(got.values.map(v => v.aggregation)).toEqual(['average', 'count']);
+  });
+
+  it('emits accurate ECMA-376 <sharedItems> type metadata for mixed, numeric, integer, and blank fields', async () => {
+    const makeId = makeGuidFactory();
+    const base = newWorkbook(makeId);
+    const sheetId = base.sheets[0]!.id;
+    const doc: WorkbookDocument = {
+      ...base,
+      sheets: [{
+        ...base.sheets[0]!,
+        name: 'Orders',
+        cells: [
+          { id: makeId(), row: 1, column: 1, content: { kind: 'text', value: 'Product' } },
+          { id: makeId(), row: 1, column: 2, content: { kind: 'text', value: 'Units' } },
+          { id: makeId(), row: 1, column: 3, content: { kind: 'text', value: 'Price' } },
+          { id: makeId(), row: 1, column: 4, content: { kind: 'text', value: 'Note' } },
+          { id: makeId(), row: 2, column: 1, content: { kind: 'text', value: 'Chair' } },
+          { id: makeId(), row: 2, column: 2, content: { kind: 'number', value: 2 } },
+          { id: makeId(), row: 2, column: 3, content: { kind: 'number', value: 19.5 } },
+          { id: makeId(), row: 2, column: 4, content: { kind: 'text', value: 'OK' } },
+          { id: makeId(), row: 3, column: 1, content: { kind: 'number', value: 10 } },
+          { id: makeId(), row: 3, column: 2, content: { kind: 'number', value: 5 } },
+          { id: makeId(), row: 3, column: 3, content: { kind: 'number', value: 20.25 } },
+        ],
+      }],
+    };
+    const session = new WorkbookSession(doc, { makeId });
+    session.execute(createPivotTable(session.capture(), {
+      source: { kind: 'range', area: { sheetId, row: 1, column: 1, rows: 3, columns: 4 } },
+      target: { sheetId, row: 1, column: 6 },
+      rows: [{ fieldName: 'Product' }],
+      values: [{ id: makeId(), fieldName: 'Units', aggregation: 'sum' }],
+    }, makeId));
+
+    const { blob } = await writeXlsx(session.active);
+    const parts = await partsOf(blob);
+    const cacheXml = parts.get('xl/pivotCache/pivotCacheDefinition1.xml')!;
+    expect(cacheXml).toContain('<cacheField name="Product" numFmtId="0"><sharedItems containsMixedTypes="1" containsNumber="1" containsInteger="1" minValue="10" maxValue="10" count="2">');
+    expect(cacheXml).toContain('<cacheField name="Units" numFmtId="0"><sharedItems containsSemiMixedTypes="0" containsString="0" containsNumber="1" containsInteger="1" minValue="2" maxValue="5"/></cacheField>');
+    expect(cacheXml).toContain('<cacheField name="Price" numFmtId="0"><sharedItems containsSemiMixedTypes="0" containsString="0" containsNumber="1" minValue="19.5" maxValue="20.25"/></cacheField>');
+    expect(cacheXml).toContain('<cacheField name="Note" numFmtId="0"><sharedItems containsBlank="1"/></cacheField>');
+  });
+});

@@ -696,7 +696,7 @@ export function writeSheetPageSetupXml(pageSetup: SheetPageSetup | undefined): s
   return printOptionsXml + pageMarginsXml + pageSetupXml + headerFooterXml + rowBreaksXml + colBreaksXml;
 }
 
-export function writeWorkbookPrintDefinedNamesXml(document: WorkbookDocument): string {
+export function writeWorkbookPrintDefinedNameEntries(document: WorkbookDocument): readonly string[] {
   const entries: string[] = [];
   document.sheets.forEach((sheet, sheetIndex) => {
     const pageSetup = sheet.pageSetup;
@@ -727,5 +727,10 @@ export function writeWorkbookPrintDefinedNamesXml(document: WorkbookDocument): s
       }
     }
   });
+  return entries;
+}
+
+export function writeWorkbookPrintDefinedNamesXml(document: WorkbookDocument): string {
+  const entries = writeWorkbookPrintDefinedNameEntries(document);
   return entries.length > 0 ? `<definedNames>${entries.join('')}</definedNames>` : '';
 }

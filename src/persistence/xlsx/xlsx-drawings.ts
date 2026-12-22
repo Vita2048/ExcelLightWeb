@@ -50,7 +50,12 @@ import { getEcmaPresetAdjustmentNames } from '../../core/ecma376-geometry';
 import { normalizeTextRuns, resolvedTextRuns } from '../../core/shape-text-runs';
 import { documentLimits, type AxisDimension, type DocumentId, type IdFactory, type SheetDocument, type WorkbookDocument } from '../../core/workbook';
 import { ordinalNameKey } from '../../core/workbook-validation';
-import type { ChartSheetMeta } from './xlsx-charts';
+import {
+  buildChartXml,
+  chartRelType,
+  isExportableOoxmlChart,
+  type ChartSheetMeta,
+} from './xlsx-charts';
 import { applyOoxmlTint, defaultOfficeThemeColors } from './xlsx-colors';
 import { hyperlinkRelType } from './xlsx-hyperlinks';
 import {
@@ -77,8 +82,8 @@ const packageRelationshipNamespace = 'http://schemas.openxmlformats.org/package/
 const emuPerPx = 9525;
 const emuPerPt = 12700;
 const angleUnitPerDeg = 60_000;
-const defaultColWidthPx = 96;
-const defaultRowHeightPx = 26;
+const defaultColWidthPx = 64;
+const defaultRowHeightPx = 20;
 
 const presetColorHex: Readonly<Record<string, string>> = {
   black: '000000',
@@ -203,11 +208,17 @@ export interface ExportedInkPart {
   readonly xml: string;
 }
 
+export interface ExportedChartPart {
+  readonly path: string;
+  readonly xml: string;
+}
+
 export interface WorkbookDrawingsExport {
   readonly sheetDrawings: readonly ExportedDrawingSheetPart[];
   readonly mediaParts: readonly ExportedMediaPart[];
   readonly mediaExtensions: readonly { readonly extension: string; readonly mimeType: MediaMimeType }[];
   readonly inkParts: readonly ExportedInkPart[];
+  readonly chartParts: readonly ExportedChartPart[];
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -1423,8 +1434,7 @@ export function importDrawings(
     const sheet = sheetById.get(sheetMeta.id);
     if (!sheet) continue;
     const axis = buildSheetAxisModel(sheet);
-    let nextZIndex = existingCharts.filter(c => c.placement.sheetId === sheetMeta.id).length +
-      existingDrawings.filter(d => d.placement.sheetId === sheetMeta.id).length + 1;
+    let nextZIndex = 1;
 
     const referencedDrawingRids = new Set(
       childElements(sheetMeta.root, 'drawing')
@@ -1851,7 +1861,10 @@ export function importDrawings(
         return false;
       };
 
+      let anchorIndex = 0;
       for (const anchorEl of anchors) {
+        anchorIndex++;
+        nextZIndex = anchorIndex;
         const bounds = readAnchorBoundsPx(anchorEl, axis);
         const contentChildren = childElements(anchorEl).filter(el =>
           el.localName === 'pic' ||
@@ -2156,8 +2169,7 @@ function buildTxBodyXml(shape: ShapeObject): string {
     const rXml = pRuns.map(run => {
       const merged: DrawingTextStyle = { ...(ts ?? {}), ...(run.style ?? {}) };
       const rPr = buildTextRunPrXml('a:rPr', merged);
-      const preserve = /^\s|\s$/u.test(run.text) ? ' xml:space="preserve"' : '';
-      return `<a:r>${rPr}<a:t${preserve}>${escapeText(run.text)}</a:t></a:r>`;
+      return `<a:r>${rPr}<a:t>${escapeText(run.text)}</a:t></a:r>`;
     }).join('');
     const endPr = buildTextRunPrXml('a:endParaRPr', ts ?? {});
     return `<a:p>${pPrXml}${rXml}${endPr}</a:p>`;
@@ -2168,13 +2180,16 @@ function buildTxBodyXml(shape: ShapeObject): string {
 
 export function buildWorkbookDrawingsExport(document: WorkbookDocument): WorkbookDrawingsExport {
   const drawings = document.drawings ?? [];
+  const exportableCharts = (document.charts ?? []).filter(chart => isExportableOoxmlChart(chart));
   const hasAnyInk = document.sheets.some(sheet => (sheet.inkStrokes?.length ?? 0) > 0);
-  if (drawings.length === 0 && !hasAnyInk) {
-    return { sheetDrawings: [], mediaParts: [], mediaExtensions: [], inkParts: [] };
+  if (drawings.length === 0 && exportableCharts.length === 0 && !hasAnyInk) {
+    return { sheetDrawings: [], mediaParts: [], mediaExtensions: [], inkParts: [], chartParts: [] };
   }
 
   const inkParts: ExportedInkPart[] = [];
   let nextInkNum = 1;
+  const chartParts: ExportedChartPart[] = [];
+  let nextChartNum = 1;
 
   const mediaById = new Map((document.media ?? []).map(m => [m.id, m]));
   const mediaPartMap = new Map<string, { readonly path: string; readonly extension: string; readonly mimeType: MediaMimeType; readonly bytes: Uint8Array }>();
@@ -2204,15 +2219,18 @@ export function buildWorkbookDrawingsExport(document: WorkbookDocument): Workboo
     const sheetItems = drawings
       .filter(d => d.placement.sheetId === sheet.id)
       .sort((a, b) => (a.placement.zIndex ?? 0) - (b.placement.zIndex ?? 0));
+    const sheetCharts = exportableCharts
+      .filter(c => c.placement.sheetId === sheet.id)
+      .sort((a, b) => (a.placement.zIndex ?? 0) - (b.placement.zIndex ?? 0));
     const sheetInk = [...(sheet.inkStrokes ?? [])]
       .sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0));
-    if (sheetItems.length === 0 && sheetInk.length === 0) return;
+    if (sheetItems.length === 0 && sheetCharts.length === 0 && sheetInk.length === 0) return;
 
     const drawingNumber = nextDrawingNum++;
     const drawingPath = `xl/drawings/drawing${drawingNumber}.xml`;
     const axis = buildSheetAxisModel(sheet);
 
-    let nextShapeNum = 1;
+    let nextShapeNum = 2;
     let nextRelNum = 1;
     const rels: string[] = [];
     const mediaRelById = new Map<string, string>();
@@ -2409,7 +2427,32 @@ export function buildWorkbookDrawingsExport(document: WorkbookDocument): Workboo
       return { xml, bounds: { x: bx, y: by, width: bw, height: bh } };
     };
 
-    const wrapAnchor = (contentXml: string, bounds: PixelRect, mode: DrawingPlacementMode): string => {
+    const buildClampedFromMarker = (
+      anchor: { readonly row: number; readonly column: number; readonly offsetX: number; readonly offsetY: number } | undefined,
+      fallbackX: number,
+      fallbackY: number,
+    ): string => {
+      if (!anchor || anchor.offsetX < 0 || anchor.offsetY < 0) {
+        return buildMarkerXml('xdr:from', fallbackX, fallbackY, axis);
+      }
+      const colSize = axis.columns.find(d => d.index === anchor.column)?.hidden
+        ? 0
+        : (axis.columns.find(d => d.index === anchor.column)?.size ?? axis.defaultColWidth);
+      const rowSize = axis.rows.find(d => d.index === anchor.row)?.hidden
+        ? 0
+        : (axis.rows.find(d => d.index === anchor.row)?.size ?? axis.defaultRowHeight);
+      const clampedX = Math.min(anchor.offsetX, Math.max(0, colSize - 1));
+      const clampedY = Math.min(anchor.offsetY, Math.max(0, rowSize - 1));
+      return `<xdr:from><xdr:col>${anchor.column - 1}</xdr:col><xdr:colOff>${Math.round(clampedX * emuPerPx)}</xdr:colOff>` +
+        `<xdr:row>${anchor.row - 1}</xdr:row><xdr:rowOff>${Math.round(clampedY * emuPerPx)}</xdr:rowOff></xdr:from>`;
+    };
+
+    const wrapAnchor = (
+      contentXml: string,
+      bounds: PixelRect,
+      mode: DrawingPlacementMode,
+      fromAnchor?: { readonly row: number; readonly column: number; readonly offsetX: number; readonly offsetY: number },
+    ): string => {
       const endX = bounds.x + bounds.width;
       const endY = bounds.y + bounds.height;
       if (mode === 'freeFloating') {
@@ -2425,12 +2468,12 @@ export function buildWorkbookDrawingsExport(document: WorkbookDocument): Workboo
         const cx = Math.max(0, Math.round(bounds.width * emuPerPx));
         const cy = Math.max(0, Math.round(bounds.height * emuPerPx));
         return `<xdr:oneCellAnchor>` +
-          `${buildMarkerXml('xdr:from', bounds.x, bounds.y, axis)}` +
+          `${buildClampedFromMarker(fromAnchor, bounds.x, bounds.y)}` +
           `<xdr:ext cx="${cx}" cy="${cy}"/>` +
           `${contentXml}<xdr:clientData/></xdr:oneCellAnchor>`;
       }
       return `<xdr:twoCellAnchor editAs="twoCell">` +
-        `${buildMarkerXml('xdr:from', bounds.x, bounds.y, axis)}` +
+        `${buildClampedFromMarker(fromAnchor, bounds.x, bounds.y)}` +
         `${buildMarkerXml('xdr:to', endX, endY, axis)}` +
         `${contentXml}<xdr:clientData/></xdr:twoCellAnchor>`;
     };
@@ -2442,7 +2485,8 @@ export function buildWorkbookDrawingsExport(document: WorkbookDocument): Workboo
       }
     }
 
-    const anchorsXml: string[] = [];
+    const anchorEntries: { readonly zIndex: number; readonly order: number; readonly xml: string }[] = [];
+    let nextOrder = 0;
     const emittedGroups = new Set<string>();
 
     for (const item of sheetItems) {
@@ -2480,13 +2524,45 @@ export function buildWorkbookDrawingsExport(document: WorkbookDocument): Workboo
           `<a:chOff x="${ux}" y="${uy}"/><a:chExt cx="${ucx}" cy="${ucy}"/></a:xfrm></xdr:grpSpPr>` +
           rendered.map(r => r.xml).join('') +
           `</xdr:grpSp>`;
-        anchorsXml.push(wrapAnchor(grpXml, unionBounds, members[0]!.placement.mode ?? 'moveAndSize'));
+        anchorEntries.push({
+          zIndex: Math.max(...members.map(m => m.placement.zIndex ?? 0)),
+          order: nextOrder++,
+          xml: wrapAnchor(grpXml, unionBounds, members[0]!.placement.mode ?? 'moveAndSize'),
+        });
         continue;
       }
 
       const rect = placementToPixelRect(item.placement, axis);
       const rendered = emitItem(item, rect);
-      anchorsXml.push(wrapAnchor(rendered.xml, rendered.bounds, item.placement.mode ?? 'moveAndSize'));
+      anchorEntries.push({
+        zIndex: item.placement.zIndex ?? 0,
+        order: nextOrder++,
+        xml: wrapAnchor(rendered.xml, rendered.bounds, item.placement.mode ?? 'moveAndSize', item.placement),
+      });
+    }
+
+    for (const chart of sheetCharts) {
+      const chartNum = nextChartNum++;
+      const chartPath = `xl/charts/chart${chartNum}.xml`;
+      const rId = `rId${nextRelNum++}`;
+      const shapeId = nextShapeNum++;
+      chartParts.push({ path: chartPath, xml: buildChartXml(document, chart) });
+      rels.push(
+        `<Relationship Id="${rId}" Type="${chartRelType}" Target="../charts/chart${chartNum}.xml"/>`,
+      );
+      const rect = placementToPixelRect(chart.placement, axis);
+      const frameXml =
+        `<xdr:graphicFrame macro="">` +
+        `<xdr:nvGraphicFramePr><xdr:cNvPr id="${shapeId}" name="${escapeAttribute(chart.name)}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>` +
+        `<xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm>` +
+        `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">` +
+        `<c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="${relationshipNamespace}" r:id="${rId}"/>` +
+        `</a:graphicData></a:graphic></xdr:graphicFrame>`;
+      anchorEntries.push({
+        zIndex: chart.placement.zIndex ?? 0,
+        order: nextOrder++,
+        xml: wrapAnchor(frameXml, rect, chart.placement.mode ?? 'moveAndSize', chart.placement),
+      });
     }
 
     for (const stroke of sheetInk) {
@@ -2502,17 +2578,20 @@ export function buildWorkbookDrawingsExport(document: WorkbookDocument): Workboo
       const cpXml = buildInkContentPartXml(rId, shapeId, stroke, bounds);
       const endX = bounds.x + bounds.width;
       const endY = bounds.y + bounds.height;
-      anchorsXml.push(
-        `<xdr:twoCellAnchor editAs="oneCell">` +
-        `${buildMarkerXml('xdr:from', bounds.x, bounds.y, axis)}` +
-        `${buildMarkerXml('xdr:to', endX, endY, axis)}` +
-        `${cpXml}<xdr:clientData/></xdr:twoCellAnchor>`,
-      );
+      anchorEntries.push({
+        zIndex: stroke.zIndex ?? 0,
+        order: nextOrder++,
+        xml: `<xdr:twoCellAnchor editAs="oneCell">` +
+          `${buildMarkerXml('xdr:from', bounds.x, bounds.y, axis)}` +
+          `${buildMarkerXml('xdr:to', endX, endY, axis)}` +
+          `${cpXml}<xdr:clientData/></xdr:twoCellAnchor>`,
+      });
     }
 
+    anchorEntries.sort((a, b) => (a.zIndex - b.zIndex) || (a.order - b.order));
     const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
       `<xdr:wsDr xmlns:xdr="${xdrNamespace}" xmlns:a="${aNamespace}" xmlns:r="${relationshipNamespace}">` +
-      anchorsXml.join('') +
+      anchorEntries.map(e => e.xml).join('') +
       '</xdr:wsDr>';
 
     let relsPath: string | undefined;
@@ -2541,5 +2620,5 @@ export function buildWorkbookDrawingsExport(document: WorkbookDocument): Workboo
     mimeType,
   }));
 
-  return { sheetDrawings, mediaParts, mediaExtensions, inkParts };
+  return { sheetDrawings, mediaParts, mediaExtensions, inkParts, chartParts };
 }

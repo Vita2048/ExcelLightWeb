@@ -2,8 +2,8 @@ import { useEffect, useId, useState } from 'react';
 import type { LocalWorkspaceRecord } from '../../persistence/local';
 import { FilePrintPane, type FilePrintPaneProps } from '../page-layout/FilePrintPane';
 
-export type FileAction = 'new' | 'example' | 'exampleSales' | 'open' | 'save' | 'saveAs' | 'print' | 'export' | 'close' | 'options';
-export type FileBackstagePage = 'home' | 'print' | 'account';
+export type FileAction = 'new' | 'example' | 'exampleSales' | 'open' | 'save' | 'saveAs' | 'print' | 'exportXlsx' | 'exportExlt' | 'close' | 'options';
+export type FileBackstagePage = 'home' | 'print' | 'export' | 'account';
 
 export function FileBackstage({ open, initialPage = 'home', busy, recent, activeWorkspaceId, storageError,
   userName, onUserNameChange, onAction, onBack, onRecent, onRemoveRecent, printProps }: {
@@ -38,7 +38,7 @@ export function FileBackstage({ open, initialPage = 'home', busy, recent, active
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, onBack]);
   if (!open) return null;
-  const commands: readonly [FileAction, string][] = [
+  const commands: readonly [FileAction | 'export', string][] = [
     ['new', 'New'], ['open', 'Open'], ['save', 'Save'], ['saveAs', 'Save As'],
     ['print', 'Print'], ['export', 'Export'], ['close', 'Close'],
   ];
@@ -49,16 +49,21 @@ export function FileBackstage({ open, initialPage = 'home', busy, recent, active
         {...(page === 'home' && { 'aria-current': 'page' as const })}
         onClick={() => setPage('home')}>Home</button>
       <div className="file-command-list">
-        {commands.map(([action, label]) => <button key={action} type="button" disabled={busy}
-          className={action === 'print' && page === 'print' ? 'file-home-nav' : undefined}
-          {...(action === 'print' && page === 'print' && { 'aria-current': 'page' as const })}
-          onClick={() => {
-            if (action === 'print' && printProps) {
-              setPage('print');
-            } else {
-              onAction(action);
-            }
-          }}>{label}</button>)}
+        {commands.map(([action, label]) => {
+          const isActivePage = (action === 'print' && page === 'print') || (action === 'export' && page === 'export');
+          return <button key={action} type="button" disabled={busy}
+            className={isActivePage ? 'file-home-nav' : undefined}
+            {...(isActivePage && { 'aria-current': 'page' as const })}
+            onClick={() => {
+              if (action === 'print' && printProps) {
+                setPage('print');
+              } else if (action === 'export') {
+                setPage('export');
+              } else {
+                onAction(action as FileAction);
+              }
+            }}>{label}</button>;
+        })}
       </div>
       <button type="button" className={'file-account-nav' + (page === 'account' ? ' file-home-nav' : '')}
         {...(page === 'account' && { 'aria-current': 'page' as const })}
@@ -67,6 +72,34 @@ export function FileBackstage({ open, initialPage = 'home', busy, recent, active
     </nav>
     {page === 'print' && printProps ? (
       <FilePrintPane {...printProps} />
+    ) : page === 'export' ? (
+      <section className="file-home-page file-export-page" aria-label="Export">
+        <h1>Export</h1>
+        <div className="file-export-cards">
+          <button
+            type="button"
+            className="file-export-card"
+            disabled={busy}
+            onClick={() => onAction('exportXlsx')}
+          >
+            <span className="file-export-card-title">Excel Workbook (.xlsx)</span>
+            <span className="file-export-card-desc">
+              Exports cells, formulas, styles, Tables, defined names, 2D charts, PivotTables, comments, and drawings for Microsoft Excel. Opens a loss report review before saving.
+            </span>
+          </button>
+          <button
+            type="button"
+            className="file-export-card"
+            disabled={busy}
+            onClick={() => onAction('exportExlt')}
+          >
+            <span className="file-export-card-title">ExcelLight Package (.exlt)</span>
+            <span className="file-export-card-desc">
+              Saves a lossless portable backup including Python code, bindings, figures, and all native workbook features.
+            </span>
+          </button>
+        </div>
+      </section>
     ) : page === 'account' ? (
       <section className="file-home-page file-account-page" aria-label="Account">
         <h1>Account</h1>

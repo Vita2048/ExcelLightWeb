@@ -1,4 +1,5 @@
 import { formatAbsoluteAreaRef, resolveFormulaExtent } from '../../charts/chart-data';
+import { displayCellValue } from '../../core/formats/cell-format';
 import {
   defaultChartElements,
   nextChartName,
@@ -21,17 +22,24 @@ import {
   type ChartTrendlineType,
   type ChartType,
 } from '../../core/chart';
-import { documentLimits, type DocumentId, type IdFactory, type WorkbookDocument } from '../../core/workbook';
+import { documentLimits, findCell, type DocumentId, type IdFactory, type WorkbookDocument } from '../../core/workbook';
 import {
   attr,
   childElements,
   descendantElements,
+  escapeAttribute,
+  escapeText,
   firstChild,
   parseXmlPart,
   relationshipNamespace,
   textOf,
   type Element,
 } from './xlsx-xml';
+
+export const chartRelType = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart';
+export const chartContentType = 'application/vnd.openxmlformats-officedocument.drawingml.chart+xml';
+const chartNamespace = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
+const drawingMainNamespace = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 
 export interface ChartOoxmlRel {
   readonly id: string;
@@ -668,8 +676,10 @@ export function importCharts(
 
       let drawingHasNonChartShape = false;
       let drawingImportedAChart = false;
+      let anchorIndex = 0;
 
       for (const anchorEl of anchors) {
+        anchorIndex++;
         for (const child of childElements(anchorEl)) {
           if (child.localName && nonChartDrawingTags.has(child.localName)) {
             drawingHasNonChartShape = true;
@@ -702,7 +712,7 @@ export function importCharts(
               ...parsed,
               placement: {
                 ...parsed.placement,
-                zIndex: existingCharts.filter(c => c.placement.sheetId === sheetMeta.id).length + 1,
+                zIndex: anchorIndex,
               },
             }],
           };
@@ -725,4 +735,503 @@ export function importCharts(
     hasUnsupportedCharts,
     hasUnimportedDrawings,
   };
+}
+
+const exportableOoxmlChartTypes = new Set<ChartType>([
+  'clusteredColumn',
+  'stackedColumn',
+  'stackedColumn100',
+  'clusteredBar',
+  'stackedBar',
+  'stackedBar100',
+  'line',
+  'stackedLine',
+  'stackedLine100',
+  'lineMarkers',
+  'stackedLineMarkers',
+  'stackedLine100Markers',
+  'area',
+  'stackedArea',
+  'stackedArea100',
+  'pie',
+  'doughnut',
+  'pieOfPie',
+  'barOfPie',
+  'scatter',
+  'scatterSmoothLines',
+  'scatterSmoothLinesMarkers',
+  'scatterStraightLines',
+  'scatterStraightLinesMarkers',
+  'bubble',
+  'radar',
+  'radarMarkers',
+  'filledRadar',
+  'stockHlc',
+  'stockOhlc',
+  'stockVhlc',
+  'stockVohlc',
+]);
+
+export function isExportableOoxmlChart(chart: ChartDocument): boolean {
+  if (chart.series.length === 0) return false;
+  if (chart.chartType === 'combo') {
+    return chart.series.every(s => exportableOoxmlChartTypes.has(s.chartType ?? 'clusteredColumn'));
+  }
+  return exportableOoxmlChartTypes.has(chart.chartType);
+}
+
+function stripLeadingEquals(formula: string): string {
+  const trimmed = formula.trim();
+  return trimmed.startsWith('=') ? trimmed.slice(1) : trimmed;
+}
+
+function hex6(color: string | undefined): string | undefined {
+  if (!color) return undefined;
+  const cleaned = color.trim().replace(/^#/u, '').toUpperCase();
+  return /^[0-9A-F]{6}$/u.test(cleaned) ? cleaned : undefined;
+}
+
+function buildChartRichTitleXml(text: string): string {
+  return `<c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>${escapeText(text)}</a:t></a:r></a:p></c:rich>`;
+}
+
+function buildChartTitleXml(title: ChartTitleConfig | undefined): string {
+  if (!title || !title.show) return '';
+  let txXml = '';
+  if (title.formulaRef) {
+    txXml = `<c:tx><c:strRef><c:f>${escapeText(stripLeadingEquals(title.formulaRef))}</c:f></c:strRef></c:tx>`;
+  } else if (title.text) {
+    txXml = `<c:tx>${buildChartRichTitleXml(title.text)}</c:tx>`;
+  }
+  const overlayXml = `<c:overlay val="${title.overlay ? '1' : '0'}"/>`;
+  return `<c:title>${txXml}${overlayXml}</c:title>`;
+}
+
+function mapLabelPosToOoxml(pos: ChartDataLabelPosition | undefined): string | undefined {
+  switch (pos) {
+    case 'center': return 'ctr';
+    case 'insideEnd': return 'inEnd';
+    case 'insideBase': return 'inBase';
+    case 'outsideEnd': return 'outEnd';
+    case 'bestFit': return 'bestFit';
+    case 'left': return 'l';
+    case 'right': return 'r';
+    case 'above': return 't';
+    case 'below': return 'b';
+    default: return undefined;
+  }
+}
+
+function buildDataLabelsXml(labels: ChartDataLabelsConfig | undefined): string {
+  if (!labels?.show) return '';
+  const pos = mapLabelPosToOoxml(labels.position);
+  const parts: string[] = [];
+  if (pos) parts.push(`<c:dLblPos val="${pos}"/>`);
+  parts.push(`<c:showLegendKey val="0"/>`);
+  parts.push(`<c:showVal val="${labels.showValue ? '1' : '0'}"/>`);
+  parts.push(`<c:showCatName val="${labels.showCategoryName ? '1' : '0'}"/>`);
+  parts.push(`<c:showSerName val="${labels.showSeriesName ? '1' : '0'}"/>`);
+  parts.push(`<c:showPercent val="${labels.showPercentage ? '1' : '0'}"/>`);
+  parts.push(`<c:showBubbleSize val="0"/>`);
+  return `<c:dLbls>${parts.join('')}</c:dLbls>`;
+}
+
+function buildTrendlinesXml(trendlines: readonly ChartTrendline[] | undefined): string {
+  if (!trendlines?.length) return '';
+  return trendlines.map(tl => {
+    const ooxmlType = tl.type === 'exponential'
+      ? 'exp'
+      : tl.type === 'logarithmic'
+        ? 'log'
+        : tl.type === 'polynomial'
+          ? 'poly'
+          : tl.type === 'power'
+            ? 'power'
+            : tl.type === 'movingAverage'
+              ? 'movingAvg'
+              : 'linear';
+    const parts: string[] = [];
+    if (tl.name) parts.push(`<c:name>${escapeText(tl.name)}</c:name>`);
+    parts.push(`<c:trendlineType val="${ooxmlType}"/>`);
+    if (tl.type === 'polynomial' && tl.polynomialOrder !== undefined) {
+      parts.push(`<c:order val="${Math.round(tl.polynomialOrder)}"/>`);
+    }
+    if (tl.type === 'movingAverage' && tl.period !== undefined) {
+      parts.push(`<c:period val="${Math.round(tl.period)}"/>`);
+    }
+    if (tl.forward !== undefined) parts.push(`<c:forward val="${tl.forward}"/>`);
+    if (tl.backward !== undefined) parts.push(`<c:backward val="${tl.backward}"/>`);
+    if (tl.intercept !== undefined) parts.push(`<c:intercept val="${tl.intercept}"/>`);
+    parts.push(`<c:dispRSqr val="${tl.displayRSquared ? '1' : '0'}"/>`);
+    parts.push(`<c:dispEq val="${tl.displayEquation ? '1' : '0'}"/>`);
+    return `<c:trendline>${parts.join('')}</c:trendline>`;
+  }).join('');
+}
+
+function buildErrorBarsXml(eb: ChartErrorBars | undefined): string {
+  if (!eb) return '';
+  const typeOoxml = eb.type === 'fixed'
+    ? 'fixedVal'
+    : eb.type === 'percentage'
+      ? 'percentage'
+      : eb.type === 'stdDev'
+        ? 'stdDev'
+        : eb.type === 'stdErr'
+          ? 'stdErr'
+          : 'cust';
+  const parts: string[] = [
+    `<c:errDir val="y"/>`,
+    `<c:errBarType val="${eb.direction}"/>`,
+    `<c:errValType val="${typeOoxml}"/>`,
+    `<c:noEndCap val="${eb.cap === false ? '1' : '0'}"/>`,
+  ];
+  if (eb.type === 'custom') {
+    if (eb.plusRef) parts.push(`<c:plus><c:numRef><c:f>${escapeText(stripLeadingEquals(eb.plusRef))}</c:f></c:numRef></c:plus>`);
+    if (eb.minusRef) parts.push(`<c:minus><c:numRef><c:f>${escapeText(stripLeadingEquals(eb.minusRef))}</c:f></c:numRef></c:minus>`);
+  } else if (eb.value !== undefined) {
+    parts.push(`<c:val val="${eb.value}"/>`);
+  }
+  return `<c:errBars>${parts.join('')}</c:errBars>`;
+}
+
+function readCachedValues(
+  document: WorkbookDocument,
+  fallbackSheetId: DocumentId,
+  formulaRef: string,
+): { readonly isNumeric: boolean; readonly values: readonly (string | number | undefined)[] } {
+  const area = resolveFormulaExtent(document, fallbackSheetId, formulaRef);
+  if (!area) return { isNumeric: false, values: [] };
+  const sheet = document.sheets.find(s => s.id === area.sheetId);
+  if (!sheet) return { isNumeric: false, values: [] };
+
+  const values: (string | number | undefined)[] = [];
+  let numericCount = 0;
+  let textCount = 0;
+  for (let r = area.row; r < area.row + area.rows; r++) {
+    for (let c = area.column; c < area.column + area.columns; c++) {
+      const cell = findCell(sheet, { row: r, column: c });
+      const val = cell ? displayCellValue(cell, false) : undefined;
+      if (!val || val.kind === 'blank' || val.kind === 'formula' || val.kind === 'python') {
+        values.push(undefined);
+      } else if (val.kind === 'number') {
+        numericCount++;
+        values.push(val.value);
+      } else if (val.kind === 'boolean') {
+        textCount++;
+        values.push(val.value ? 'TRUE' : 'FALSE');
+      } else {
+        textCount++;
+        values.push(val.value);
+      }
+    }
+  }
+  return { isNumeric: numericCount > 0 && textCount === 0, values };
+}
+
+function buildRefXml(
+  document: WorkbookDocument,
+  fallbackSheetId: DocumentId,
+  formulaRef: string,
+  preferNumeric: boolean,
+): string {
+  const f = `<c:f>${escapeText(stripLeadingEquals(formulaRef))}</c:f>`;
+  const cached = readCachedValues(document, fallbackSheetId, formulaRef);
+  if (preferNumeric || cached.isNumeric) {
+    const pts = cached.values
+      .map((v, idx) => (typeof v === 'number' && Number.isFinite(v) ? `<c:pt idx="${idx}"><c:v>${v}</c:v></c:pt>` : ''))
+      .filter(Boolean);
+    const cacheXml = pts.length > 0
+      ? `<c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="${cached.values.length}"/>${pts.join('')}</c:numCache>`
+      : '';
+    return `<c:numRef>${f}${cacheXml}</c:numRef>`;
+  }
+  const pts = cached.values
+    .map((v, idx) => (v !== undefined ? `<c:pt idx="${idx}"><c:v>${escapeText(String(v))}</c:v></c:pt>` : ''))
+    .filter(Boolean);
+  const cacheXml = pts.length > 0
+    ? `<c:strCache><c:ptCount val="${cached.values.length}"/>${pts.join('')}</c:strCache>`
+    : '';
+  return `<c:strRef>${f}${cacheXml}</c:strRef>`;
+}
+
+function buildSeriesSpPrXml(series: ChartSeries): string {
+  const fillHex = hex6(series.fillRgb);
+  const borderHex = hex6(series.borderRgb);
+  const parts: string[] = [];
+  if (fillHex) parts.push(`<a:solidFill><a:srgbClr val="${fillHex}"/></a:solidFill>`);
+  if (borderHex || series.lineWidth !== undefined) {
+    const wAttr = series.lineWidth !== undefined ? ` w="${Math.round(series.lineWidth * 12_700)}"` : '';
+    const lnFill = borderHex ? `<a:solidFill><a:srgbClr val="${borderHex}"/></a:solidFill>` : '';
+    parts.push(`<a:ln${wAttr}>${lnFill}</a:ln>`);
+  }
+  return parts.length > 0 ? `<c:spPr>${parts.join('')}</c:spPr>` : '';
+}
+
+function isLineWithMarkers(type: ChartType): boolean {
+  return type === 'lineMarkers' || type === 'stackedLineMarkers' || type === 'stackedLine100Markers';
+}
+
+function isLineType(type: ChartType): boolean {
+  return type === 'line' || type === 'stackedLine' || type === 'stackedLine100' || isLineWithMarkers(type);
+}
+
+function isPieLikeType(type: ChartType): boolean {
+  return type === 'pie' || type === 'doughnut' || type === 'pieOfPie' || type === 'barOfPie';
+}
+
+function isScatterOrBubbleType(type: ChartType): boolean {
+  return type === 'scatter' ||
+    type === 'scatterSmoothLines' ||
+    type === 'scatterSmoothLinesMarkers' ||
+    type === 'scatterStraightLines' ||
+    type === 'scatterStraightLinesMarkers' ||
+    type === 'bubble';
+}
+
+function plotMetaForType(type: ChartType): {
+  readonly tag: string;
+  readonly headerXml: string;
+  readonly hasAxes: boolean;
+  readonly usesXY: boolean;
+  readonly isBubble: boolean;
+} {
+  switch (type) {
+    case 'clusteredColumn':
+      return { tag: 'barChart', headerXml: '<c:barDir val="col"/><c:grouping val="clustered"/>', hasAxes: true, usesXY: false, isBubble: false };
+    case 'stackedColumn':
+      return { tag: 'barChart', headerXml: '<c:barDir val="col"/><c:grouping val="stacked"/><c:overlap val="100"/>', hasAxes: true, usesXY: false, isBubble: false };
+    case 'stackedColumn100':
+      return { tag: 'barChart', headerXml: '<c:barDir val="col"/><c:grouping val="percentStacked"/><c:overlap val="100"/>', hasAxes: true, usesXY: false, isBubble: false };
+    case 'clusteredBar':
+      return { tag: 'barChart', headerXml: '<c:barDir val="bar"/><c:grouping val="clustered"/>', hasAxes: true, usesXY: false, isBubble: false };
+    case 'stackedBar':
+      return { tag: 'barChart', headerXml: '<c:barDir val="bar"/><c:grouping val="stacked"/><c:overlap val="100"/>', hasAxes: true, usesXY: false, isBubble: false };
+    case 'stackedBar100':
+      return { tag: 'barChart', headerXml: '<c:barDir val="bar"/><c:grouping val="percentStacked"/><c:overlap val="100"/>', hasAxes: true, usesXY: false, isBubble: false };
+    case 'line':
+    case 'lineMarkers':
+      return { tag: 'lineChart', headerXml: '<c:grouping val="standard"/>', hasAxes: true, usesXY: false, isBubble: false };
+    case 'stackedLine':
+    case 'stackedLineMarkers':
+      return { tag: 'lineChart', headerXml: '<c:grouping val="stacked"/>', hasAxes: true, usesXY: false, isBubble: false };
+    case 'stackedLine100':
+    case 'stackedLine100Markers':
+      return { tag: 'lineChart', headerXml: '<c:grouping val="percentStacked"/>', hasAxes: true, usesXY: false, isBubble: false };
+    case 'area':
+      return { tag: 'areaChart', headerXml: '<c:grouping val="standard"/>', hasAxes: true, usesXY: false, isBubble: false };
+    case 'stackedArea':
+      return { tag: 'areaChart', headerXml: '<c:grouping val="stacked"/>', hasAxes: true, usesXY: false, isBubble: false };
+    case 'stackedArea100':
+      return { tag: 'areaChart', headerXml: '<c:grouping val="percentStacked"/>', hasAxes: true, usesXY: false, isBubble: false };
+    case 'pie':
+      return { tag: 'pieChart', headerXml: '<c:varyColors val="1"/>', hasAxes: false, usesXY: false, isBubble: false };
+    case 'doughnut':
+      return { tag: 'doughnutChart', headerXml: '<c:varyColors val="1"/>', hasAxes: false, usesXY: false, isBubble: false };
+    case 'pieOfPie':
+      return { tag: 'ofPieChart', headerXml: '<c:ofPieType val="pie"/><c:varyColors val="1"/>', hasAxes: false, usesXY: false, isBubble: false };
+    case 'barOfPie':
+      return { tag: 'ofPieChart', headerXml: '<c:ofPieType val="bar"/><c:varyColors val="1"/>', hasAxes: false, usesXY: false, isBubble: false };
+    case 'scatter':
+      return { tag: 'scatterChart', headerXml: '<c:scatterStyle val="marker"/>', hasAxes: true, usesXY: true, isBubble: false };
+    case 'scatterSmoothLines':
+      return { tag: 'scatterChart', headerXml: '<c:scatterStyle val="smooth"/>', hasAxes: true, usesXY: true, isBubble: false };
+    case 'scatterSmoothLinesMarkers':
+      return { tag: 'scatterChart', headerXml: '<c:scatterStyle val="smoothMarker"/>', hasAxes: true, usesXY: true, isBubble: false };
+    case 'scatterStraightLines':
+      return { tag: 'scatterChart', headerXml: '<c:scatterStyle val="line"/>', hasAxes: true, usesXY: true, isBubble: false };
+    case 'scatterStraightLinesMarkers':
+      return { tag: 'scatterChart', headerXml: '<c:scatterStyle val="lineMarker"/>', hasAxes: true, usesXY: true, isBubble: false };
+    case 'bubble':
+      return { tag: 'bubbleChart', headerXml: '<c:varyColors val="0"/>', hasAxes: true, usesXY: true, isBubble: true };
+    case 'radar':
+      return { tag: 'radarChart', headerXml: '<c:radarStyle val="standard"/>', hasAxes: true, usesXY: false, isBubble: false };
+    case 'radarMarkers':
+      return { tag: 'radarChart', headerXml: '<c:radarStyle val="marker"/>', hasAxes: true, usesXY: false, isBubble: false };
+    case 'filledRadar':
+      return { tag: 'radarChart', headerXml: '<c:radarStyle val="filled"/>', hasAxes: true, usesXY: false, isBubble: false };
+    case 'stockHlc':
+    case 'stockOhlc':
+    case 'stockVhlc':
+    case 'stockVohlc':
+      return { tag: 'stockChart', headerXml: '', hasAxes: true, usesXY: false, isBubble: false };
+    default:
+      return { tag: 'barChart', headerXml: '<c:barDir val="col"/><c:grouping val="clustered"/>', hasAxes: true, usesXY: false, isBubble: false };
+  }
+}
+
+function buildAxisXml(
+  tag: 'catAx' | 'valAx',
+  axId: number,
+  crossAxId: number,
+  pos: 'b' | 'l' | 'r' | 't',
+  cfg: ChartAxisConfig | undefined,
+  majorGrid: boolean,
+  minorGrid: boolean,
+): string {
+  const scalingParts: string[] = [
+    `<c:orientation val="${cfg?.reverseOrder ? 'maxMin' : 'minMax'}"/>`,
+  ];
+  if (cfg?.logarithmic && cfg.logBase !== undefined && cfg.logBase > 0) {
+    scalingParts.push(`<c:logBase val="${cfg.logBase}"/>`);
+  }
+  if (cfg?.max !== undefined) scalingParts.push(`<c:max val="${cfg.max}"/>`);
+  if (cfg?.min !== undefined) scalingParts.push(`<c:min val="${cfg.min}"/>`);
+
+  const parts: string[] = [
+    `<c:axId val="${axId}"/>`,
+    `<c:scaling>${scalingParts.join('')}</c:scaling>`,
+    `<c:delete val="${cfg?.show === false ? '1' : '0'}"/>`,
+    `<c:axPos val="${pos}"/>`,
+  ];
+  if (majorGrid) parts.push('<c:majorGridlines/>');
+  if (minorGrid) parts.push('<c:minorGridlines/>');
+  if (cfg?.title?.show) parts.push(buildChartTitleXml(cfg.title));
+  if (tag === 'valAx') {
+    if (cfg?.majorUnit !== undefined) parts.push(`<c:majorUnit val="${cfg.majorUnit}"/>`);
+    if (cfg?.minorUnit !== undefined) parts.push(`<c:minorUnit val="${cfg.minorUnit}"/>`);
+  }
+  parts.push(`<c:crossAx val="${crossAxId}"/>`);
+  parts.push('<c:crosses val="autoZero"/>');
+  return `<c:${tag}>${parts.join('')}</c:${tag}>`;
+}
+
+export function buildChartXml(document: WorkbookDocument, chart: ChartDocument): string {
+  const primaryCatAxId = 100001;
+  const primaryValAxId = 100002;
+  const secondaryValAxId = 100003;
+
+  interface PlotGroup {
+    readonly type: ChartType;
+    readonly secondary: boolean;
+    readonly series: { readonly item: ChartSeries; readonly idx: number }[];
+  }
+
+  const plotGroups: PlotGroup[] = [];
+  if (chart.chartType === 'combo') {
+    const map = new Map<string, PlotGroup>();
+    chart.series.forEach((item, idx) => {
+      const type = item.chartType ?? 'clusteredColumn';
+      const secondary = Boolean(item.secondaryAxis);
+      const key = `${type}\0${secondary ? '1' : '0'}`;
+      let group = map.get(key);
+      if (!group) {
+        group = { type, secondary, series: [] };
+        map.set(key, group);
+        plotGroups.push(group);
+      }
+      group.series.push({ item, idx });
+    });
+  } else {
+    plotGroups.push({
+      type: chart.chartType,
+      secondary: false,
+      series: chart.series.map((item, idx) => ({ item, idx })),
+    });
+  }
+
+  const hasSecondaryValAxis = plotGroups.some(g => g.secondary);
+  let usesAxes = false;
+  let usesXYAxes = false;
+
+  const plotsXml = plotGroups.map(group => {
+    const meta = plotMetaForType(group.type);
+    if (meta.hasAxes) usesAxes = true;
+    if (meta.usesXY) usesXYAxes = true;
+
+    const serXml = group.series.map(({ item, idx }) => {
+      const txXml = item.nameRef
+        ? `<c:tx>${buildRefXml(document, chart.placement.sheetId, item.nameRef, false)}</c:tx>`
+        : item.name
+          ? `<c:tx><c:v>${escapeText(item.name)}</c:v></c:tx>`
+          : '';
+      const spPrXml = buildSeriesSpPrXml(item);
+      const markerXml = isLineType(group.type)
+        ? `<c:marker><c:symbol val="${isLineWithMarkers(group.type) ? 'circle' : 'none'}"/></c:marker>`
+        : '';
+      const dLblsXml = buildDataLabelsXml(item.dataLabels);
+      const trendlinesXml = buildTrendlinesXml(item.trendlines);
+      const errBarsXml = buildErrorBarsXml(item.errorBars);
+
+      let catOrXXml = '';
+      if (meta.usesXY && (item.xValuesRef || item.categoriesRef)) {
+        const ref = item.xValuesRef ?? item.categoriesRef!;
+        catOrXXml = `<c:xVal>${buildRefXml(document, chart.placement.sheetId, ref, true)}</c:xVal>`;
+      } else if (!meta.usesXY && item.categoriesRef) {
+        catOrXXml = `<c:cat>${buildRefXml(document, chart.placement.sheetId, item.categoriesRef, false)}</c:cat>`;
+      }
+      const valTag = meta.usesXY ? 'yVal' : 'val';
+      const valXml = `<c:${valTag}>${buildRefXml(document, chart.placement.sheetId, item.valuesRef, true)}</c:${valTag}>`;
+      const bubbleXml = meta.isBubble && item.bubbleSizesRef
+        ? `<c:bubbleSize>${buildRefXml(document, chart.placement.sheetId, item.bubbleSizesRef, true)}</c:bubbleSize>`
+        : '';
+
+      return `<c:ser><c:idx val="${idx}"/><c:order val="${idx}"/>` +
+        `${txXml}${spPrXml}${markerXml}${dLblsXml}${trendlinesXml}${errBarsXml}` +
+        `${catOrXXml}${valXml}${bubbleXml}</c:ser>`;
+    }).join('');
+
+    const plotLabelsXml = buildDataLabelsXml(chart.elements.dataLabels);
+    const valAxId = group.secondary ? secondaryValAxId : primaryValAxId;
+    const axIdsXml = meta.hasAxes
+      ? `<c:axId val="${primaryCatAxId}"/><c:axId val="${valAxId}"/>`
+      : '';
+    const extraTagXml = group.type === 'doughnut' ? '<c:holeSize val="50"/>' : '';
+    return `<c:${meta.tag}>${meta.headerXml}${serXml}${plotLabelsXml}${extraTagXml}${axIdsXml}</c:${meta.tag}>`;
+  }).join('');
+
+  const grid = chart.elements.gridlines;
+  const axesXml = usesAxes && !isPieLikeType(chart.chartType)
+    ? (usesXYAxes
+      ? buildAxisXml('valAx', primaryCatAxId, primaryValAxId, 'b', chart.elements.axes?.category,
+          Boolean(grid?.primaryMajorVertical), Boolean(grid?.primaryMinorVertical))
+      : buildAxisXml('catAx', primaryCatAxId, primaryValAxId, 'b', chart.elements.axes?.category,
+          Boolean(grid?.primaryMajorVertical), Boolean(grid?.primaryMinorVertical))) +
+      buildAxisXml('valAx', primaryValAxId, primaryCatAxId, 'l', chart.elements.axes?.value,
+        Boolean(grid?.primaryMajorHorizontal), Boolean(grid?.primaryMinorHorizontal)) +
+      (hasSecondaryValAxis
+        ? buildAxisXml('valAx', secondaryValAxId, primaryCatAxId, 'r', chart.elements.axes?.secondaryValue, false, false)
+        : '')
+    : '';
+
+  const dTableXml = chart.elements.dataTable?.show
+    ? `<c:dTable><c:showHorzBorder val="1"/><c:showVertBorder val="1"/><c:showOutline val="1"/><c:showKeys val="${chart.elements.dataTable.showLegendKeys === false ? '0' : '1'}"/></c:dTable>`
+    : '';
+
+  const title = chart.elements.title;
+  const titleXml = title?.show ? buildChartTitleXml(title) : '';
+  const autoTitleDeletedXml = `<c:autoTitleDeleted val="${title?.show ? '0' : '1'}"/>`;
+
+  const legend = chart.elements.legend;
+  const legendXml = legend?.show
+    ? (() => {
+        const pos = legend.position === 'top'
+          ? 't'
+          : legend.position === 'left'
+            ? 'l'
+            : legend.position === 'right' || legend.position === 'overlayRight'
+              ? 'r'
+              : 'b';
+        const overlay = legend.position === 'overlayRight' ? '1' : '0';
+        return `<c:legend><c:legendPos val="${pos}"/><c:overlay val="${overlay}"/></c:legend>`;
+      })()
+    : '';
+
+  const dispBlanks = chart.hiddenEmptyMode === 'zero'
+    ? 'zero'
+    : chart.hiddenEmptyMode === 'connect'
+      ? 'span'
+      : 'gap';
+
+  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    `<c:chartSpace xmlns:c="${chartNamespace}" xmlns:a="${drawingMainNamespace}" xmlns:r="${relationshipNamespace}">` +
+    '<c:date1904 val="0"/><c:roundedCorners val="0"/>' +
+    '<c:chart>' +
+    titleXml +
+    autoTitleDeletedXml +
+    `<c:plotArea><c:layout/>${plotsXml}${axesXml}${dTableXml}</c:plotArea>` +
+    legendXml +
+    `<c:plotVisOnly val="${chart.showHiddenCells ? '0' : '1'}"/>` +
+    `<c:dispBlanksAs val="${dispBlanks}"/>` +
+    '</c:chart>' +
+    '</c:chartSpace>';
 }

@@ -13,9 +13,10 @@ import {
   sortComments,
   type CellComment,
 } from '../../src/core/comment';
-import { newWorkbook } from '../../src/core/workbook';
+import { newWorkbook, type WorkbookName } from '../../src/core/workbook';
 import { validateWorkbook } from '../../src/core/workbook-validation';
 import { sameAuthoredWorkbook } from '../../src/core/workbook-delta';
+import { filterButtonWidthAtCell } from '../../src/grid/draw-worksheet';
 
 function makeGuidFactory() {
   let n = 0;
@@ -124,5 +125,44 @@ describe('cell comment core model', () => {
     const compactMap = new Map<number, number | undefined>([[2, undefined], [4, 2]]);
     expect(compactCommentsForDeletedRows(comments, { row: 2, column: 1, rows: 3, columns: 4 }, compactMap)?.map(c => `${c.row}:${c.text}`))
       .toEqual(['1:A1', '2:C4']);
+  });
+
+  it('computes filter button width for comment indicator placement', () => {
+    const sheetId = '00000000-0000-4000-8000-000000000001';
+    const plainSheet = { id: sheetId };
+    expect(filterButtonWidthAtCell(plainSheet, undefined, 1, 1, 96, 1)).toBe(0);
+
+    const filteredSheet = {
+      id: sheetId,
+      filter: {
+        row: 1,
+        column: 1,
+        rows: 5,
+        columns: 3,
+        criteria: [],
+        sort: { column: 2, ascending: true },
+      },
+    };
+    expect(filterButtonWidthAtCell(filteredSheet, undefined, 1, 1, 96, 1)).toBe(18);
+    expect(filterButtonWidthAtCell(filteredSheet, undefined, 1, 2, 96, 1)).toBe(27.5);
+    expect(filterButtonWidthAtCell(filteredSheet, undefined, 2, 1, 96, 1)).toBe(0);
+    expect(filterButtonWidthAtCell(filteredSheet, undefined, 1, 4, 96, 1)).toBe(0);
+    expect(filterButtonWidthAtCell(filteredSheet, undefined, 1, 1, 96, 1.5)).toBe(27);
+    expect(filterButtonWidthAtCell(filteredSheet, undefined, 1, 1, 7, 1)).toBe(0);
+
+    const makeTable = (filterButton: boolean): WorkbookName => ({
+      id: '00000000-0000-4000-8000-000000000002',
+      name: 'Orders',
+      isTable: true,
+      area: { sheetId, row: 3, column: 1, rows: 4, columns: 2 },
+      design: {
+        style: 'Neutral',
+        headerRow: true,
+        totalRow: false,
+        filterButton,
+      },
+    });
+    expect(filterButtonWidthAtCell(plainSheet, [makeTable(true)], 3, 1, 96, 1)).toBe(18);
+    expect(filterButtonWidthAtCell(plainSheet, [makeTable(false)], 3, 1, 96, 1)).toBe(0);
   });
 });

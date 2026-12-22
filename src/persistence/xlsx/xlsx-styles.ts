@@ -610,6 +610,8 @@ export interface StyleWriter {
   indexOf(style: CellStyle | undefined): number;
   /** Register a differential conditional-format style and return its dxfs index. */
   dxfIndexOf(style: CellStyle): number;
+  /** Register a number format code (or return built-in / 0 for General). */
+  numberFormatIdOf(format: string | undefined): number;
   /** Serialize the styles part after all cell styles were registered. */
   toXml(): string;
 }
@@ -856,7 +858,9 @@ export function createStyleWriter(): StyleWriter {
     '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' +
     (dxfs.length ? `<dxfs count="${dxfs.length}">${dxfs.join('')}</dxfs>` : '') +
     '</styleSheet>';
-  return { indexOf, dxfIndexOf, toXml };
+  const numberFormatIdOf = (format: string | undefined): number =>
+    !format || format === 'General' ? 0 : numberFormatId(format);
+  return { indexOf, dxfIndexOf, numberFormatIdOf, toXml };
 }
 
 /** Desktop XlsxGradients.GradientXml: standard fill XML for the supported shading styles. */

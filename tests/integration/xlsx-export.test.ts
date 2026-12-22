@@ -55,11 +55,13 @@ it('reports stable ids, omitted metadata, dimensions, stale caches and missing c
     ],
   };
   const report = inspectXlsxExport(document);
-  for (const code of ['stable-ids', 'unevaluated-formulas', 'omitted-objects', 'defined-names',
-    'tables', 'unsupported-formulas', 'python-snapshots', 'dimension-limits',
+  for (const code of ['stable-ids', 'unevaluated-formulas', 'omitted-objects',
+    'unsupported-formulas', 'python-snapshots', 'dimension-limits',
     'column-width', 'cache-freshness', 'missing-cache']) {
     expect(report.has(code), code).toBe(true);
   }
+  expect(report.has('defined-names')).toBe(false);
+  expect(report.has('tables')).toBe(false);
   expect(report.has('filter-freeze')).toBe(false);
   expect(report.issues.find(issue => issue.code === 'missing-cache')?.detail).toContain('Sheet1!A3');
   expect(report.has('macros')).toBe(false);
@@ -92,8 +94,36 @@ it('writes formula text and caches without evaluating or inventing zero, and ask
   const uncached = /<c r="A2"[^>]*>(.*?)<\/c>/u.exec(sheet)?.[1];
   expect(uncached).toBe('<f>NOW()</f>');
   expect(uncached).not.toContain('<v>');
-  expect(parts.get('xl/workbook.xml')).toContain('calcMode="manual"');
+  expect(parts.get('xl/workbook.xml')).not.toContain('calcMode="manual"');
   expect(parts.get('xl/workbook.xml')).toContain('fullCalcOnLoad="1"');
+});
+
+it('exports dynamic-array formula spill child text caches with t="str" rather than t="s"', async () => {
+  const ownerId = makeId();
+  const document = workbookOf([
+    {
+      id: ownerId,
+      row: 1,
+      column: 1,
+      content: { kind: 'formula', source: '=TAKE(C1:D2,2)' },
+      spillExtent: { rows: 2, columns: 1 },
+      cache: { kind: 'text', value: 'Row1' },
+    },
+    {
+      id: makeId(),
+      row: 2,
+      column: 1,
+      content: { kind: 'blank' },
+      spillOwner: ownerId,
+      spillKind: 'formula',
+      cache: { kind: 'text', value: 'Row2' },
+    },
+  ]);
+  const { blob } = await writeXlsx(document);
+  const parts = await partsOf(blob);
+  const sheetXml = parts.get('xl/worksheets/sheet1.xml')!;
+  expect(sheetXml).toContain('<c r="A2" t="str"><v>Row2</v></c>');
+  expect(sheetXml).not.toContain('<c r="A2" t="s">');
 });
 
 it('exports only materialized Python values and never its source, bindings or execution', async () => {
@@ -133,7 +163,7 @@ it('exports only materialized Python values and never its source, bindings or ex
   expect(report.has('python-snapshots')).toBe(true);
 });
 
-it('omits defined names while exporting sheet autoFilter metadata', async () => {
+it('exports defined names and sheet autoFilter metadata without omission warnings', async () => {
   const document = workbookOf([
     { id: makeId(), row: 1, column: 1, content: { kind: 'number', value: 1 } },
   ]);
@@ -145,9 +175,10 @@ it('omits defined names while exporting sheet autoFilter metadata', async () => 
   };
   const { blob, report } = await writeXlsx(withMetadata);
   const parts = await partsOf(blob);
-  expect(parts.get('xl/workbook.xml')).not.toContain('definedNames');
+  expect(parts.get('xl/workbook.xml')).toContain('<definedNames>');
+  expect(parts.get('xl/workbook.xml')).toContain('name="Total"');
   expect(parts.get('xl/worksheets/sheet1.xml')).toContain('<autoFilter ref="A1:A1"');
-  expect(report.has('defined-names')).toBe(true);
+  expect(report.has('defined-names')).toBe(false);
   expect(report.has('filter-freeze')).toBe(false);
 });
 
@@ -224,7 +255,7 @@ it('round trips whole-column, whole-row, coalesced sheet styles, and explicit no
   expect(reSheet.cells.find(c => c.row === 3 && c.column === 2)?.style).toBeUndefined();
 });
 
-it('exports materialized PivotTable headers, formatted values, and errors with explicit XLSX pivot loss reporting', async () => {
+it('exports live PivotTable definitions, caches, and materialized cells without pivot loss warnings', async () => {
   const base = workbookOf([
     { id: makeId(), row: 1, column: 1, content: { kind: 'text', value: 'Region' } },
     { id: makeId(), row: 1, column: 2, content: { kind: 'text', value: 'Sales' } },
@@ -243,24 +274,27 @@ it('exports materialized PivotTable headers, formatted values, and errors with e
   }, makeId));
 
   const inspected = inspectXlsxExport(session.active);
-  expect(inspected.has('pivots')).toBe(true);
-  expect(inspected.issues.find(i => i.code === 'pivots')?.detail).toContain('pivotTableDefinition');
+  expect(inspected.has('pivots')).toBe(false);
 
   const { blob, report } = await writeXlsx(session.active);
-  expect(report.has('pivots')).toBe(true);
+  expect(report.has('pivots')).toBe(false);
 
   const parts = await partsOf(blob);
   expect(parts.get('xl/worksheets/sheet1.xml')).toContain('t="e"><v>#DIV/0!</v>');
+  expect(parts.has('xl/pivotTables/pivotTable1.xml')).toBe(true);
+  expect(parts.has('xl/pivotCache/pivotCacheDefinition1.xml')).toBe(true);
+  expect(parts.has('xl/pivotCache/pivotCacheRecords1.xml')).toBe(true);
 
   const reimported = await importXlsx(blob);
-  expect(reimported.document.pivots).toBeUndefined();
-  expect(reimported.report.has('constant-error')).toBe(true);
+  expect(reimported.report.has('pivots')).toBe(false);
+  expect(reimported.document.pivots).toHaveLength(1);
   const sheet = reimported.document.sheets[0]!;
   expect(sheet.cells.find(c => c.row === 1 && c.column === 5)?.content).toEqual({ kind: 'text', value: 'Row Labels' });
   const eastCell = sheet.cells.find(c => c.row === 2 && c.column === 6);
   expect(eastCell?.content).toEqual({ kind: 'number', value: 1250 });
   expect(eastCell?.style?.numberFormat).toBe('$#,##0.00');
-  expect(sheet.cells.find(c => c.row === 3 && c.column === 6)?.content).toEqual({ kind: 'text', value: '#DIV/0!' });
+  const westCell = sheet.cells.find(c => c.row === 3 && c.column === 6);
+  expect(westCell?.cache?.kind === 'error' ? westCell.cache.value : westCell?.content).toBe('#DIV/0!');
 });
 
 it('writes exports for the desktop XLSX oracle when S19_XLSX_OUT is set', async () => {

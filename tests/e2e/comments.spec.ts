@@ -210,3 +210,61 @@ test('supports context menu, Review ribbon actions, Shift+F2, drag/resize, Undo/
   await expect(a1Note).toHaveCount(0);
   await expect(grid).toBeFocused();
 });
+
+test('draws the red comment indicator and connector arrow left of an AutoFilter dropdown button', async ({ page }) => {
+  await page.goto(path);
+
+  // Populate A1:A2 and enable AutoFilter on the block
+  await go(page, 'A1');
+  await page.keyboard.type('OrderID');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('ORD-1001');
+  await page.keyboard.press('Enter');
+  await go(page, 'A1');
+  await page.getByRole('tab', { name: 'Data', exact: true }).click();
+  await page.getByRole('button', { name: 'Filter', exact: true }).click();
+
+  const filterBtn = page.getByRole('button', { name: 'Filter OrderID' });
+  await expect(filterBtn).toBeVisible();
+
+  // Add a comment on A1
+  await go(page, 'A1');
+  await page.getByRole('grid').press('Shift+F2');
+  const edit = page.getByRole('dialog', { name: 'Comment at row 1, column 1' });
+  await edit.getByLabel('Comment text').fill('Header note');
+  const e6 = await cellCenter(page, 6, 5);
+  await page.mouse.click(e6.x, e6.y);
+  await expect(edit).toHaveCount(0);
+
+  // Verify a red comment indicator pixel is visible just left of the filter button on the grid canvas
+  const filterBox = (await filterBtn.boundingBox())!;
+  const grid = page.getByRole('grid');
+  const gridBox = (await grid.boundingBox())!;
+  const hasRedLeftOfFilter = await page.evaluate(({ x, y, h }) => {
+    const canvas = document.querySelector('.worksheet-canvas') as HTMLCanvasElement | null;
+    if (!canvas) return false;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return false;
+    const canvasRect = canvas.getBoundingClientRect();
+    const ratio = canvas.width / canvasRect.width;
+    const leftEdgeX = Math.round((x - canvasRect.left) * ratio);
+    const topEdgeY = Math.round((y - canvasRect.top) * ratio);
+    const scanLeft = Math.max(0, leftEdgeX - Math.round(10 * ratio));
+    const scanHeight = Math.max(1, Math.min(Math.round(8 * ratio), Math.round(h * ratio)));
+    const data = ctx.getImageData(scanLeft, topEdgeY, Math.max(1, leftEdgeX - scanLeft), scanHeight).data;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i]! > 220 && data[i + 1]! < 40 && data[i + 2]! < 40 && data[i + 3]! > 200) {
+        return true;
+      }
+    }
+    return false;
+  }, { x: filterBox.x, y: filterBox.y, h: filterBox.height });
+  expect(hasRedLeftOfFilter).toBe(true);
+
+  // Hover A1 (left of the filter button) and verify connector arrow points left of the filter button
+  await page.mouse.move(filterBox.x - 16, filterBox.y + filterBox.height / 2);
+  const preview = page.getByRole('note', { name: 'Comment at row 1, column 1' });
+  await expect(preview).toBeVisible();
+  const arrowX = await page.locator('.comment-connector-svg line').evaluate(line => Number(line.getAttribute('x2')));
+  expect(arrowX).toBeLessThan(filterBox.x - gridBox.x);
+});

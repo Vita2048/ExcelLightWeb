@@ -3747,6 +3747,7 @@ export function Worksheet(props: WorksheetProps) {
       {!props.rangePicking && !props.editor && (sheet.comments?.length || props.editingComment?.sheetId === sheet.id) && (
         <CommentOverlay
           sheet={sheet}
+          tables={props.tables}
           scale={scale}
           showAllComments={Boolean(props.showAllComments)}
           hoveredCoord={hoveredCommentCoord}

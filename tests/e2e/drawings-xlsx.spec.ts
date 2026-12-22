@@ -164,6 +164,7 @@ test('exports and re-imports pictures, shapes with text, and connectors in XLSX 
   await page.getByRole('tab', { name: 'File', exact: true }).click();
   const downloadPromise = page.waitForEvent('download');
   await page.getByRole('dialog', { name: 'File Home' }).getByRole('button', { name: 'Export', exact: true }).click();
+  await page.getByRole('dialog', { name: 'File Home' }).getByRole('button', { name: /Excel Workbook \(\.xlsx\)/ }).click();
   const exportReport = page.getByRole('dialog', { name: 'XLSX export report' });
   await expect(exportReport).toBeVisible();
   await expect(exportReport).not.toContainText('pictures');

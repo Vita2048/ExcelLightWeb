@@ -13,6 +13,7 @@ import { WorkbookSession } from '../../src/application/workbook-session';
 import { findCommentAt, isValidCommentGeometry } from '../../src/core/comment';
 import { newWorkbook, type WorkbookDocument } from '../../src/core/workbook';
 import { readProbeParts } from '../../src/persistence/bounded-zip';
+import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
 import { loadNativePackage, saveNativePackage } from '../../src/persistence/native/native-package';
 import { importXlsx, writeXlsx } from '../../src/persistence/xlsx';
 
@@ -292,5 +293,80 @@ describe('comment commands, worksheet semantics, and persistence', () => {
     expect(Number.isInteger(c.offsetX)).toBe(true);
     expect(Number.isInteger(c.offsetY)).toBe(true);
     expect(isValidCommentGeometry(c)).toBe(true);
+  });
+
+  it('imports legacy comments stored at nested xl/comments/comment1.xml paths', async () => {
+    const makeId = makeGuidFactory();
+    const parts: Record<string, string> = {
+      '[Content_Types].xml':
+        '<?xml version="1.0" encoding="UTF-8"?>' +
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+        '<Default Extension="xml" ContentType="application/xml"/>' +
+        '<Default Extension="vml" ContentType="application/vnd.openxmlformats-officedocument.vmlDrawing"/>' +
+        '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+        '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+        '<Override PartName="/xl/comments/comment1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml"/>' +
+        '</Types>',
+      '_rels/.rels':
+        '<?xml version="1.0" encoding="UTF-8"?>' +
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>' +
+        '</Relationships>',
+      'xl/workbook.xml':
+        '<?xml version="1.0" encoding="UTF-8"?>' +
+        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+        '<sheets><sheet name="Sales_Data" sheetId="1" r:id="rId1"/></sheets>' +
+        '</workbook>',
+      'xl/_rels/workbook.xml.rels':
+        '<?xml version="1.0" encoding="UTF-8"?>' +
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="/xl/worksheets/sheet1.xml"/>' +
+        '</Relationships>',
+      'xl/worksheets/sheet1.xml':
+        '<?xml version="1.0" encoding="UTF-8"?>' +
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+        '<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>OrderID</t></is></c></row></sheetData>' +
+        '<autoFilter ref="A1:A1"/>' +
+        '</worksheet>',
+      'xl/worksheets/_rels/sheet1.xml.rels':
+        '<?xml version="1.0" encoding="UTF-8"?>' +
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+        '<Relationship Id="comments" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="/xl/comments/comment1.xml"/>' +
+        '<Relationship Id="anysvml" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing" Target="/xl/drawings/commentsDrawing1.vml"/>' +
+        '</Relationships>',
+      'xl/comments/comment1.xml':
+        '<?xml version="1.0" encoding="UTF-8"?>' +
+        '<comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+        '<authors><author>TestSuite</author></authors>' +
+        '<commentList><comment ref="A1" authorId="0" shapeId="0"><text><t>Primary order identifier. Used as lookup key.</t></text></comment></commentList>' +
+        '</comments>',
+      'xl/drawings/commentsDrawing1.vml':
+        '<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel">' +
+        '<v:shape id="_x0000_s1026" type="#_x0000_t202" style="visibility:hidden">' +
+        '<x:ClientData ObjectType="Note"><x:Row>0</x:Row><x:Column>0</x:Column></x:ClientData>' +
+        '</v:shape></xml>',
+    };
+    const writer = new ZipWriter(new BlobWriter('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'));
+    for (const [name, content] of Object.entries(parts)) {
+      await writer.add(name, new TextReader(content));
+    }
+    const blob = await writer.close();
+
+    const imported = await importXlsx(blob, { makeId });
+    expect(imported.report.has('comments')).toBe(false);
+    expect(imported.document.sheets[0]!.filter).toEqual({
+      row: 1,
+      column: 1,
+      rows: 1,
+      columns: 1,
+      criteria: [],
+    });
+    expect(findCommentAt(imported.document.sheets[0]!, { row: 1, column: 1 })).toEqual({
+      row: 1,
+      column: 1,
+      author: 'TestSuite',
+      text: 'Primary order identifier. Used as lookup key.',
+    });
   });
 });

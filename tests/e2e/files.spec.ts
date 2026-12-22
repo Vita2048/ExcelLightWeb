@@ -298,6 +298,7 @@ test('opens a native workbook, saves locally, lists Recent and exports without m
   await openFileBackstage(page);
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export', exact: true }).click();
+  await page.getByRole('button', { name: /ExcelLight Package \(\.exlt\)/ }).click();
   expect((await download).suggestedFilename()).toMatch(/\.exlt$/i);
   await expect(page.locator('.workbook-title')).toHaveText('Showcase *');
   await expect(page.locator('.status-bar .edit-status')).toContainText('Export download started');

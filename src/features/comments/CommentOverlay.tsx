@@ -12,8 +12,9 @@ import {
   findCommentAt,
   type CellComment,
 } from '../../core/comment';
-import { cellKey, type Coordinate, type DocumentId, type SheetDocument } from '../../core/workbook';
+import { cellKey, type Coordinate, type DocumentId, type SheetDocument, type WorkbookName } from '../../core/workbook';
 import type { CommentGeometry } from '../../application/comment-commands';
+import { filterButtonWidthAtCell } from '../../grid/draw-worksheet';
 
 export interface EditingCommentState {
   readonly sheetId: DocumentId;
@@ -82,6 +83,7 @@ function connectorArrowPoints(x1: number, y1: number, x2: number, y2: number): s
 
 export function CommentOverlay({
   sheet,
+  tables,
   scale,
   showAllComments,
   hoveredCoord,
@@ -96,6 +98,7 @@ export function CommentOverlay({
   onMoveResize,
 }: {
   readonly sheet: SheetDocument;
+  readonly tables?: readonly WorkbookName[] | undefined;
   readonly scale: number;
   readonly showAllComments: boolean;
   readonly hoveredCoord?: Coordinate | undefined;
@@ -313,7 +316,11 @@ export function CommentOverlay({
     const rightEndBounds = merge
       ? cellBounds(merge.row, merge.column + merge.columns - 1) ?? baseBounds
       : baseBounds;
-    const anchorX = rightEndBounds.right - Math.max(1.5, 2 * scale);
+    const rightEndCol = merge ? merge.column + merge.columns - 1 : comment.column;
+    const cellTotalWidth = rightEndBounds.right - baseBounds.left;
+    const filterWidth = filterButtonWidthAtCell(sheet, tables, comment.row, rightEndCol, cellTotalWidth, scale);
+    const indicatorRight = Math.max(baseBounds.left, rightEndBounds.right - filterWidth);
+    const anchorX = indicatorRight - Math.max(1.5, 2 * scale);
     const anchorY = baseBounds.top + Math.max(1.5, 2 * scale);
 
     const key = cellKey(comment);

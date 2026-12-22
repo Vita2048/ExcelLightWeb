@@ -5,6 +5,7 @@ import { findSparklineAt } from '../core/sparkline';
 import { defaultHyperlinkTextRgb } from '../core/hyperlink';
 import { isCellFormulaHidden } from '../core/protection';
 import { cellKey, findCell, findColumnStyle, findRowStyle, type CellBorder, type CellDocument, type CellExtent, type CellStyle, type SheetDocument, type WorkbookName } from '../core/workbook';
+import { extentContains, tableDesign } from '../core/workbook-names';
 import { mergeAt } from '../application/border-commands';
 import { cellBorders, type BorderSegment } from '../core/formats/borders';
 import { displayCellValue } from '../core/formats/cell-format';
@@ -195,6 +196,37 @@ function resolveTheme(canvas: HTMLCanvasElement, version: number | undefined): C
 export interface HeaderCornerPoint { readonly x: number; readonly y: number }
 
 /** Returns the centered 45° select-all marker as an isosceles right triangle. */
+export function filterButtonWidthAtCell(
+  sheet: Pick<SheetDocument, 'id' | 'filter'>,
+  tables: readonly WorkbookName[] | undefined,
+  row: number,
+  column: number,
+  cellWidth: number,
+  scale: number,
+): number {
+  const filter = sheet.filter;
+  const inAutoFilter = Boolean(
+    filter && filter.row === row && column >= filter.column && column < filter.column + filter.columns,
+  );
+  const inTableFilter = Boolean(
+    tables?.some(table =>
+      !table.area.invalid &&
+      table.area.sheetId === sheet.id &&
+      table.area.row === row &&
+      extentContains(table.area, { row, column }) &&
+      tableDesign(table).headerRow &&
+      tableDesign(table).filterButton,
+    ),
+  );
+  if (!inAutoFilter && !inTableFilter) return 0;
+  const sortEntry = filter && filter.row === row
+    ? (filter.sortLevels?.find(level => level.column === column)
+        ?? (filter.sort?.column === column ? filter.sort : undefined))
+    : undefined;
+  const width = Math.min(cellWidth, (sortEntry ? 27.5 : 18) * scale);
+  return width >= 8 ? width : 0;
+}
+
 export function selectAllCornerTriangle(width: number, height: number): readonly [HeaderCornerPoint, HeaderCornerPoint, HeaderCornerPoint] {
   const size = Math.min(width, height) * 0.64;
   const right = width * 0.8;
@@ -393,7 +425,10 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
           invalidValidationRects.push(rect);
         }
         if (commentKeys?.has(cellKey(cellPoint))) {
-          commentIndicatorRects.push(rect);
+          const rightCol = merge ? merge.column + merge.columns - 1 : cellPoint.column;
+          const filterWidth = filterButtonWidthAtCell(frame.sheet, visibleTables, cellPoint.row, rightCol, rect.width, scale);
+          const availableWidth = Math.max(0, rect.width - filterWidth);
+          commentIndicatorRects.push({ x: rect.x, y: rect.y, width: availableWidth, height: rect.height });
         }
         if (frame.errorIndicatorCells?.has(cellKey(cellPoint))) {
           errorIndicatorRects.push(rect);

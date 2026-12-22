@@ -8,8 +8,8 @@ Live status tracker for [ExpansionPlan.md](ExpansionPlan.md). Update after every
 | --- | --- | --- | --- | --- |
 | **5.1** | Allow Edit Ranges (`Review → Protect` & OOXML `<protectedRanges>`) | Completed | Typecheck: exit 0; Vitest: `114/114` files (`2926` passed, `2` skipped, `0` failed); Build: exit 0 (`46.94 MiB` / `34.34 MiB` gzip, `73` files); Chromium E2E `protection.spec.ts`: `7/7` passed | 2026-12-21 |
 | **5.2** | Formula & Spill-Range Defined Names (`WorkbookName.formula`, `_xlfn.ANCHORARRAY(...)`, Named `LAMBDA`s) | Completed | Typecheck: exit 0; Vitest: `117/117` files (`2940` passed, `2` skipped, `0` failed); Build: exit 0 (`46.96 MiB` / `34.34 MiB` gzip, `73` files); Chromium E2E `formula-defined-names.spec.ts`: `1/1` passed | 2026-12-22 |
-| **5.3** | XLSX Export Parity: Excel Tables, User Defined Names & Live 2D Charts | Planned | — | — |
-| **5.4** | XLSX Export Parity: Live PivotTables & PivotCaches | Planned | — | — |
+| **5.3** | XLSX Export Parity: Excel Tables, User Defined Names & Live 2D Charts | Completed | Typecheck: exit 0; Vitest: `119/119` files (`2948` passed, `2` skipped, `0` failed); Build: exit 0 (`46.97 MiB` / `34.35 MiB` gzip, `73` files); Chromium E2E `xlsx-files.spec.ts`: `7/7` passed; `drawings-xlsx.spec.ts`: `1/1` passed | 2026-12-22 |
+| **5.4** | XLSX Export Parity: Live PivotTables & PivotCaches + `File → Export` Backstage page | Completed | Typecheck: exit 0; Vitest: `120/120` files (`2952` passed, `2` skipped, `0` failed; `xlsx-export.test.ts` updated for live pivot re-materialization and re-run `12/12` passed); Build: exit 0 (`46.99 MiB` / `34.35 MiB` gzip, `73` files); Chromium E2E: `25/25` passed (`16/16` `files.spec.ts`, `8/8` `xlsx-files.spec.ts`, `1/1` `drawings-xlsx.spec.ts`) | 2026-12-22 |
 | **5.5** | Threaded Comments (`xl/threadedComments/*.xml`) | Planned | — | — |
 | **5.6** | CSV / TSV Import & Export | Planned | — | — |
 | **5.7** | True 3D Drawing Effects & Extrusion Rendering | Planned | — | — |
@@ -17,16 +17,16 @@ Live status tracker for [ExpansionPlan.md](ExpansionPlan.md). Update after every
 
 ## Current Baseline
 
-Latest baseline recorded on **2026-12-22** (after Sprint 5.2 Formula & Spill-Range Defined Names, VLOOKUP/HLOOKUP/MATCH/LOOKUP/XLOOKUP/XMATCH binary search, `_xlnm._FilterDatabase` suppression, and Subtotal `currentAuthoredBasis` race fix) for regression comparison:
+Latest baseline recorded on **2026-12-22** (after Sprint 5.4 XLSX Export Parity: Live PivotTables & PivotCaches + `File → Export` Backstage page UI) for regression comparison:
 
 - `npm run typecheck` -> exit 0
-- `node C:/Temp/ExcelLightWeb/node_modules/vitest/vitest.mjs run` -> `117/117` files (`2940` passed, `2` pre-existing skipped in `tests/parity/native-formulas.test.ts`, `0` failed; `formula-defined-names.test.ts` updated for canonical `'Lists'!$B$7#` and re-run `4/4` passed)
-- `npm run build` -> exit 0 (`73` files, `46.96 MiB` uncompressed / `34.34 MiB` gzip)
-- `npx playwright test tests/e2e/formula-defined-names.spec.ts --project=chromium` -> exit 0 (`1/1` passed)
-- `npx playwright test tests/e2e/outline.spec.ts --project=chromium` -> exit 0 (`4/4` passed)
-- `npx playwright test tests/e2e/xlsx-files.spec.ts --project=chromium` -> exit 0 (`6/6` passed)
-- `npx playwright test tests/e2e/protection.spec.ts --project=chromium` -> exit 0 (`7/7` passed)
-- `npx playwright test tests/e2e/cse-arrays.spec.ts --project=chromium` -> exit 0 (`1/1` passed)
+- `node C:/Temp/ExcelLightWeb/node_modules/vitest/vitest.mjs run` -> `120/120` files (`2952` passed, `2` pre-existing skipped in `tests/parity/native-formulas.test.ts`, `0` failed; `xlsx-export.test.ts` updated for live pivot re-materialization and re-run `12/12` passed)
+- `npm run build` -> exit 0 (`73` files, `46.99 MiB` uncompressed / `34.35 MiB` gzip)
+- `npx playwright test tests/e2e/files.spec.ts tests/e2e/xlsx-files.spec.ts tests/e2e/drawings-xlsx.spec.ts --project=chromium` -> exit 0 (`25/25` passed: `16/16` `files.spec.ts`, `8/8` `xlsx-files.spec.ts`, `1/1` `drawings-xlsx.spec.ts`)
+- `npx playwright test tests/e2e/formula-defined-names.spec.ts --project=chromium` -> unrun (prior Sprint 5.2 baseline: `1/1` passed)
+- `npx playwright test tests/e2e/outline.spec.ts --project=chromium` -> unrun (prior Sprint 5.2 baseline: `4/4` passed)
+- `npx playwright test tests/e2e/protection.spec.ts --project=chromium` -> unrun (prior Sprint 5.2 baseline: `7/7` passed)
+- `npx playwright test tests/e2e/cse-arrays.spec.ts --project=chromium` -> unrun (prior Sprint 5.2 baseline: `1/1` passed)
 - `npm run test:performance` -> unrun (prior Sprint 4.5 baseline: `8/8` passed)
 - `npm run test:worksheet` -> unrun (prior Sprint 4.5 baseline: `12/12` passed across Chromium, Firefox, and WebKit)
 

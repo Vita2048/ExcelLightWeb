@@ -714,4 +714,56 @@ describe('OOXML XLSX drawings & media interchange (xl/drawings/ + xl/media/*)', 
       expect(Math.abs(vertArm - horizArm)).toBeLessThan(6);
     }
   });
+
+  it('omits xml:space="preserve" on DrawingML <a:t> and starts shape cNvPr IDs at 2', async () => {
+    const makeId = makeGuidFactory();
+    const doc = newWorkbook(makeId);
+    const sheetId = doc.sheets[0]!.id;
+    const withRichShape = {
+      ...doc,
+      drawings: [{
+        id: makeId(),
+        kind: 'shape' as const,
+        name: 'Callout',
+        preset: 'wedgeEllipseCallout' as const,
+        placement: { sheetId, row: 2, column: 2, offsetX: 0, offsetY: 0, width: 220, height: 100 },
+        text: 'This is my text',
+        textRuns: [
+          { text: 'This is my ' },
+          { text: 'text', style: { bold: true, colorRgb: 'FF0000' } },
+        ],
+      }],
+    };
+
+    const { blob } = await writeXlsx(withRichShape);
+    const rawParts = await readZipEntries(blob);
+    const drawingXml = new TextDecoder().decode(rawParts.get('xl/drawings/drawing1.xml')!);
+    expect(drawingXml).not.toContain('<a:t xml:space="preserve">');
+    expect(drawingXml).toContain('<a:t>This is my </a:t>');
+    const ids = [...drawingXml.matchAll(/<(?:xdr|xdr14):cNvPr id="(\d+)"/gu)].map(m => Number(m[1]));
+    expect(ids.length).toBeGreaterThan(0);
+    expect(Math.min(...ids)).toBeGreaterThanOrEqual(2);
+  });
+
+  it('computes twoCellAnchor end markers using Excel default 64px column and 20px row sizes', async () => {
+    const makeId = makeGuidFactory();
+    const doc = newWorkbook(makeId);
+    const sheetId = doc.sheets[0]!.id;
+    const withShape = {
+      ...doc,
+      drawings: [{
+        id: makeId(),
+        kind: 'shape' as const,
+        name: 'Star',
+        preset: 'star10' as const,
+        placement: { sheetId, row: 1, column: 1, offsetX: 0, offsetY: 0, width: 215, height: 100 },
+      }],
+    };
+    const { blob } = await writeXlsx(withShape);
+    const rawParts = await readZipEntries(blob);
+    const drawingXml = new TextDecoder().decode(rawParts.get('xl/drawings/drawing1.xml')!);
+    // 215 / 64 = 3.359 -> to col 3; 100 / 20 = 5 -> to row 5
+    expect(drawingXml).toContain('<xdr:to><xdr:col>3</xdr:col>');
+    expect(drawingXml).toContain('<xdr:row>5</xdr:row>');
+  });
 });

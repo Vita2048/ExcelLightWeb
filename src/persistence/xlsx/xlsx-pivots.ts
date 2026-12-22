@@ -1,0 +1,564 @@
+import { displayCellValue } from '../../core/formats/cell-format';
+import { columnLetters } from '../../core/formula-references';
+import {
+  defaultPivotValueLabel,
+  type PivotAggregation,
+  type PivotShowValuesAs,
+  type PivotStyleId,
+  type PivotTableDocument,
+} from '../../core/pivot';
+import {
+  findCell,
+  type CellExtent,
+  type SheetDocument,
+  type WorkbookDocument,
+} from '../../core/workbook';
+import { tableDesign } from '../../core/workbook-names';
+import { escapeAttribute } from './xlsx-xml';
+
+export const pivotTableRelType = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotTable';
+export const pivotCacheDefRelType = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotCacheDefinition';
+export const pivotCacheRecordsRelType = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotCacheRecords';
+export const pivotTableContentType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.pivotTable+xml';
+export const pivotCacheDefContentType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheDefinition+xml';
+export const pivotCacheRecordsContentType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheRecords+xml';
+
+const spreadsheetNamespace = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+const relationshipNamespace = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const packageRelationshipNamespace = 'http://schemas.openxmlformats.org/package/2006/relationships';
+
+export interface ExportedPivotPart {
+  readonly pivotNumber: number;
+  readonly cacheId: number;
+  readonly targetSheetIndex: number;
+  readonly pivotPath: string;
+  readonly pivotXml: string;
+  readonly pivotRelsPath: string;
+  readonly pivotRelsXml: string;
+  readonly cacheDefPath: string;
+  readonly cacheDefXml: string;
+  readonly cacheDefRelsPath: string;
+  readonly cacheDefRelsXml: string;
+  readonly cacheRecordsPath: string;
+  readonly cacheRecordsXml: string;
+}
+
+export interface WorkbookPivotsExport {
+  readonly pivotsBySheetIndex: ReadonlyMap<number, readonly ExportedPivotPart[]>;
+  readonly allPivots: readonly ExportedPivotPart[];
+  readonly hasUnexportablePivots: boolean;
+}
+
+const ooxmlPivotStyleMap: Readonly<Record<PivotStyleId, string>> = {
+  Blue: 'PivotStyleMedium9',
+  Green: 'PivotStyleMedium7',
+  Orange: 'PivotStyleMedium3',
+  Purple: 'PivotStyleMedium6',
+};
+
+const ooxmlAggregationMap: Readonly<Record<PivotAggregation, string>> = {
+  sum: 'sum',
+  count: 'count',
+  average: 'average',
+  max: 'max',
+  min: 'min',
+  product: 'product',
+  countNumbers: 'countNums',
+  stdDev: 'stdDev',
+  stdDevp: 'stdDevp',
+  var: 'var',
+  varp: 'varp',
+};
+
+const ooxmlShowAsMap: Readonly<Record<PivotShowValuesAs, string | undefined>> = {
+  none: undefined,
+  percentOfGrandTotal: 'percentOfTotal',
+  percentOfColumnTotal: 'percentOfCol',
+  percentOfRowTotal: 'percentOfRow',
+  percentOfParentRowTotal: 'percentOfParentRow',
+  percentOfParentColumnTotal: 'percentOfParentCol',
+  differenceFrom: 'difference',
+  percentDifferenceFrom: 'percentDiff',
+  runningTotalIn: 'runTotal',
+  rankAscending: 'rankAscending',
+  rankDescending: 'rankDescending',
+  index: 'index',
+};
+
+function formatRef(area: CellExtent): string {
+  const start = `${columnLetters(area.column)}${area.row}`;
+  const end = `${columnLetters(area.column + area.columns - 1)}${area.row + area.rows - 1}`;
+  return `${start}:${end}`;
+}
+
+type SharedItemValue =
+  | { readonly kind: 'blank' }
+  | { readonly kind: 'string'; readonly value: string }
+  | { readonly kind: 'number'; readonly value: number }
+  | { readonly kind: 'boolean'; readonly value: boolean };
+
+function sharedItemKey(item: SharedItemValue): string {
+  switch (item.kind) {
+    case 'blank': return '(blank)';
+    case 'string': return item.value === '' ? '(blank)' : item.value;
+    case 'number': return String(item.value);
+    case 'boolean': return item.value ? 'TRUE' : 'FALSE';
+  }
+}
+
+function serializeSharedItem(item: SharedItemValue): string {
+  switch (item.kind) {
+    case 'blank': return '<m/>';
+    case 'string': return item.value === '' ? '<m/>' : `<s v="${escapeAttribute(item.value)}"/>`;
+    case 'number': return `<n v="${item.value}"/>`;
+    case 'boolean': return `<b v="${item.value ? '1' : '0'}"/>`;
+  }
+}
+
+function readCellSharedValue(sheet: SheetDocument, row: number, column: number): SharedItemValue {
+  const cell = findCell(sheet, { row, column });
+  if (!cell) return { kind: 'blank' };
+  const val = displayCellValue(cell, false);
+  if (!val || val.kind === 'blank' || val.kind === 'formula' || val.kind === 'python') {
+    return { kind: 'blank' };
+  }
+  switch (val.kind) {
+    case 'number': return Number.isFinite(val.value) ? { kind: 'number', value: val.value } : { kind: 'blank' };
+    case 'boolean': return { kind: 'boolean', value: val.value };
+    case 'text': return val.value === '' ? { kind: 'blank' } : { kind: 'string', value: val.value };
+    case 'error': return { kind: 'string', value: val.value };
+  }
+}
+
+interface ResolvedPivotSource {
+  readonly sheet: SheetDocument;
+  readonly dataArea: CellExtent;
+  readonly headers: readonly string[];
+  readonly worksheetSourceXml: string;
+}
+
+function resolvePivotSource(document: WorkbookDocument, pivot: PivotTableDocument): ResolvedPivotSource | undefined {
+  if (pivot.source.kind === 'table') {
+    const tableId = pivot.source.tableId;
+    const table = document.names.find(n => n.isTable && n.id === tableId);
+    if (!table || table.area.invalid) return undefined;
+    const sheet = document.sheets.find(s => s.id === table.area.sheetId);
+    if (!sheet) return undefined;
+    const design = tableDesign(table);
+    const dataStartRow = table.area.row + (design.headerRow ? 1 : 0);
+    const dataEndRow = table.area.row + table.area.rows - 1 - (design.totalRow ? 1 : 0);
+    if (dataEndRow < dataStartRow || table.area.columns < 1) return undefined;
+    const headers: string[] = [];
+    for (let i = 0; i < table.area.columns; i++) {
+      if (design.headerRow) {
+        const hv = readCellSharedValue(sheet, table.area.row, table.area.column + i);
+        const label = sharedItemKey(hv);
+        headers.push(label === '(blank)' ? (table.headerLabels?.[i] ?? `Column${i + 1}`) : label);
+      } else {
+        headers.push(table.headerLabels?.[i] ?? `Column${i + 1}`);
+      }
+    }
+    return {
+      sheet,
+      dataArea: {
+        row: dataStartRow,
+        column: table.area.column,
+        rows: dataEndRow - dataStartRow + 1,
+        columns: table.area.columns,
+      },
+      headers,
+      worksheetSourceXml: `<worksheetSource name="${escapeAttribute(table.name)}"/>`,
+    };
+  }
+
+  const area = pivot.source.area;
+  if (area.invalid || area.rows < 2 || area.columns < 1) return undefined;
+  const sheet = document.sheets.find(s => s.id === area.sheetId);
+  if (!sheet) return undefined;
+  const headers: string[] = [];
+  for (let i = 0; i < area.columns; i++) {
+    const hv = readCellSharedValue(sheet, area.row, area.column + i);
+    const label = sharedItemKey(hv);
+    headers.push(label === '(blank)' ? `Column${i + 1}` : label);
+  }
+  const fullRef = formatRef({ row: area.row, column: area.column, rows: area.rows, columns: area.columns });
+  return {
+    sheet,
+    dataArea: {
+      row: area.row + 1,
+      column: area.column,
+      rows: area.rows - 1,
+      columns: area.columns,
+    },
+    headers,
+    worksheetSourceXml: `<worksheetSource ref="${fullRef}" sheet="${escapeAttribute(sheet.name)}"/>`,
+  };
+}
+
+export function hasUnexportablePivots(document: WorkbookDocument): boolean {
+  const pivots = document.pivots ?? [];
+  if (pivots.length === 0) return false;
+  const sheetIds = new Set(document.sheets.map(s => s.id));
+  for (const pivot of pivots) {
+    if (!sheetIds.has(pivot.target.sheetId)) return true;
+    if (!resolvePivotSource(document, pivot)) return true;
+  }
+  return false;
+}
+
+export function buildWorkbookPivotsExport(
+  document: WorkbookDocument,
+  numberFormatIdOf: (format: string | undefined) => number,
+): WorkbookPivotsExport {
+  const pivots = document.pivots ?? [];
+  if (pivots.length === 0) {
+    return { pivotsBySheetIndex: new Map(), allPivots: [], hasUnexportablePivots: false };
+  }
+
+  const sheetIndexById = new Map(document.sheets.map((s, idx) => [s.id, idx]));
+  const pivotsBySheetIndex = new Map<number, ExportedPivotPart[]>();
+  const allPivots: ExportedPivotPart[] = [];
+  let hasUnexportable = false;
+  let nextPivotNumber = 1;
+
+  for (const pivot of pivots) {
+    const targetSheetIndex = sheetIndexById.get(pivot.target.sheetId);
+    const resolved = resolvePivotSource(document, pivot);
+    if (targetSheetIndex === undefined || !resolved) {
+      hasUnexportable = true;
+      continue;
+    }
+
+    const pivotNumber = nextPivotNumber++;
+    const cacheId = pivotNumber;
+    const pivotPath = `xl/pivotTables/pivotTable${pivotNumber}.xml`;
+    const pivotRelsPath = `xl/pivotTables/_rels/pivotTable${pivotNumber}.xml.rels`;
+    const cacheDefPath = `xl/pivotCache/pivotCacheDefinition${pivotNumber}.xml`;
+    const cacheDefRelsPath = `xl/pivotCache/_rels/pivotCacheDefinition${pivotNumber}.xml.rels`;
+    const cacheRecordsPath = `xl/pivotCache/pivotCacheRecords${pivotNumber}.xml`;
+
+    const fieldCount = resolved.headers.length;
+    const fieldIndexByName = new Map(resolved.headers.map((name, idx) => [name, idx]));
+
+    const rowAxisSet = new Set(pivot.rows.map(r => r.fieldName));
+    const colAxisSet = new Set(pivot.columns.map(c => c.fieldName));
+    const filterSet = new Set(pivot.filters.map(f => f.fieldName));
+    const dataFieldSet = new Set(pivot.values.map(v => v.fieldName));
+
+    const hiddenItemsByField = new Map<string, Set<string>>();
+    const addHidden = (fieldName: string, items: readonly string[] | undefined) => {
+      if (!items?.length) return;
+      let set = hiddenItemsByField.get(fieldName);
+      if (!set) { set = new Set(); hiddenItemsByField.set(fieldName, set); }
+      for (const item of items) set.add(item);
+    };
+    for (const r of pivot.rows) addHidden(r.fieldName, r.hiddenItems);
+    for (const c of pivot.columns) addHidden(c.fieldName, c.hiddenItems);
+    for (const f of pivot.filters) addHidden(f.fieldName, f.hiddenItems);
+
+    const recordCount = resolved.dataArea.rows;
+    const fieldSharedItems: SharedItemValue[][] = Array.from({ length: fieldCount }, () => []);
+    const fieldSharedIndex: Map<string, number>[] = Array.from({ length: fieldCount }, () => new Map());
+    const rawRecords: SharedItemValue[][] = [];
+
+    for (let r = 0; r < recordCount; r++) {
+      const rowValues: SharedItemValue[] = [];
+      for (let c = 0; c < fieldCount; c++) {
+        const val = readCellSharedValue(resolved.sheet, resolved.dataArea.row + r, resolved.dataArea.column + c);
+        rowValues.push(val);
+        const key = sharedItemKey(val);
+        const map = fieldSharedIndex[c]!;
+        if (!map.has(key)) {
+          map.set(key, fieldSharedItems[c]!.length);
+          fieldSharedItems[c]!.push(val);
+        }
+      }
+      rawRecords.push(rowValues);
+    }
+
+    // Ensure explicitly hidden items exist in sharedItems so index references stay valid.
+    for (let c = 0; c < fieldCount; c++) {
+      const fieldName = resolved.headers[c]!;
+      const hiddenSet = hiddenItemsByField.get(fieldName);
+      if (!hiddenSet) continue;
+      const map = fieldSharedIndex[c]!;
+      for (const item of hiddenSet) {
+        if (!map.has(item)) {
+          map.set(item, fieldSharedItems[c]!.length);
+          fieldSharedItems[c]!.push(item === '(blank)' ? { kind: 'blank' } : { kind: 'string', value: item });
+        }
+      }
+    }
+
+    const cacheFieldsXml = resolved.headers.map((name, idx) => {
+      const items = fieldSharedItems[idx]!;
+      const isAxisOrFilter = rowAxisSet.has(name) || colAxisSet.has(name) || filterSet.has(name);
+      const shouldEmitShared = isAxisOrFilter && items.length > 0;
+
+      let hasBlank = false;
+      let hasString = false;
+      let hasNumber = false;
+      let hasBool = false;
+      let allIntegers = true;
+      let minValue: number | undefined;
+      let maxValue: number | undefined;
+      for (const item of items) {
+        if (item.kind === 'blank') {
+          hasBlank = true;
+        } else if (item.kind === 'string') {
+          hasString = true;
+        } else if (item.kind === 'boolean') {
+          hasBool = true;
+        } else if (item.kind === 'number') {
+          hasNumber = true;
+          if (!Number.isInteger(item.value)) allIntegers = false;
+          if (minValue === undefined || item.value < minValue) minValue = item.value;
+          if (maxValue === undefined || item.value > maxValue) maxValue = item.value;
+        }
+      }
+      const typeKinds = (hasString ? 1 : 0) + (hasNumber ? 1 : 0) + (hasBool ? 1 : 0);
+      const containsMixedTypes = typeKinds > 1;
+      const containsSemiMixedTypes = hasBlank || hasString || typeKinds > 1;
+      const sharedAttrs: string[] = [];
+      if (!containsSemiMixedTypes && items.length > 0) sharedAttrs.push('containsSemiMixedTypes="0"');
+      if (hasBlank) sharedAttrs.push('containsBlank="1"');
+      if (!hasString && items.length > 0) sharedAttrs.push('containsString="0"');
+      if (containsMixedTypes) sharedAttrs.push('containsMixedTypes="1"');
+      if (hasNumber) sharedAttrs.push('containsNumber="1"');
+      if (hasNumber && allIntegers) sharedAttrs.push('containsInteger="1"');
+      if (hasNumber && minValue !== undefined && maxValue !== undefined) {
+        sharedAttrs.push(`minValue="${minValue}"`, `maxValue="${maxValue}"`);
+      }
+      if (shouldEmitShared) sharedAttrs.push(`count="${items.length}"`);
+      const attrStr = sharedAttrs.length > 0 ? ' ' + sharedAttrs.join(' ') : '';
+      const sharedItemsXml = shouldEmitShared
+        ? `<sharedItems${attrStr}>${items.map(serializeSharedItem).join('')}</sharedItems>`
+        : `<sharedItems${attrStr}/>`;
+      return `<cacheField name="${escapeAttribute(name)}" numFmtId="0">${sharedItemsXml}</cacheField>`;
+    }).join('');
+
+    const cacheDefXml =
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      `<pivotCacheDefinition xmlns="${spreadsheetNamespace}" xmlns:r="${relationshipNamespace}" r:id="rId1" refreshOnLoad="1" createdVersion="6" refreshedVersion="6" minRefreshableVersion="3" recordCount="${recordCount}">` +
+      `<cacheSource type="worksheet">${resolved.worksheetSourceXml}</cacheSource>` +
+      `<cacheFields count="${fieldCount}">${cacheFieldsXml}</cacheFields>` +
+      '</pivotCacheDefinition>';
+
+    const cacheDefRelsXml =
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      `<Relationships xmlns="${packageRelationshipNamespace}">` +
+      `<Relationship Id="rId1" Type="${pivotCacheRecordsRelType}" Target="pivotCacheRecords${pivotNumber}.xml"/>` +
+      '</Relationships>';
+
+    const recordsXml = rawRecords.map(row => {
+      const cellsXml = row.map((val, c) => {
+        const name = resolved.headers[c]!;
+        const isAxisOrFilter = rowAxisSet.has(name) || colAxisSet.has(name) || filterSet.has(name);
+        if (isAxisOrFilter && fieldSharedItems[c]!.length > 0) {
+          const itemIdx = fieldSharedIndex[c]!.get(sharedItemKey(val)) ?? 0;
+          return `<x v="${itemIdx}"/>`;
+        }
+        return serializeSharedItem(val);
+      }).join('');
+      return `<r>${cellsXml}</r>`;
+    }).join('');
+
+    const cacheRecordsXml =
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      `<pivotCacheRecords xmlns="${spreadsheetNamespace}" count="${recordCount}">${recordsXml}</pivotCacheRecords>`;
+
+    const locArea: CellExtent = pivot.extent ?? {
+      row: pivot.target.row,
+      column: pivot.target.column,
+      rows: 1,
+      columns: 1,
+    };
+    const locRef = formatRef(locArea);
+    const firstHeaderRow = 1;
+    const firstDataRow = pivot.columns.length > 0 || pivot.values.length > 1 ? 2 : 1;
+    const firstDataCol = pivot.rows.length > 0 ? 1 : 0;
+
+    const pivotFieldsXml = resolved.headers.map((name, idx) => {
+      const rowField = pivot.rows.find(r => r.fieldName === name);
+      const colField = pivot.columns.find(c => c.fieldName === name);
+      const axisField = rowField ?? colField;
+      const isPage = filterSet.has(name);
+      const isData = dataFieldSet.has(name);
+      const attrs: string[] = [];
+      if (rowField) attrs.push('axis="axisRow"');
+      else if (colField) attrs.push('axis="axisCol"');
+      else if (isPage) attrs.push('axis="axisPage"');
+      if (isData) attrs.push('dataField="1"');
+      attrs.push('showAll="0"');
+      if (axisField?.sort?.direction === 'desc') {
+        attrs.push('sortType="descending"');
+      } else if (axisField?.sort?.direction === 'asc') {
+        attrs.push('sortType="ascending"');
+      }
+      if (axisField?.subtotal === 'none') attrs.push('defaultSubtotal="0"');
+      if (rowField && pivot.subtotals === 'bottom') attrs.push('subtotalTop="0"');
+      if (axisField?.numberFormat) {
+        const nfId = numberFormatIdOf(axisField.numberFormat);
+        if (nfId > 0) attrs.push(`numFmtId="${nfId}"`);
+      }
+
+      if (rowField || colField || isPage) {
+        const items = fieldSharedItems[idx]!;
+        const hiddenSet = hiddenItemsByField.get(name);
+        const itemEls = items.map((item, itemIdx) => {
+          const hidden = hiddenSet?.has(sharedItemKey(item)) ? ' h="1"' : '';
+          return `<item x="${itemIdx}"${hidden}/>`;
+        });
+        itemEls.push('<item t="default"/>');
+        return `<pivotField ${attrs.join(' ')}><items count="${itemEls.length}">${itemEls.join('')}</items></pivotField>`;
+      }
+      return `<pivotField ${attrs.join(' ')}/>`;
+    }).join('');
+
+    const rowFieldEntries: string[] = [];
+    for (const r of pivot.rows) {
+      const idx = fieldIndexByName.get(r.fieldName);
+      if (idx !== undefined) rowFieldEntries.push(`<field x="${idx}"/>`);
+    }
+    if (pivot.valuesInRows && pivot.values.length > 1) {
+      rowFieldEntries.push('<field x="-2"/>');
+    }
+    const rowFieldsXml = rowFieldEntries.length > 0
+      ? `<rowFields count="${rowFieldEntries.length}">${rowFieldEntries.join('')}</rowFields>`
+      : '';
+
+    const colFieldEntries: string[] = [];
+    for (const c of pivot.columns) {
+      const idx = fieldIndexByName.get(c.fieldName);
+      if (idx !== undefined) colFieldEntries.push(`<field x="${idx}"/>`);
+    }
+    if (!pivot.valuesInRows && pivot.values.length > 1) {
+      colFieldEntries.push('<field x="-2"/>');
+    }
+    const colFieldsXml = colFieldEntries.length > 0
+      ? `<colFields count="${colFieldEntries.length}">${colFieldEntries.join('')}</colFields>`
+      : '';
+
+    const pageFieldEntries: string[] = [];
+    for (const f of pivot.filters) {
+      const idx = fieldIndexByName.get(f.fieldName);
+      if (idx === undefined) continue;
+      const items = fieldSharedItems[idx]!;
+      const hiddenSet = f.hiddenItems ? new Set(f.hiddenItems) : undefined;
+      const visibleIndices = hiddenSet
+        ? items.map((item, itemIdx) => (hiddenSet.has(sharedItemKey(item)) ? -1 : itemIdx)).filter(i => i >= 0)
+        : [];
+      const itemAttr = hiddenSet && visibleIndices.length === 1 ? ` item="${visibleIndices[0]}"` : '';
+      pageFieldEntries.push(`<pageField fld="${idx}"${itemAttr} hier="-1"/>`);
+    }
+    const pageFieldsXml = pageFieldEntries.length > 0
+      ? `<pageFields count="${pageFieldEntries.length}">${pageFieldEntries.join('')}</pageFields>`
+      : '';
+
+    const dataFieldEntries: string[] = [];
+    for (const v of pivot.values) {
+      const idx = fieldIndexByName.get(v.fieldName);
+      if (idx === undefined) continue;
+      const label = v.customName?.trim() || defaultPivotValueLabel(v.fieldName, v.aggregation);
+      const attrs: string[] = [
+        `name="${escapeAttribute(label)}"`,
+        `fld="${idx}"`,
+        `subtotal="${ooxmlAggregationMap[v.aggregation]}"`,
+      ];
+      const showAs = v.showValuesAs ? ooxmlShowAsMap[v.showValuesAs] : undefined;
+      if (showAs) attrs.push(`showDataAs="${showAs}"`);
+      if (v.baseField) {
+        const baseIdx = fieldIndexByName.get(v.baseField);
+        if (baseIdx !== undefined) attrs.push(`baseField="${baseIdx}"`);
+      }
+      if (v.numberFormat) {
+        const nfId = numberFormatIdOf(v.numberFormat);
+        if (nfId > 0) attrs.push(`numFmtId="${nfId}"`);
+      }
+      dataFieldEntries.push(`<dataField ${attrs.join(' ')}/>`);
+    }
+    const dataFieldsXml = dataFieldEntries.length > 0
+      ? `<dataFields count="${dataFieldEntries.length}">${dataFieldEntries.join('')}</dataFields>`
+      : '';
+
+    const isCompact = pivot.reportLayout === 'compact';
+    const isOutline = pivot.reportLayout === 'outline';
+    const defAttrs: string[] = [
+      `xmlns="${spreadsheetNamespace}"`,
+      `name="${escapeAttribute(pivot.name)}"`,
+      `cacheId="${cacheId}"`,
+      'applyNumberFormats="0"',
+      'applyBorderFormats="0"',
+      'applyFontFormats="0"',
+      'applyPatternFormats="0"',
+      'applyAlignmentFormats="0"',
+      'applyWidthHeightFormats="1"',
+      'dataCaption="Values"',
+      `compact="${isCompact ? '1' : '0'}"`,
+      `compactData="${isCompact ? '1' : '0'}"`,
+      `outline="${isCompact || isOutline ? '1' : '0'}"`,
+      `outlineData="${isCompact || isOutline ? '1' : '0'}"`,
+      `colGrandTotals="${pivot.grandTotals.rows ? '1' : '0'}"`,
+      `rowGrandTotals="${pivot.grandTotals.columns ? '1' : '0'}"`,
+      `showDrill="${pivot.showButtons === false ? '0' : '1'}"`,
+      `showHeaders="${pivot.showFieldHeaders === false ? '0' : '1'}"`,
+      `showDropZones="${pivot.showFieldHeaders === false ? '0' : '1'}"`,
+      `useAutoFormatting="${pivot.autoFitColumns === false ? '0' : '1'}"`,
+      'updatedVersion="6"',
+      'createdVersion="6"',
+      'minRefreshableVersion="3"',
+    ];
+    if (pivot.emptyCellText) {
+      defAttrs.push(`emptyCellText="${escapeAttribute(pivot.emptyCellText)}"`);
+    }
+
+    const styleName = ooxmlPivotStyleMap[pivot.style] ?? 'PivotStyleMedium9';
+    const styleInfoXml =
+      `<pivotTableStyleInfo name="${styleName}"` +
+      ` showRowHeaders="${pivot.styleOptions.rowHeaders ? '1' : '0'}"` +
+      ` showColHeaders="${pivot.styleOptions.columnHeaders ? '1' : '0'}"` +
+      ` showRowStripes="${pivot.styleOptions.bandedRows ? '1' : '0'}"` +
+      ` showColStripes="${pivot.styleOptions.bandedColumns ? '1' : '0'}"` +
+      ' showLastColumn="1"/>';
+
+    const pivotXml =
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      `<pivotTableDefinition ${defAttrs.join(' ')}>` +
+      `<location ref="${locRef}" firstHeaderRow="${firstHeaderRow}" firstDataRow="${firstDataRow}" firstDataCol="${firstDataCol}"/>` +
+      `<pivotFields count="${fieldCount}">${pivotFieldsXml}</pivotFields>` +
+      rowFieldsXml +
+      colFieldsXml +
+      pageFieldsXml +
+      dataFieldsXml +
+      styleInfoXml +
+      '</pivotTableDefinition>';
+
+    const pivotRelsXml =
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      `<Relationships xmlns="${packageRelationshipNamespace}">` +
+      `<Relationship Id="rId1" Type="${pivotCacheDefRelType}" Target="../pivotCache/pivotCacheDefinition${pivotNumber}.xml"/>` +
+      '</Relationships>';
+
+    const exported: ExportedPivotPart = {
+      pivotNumber,
+      cacheId,
+      targetSheetIndex,
+      pivotPath,
+      pivotXml,
+      pivotRelsPath,
+      pivotRelsXml,
+      cacheDefPath,
+      cacheDefXml,
+      cacheDefRelsPath,
+      cacheDefRelsXml,
+      cacheRecordsPath,
+      cacheRecordsXml,
+    };
+    allPivots.push(exported);
+    const list = pivotsBySheetIndex.get(targetSheetIndex);
+    if (list) list.push(exported);
+    else pivotsBySheetIndex.set(targetSheetIndex, [exported]);
+  }
+
+  return { pivotsBySheetIndex, allPivots, hasUnexportablePivots: hasUnexportable };
+}

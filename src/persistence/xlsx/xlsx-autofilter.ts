@@ -372,13 +372,12 @@ export function writeSortStateXml(
   return `<sortState ref="${ref}"${caseSensitive ? ' caseSensitive="1"' : ''}>${conditionsXml}</sortState>`;
 }
 
-/** Serializes `sheet.filter` as OOXML `<autoFilter>` (criteria + sortState). */
-export function writeSheetAutoFilter(
-  sheet: SheetDocument,
+/** Serializes a `SheetFilter` as OOXML `<autoFilter>` (criteria + sortState). */
+export function writeAutoFilterXml(
+  filter: SheetFilter,
+  caseSensitive: boolean,
   dxfIndexOf: (style: CellStyle) => number,
 ): string {
-  const filter = sheet.filter;
-  if (!filter) return '';
   const ref = formatRefArea(filter);
 
   const colsXml = filter.criteria.map(criterion => {
@@ -433,8 +432,18 @@ export function writeSheetAutoFilter(
     ? { row: filter.row + 1, column: filter.column, rows: filter.rows - 1, columns: filter.columns }
     : filter;
   const sortStateXml = activeSortLevels.length > 0
-    ? writeSortStateXml(dataExtent, activeSortLevels, !!sheet.sortState?.caseSensitive, dxfIndexOf)
+    ? writeSortStateXml(dataExtent, activeSortLevels, caseSensitive, dxfIndexOf)
     : '';
 
   return `<autoFilter ref="${ref}">${colsXml}${sortStateXml}</autoFilter>`;
+}
+
+/** Serializes `sheet.filter` as OOXML `<autoFilter>` (criteria + sortState). */
+export function writeSheetAutoFilter(
+  sheet: SheetDocument,
+  dxfIndexOf: (style: CellStyle) => number,
+): string {
+  const filter = sheet.filter;
+  if (!filter) return '';
+  return writeAutoFilterXml(filter, !!sheet.sortState?.caseSensitive, dxfIndexOf);
 }

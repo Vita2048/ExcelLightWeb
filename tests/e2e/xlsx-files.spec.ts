@@ -116,6 +116,7 @@ test('exports an imported XLSX with a reviewed report without clearing its unsav
   await page.getByRole('tab', { name: 'File' }).click();
   const download = page.waitForEvent('download');
   await page.getByRole('dialog', { name: 'File Home' }).getByRole('button', { name: 'Export', exact: true }).click();
+  await page.getByRole('dialog', { name: 'File Home' }).getByRole('button', { name: /Excel Workbook \(\.xlsx\)/ }).click();
   const exportReport = page.getByRole('dialog', { name: 'XLSX export report' });
   await expect(exportReport).toBeVisible();
   await expect(exportReport).toContainText('cache-freshness');
@@ -212,6 +213,7 @@ test('imports and exports OOXML page setup, breaks, and print titles without a l
   await page.getByRole('tab', { name: 'File' }).click();
   const downloadPromise = page.waitForEvent('download');
   await page.getByRole('dialog', { name: 'File Home' }).getByRole('button', { name: 'Export', exact: true }).click();
+  await page.getByRole('dialog', { name: 'File Home' }).getByRole('button', { name: /Excel Workbook \(\.xlsx\)/ }).click();
   const exportReport = page.getByRole('dialog', { name: 'XLSX export report' });
   await expect(exportReport).toBeVisible();
   await exportReport.getByRole('button', { name: 'Continue' }).click();
@@ -389,6 +391,7 @@ test('round-trips XLSX sheet, workbook, and cell protection without loss report 
   await page.getByRole('tab', { name: 'File' }).click();
   const downloadPromise = page.waitForEvent('download');
   await page.getByRole('dialog', { name: 'File Home' }).getByRole('button', { name: 'Export', exact: true }).click();
+  await page.getByRole('dialog', { name: 'File Home' }).getByRole('button', { name: /Excel Workbook \(\.xlsx\)/ }).click();
   await page.getByRole('dialog', { name: 'XLSX export report' }).getByRole('button', { name: 'Continue' }).click();
   const download = await downloadPromise;
   const savedPath = await download.path();
@@ -400,4 +403,161 @@ test('round-trips XLSX sheet, workbook, and cell protection without loss report 
   expect(decoder.decode(exportedParts.get('xl/worksheets/sheet1.xml'))).toContain('<sheetProtection sheet="1" objects="1" scenarios="1"/>');
   expect(decoder.decode(exportedParts.get('xl/styles.xml'))).toContain('<protection locked="0"/>');
   expect(decoder.decode(exportedParts.get('xl/styles.xml'))).toContain('<protection hidden="1"/>');
+});
+
+test('exports and re-imports Excel Tables, defined names, and live 2D charts without omission warnings', async ({ page }) => {
+  await disableFileSystemPickers(page);
+  await page.goto(appPath);
+  await expect(page.getByRole('grid')).toBeVisible();
+
+  const parts = new Map<string, Uint8Array<ArrayBuffer>>([
+    ['[Content_Types].xml', encodeXml(
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+      '<Default Extension="xml" ContentType="application/xml"/>' +
+      '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+      '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+      '<Override PartName="/xl/tables/table1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"/>' +
+      '<Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>' +
+      '<Override PartName="/xl/charts/chart1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>' +
+      '</Types>',
+    )],
+    ['xl/_rels/workbook.xml.rels', encodeXml(
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+      '</Relationships>',
+    )],
+    ['xl/workbook.xml', encodeXml(
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+      '<sheets><sheet name="Sales" sheetId="1" r:id="rId1"/></sheets>' +
+      '<definedNames><definedName name="SalesAmount">Sales!$B$2:$B$3</definedName></definedNames>' +
+      '</workbook>',
+    )],
+    ['xl/worksheets/sheet1.xml', encodeXml(
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+      '<sheetData>' +
+      '<row r="1"><c r="A1" t="inlineStr"><is><t>Region</t></is></c><c r="B1" t="inlineStr"><is><t>Amount</t></is></c></row>' +
+      '<row r="2"><c r="A2" t="inlineStr"><is><t>East</t></is></c><c r="B2"><v>120</v></c></row>' +
+      '<row r="3"><c r="A3" t="inlineStr"><is><t>West</t></is></c><c r="B3"><v>80</v></c></row>' +
+      '</sheetData>' +
+      '<drawing r:id="rId1"/>' +
+      '<tableParts count="1"><tablePart r:id="rId2"/></tableParts>' +
+      '</worksheet>',
+    )],
+    ['xl/worksheets/_rels/sheet1.xml.rels', encodeXml(
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/>' +
+      '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table1.xml"/>' +
+      '</Relationships>',
+    )],
+    ['xl/tables/table1.xml', encodeXml(
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="SalesTbl" displayName="SalesTbl" ref="A1:B3">' +
+      '<autoFilter ref="A1:B3"/>' +
+      '<tableColumns count="2"><tableColumn id="1" name="Region"/><tableColumn id="2" name="Amount"/></tableColumns>' +
+      '<tableStyleInfo name="TableStyleMedium2" showFirstColumn="0" showLastColumn="0" showRowStripes="1" showColumnStripes="0"/>' +
+      '</table>',
+    )],
+    ['xl/drawings/drawing1.xml', encodeXml(
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+      '<xdr:twoCellAnchor editAs="twoCell">' +
+      '<xdr:from><xdr:col>3</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>1</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>' +
+      '<xdr:to><xdr:col>8</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>12</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>' +
+      '<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="2" name="Chart 1"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>' +
+      '<xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm>' +
+      '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">' +
+      '<c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rId1"/>' +
+      '</a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor></xdr:wsDr>',
+    )],
+    ['xl/drawings/_rels/drawing1.xml.rels', encodeXml(
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart1.xml"/>' +
+      '</Relationships>',
+    )],
+    ['xl/charts/chart1.xml', encodeXml(
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">' +
+      '<c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>' +
+      '<c:ser><c:idx val="0"/><c:order val="0"/>' +
+      '<c:cat><c:strRef><c:f>Sales!$A$2:$A$3</c:f></c:strRef></c:cat>' +
+      '<c:val><c:numRef><c:f>Sales!$B$2:$B$3</c:f></c:numRef></c:val></c:ser>' +
+      '<c:axId val="1"/><c:axId val="2"/></c:barChart>' +
+      '<c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="2"/><c:crosses val="autoZero"/></c:catAx>' +
+      '<c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:crossAx val="1"/><c:crosses val="autoZero"/></c:valAx>' +
+      '</c:plotArea></c:chart></c:chartSpace>',
+    )],
+  ]);
+
+  const buffer = Buffer.from(await (await writeProbeParts(parts)).arrayBuffer());
+  await page.getByRole('tab', { name: 'File' }).click();
+  await chooseFile(page, { name: 'objects-roundtrip.xlsx', mimeType: xlsxMime, buffer });
+  await expect(page.getByRole('dialog', { name: 'XLSX import report' })).toHaveCount(0);
+  await expect(page.locator('.workbook-title')).toHaveText('objects-roundtrip');
+  await expect(page.locator('.chart-overlay, .chart-container, [data-chart-id]').first()).toBeVisible();
+
+  // Export and verify no tables/defined-names/charts omission warnings
+  await page.getByRole('tab', { name: 'File' }).click();
+  const downloadPromise = page.waitForEvent('download');
+  await page.getByRole('dialog', { name: 'File Home' }).getByRole('button', { name: 'Export', exact: true }).click();
+  await page.getByRole('dialog', { name: 'File Home' }).getByRole('button', { name: /Excel Workbook \(\.xlsx\)/ }).click();
+  const exportReport = page.getByRole('dialog', { name: 'XLSX export report' });
+  await expect(exportReport).toBeVisible();
+  await expect(exportReport).not.toContainText('tables:');
+  await expect(exportReport).not.toContainText('defined-names:');
+  await expect(exportReport).not.toContainText('charts:');
+  await exportReport.getByRole('button', { name: 'Continue' }).click();
+
+  const savedPath = await (await downloadPromise).path();
+  const savedBytes = await readFile(savedPath!);
+  const exportedParts = await readProbeParts(new Blob([savedBytes]));
+  const decoder = new TextDecoder();
+  expect(exportedParts.has('xl/tables/table1.xml')).toBe(true);
+  expect(exportedParts.has('xl/charts/chart1.xml')).toBe(true);
+  expect(decoder.decode(exportedParts.get('xl/workbook.xml'))).toContain('name="SalesAmount"');
+
+  // Re-open the exported file and confirm zero import loss warnings
+  await page.getByRole('tab', { name: 'File' }).click();
+  await chooseFile(page, { name: 'reimported.xlsx', mimeType: xlsxMime, buffer: Buffer.from(savedBytes) });
+  await expect(page.getByRole('dialog', { name: 'XLSX import report' })).toHaveCount(0);
+  await expect(page.locator('.workbook-title')).toHaveText('reimported');
+  await expect(page.locator('.chart-overlay, .chart-container, [data-chart-id]').first()).toBeVisible();
+});
+
+test('exports a blank newly authored workbook directly to XLSX via File → Export page', async ({ page }) => {
+  await disableFileSystemPickers(page);
+  await page.goto(appPath);
+  await expect(page.getByRole('grid')).toBeVisible();
+
+  const nameBox = page.getByRole('textbox', { name: 'Name box' });
+  await nameBox.fill('A1');
+  await nameBox.press('Enter');
+  await page.keyboard.type('Hello Excel');
+  await page.keyboard.press('Enter');
+
+  await page.getByRole('tab', { name: 'File' }).click();
+  await page.getByRole('dialog', { name: 'File Home' }).getByRole('button', { name: 'Export', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Export' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Excel Workbook \(\.xlsx\)/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /ExcelLight Package \(\.exlt\)/ })).toBeVisible();
+
+  const downloadPromise = page.waitForEvent('download');
+  await page.getByRole('button', { name: /Excel Workbook \(\.xlsx\)/ }).click();
+  const exportReport = page.getByRole('dialog', { name: 'XLSX export report' });
+  await expect(exportReport).toBeVisible();
+  await exportReport.getByRole('button', { name: 'Continue' }).click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toMatch(/\.xlsx$/i);
+
+  const savedBytes = await readFile((await download.path())!);
+  await page.getByRole('tab', { name: 'File' }).click();
+  await chooseFile(page, { name: 'from-blank.xlsx', mimeType: xlsxMime, buffer: Buffer.from(savedBytes) });
+  await expect(page.getByRole('dialog', { name: 'XLSX import report' })).toHaveCount(0);
+  await expect(page.getByRole('gridcell', { name: 'A1, Hello Excel' })).toHaveAttribute('aria-label', 'A1, Hello Excel');
 });

@@ -222,7 +222,7 @@ describe('OOXML XLSX chart interchange (import 2D charts & reviewed export/3D lo
     expect(report.has(exchangeCodes.charts)).toBe(true);
     expect(report.has(exchangeCodes.drawings)).toBe(true);
 
-    // Export inspection reports charts when a workbook contains native charts
+    // Supported 2D charts export cleanly without a charts omission warning; chartEx types still warn.
     let idN = 0;
     const makeId = () => `00000000-0000-4000-8000-${String(++idN).padStart(12, '0')}`;
     const docWithChart = newWorkbook(makeId);
@@ -244,7 +244,26 @@ describe('OOXML XLSX chart interchange (import 2D charts & reviewed export/3D lo
         paletteId: 'colorful-1',
       }],
     });
-    expect(exportReport.has(exchangeCodes.charts)).toBe(true);
+    expect(exportReport.has(exchangeCodes.charts)).toBe(false);
+
+    const unsupportedReport = inspectXlsxExport({
+      ...docWithChart,
+      charts: [{
+        id: makeId(),
+        name: 'Waterfall 1',
+        chartType: 'waterfall',
+        placement: { sheetId: sId, row: 1, column: 5, offsetX: 0, offsetY: 0, width: 480, height: 300 },
+        source: { kind: 'range', formula: '=Sheet1!$A$1:$B$4' },
+        seriesBy: 'columns',
+        series: [{ id: makeId(), valuesRef: '=Sheet1!$B$2:$B$4' }],
+        elements: defaultChartElements('waterfall'),
+        hiddenEmptyMode: 'gaps',
+        showHiddenCells: false,
+        styleId: 1,
+        paletteId: 'colorful-1',
+      }],
+    });
+    expect(unsupportedReport.has(exchangeCodes.charts)).toBe(true);
   });
 
   it('infers row-oriented source bounds and seriesBy on imported OOXML line charts so Switch Row/Column alternates cleanly', async () => {
