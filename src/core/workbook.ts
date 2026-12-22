@@ -120,6 +120,7 @@ export interface WorkbookName {
   readonly id: DocumentId;
   readonly name: string;
   readonly area: CellExtent & { readonly sheetId: DocumentId; readonly invalid?: boolean };
+  readonly formula?: string;
   readonly scopeSheetId?: DocumentId;
   readonly comment?: string;
   readonly isTable?: boolean;

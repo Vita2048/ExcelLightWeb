@@ -47,7 +47,7 @@ import {
 import { freezeFromCaret, setFreeze } from '../application/view-commands';
 import { FindReplaceDialog, type SearchOutcome } from '../features/search/FindReplaceDialog';
 import { ZoomDialog } from '../features/view/ZoomDialog';
-import { columnLetters } from '../core/formula-references';
+import { columnLetters, parseFormula } from '../core/formula-references';
 import type { RowMask } from '../core/row-mask';
 import {
   CustomAutoFilterDialog, FilterDropdown, Top10AutoFilterDialog, type FilterColorOptions,
@@ -332,9 +332,9 @@ import {
 import { resetChartToStyle, type ChartSelectedElement } from '../features/charts/chart-chrome';
 import type { ComboPresetId, CoreChartCategoryTab } from '../features/charts/chart-catalog';
 import {
-  extentContains, inferCreateFromSelectionDefaults, lastColumn, lastRow, ownsTableFilter, planCreateNamesFromSelection,
-  tableDesign, tableInputExtent, tablesOnSheet, visibleDefinedNames, type CreateFromSelectionOptions,
-  type CreateNameCandidate,
+  extentContains, inferCreateFromSelectionDefaults, lastColumn, lastRow, nameRefersTo, normalizeAnchorArrayFormula,
+  ownsTableFilter, planCreateNamesFromSelection, tableDesign, tableInputExtent, tablesOnSheet, visibleDefinedNames,
+  type CreateFromSelectionOptions, type CreateNameCandidate,
 } from '../core/workbook-names';
 import { type DefinitionDraft, NameDefinitionDialog, NameManagerDialog, RangePickerWidget } from '../features/tables/TableDialogs';
 import { ApplyNamesDialog, CreateFromSelectionDialog, PasteNameDialog } from '../features/tables/DefinedNameDialogs';
@@ -1924,7 +1924,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       id: entry.id,
       name: entry.name,
       comment: entry.comment ?? '',
-      extentText: refersTo(basis.document, entry.area),
+      extentText: nameRefersTo(basis.document, entry),
       ...(entry.scopeSheetId !== undefined ? { scopeSheetId: entry.scopeSheetId } : {}),
       isTable: !!entry.isTable,
       isEdit: true,
@@ -1945,15 +1945,35 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       const isEdit = definitionDraft?.isEdit ?? false;
       const id = definitionDraft?.id ?? makeId();
       const prior = basis.document.names.find(entry => entry.id === id);
-      const keepInvalid = isEdit && prior?.area.invalid && extentText.trim().replace(/^=/u, '') === '#REF!';
-      const area = definitionDraft?.lockExtent && prior ? prior.area :
-        keepInvalid ? prior.area : parseNameExtent(basis.document, sheet.id, extentText);
+      const keepInvalid = isEdit && prior?.area.invalid && !prior.formula && extentText.trim().replace(/^=/u, '') === '#REF!';
+      let area: WorkbookName['area'];
+      let formula: string | undefined;
       const resolvedScope = !isTable ? (isEdit ? prior?.scopeSheetId : scopeSheetId) : undefined;
+      if (definitionDraft?.lockExtent && prior) {
+        area = prior.area;
+      } else if (keepInvalid && prior) {
+        area = prior.area;
+      } else {
+        try {
+          area = parseNameExtent(basis.document, sheet.id, extentText);
+        } catch (extentErr) {
+          if (isTable) throw extentErr;
+          const rawBody = extentText.trim();
+          const body = rawBody.startsWith('=') ? rawBody.slice(1).trim() : rawBody;
+          if (!body) throw extentErr;
+          const normalized = normalizeAnchorArrayFormula(body);
+          const candidateFormula = '=' + normalized;
+          parseFormula(candidateFormula);
+          formula = candidateFormula;
+          area = { sheetId: resolvedScope ?? sheet.id, row: 1, column: 1, rows: 1, columns: 1, invalid: true };
+        }
+      }
       const entry: WorkbookName = {
         id,
         name,
         comment,
         area,
+        ...(formula !== undefined ? { formula } : {}),
         isTable,
         ...(resolvedScope !== undefined ? { scopeSheetId: resolvedScope } : {}),
         ...(prior?.design && { design: prior.design }),
@@ -1983,8 +2003,23 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       const entry = basis.document.names.find(n => n.id === id);
       requireDocument(entry, 'Select a valid name.');
       requireDocument(!entry.isTable, 'Resize the table from the worksheet or Table Design.');
-      const area = parseNameExtent(basis.document, entry.area.sheetId, extentText);
-      const updated = { ...entry, area };
+      let updated: WorkbookName;
+      try {
+        const area = parseNameExtent(basis.document, entry.area.sheetId, extentText);
+        const { formula: _dropFormula, ...rest } = entry;
+        updated = { ...rest, area };
+      } catch (extentErr) {
+        const rawBody = extentText.trim();
+        const body = rawBody.startsWith('=') ? rawBody.slice(1).trim() : rawBody;
+        if (!body) throw extentErr;
+        const candidateFormula = '=' + normalizeAnchorArrayFormula(body);
+        parseFormula(candidateFormula);
+        updated = {
+          ...entry,
+          formula: candidateFormula,
+          area: { sheetId: entry.scopeSheetId ?? entry.area.sheetId, row: 1, column: 1, rows: 1, columns: 1, invalid: true },
+        };
+      }
       const command = entry.isTable ? resizeTable(basis, updated, makeId) : defineName(basis, updated);
       applyStructure(basis, command);
       return undefined;
@@ -5180,9 +5215,9 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     if (!open) return;
     setSubtotalDialog(undefined);
     try {
-      requireDocument(session.isCurrentAuthored(open.basis), 'The workbook changed. Open Subtotal again.');
-      const cmd = applySubtotals(open.basis, sheet.id, request, makeId);
-      applyStructure(open.basis, cmd);
+      const basis = currentAuthoredBasis(open.basis);
+      const cmd = applySubtotals(basis, sheet.id, request, makeId);
+      applyStructure(basis, cmd);
     } catch (error) { editing.reject(error); }
   }
 
@@ -5191,9 +5226,9 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     if (!open) return;
     setSubtotalDialog(undefined);
     try {
-      requireDocument(session.isCurrentAuthored(open.basis), 'The workbook changed. Open Subtotal again.');
-      const cmd = removeSubtotals(open.basis, sheet.id, open.range);
-      if (cmd) applyStructure(open.basis, cmd);
+      const basis = currentAuthoredBasis(open.basis);
+      const cmd = removeSubtotals(basis, sheet.id, open.range);
+      if (cmd) applyStructure(basis, cmd);
       else scheduleFocusGrid();
     } catch (error) { editing.reject(error); }
   }

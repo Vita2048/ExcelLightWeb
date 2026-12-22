@@ -1,16 +1,16 @@
 import { formatCellValue } from '../core/formats/cell-format';
 import type { CacheUpdate, FormulaSpillResult } from '../application/workbook-protocol';
 import {
-  parseFormula, referenceBox, UnsupportedFormulaReference,
+  copyReferences, parseFormula, referenceBox, UnsupportedFormulaReference,
   type FormulaExpression, type FormulaReference,
 } from '../core/formula-references';
 import { RowMask } from '../core/row-mask';
 import { evaluateFilterMask } from '../core/filter-eval';
 import {
   cellKey, documentLimits, resolvedCellStyle,
-  type CellCache, type CellDocument, type CellExtent, type CellReference, type SheetDocument, type WorkbookDocument,
+  type CellCache, type CellDocument, type CellExtent, type CellReference, type SheetDocument, type WorkbookDocument, type WorkbookName,
 } from '../core/workbook';
-import { lastColumn, lastRow, resolveStructuredReference, resolveWorkbookName } from '../core/workbook-names';
+import { findWorkbookName, lastColumn, lastRow, resolveStructuredReference, resolveWorkbookName } from '../core/workbook-names';
 import { overlaps, ordinalNameKey } from '../core/workbook-validation';
 import { nowSerial, todaySerial } from './formula-dates';
 import { evaluateFunction, isVolatileFunction, sumIfRange, supportedFunctions } from './formula-functions';
@@ -187,15 +187,63 @@ export function prepareNativeGraph(document: WorkbookDocument) {
       ranges.push(range);
     }
 
-    function analyze(expression: FormulaExpression, scope: ReadonlySet<string>): void {
+    function parseNamedFormulaForTarget(formula: string): ReturnType<typeof parseFormula> | undefined {
+      try {
+        const shifted = target.row === 1 && target.column === 1
+          ? formula
+          : copyReferences(formula, target.row - 1, target.column - 1);
+        return parseFormula(shifted);
+      } catch {
+        try {
+          return parseFormula(formula);
+        } catch {
+          return undefined;
+        }
+      }
+    }
+
+    function registerNamedRefs(expr: FormulaExpression): void {
+      if (expr.kind === 'reference') {
+        if (expr.reference.endSheet === undefined) {
+          const range = resolve(sheet, expr.reference);
+          if (range) {
+            resolvedReferences.set(expr.reference, range);
+            ranges.push(range);
+          }
+        }
+        return;
+      }
+      if (expr.kind === 'spill') { registerNamedRefs(expr.target); return; }
+      if (expr.kind === 'union') { for (const p of expr.parts) registerNamedRefs(p); return; }
+      if (expr.kind === 'unary') { registerNamedRefs(expr.value); return; }
+      if (expr.kind === 'binary') { registerNamedRefs(expr.left); registerNamedRefs(expr.right); return; }
+      if (expr.kind === 'invoke') { registerNamedRefs(expr.callee); for (const a of expr.args) registerNamedRefs(a); return; }
+      if (expr.kind === 'call') { for (const a of expr.args) registerNamedRefs(a); return; }
+      if (expr.kind === 'array') { for (const row of expr.rows) for (const item of row) registerNamedRefs(item); }
+    }
+
+    function analyze(expression: FormulaExpression, scope: ReadonlySet<string>, visitingNames: ReadonlySet<string>): void {
       switch (expression.kind) {
         case 'name': {
           if (!scope.has(expression.name.toUpperCase())) {
-            const area = resolveWorkbookName(document, expression.name, target.sheetId);
-            if (!area) {
+            const entry = findWorkbookName(document, expression.name, target.sheetId);
+            if (!entry) {
               if (!supportedFunctions.has(expression.name.toUpperCase())) unsupported = true;
-            } else if (!area.invalid) {
-              ranges.push({ sheetId: area.sheetId, top: area.row, left: area.column, bottom: lastRow(area), right: lastColumn(area) });
+            } else if (entry.formula !== undefined) {
+              if (!visitingNames.has(entry.id) && visitingNames.size < 16) {
+                const parsedName = parseNamedFormulaForTarget(entry.formula);
+                if (parsedName) {
+                  registerNamedRefs(parsedName.expression);
+                  const nextVisiting = new Set(visitingNames);
+                  nextVisiting.add(entry.id);
+                  analyze(parsedName.expression, new Set(), nextVisiting);
+                }
+              }
+            } else if (!entry.area.invalid) {
+              const area = resolveWorkbookName(document, expression.name, target.sheetId);
+              if (area && !area.invalid) {
+                ranges.push({ sheetId: area.sheetId, top: area.row, left: area.column, bottom: lastRow(area), right: lastColumn(area) });
+              }
             }
           }
           break;
@@ -214,7 +262,7 @@ export function prepareNativeGraph(document: WorkbookDocument) {
         }
         case 'spill': {
           hasSpillRef = true;
-          analyze(expression.target, scope);
+          analyze(expression.target, scope, visitingNames);
           if (expression.target.kind === 'reference') {
             const anchorRange = resolvedReferences.get(expression.target.reference);
             if (anchorRange && anchorRange.top === anchorRange.bottom && anchorRange.left === anchorRange.right) {
@@ -233,29 +281,29 @@ export function prepareNativeGraph(document: WorkbookDocument) {
           break;
         }
         case 'invoke':
-          analyze(expression.callee, scope);
-          for (const arg of expression.args) analyze(arg, scope);
+          analyze(expression.callee, scope, visitingNames);
+          for (const arg of expression.args) analyze(arg, scope, visitingNames);
           break;
         case 'union':
-          for (const part of expression.parts) analyze(part, scope);
+          for (const part of expression.parts) analyze(part, scope, visitingNames);
           break;
         case 'unary':
-          analyze(expression.value, scope);
+          analyze(expression.value, scope, visitingNames);
           break;
         case 'binary':
-          analyze(expression.left, scope);
-          analyze(expression.right, scope);
+          analyze(expression.left, scope, visitingNames);
+          analyze(expression.right, scope, visitingNames);
           break;
         case 'call': {
           if (expression.name === 'LET') {
             const inner = new Set(scope);
             for (let i = 0; i < expression.args.length - 1; i += 2) {
-              if (i + 1 < expression.args.length) analyze(expression.args[i + 1]!, inner);
+              if (i + 1 < expression.args.length) analyze(expression.args[i + 1]!, inner, visitingNames);
               const nameNode = expression.args[i];
               if (nameNode?.kind === 'name') inner.add(nameNode.name.toUpperCase());
             }
             if (expression.args.length > 0 && expression.args.length % 2 === 1) {
-              analyze(expression.args.at(-1)!, inner);
+              analyze(expression.args.at(-1)!, inner, visitingNames);
             }
             break;
           }
@@ -265,22 +313,37 @@ export function prepareNativeGraph(document: WorkbookDocument) {
               const param = expression.args[i];
               if (param?.kind === 'name') inner.add(param.name.toUpperCase());
             }
-            if (expression.args.length > 0) analyze(expression.args.at(-1)!, inner);
+            if (expression.args.length > 0) analyze(expression.args.at(-1)!, inner, visitingNames);
             break;
           }
           if (!scope.has(expression.name)) {
-            if (!supportedFunctions.has(expression.name)) unsupported = true;
+            if (!supportedFunctions.has(expression.name)) {
+              const namedEntry = findWorkbookName(document, expression.name, target.sheetId);
+              if (namedEntry?.formula !== undefined) {
+                if (!visitingNames.has(namedEntry.id) && visitingNames.size < 16) {
+                  const parsedName = parseNamedFormulaForTarget(namedEntry.formula);
+                  if (parsedName) {
+                    registerNamedRefs(parsedName.expression);
+                    const nextVisiting = new Set(visitingNames);
+                    nextVisiting.add(namedEntry.id);
+                    analyze(parsedName.expression, new Set(), nextVisiting);
+                  }
+                }
+              } else {
+                unsupported = true;
+              }
+            }
             if (expression.name === 'SUBTOTAL') containsSubtotal = true;
             if (expression.name === 'GETPIVOTDATA') usesGetPivotData = true;
             if (isVolatileFunction(expression.name)) volatile = true;
           }
-          for (const arg of expression.args) analyze(arg, scope);
+          for (const arg of expression.args) analyze(arg, scope, visitingNames);
           break;
         }
       }
     }
 
-    analyze(parsed.expression, new Set());
+    analyze(parsed.expression, new Set(), new Set());
 
     function candidateRanges(expression: FormulaExpression | undefined): Range[] {
       if (expression?.kind === 'reference') {
@@ -940,6 +1003,34 @@ export function evaluateNative(inputs: ReturnType<typeof indexNativeInputs>, gra
         return evaluateInEnv(lambda.body, callEnv, true, depth + 1);
       }
 
+      function resolveFormulaRef(ref: FormulaReference): Range | undefined {
+        const cached = resolvedReferences.get(ref);
+        if (cached) return cached;
+        if (ref.endSheet !== undefined) return undefined;
+        const targetSheet = ref.sheet === undefined ? sheet : sheetsByName.get(ordinalNameKey(ref.sheet));
+        const bounds = referenceBox(ref);
+        if (!targetSheet || bounds.bottom > documentLimits.rows || bounds.right > documentLimits.columns) return undefined;
+        return { sheetId: targetSheet.id, ...bounds };
+      }
+
+      function evaluateDefinedNameFormula(formula: string, depth: number): FormulaValue {
+        if (depth >= 32) return error('#REF!');
+        let parsedName: ReturnType<typeof parseFormula>;
+        try {
+          const shifted = target.row === 1 && target.column === 1
+            ? formula
+            : copyReferences(formula, target.row - 1, target.column - 1);
+          parsedName = parseFormula(shifted);
+        } catch {
+          try {
+            parsedName = parseFormula(formula);
+          } catch {
+            return error('#VALUE!');
+          }
+        }
+        return evaluateInEnv(parsedName.expression, emptyEnv, true, depth + 1);
+      }
+
       function evaluateTerm(
         expression: Exclude<FormulaExpression, { kind: 'unary' | 'binary' }>,
         env: ReadonlyMap<string, FormulaValue>,
@@ -955,13 +1046,14 @@ export function evaluateNative(inputs: ReturnType<typeof indexNativeInputs>, gra
             const key = expression.name.toUpperCase();
             if (env.has(key)) return env.get(key)!;
             const nameDoc = { names } as WorkbookDocument;
-            const area = resolveWorkbookName(nameDoc, expression.name, target.sheetId);
-            if (!area) return error('#NAME?');
-            if (area.invalid) return error('#REF!');
-            return [{ sheetId: area.sheetId, top: area.row, left: area.column, bottom: lastRow(area), right: lastColumn(area) }];
+            const entry = findWorkbookName(nameDoc, expression.name, target.sheetId);
+            if (!entry) return error('#NAME?');
+            if (entry.formula !== undefined) return evaluateDefinedNameFormula(entry.formula, depth);
+            if (entry.area.invalid) return error('#REF!');
+            return [{ sheetId: entry.area.sheetId, top: entry.area.row, left: entry.area.column, bottom: lastRow(entry.area), right: lastColumn(entry.area) }];
           }
           case 'reference': {
-            const range = resolvedReferences.get(expression.reference);
+            const range = resolveFormulaRef(expression.reference);
             return range ? [range] : error('#REF!');
           }
           case 'structured': {
@@ -1027,6 +1119,16 @@ export function evaluateNative(inputs: ReturnType<typeof indexNativeInputs>, gra
               if (!isLambda(bound)) return error('#VALUE!');
               const argValues = expression.args.map(arg => evaluateInEnv(arg, env, true, depth));
               return invokeLambda(bound, argValues, depth);
+            }
+            if (!supportedFunctions.has(expression.name)) {
+              const nameDoc = { names } as WorkbookDocument;
+              const entry = findWorkbookName(nameDoc, expression.name, target.sheetId);
+              if (entry?.formula !== undefined) {
+                const callee = evaluateDefinedNameFormula(entry.formula, depth);
+                if (!isLambda(callee)) return isError(callee) ? callee : error('#VALUE!');
+                const argValues = expression.args.map(arg => evaluateInEnv(arg, env, true, depth));
+                return invokeLambda(callee, argValues, depth);
+              }
             }
             return evaluateFunction(expression.name, expression.args, {
               evaluate: (expr, inc) => evaluateInEnv(expr, env, inc, depth),
@@ -1355,4 +1457,29 @@ export function evaluateFormulaAt(
   sharedInputs?: NativeInputs,
 ): CellCache {
   return evaluateFormulaValueAt(document, target, source, options, sharedInputs, false).cache;
+}
+
+export function evaluateFormulaNameDisplay(
+  document: WorkbookDocument,
+  name: Pick<WorkbookName, 'formula' | 'scopeSheetId'>,
+  sharedInputs?: NativeInputs,
+): { readonly text: string; readonly isError: boolean } {
+  if (name.formula === undefined) return { text: '#REF!', isError: true };
+  const targetSheetId = name.scopeSheetId ?? document.sheets[0]?.id;
+  if (!targetSheetId) return { text: '#REF!', isError: true };
+  const result = evaluateFormulaValueAt(
+    document,
+    { sheetId: targetSheetId, row: 1, column: 1 },
+    name.formula,
+    undefined,
+    sharedInputs,
+    false,
+  );
+  if (result.cache.kind === 'error') {
+    return { text: result.cache.value, isError: true };
+  }
+  if (result.spill !== undefined || /\$?[A-Za-z]+\$?\d+#/.test(name.formula)) {
+    return { text: '{...}', isError: false };
+  }
+  return formatPreviewCache(result.cache, true);
 }

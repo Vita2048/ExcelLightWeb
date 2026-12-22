@@ -22,7 +22,7 @@ import type {
 import { parseCellReferenceOrRange, splitLocationSheetAndRef } from '../../core/hyperlink';
 import { normalizeCellTextRuns, richTextLimits, type CellTextRun } from '../../core/rich-text';
 import { cellKey, documentLimits, DocumentError, formulaErrors } from '../../core/workbook';
-import { isValidWorkbookIdentifier, newTableDesign } from '../../core/workbook-names';
+import { isValidWorkbookIdentifier, newTableDesign, normalizeAnchorArrayFormula } from '../../core/workbook-names';
 import { ordinalNameKey, overlaps, validateExtent, validateWorkbook } from '../../core/workbook-validation';
 import { materializePivotDocument } from '../../application/pivot-commands';
 import { supportedFunctions } from '../../calculation/formula-functions';
@@ -313,14 +313,14 @@ function formulaNeedsExternalCalculation(
     const targetKey = ordinalNameKey(nameText);
     return tables.some(entry =>
       !entry.isTable &&
-      !entry.area.invalid &&
+      (entry.formula !== undefined || !entry.area.invalid) &&
       (entry.scopeSheetId === undefined || entry.scopeSheetId === sheetId) &&
       ordinalNameKey(entry.name) === targetKey,
     );
   }
   function visit(node: ReturnType<typeof parseFormula>['expression']): boolean {
     switch (node.kind) {
-      case 'call': return !supportedFunctions.has(node.name) || node.args.some(visit);
+      case 'call': return (!supportedFunctions.has(node.name) && !nameSupported(node.name)) || node.args.some(visit);
       case 'reference': return node.reference.endSheet !== undefined;
       case 'name':
         return !nameSupported(node.name);
@@ -1501,53 +1501,91 @@ function importDefinedNames(
     }
 
     const formulaBody = rawFormula.startsWith('=') ? rawFormula.slice(1).trim() : rawFormula;
-    const split = splitLocationSheetAndRef(formulaBody);
-    if (!split) {
-      omitted.push(label);
-      continue;
-    }
-    const targetSheet = split.sheetName !== undefined
-      ? sheetByName.get(ordinalNameKey(split.sheetName))
-      : scopeSheetId !== undefined
-        ? sheetMetas.find(s => s.id === scopeSheetId)
-        : undefined;
-    if (!targetSheet) {
-      omitted.push(label);
-      continue;
-    }
-    const extent = parseCellReferenceOrRange(split.ref);
-    if (!extent) {
-      omitted.push(label);
-      continue;
-    }
-
     const upper = rawName.toUpperCase();
     const scopedKey = `${scopeSheetId ?? ''}\0${upper}`;
-    if (tableNames.has(upper) || seenKeys.has(scopedKey) || tables.length + imported.length >= documentLimits.names) {
-      omitted.push(label);
-      continue;
-    }
-    seenKeys.add(scopedKey);
-
     const rawComment = attr(el, 'comment')?.trim();
     const comment = rawComment && rawComment.length <= documentLimits.textLength && !invalidControlPattern.test(rawComment)
       ? rawComment
       : undefined;
 
-    imported.push({
-      id: makeId(),
-      name: rawName,
-      area: {
-        sheetId: targetSheet.id,
-        row: extent.row,
-        column: extent.column,
-        rows: extent.rows,
-        columns: extent.columns,
-      },
-      isTable: false,
-      ...(scopeSheetId !== undefined ? { scopeSheetId } : {}),
-      ...(comment !== undefined ? { comment } : {}),
-    });
+    const split = splitLocationSheetAndRef(formulaBody);
+    const targetSheet = split
+      ? (split.sheetName !== undefined
+        ? sheetByName.get(ordinalNameKey(split.sheetName))
+        : scopeSheetId !== undefined
+          ? sheetMetas.find(s => s.id === scopeSheetId)
+          : undefined)
+      : undefined;
+    const extent = split && targetSheet ? parseCellReferenceOrRange(split.ref) : undefined;
+
+    if (extent && targetSheet) {
+      if (tableNames.has(upper) || seenKeys.has(scopedKey) || tables.length + imported.length >= documentLimits.names) {
+        omitted.push(label);
+        continue;
+      }
+      seenKeys.add(scopedKey);
+      imported.push({
+        id: makeId(),
+        name: rawName,
+        area: {
+          sheetId: targetSheet.id,
+          row: extent.row,
+          column: extent.column,
+          rows: extent.rows,
+          columns: extent.columns,
+        },
+        isTable: false,
+        ...(scopeSheetId !== undefined ? { scopeSheetId } : {}),
+        ...(comment !== undefined ? { comment } : {}),
+      });
+      continue;
+    }
+
+    // Fallback: formula-based or spill-range defined name (e.g. `_xlfn.ANCHORARRAY(Lists!$B$5)`, `=OFFSET(...)`, `=LAMBDA(...)`, `=0.15`).
+    const normalizedFormulaBody = stripXlfnPrefixes(normalizeAnchorArrayFormula(formulaBody));
+    const formulaSource = normalizedFormulaBody.startsWith('=') ? normalizedFormulaBody : '=' + normalizedFormulaBody;
+    let parsedNameFormula: ReturnType<typeof parseFormula> | undefined;
+    if (
+      normalizedFormulaBody.length > 0 &&
+      formulaSource.length <= documentLimits.formulaLength &&
+      !/\[[0-9]+\]/u.test(formulaSource)
+    ) {
+      try {
+        parsedNameFormula = parseFormula(formulaSource);
+      } catch {
+        parsedNameFormula = undefined;
+      }
+    }
+    const has3dRef = parsedNameFormula !== undefined && parsedNameFormula.references.some(r => r.endSheet !== undefined);
+    if (
+      parsedNameFormula &&
+      !has3dRef &&
+      sheetMetas.length > 0 &&
+      !tableNames.has(upper) &&
+      !seenKeys.has(scopedKey) &&
+      tables.length + imported.length < documentLimits.names
+    ) {
+      seenKeys.add(scopedKey);
+      imported.push({
+        id: makeId(),
+        name: rawName,
+        area: {
+          sheetId: scopeSheetId ?? sheetMetas[0]!.id,
+          row: 1,
+          column: 1,
+          rows: 1,
+          columns: 1,
+          invalid: true,
+        },
+        formula: formulaSource,
+        isTable: false,
+        ...(scopeSheetId !== undefined ? { scopeSheetId } : {}),
+        ...(comment !== undefined ? { comment } : {}),
+      });
+      continue;
+    }
+
+    omitted.push(label);
   }
 
   if (omitted.length > 0) {

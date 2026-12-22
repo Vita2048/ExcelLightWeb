@@ -1228,6 +1228,16 @@ function validateNames(document: WorkbookDocument, addId: (id: DocumentId) => vo
       nonTableUpperNames.add(upper);
     }
     requireDocument(entry.comment === undefined || validText(entry.comment), 'Invalid name comment.');
+    if (entry.formula !== undefined) {
+      requireDocument(!entry.isTable, 'Tables cannot use a formula definition.');
+      requireDocument(
+        typeof entry.formula === 'string' &&
+        validText(entry.formula, limits.formulaLength) &&
+        entry.formula.length >= 2 &&
+        entry.formula.startsWith('='),
+        'Invalid defined name formula.',
+      );
+    }
     validateExtent(entry.area);
     validateId(entry.area.sheetId);
     const sheet = document.sheets.find(sheet => sheet.id === entry.area.sheetId);

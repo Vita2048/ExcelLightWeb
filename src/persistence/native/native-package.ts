@@ -461,7 +461,7 @@ function readDocument(
 
 function readWorkbookName(raw: unknown): WorkbookName {
   const obj = requireObject(raw, 'name');
-  rejectUnknown(obj, 'Id', 'Name', 'Area', 'Comment', 'IsTable', 'Design', 'HeaderLabels', 'ScopeSheetId');
+  rejectUnknown(obj, 'Id', 'Name', 'Area', 'Formula', 'Comment', 'IsTable', 'Design', 'HeaderLabels', 'ScopeSheetId');
 
   const id = requireGuid(requireProperty(obj, 'Id'), 'Id');
   const name = requireString(requireProperty(obj, 'Name'), 'Name');
@@ -503,6 +503,7 @@ function readWorkbookName(raw: unknown): WorkbookName {
     headerLabels = obj.HeaderLabels.map((lbl, idx) => requireString(lbl, `HeaderLabels[${idx}]`));
   }
 
+  const formula = Object.hasOwn(obj, 'Formula') && obj.Formula !== null ? requireString(obj.Formula, 'Formula') : undefined;
   const comment = Object.hasOwn(obj, 'Comment') && obj.Comment !== null ? requireString(obj.Comment, 'Comment') : undefined;
   const scopeSheetId = Object.hasOwn(obj, 'ScopeSheetId') && obj.ScopeSheetId !== null
     ? requireGuid(obj.ScopeSheetId, 'ScopeSheetId')
@@ -512,6 +513,7 @@ function readWorkbookName(raw: unknown): WorkbookName {
     id,
     name,
     area: { sheetId, row, column, rows, columns, ...(isInvalid ? { invalid: true } : {}) },
+    ...(formula !== undefined ? { formula } : {}),
     ...(scopeSheetId !== undefined ? { scopeSheetId } : {}),
     ...(comment !== undefined ? { comment } : {}),
     isTable: Object.hasOwn(obj, 'IsTable') ? requireBool(obj.IsTable, 'IsTable') : false,
@@ -2467,6 +2469,7 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
           Columns: name.area.columns,
           ...(name.area.invalid ? { IsInvalid: true } : {}),
         },
+        ...(name.formula !== undefined ? { Formula: name.formula } : {}),
         ...(name.scopeSheetId !== undefined ? { ScopeSheetId: name.scopeSheetId } : {}),
         ...(name.comment !== undefined ? { Comment: name.comment } : {}),
         ...(name.isTable ? { IsTable: true } : {}),

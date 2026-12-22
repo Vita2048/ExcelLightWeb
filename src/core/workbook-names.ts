@@ -1,4 +1,4 @@
-import { escapeStructuredColumn, type StructuredReference } from './formula-references';
+import { columnLetters, escapeStructuredColumn, quoteSheet, type StructuredReference } from './formula-references';
 import { formatCellValue } from './formats/cell-format';
 import { DocumentError, findCell, resolvedCellStyle, type CellExtent, type Coordinate, type SheetDocument, type TableDesign, type WorkbookDocument, type WorkbookName } from './workbook';
 import { ordinalNameKey } from './workbook-validation';
@@ -58,6 +58,43 @@ export function visibleDefinedNames(document: WorkbookDocument, sheetId?: string
   return [...byKey.values()];
 }
 
+export function findWorkbookName(
+  document: WorkbookDocument,
+  name: string,
+  contextSheetId?: string,
+): WorkbookName | undefined {
+  const targetUpper = name.trim().toUpperCase();
+  if (!targetUpper) return undefined;
+  return (
+    (contextSheetId !== undefined
+      ? document.names.find(n => n.scopeSheetId === contextSheetId && n.name.toUpperCase() === targetUpper)
+      : undefined) ??
+    document.names.find(n => n.scopeSheetId === undefined && n.name.toUpperCase() === targetUpper) ??
+    (contextSheetId === undefined
+      ? document.names.find(n => n.name.toUpperCase() === targetUpper)
+      : undefined)
+  );
+}
+
+export function nameRefersTo(document: WorkbookDocument, entry: WorkbookName): string {
+  if (entry.formula !== undefined) return entry.formula;
+  const area = entry.area;
+  if (area.invalid) return '=#REF!';
+  const sheet = document.sheets.find(s => s.id === area.sheetId);
+  if (!sheet) return '=#REF!';
+  const addr = (row: number, column: number) => '$' + columnLetters(column) + '$' + row;
+  const end = area.rows === 1 && area.columns === 1 ? '' : ':' + addr(lastRow(area), lastColumn(area));
+  return '=' + quoteSheet(sheet.name) + addr(area.row, area.column) + end;
+}
+
+/** Rewrites OOXML `_xlfn.ANCHORARRAY(ref)` / `ANCHORARRAY(ref)` into canonical `ref#` spill syntax. */
+export function normalizeAnchorArrayFormula(raw: string): string {
+  return raw.replace(
+    /(?:_xlfn\.)?ANCHORARRAY\(\s*((?:'(?:[^']|'')+'|[A-Za-z0-9_.-]+)!)?(\$?[A-Za-z]{1,3}\$?[0-9]+)\s*\)/giu,
+    '$1$2#',
+  );
+}
+
 export function resolveWorkbookName(
   document: WorkbookDocument,
   reference: string,
@@ -66,16 +103,9 @@ export function resolveWorkbookName(
   const match = /^([a-z_][a-z_0-9]*)(\[#(?:all|data)\])?$/iu.exec(reference.trim());
   if (!match) return;
   const selector = match[2]?.toUpperCase();
-  const targetUpper = match[1]!.toUpperCase();
-  const entry =
-    (contextSheetId !== undefined
-      ? document.names.find(n => n.scopeSheetId === contextSheetId && n.name.toUpperCase() === targetUpper)
-      : undefined) ??
-    document.names.find(n => n.scopeSheetId === undefined && n.name.toUpperCase() === targetUpper) ??
-    (contextSheetId === undefined
-      ? document.names.find(n => n.name.toUpperCase() === targetUpper)
-      : undefined);
+  const entry = findWorkbookName(document, match[1]!, contextSheetId);
   if (!entry || selector && !entry.isTable) return;
+  if (entry.formula !== undefined) return;
   if (entry.area.invalid || selector !== '[#DATA]') return entry.area;
   const input = tableInputExtent(entry);
   return { ...entry.area, row: input.row + Number(input.headerRow), rows: input.rows - Number(input.headerRow) };

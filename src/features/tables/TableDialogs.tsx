@@ -1,5 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent } from 'react';
+import { evaluateFormulaNameDisplay, indexNativeInputs } from '../../calculation/native-calculator';
 import { resolvedCellStyle, type CellDocument, type WorkbookDocument, type WorkbookName } from '../../core/workbook';
+import { nameRefersTo } from '../../core/workbook-names';
 import { refersTo } from '../../application/table-commands';
 import { DialogActions, ModalDialog } from '../dialogs';
 import { formatCellValue } from '../../core/formats/cell-format';
@@ -207,7 +209,21 @@ export function NameManagerDialog({
   const [refersDraft, setRefersDraft] = useState('');
   const [error, setError] = useState('');
 
+  const formulaNameValues = useMemo(() => {
+    const result = new Map<string, { readonly text: string; readonly isError: boolean }>();
+    const formulaNames = document.names.filter(n => n.formula !== undefined);
+    if (formulaNames.length === 0) return result;
+    const sharedInputs = indexNativeInputs(document);
+    for (const name of formulaNames) {
+      result.set(name.id, evaluateFormulaNameDisplay(document, name, sharedInputs));
+    }
+    return result;
+  }, [document]);
+
   function nameHasError(name: WorkbookName): boolean {
+    if (name.formula !== undefined) {
+      return formulaNameValues.get(name.id)?.isError ?? true;
+    }
     if (name.area.invalid) return true;
     const sheet = document.sheets.find(s => s.id === name.area.sheetId);
     if (!sheet) return true;
@@ -268,13 +284,16 @@ export function NameManagerDialog({
       skipReset.current = false;
       return;
     }
-    setRefersDraft(selectedName ? refersTo(document, selectedName.area) : '');
+    setRefersDraft(selectedName ? nameRefersTo(document, selectedName) : '');
     setError('');
   }, [document, selectedName]);
 
   const extentLocked = !selectedName || selectedName.isTable === true;
 
   function cellDisplayValue(name: WorkbookName): string {
+    if (name.formula !== undefined) {
+      return formulaNameValues.get(name.id)?.text ?? '#REF!';
+    }
     if (name.area.invalid) return '#REF!';
     if (name.isTable) {
       return `${Math.max(0, name.area.rows - 1)} rows × ${name.area.columns} columns`;
@@ -296,7 +315,7 @@ export function NameManagerDialog({
 
   function handleRevert() {
     if (selectedName) {
-      setRefersDraft(refersTo(document, selectedName.area));
+      setRefersDraft(nameRefersTo(document, selectedName));
       setError('');
     }
   }
@@ -540,7 +559,7 @@ export function NameManagerDialog({
             <tbody>
               {filteredNames.map(item => {
                 const isSelected = selectedIds.has(item.id);
-                const refText = refersTo(document, item.area);
+                const refText = nameRefersTo(document, item);
                 return (
                   <tr
                     key={item.id}

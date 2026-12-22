@@ -199,7 +199,7 @@ it('reports every omitted workbook object family it can detect', async () => {
     '<dataValidations count="1"><dataValidation sqref="A1"><whole/></dataValidation></dataValidations>' +
     '<conditionalFormatting sqref="A1"><cfRule type="cellIs" priority="1"/></conditionalFormatting>' +
     '<hyperlinks><hyperlink ref="A1"/></hyperlinks></worksheet>');
-  const workbookExtra = '<definedNames><definedName name="Total">OFFSET(Sheet1!$A$1,0,0,5,1)</definedName></definedNames>';
+  const workbookExtra = '<definedNames><definedName name="Total">[1]Sheet1!$A$1</definedName></definedNames>';
   const { document, report } = await importXlsx(await packageOf({
     '[Content_Types].xml': contentTypes,
     'xl/workbook.xml': workbookXml(

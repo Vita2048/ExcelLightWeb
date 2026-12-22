@@ -18,7 +18,7 @@ import {
   type SheetDocument,
   type WorkbookDocument,
 } from '../core/workbook';
-import { resolveStructuredReference } from '../core/workbook-names';
+import { findWorkbookName, resolveStructuredReference } from '../core/workbook-names';
 import { ordinalNameKey } from '../core/workbook-validation';
 import { parseDateText } from './formula-dates';
 import {
@@ -233,8 +233,12 @@ function resolveListSourceArea(
     };
   }
   if (expr.kind === 'name') {
-    const entry = document.names.find(n => ordinalNameKey(n.name) === ordinalNameKey(expr.name));
-    if (!entry || entry.area.invalid) return undefined;
+    const entry = findWorkbookName(document, expr.name, sheetId);
+    if (!entry) return undefined;
+    if (entry.formula !== undefined) {
+      return resolveListSourceArea(document, sheetId, coord, entry.formula);
+    }
+    if (entry.area.invalid) return undefined;
     const sheet = document.sheets.find(s => s.id === entry.area.sheetId);
     if (!sheet) return undefined;
     return {
@@ -243,6 +247,24 @@ function resolveListSourceArea(
       left: entry.area.column,
       rows: entry.area.rows,
       columns: entry.area.columns,
+    };
+  }
+  if (expr.kind === 'spill' && expr.target.kind === 'reference' && expr.target.reference.endSheet === undefined) {
+    const ref = expr.target.reference;
+    const sheet = ref.sheet !== undefined
+      ? document.sheets.find(s => sameSheet(s.name, ref.sheet!))
+      : document.sheets.find(s => s.id === sheetId);
+    if (!sheet) return undefined;
+    const box = referenceBox(ref);
+    if (box.top !== box.bottom || box.left !== box.right) return undefined;
+    const anchor = findCell(sheet, { row: box.top, column: box.left });
+    const ext = anchor?.spillExtent;
+    return {
+      sheet,
+      top: box.top,
+      left: box.left,
+      rows: ext?.rows ?? 1,
+      columns: ext?.columns ?? 1,
     };
   }
   if (expr.kind === 'structured') {

@@ -139,6 +139,11 @@ export function changeSheet(basis: WorkbookSnapshot, id: string, change: SheetCh
       if (charts) {
         charts = charts.map(chart => rewriteChartFormulaRefs(chart, source => rewriteSheetReferences(source, target.name, name)));
       }
+      names = names.map(entry => {
+        if (entry.formula === undefined) return entry;
+        const rewritten = rewriteSheetReferences(entry.formula, target.name, name);
+        return rewritten === entry.formula ? entry : { ...entry, formula: rewritten };
+      });
     }
     label = 'Rename Sheet';
   } else if (change.kind === 'place' && !change.copy) {
@@ -315,7 +320,16 @@ function rangeShift(edit: AxisEdit, range: CellExtent) {
   return parts?.length === 1 ? extent(parts[0]!) : undefined;
 }
 
-function shiftName(name: WorkbookName, id: string, edit: AxisEdit): WorkbookName {
+function shiftName(name: WorkbookName, id: string, edit: AxisEdit, sheetName: string): WorkbookName {
+  if (name.formula !== undefined) {
+    const contextSheetName = name.scopeSheetId === id ? sheetName : '';
+    try {
+      const shifted = shiftReferences(name.formula, contextSheetName, sheetName, edit);
+      return shifted === name.formula ? name : { ...name, formula: shifted };
+    } catch {
+      return name;
+    }
+  }
   if (name.area.sheetId !== id || name.area.invalid) return name;
   const area = rangeShift(edit, name.area);
   const original = box(name.area);
@@ -399,7 +413,7 @@ export function editAxis(basis: WorkbookSnapshot, id: string, edit: AxisEdit): S
         'Turn off the Total Row before deleting it.');
     }
   }
-  const names = basis.document.names.map(name => shiftName(name, id, edit));
+  const names = basis.document.names.map(name => shiftName(name, id, edit, target.name));
   function moved(index: number): number | undefined {
     const next = shiftIndex(edit, index);
     requireDocument(next !== undefined || edit.delete, 'Insertion would discard authored cells or dimensions at the worksheet boundary.');
