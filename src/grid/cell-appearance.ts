@@ -9,10 +9,16 @@ export interface RichTextDrawOptions {
   readonly forcedColors: boolean;
 }
 
-export function cellFont(style: CellStyle | undefined, fallback: string, scale = 1): { css: string; size: number; shift: number } {
-  const normalSize = (style?.fontSize ?? 10.5) * 4 / 3 * scale;
+export interface DefaultCellFont {
+  readonly fontFamily?: string | undefined;
+  readonly fontSize?: number | undefined;
+}
+
+export function cellFont(style: CellStyle | undefined, fallback: string, scale = 1, defaultFont?: DefaultCellFont): { css: string; size: number; shift: number } {
+  const normalSize = (style?.fontSize ?? defaultFont?.fontSize ?? 10.5) * 4 / 3 * scale;
   const size = style?.script ? normalSize * .75 : normalSize;
-  const family = style?.fontFamily ? '"' + style.fontFamily.replace(/["\\]/gu, '\\$&') + '", ' : '';
+  const fontFamily = style?.fontFamily ?? defaultFont?.fontFamily;
+  const family = fontFamily ? '"' + fontFamily.replace(/["\\]/gu, '\\$&') + '", ' : '';
   const weight = style?.bold ? '700 ' : '';
   const italic = style?.italic ? 'italic ' : '';
   const shift = style?.script ? normalSize * (style.script === 'superscript' ? -.25 : .25) : 0;
@@ -20,8 +26,9 @@ export function cellFont(style: CellStyle | undefined, fallback: string, scale =
 }
 
 export function drawCellText(context: CanvasRenderingContext2D, text: string, style: CellStyle | undefined,
-  fallback: string, scale: number, x: number, y: number, alignment: 'left' | 'right' | 'center', bottom: number) {
-  const { css, size, shift } = cellFont(style, fallback, scale);
+  fallback: string, scale: number, x: number, y: number, alignment: 'left' | 'right' | 'center', bottom: number,
+  defaultFont?: DefaultCellFont) {
+  const { css, size, shift } = cellFont(style, fallback, scale, defaultFont);
   context.font = css;
   context.textAlign = alignment;
   context.textBaseline = 'middle';
@@ -44,16 +51,17 @@ interface TextBox { readonly x: number; readonly y: number; readonly width: numb
 
 export function drawAlignedText(ctx: CanvasRenderingContext2D, text: string, style: CellStyle | undefined,
   fallback: string, scale: number, box: TextBox, valueKind: string,
-  inheritedFont?: string, inheritedDirection?: CanvasDirection, richText?: RichTextDrawOptions) {
+  inheritedFont?: string, inheritedDirection?: CanvasDirection, richText?: RichTextDrawOptions,
+  defaultFont?: DefaultCellFont) {
   if (!text) return;
   if (richText && richText.runs.length > 0) {
-    drawRichAlignedText(ctx, text, style, fallback, scale, box, valueKind, richText);
+    drawRichAlignedText(ctx, text, style, fallback, scale, box, valueKind, richText, defaultFont);
     return;
   }
   const align = style?.alignment ?? (valueKind === 'number' || style?.readingOrder === 'rtl' ? 'right' :
     valueKind === 'boolean' || valueKind === 'error' ? 'center' : 'left');
   const vertical = style?.verticalAlignment ?? 'bottom';
-  const normal = cellFont(style, fallback, scale);
+  const normal = cellFont(style, fallback, scale, defaultFont);
   const padding = 3 * scale;
   const indent = (style?.indent ?? 0) * normal.size * 1.5;
   const left = box.x + padding + (style?.alignment === 'left' || align === 'distributed' ? indent : 0);
@@ -152,19 +160,19 @@ export function drawAlignedText(ctx: CanvasRenderingContext2D, text: string, sty
     const baseline = start + (lineHeight + gap) * index + lineHeight / 2;
     if (align === 'fill' && line) {
       const count = Math.max(1, Math.min(Math.floor(width / (measure(line) || 1)), Math.floor(32768 / line.length)));
-      drawCellText(ctx, line.repeat(count), style, fallback, scale, left, baseline, 'left', bottom);
+      drawCellText(ctx, line.repeat(count), style, fallback, scale, left, baseline, 'left', bottom, defaultFont);
       return;
     }
     if ((align === 'distributed' || align === 'justify' && (style?.justifyLastLine || index < lines.length - 1)) &&
         drawSpaced(line, width, left, baseline, align === 'distributed')) return;
-    drawCellText(ctx, line, style, fallback, fontScale, x, baseline, horizontal, bottom);
+    drawCellText(ctx, line, style, fallback, fontScale, x, baseline, horizontal, bottom, defaultFont);
   });
 
   function drawSpaced(line: string, area: number, start: number, baseline: number, distribute: boolean) {
     const words = line.trim().split(/\s+/u);
     const parts = words.length === 1 && distribute ? Array.from(line.trim()) : words;
     if (parts.length < 2) return false;
-    ctx.font = cellFont(style, fallback, fontScale).css;
+    ctx.font = cellFont(style, fallback, fontScale, defaultFont).css;
     const rtl = ctx.direction === 'rtl';
     if (rtl) parts.reverse();
     const widths = parts.map(measure);
@@ -173,7 +181,7 @@ export function drawAlignedText(ctx: CanvasRenderingContext2D, text: string, sty
     const space = spare / (parts.length - (distribute ? 0 : 1));
     let offset = start + (distribute ? space / 2 : 0);
     parts.forEach((part, index) => {
-      drawCellText(ctx, part, style, fallback, fontScale, offset, baseline, 'left', baseline + lineHeight);
+      drawCellText(ctx, part, style, fallback, fontScale, offset, baseline, 'left', baseline + lineHeight, defaultFont);
       offset += widths[index]! + space;
     });
     return true;
@@ -206,9 +214,10 @@ function measureRichSegment(
   fallback: string,
   scale: number,
   color: string,
+  defaultFont?: DefaultCellFont,
 ): MeasuredRichSegment {
-  const normalSize = (runStyle?.fontSize ?? 10.5) * 4 / 3 * scale;
-  const font = cellFont(runStyle, fallback, scale);
+  const normalSize = (runStyle?.fontSize ?? defaultFont?.fontSize ?? 10.5) * 4 / 3 * scale;
+  const font = cellFont(runStyle, fallback, scale, defaultFont);
   ctx.font = font.css;
   ctx.textBaseline = 'alphabetic';
   const metrics = ctx.measureText(text);
@@ -279,6 +288,7 @@ function layoutRichLines(
   stacked: boolean,
   defaultColor: string,
   forcedColors: boolean,
+  defaultFont?: DefaultCellFont,
 ): MeasuredRichLine[] {
   const baseNormalSize = (baseStyle?.fontSize ?? 10.5) * 4 / 3 * scale;
   const resolvedRuns = runs.map(run => {
@@ -294,7 +304,7 @@ function layoutRichLines(
         if (ch === '\n') {
           glyphLines.push(finalizeRichLine(ctx, [], baseNormalSize));
         } else {
-          const seg = measureRichSegment(ctx, ch, run.runStyle, fallback, scale, run.color);
+          const seg = measureRichSegment(ctx, ch, run.runStyle, fallback, scale, run.color, defaultFont);
           glyphLines.push(finalizeRichLine(ctx, [seg], baseNormalSize));
         }
       }
@@ -317,7 +327,7 @@ function layoutRichLines(
   const lines: MeasuredRichLine[] = [];
   for (const paragraph of paragraphs) {
     if (!wrap) {
-      const segs = paragraph.map(part => measureRichSegment(ctx, part.text, part.runStyle, fallback, scale, part.color));
+      const segs = paragraph.map(part => measureRichSegment(ctx, part.text, part.runStyle, fallback, scale, part.color, defaultFont));
       lines.push(finalizeRichLine(ctx, segs, baseNormalSize));
       continue;
     }
@@ -334,7 +344,7 @@ function layoutRichLines(
     for (const part of paragraph) {
       const tokens = part.text.split(/(\s+)/u).filter(tok => tok.length > 0);
       for (const token of tokens) {
-        const seg = measureRichSegment(ctx, token, part.runStyle, fallback, scale, part.color);
+        const seg = measureRichSegment(ctx, token, part.runStyle, fallback, scale, part.color, defaultFont);
         if (currentWidth + seg.width <= maxWidth) {
           current.push(seg);
           currentWidth += seg.width;
@@ -353,7 +363,7 @@ function layoutRichLines(
           continue;
         }
         for (const glyph of Array.from(token)) {
-          const gSeg = measureRichSegment(ctx, glyph, part.runStyle, fallback, scale, part.color);
+          const gSeg = measureRichSegment(ctx, glyph, part.runStyle, fallback, scale, part.color, defaultFont);
           if (current.length > 0 && currentWidth + gSeg.width > maxWidth) {
             flushLine();
           }
@@ -419,11 +429,12 @@ function drawRichAlignedText(
   box: TextBox,
   valueKind: string,
   richText: RichTextDrawOptions,
+  defaultFont?: DefaultCellFont,
 ): void {
   const align = style?.alignment ?? (valueKind === 'number' || style?.readingOrder === 'rtl' ? 'right' :
     valueKind === 'boolean' || valueKind === 'error' ? 'center' : 'left');
   const vertical = style?.verticalAlignment ?? 'bottom';
-  const normal = cellFont(style, fallback, scale);
+  const normal = cellFont(style, fallback, scale, defaultFont);
   const padding = 3 * scale;
   const indent = (style?.indent ?? 0) * normal.size * 1.5;
   const left = box.x + padding + (style?.alignment === 'left' || align === 'distributed' ? indent : 0);
@@ -458,6 +469,7 @@ function drawRichAlignedText(
     stacked,
     richText.defaultColor,
     richText.forcedColors,
+    defaultFont,
   );
 
   const needsShrink = !stacked && !wrap && !!style?.shrinkToFit && align !== 'fill';
@@ -479,6 +491,7 @@ function drawRichAlignedText(
       false,
       richText.defaultColor,
       richText.forcedColors,
+      defaultFont,
     );
   }
 

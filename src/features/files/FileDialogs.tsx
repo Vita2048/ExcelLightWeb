@@ -1,16 +1,29 @@
-import { useState } from 'react';
+import { useState, type KeyboardEvent } from 'react';
 import type { CalculationMode } from '../../calculation/native-scheduler';
+import { fontFamilies, fontSizes } from '../../core/formats/appearance';
+import type { SheetViewMode } from '../../core/page-setup';
+import { defaultWorkbookFontFamily, defaultWorkbookFontSize, defaultWorkbookSheetCount } from '../../core/workbook';
 import type { LocalWorkspacePreferences, RecoveryRecord } from '../../persistence/local';
 import type { ExchangeIssue } from '../../persistence/xlsx';
 import { DialogActions, ModalDialog } from '../dialogs';
 import { ColorControl } from '../formatting/ColorControl';
 import { RibbonGlyph } from '../shell/RibbonFlyout';
 
+export type OptionsCategory = 'general' | 'formulas';
+const optionsCategories: readonly { readonly id: OptionsCategory; readonly label: string }[] = [
+  { id: 'general', label: 'General' },
+  { id: 'formulas', label: 'Formulas' },
+];
+
 export interface OptionsApplyPayload {
   readonly nativeCalculation: CalculationMode;
   readonly pythonCalculation: CalculationMode;
   readonly backgroundErrorChecking: boolean;
   readonly errorIndicatorColor: string;
+  readonly defaultFontFamily: string;
+  readonly defaultFontSize: number;
+  readonly defaultSheetView: SheetViewMode;
+  readonly defaultSheetCount: number;
 }
 
 export type ReplacementChoice = 'save' | 'discard' | 'cancel';
@@ -67,21 +80,52 @@ export function RecoveryDialog({ recovery, onChoice }: {
 
 export function OptionsDialog({
   preferences,
+  initialCategory = 'general',
   ignoredErrorCount = 0,
   onResetIgnoredErrors,
   onApply,
   onCancel,
 }: {
   readonly preferences: LocalWorkspacePreferences;
+  readonly initialCategory?: OptionsCategory;
   readonly ignoredErrorCount?: number;
   readonly onResetIgnoredErrors?: () => void;
   readonly onApply: (options: OptionsApplyPayload) => void;
   readonly onCancel: () => void;
 }) {
+  const [category, setCategory] = useState<OptionsCategory>(initialCategory);
   const [mode, setMode] = useState<CalculationMode>(preferences.nativeCalculation);
   const [pythonMode, setPythonMode] = useState<CalculationMode>(preferences.pythonCalculation);
   const [bgErrorChecking, setBgErrorChecking] = useState<boolean>(preferences.backgroundErrorChecking ?? true);
   const [errorColor, setErrorColor] = useState<string>(preferences.errorIndicatorColor ?? '00B050');
+  const [defaultFontFamily, setDefaultFontFamily] = useState<string>(preferences.defaultFontFamily ?? defaultWorkbookFontFamily);
+  const [defaultFontSize, setDefaultFontSize] = useState<number>(preferences.defaultFontSize ?? defaultWorkbookFontSize);
+  const [defaultSheetView, setDefaultSheetView] = useState<SheetViewMode>(preferences.defaultSheetView ?? 'normal');
+  const [defaultSheetCountText, setDefaultSheetCountText] = useState<string>(String(preferences.defaultSheetCount ?? defaultWorkbookSheetCount));
+  const [error, setError] = useState('');
+
+  const availableFonts = fontFamilies.includes(defaultFontFamily as typeof fontFamilies[number])
+    ? fontFamilies
+    : [defaultFontFamily, ...fontFamilies];
+  const availableSizes = fontSizes.includes(defaultFontSize as typeof fontSizes[number])
+    ? fontSizes
+    : [...fontSizes, defaultFontSize].sort((a, b) => a - b);
+
+  function handleSidebarKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const index = optionsCategories.findIndex(item => item.id === category);
+    let nextIndex = index;
+    if (event.key === 'ArrowDown') nextIndex = (index + 1) % optionsCategories.length;
+    else if (event.key === 'ArrowUp') nextIndex = (index - 1 + optionsCategories.length) % optionsCategories.length;
+    else if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = optionsCategories.length - 1;
+    else return;
+    event.preventDefault();
+    const next = optionsCategories[nextIndex]!;
+    setCategory(next.id);
+    const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]');
+    buttons[nextIndex]?.focus();
+  }
+
   return (
     <ModalDialog
       title="Excel-Lite Options"
@@ -90,81 +134,165 @@ export function OptionsDialog({
       bodyClassName="options-body"
       onSubmit={event => {
         event.preventDefault();
+        const trimmed = defaultSheetCountText.trim();
+        const parsedCount = /^\d+$/u.test(trimmed) ? Number(trimmed) : NaN;
+        if (!Number.isInteger(parsedCount) || parsedCount < 1 || parsedCount > 255) {
+          setCategory('general');
+          setError('Enter a whole number of sheets between 1 and 255.');
+          return;
+        }
         onApply({
           nativeCalculation: mode,
           pythonCalculation: pythonMode,
           backgroundErrorChecking: bgErrorChecking,
           errorIndicatorColor: errorColor,
+          defaultFontFamily,
+          defaultFontSize,
+          defaultSheetView,
+          defaultSheetCount: parsedCount,
         });
       }}
       onCancel={onCancel}
       footer={<DialogActions onCancel={onCancel} />}
     >
       <div className="options-layout">
-        <div className="options-sidebar" role="listbox" aria-label="Options categories">
-          <button
-            type="button"
-            role="option"
-            aria-selected="true"
-            className="options-sidebar-item active"
-          >
-            Formulas
-          </button>
+        <div
+          className="options-sidebar"
+          role="listbox"
+          aria-label="Options categories"
+          onKeyDown={handleSidebarKeyDown}
+        >
+          {optionsCategories.map(item => (
+            <button
+              key={item.id}
+              type="button"
+              role="option"
+              aria-selected={category === item.id}
+              className={'options-sidebar-item' + (category === item.id ? ' active' : '')}
+              onClick={() => setCategory(item.id)}
+            >
+              {item.label}
+            </button>
+          ))}
         </div>
         <div className="options-content">
-          <div className="options-pane-banner">
-            <RibbonGlyph name="Formulas Options" size={26} />
-            <span>Change options related to formula calculation and error handling.</span>
-          </div>
-          <section className="options-pane" aria-label="Calculation options">
-            <h3 className="options-section-heading">Calculation options</h3>
-            <div className="options-calc-grid">
-              <fieldset className="option-group">
-                <legend>Workbook Calculation</legend>
-                <label><input type="radio" name="native-calculation" value="automatic"
-                  checked={mode === 'automatic'} onChange={() => setMode('automatic')} /> Automatic</label>
-                <label><input type="radio" name="native-calculation" value="manual"
-                  checked={mode === 'manual'} onChange={() => setMode('manual')} /> Manual</label>
-              </fieldset>
-              <fieldset className="option-group python-option-group">
-                <legend>Python Calculation</legend>
-                <label><input type="radio" value="automatic" checked={pythonMode === 'automatic'} name="python-calculation"
-                  onChange={() => setPythonMode('automatic')} /> Automatic</label>
-                <label><input type="radio" value="manual" checked={pythonMode === 'manual'} name="python-calculation"
-                  onChange={() => setPythonMode('manual')} /> Manual</label>
-              </fieldset>
-            </div>
-            <p className="options-python-note">Automatic runs Python cells when a workbook opens and after relevant edits. Python code runs locally and can access the network if it requests it. Choose Manual to run code only when you select Run.</p>
-          </section>
-          <section className="options-pane" aria-label="Error Checking">
-            <h3 className="options-section-heading">Error Checking</h3>
-            <label className="options-check">
-              <input
-                type="checkbox"
-                checked={bgErrorChecking}
-                onChange={event => setBgErrorChecking(event.currentTarget.checked)}
-              />
-              <span>Enable background error checking</span>
-            </label>
-            <div className="options-error-row">
-              <span className="options-error-color-label">Indicate errors using this color:</span>
-              <ColorControl
-                label="Indicate errors using this color"
-                value={errorColor}
-                display="bar"
-                disabled={!bgErrorChecking}
-                onChange={next => { if (next) setErrorColor(next); }}
-              />
-              <button
-                type="button"
-                className="options-reset-btn"
-                disabled={ignoredErrorCount === 0}
-                onClick={() => onResetIgnoredErrors?.()}
-              >
-                Reset Ignored Errors
-              </button>
-            </div>
-          </section>
+          {category === 'general' ? (
+            <>
+              <div className="options-pane-banner">
+                <RibbonGlyph name="General Options" size={26} />
+                <span>General options for working with Excel-Lite.</span>
+              </div>
+              <section className="options-pane" aria-label="When creating new workbooks">
+                <h3 className="options-section-heading">When creating new workbooks</h3>
+                <div className="options-form-grid">
+                  <label htmlFor="options-default-font">Use this as the default font:</label>
+                  <select
+                    id="options-default-font"
+                    className="options-select options-select-wide"
+                    value={defaultFontFamily}
+                    onChange={event => setDefaultFontFamily(event.currentTarget.value)}
+                  >
+                    {availableFonts.map(font => (
+                      <option key={font} value={font}>{font}</option>
+                    ))}
+                  </select>
+                  <label htmlFor="options-default-font-size">Font size:</label>
+                  <select
+                    id="options-default-font-size"
+                    className="options-select options-select-compact"
+                    value={String(defaultFontSize)}
+                    onChange={event => setDefaultFontSize(Number(event.currentTarget.value))}
+                  >
+                    {availableSizes.map(size => (
+                      <option key={size} value={String(size)}>{size}</option>
+                    ))}
+                  </select>
+                  <label htmlFor="options-default-view">Default view for new sheets:</label>
+                  <select
+                    id="options-default-view"
+                    className="options-select options-select-wide"
+                    value={defaultSheetView}
+                    onChange={event => setDefaultSheetView(event.currentTarget.value as SheetViewMode)}
+                  >
+                    <option value="normal">Normal View</option>
+                    <option value="pageBreakPreview">Page Break Preview</option>
+                    <option value="pageLayout">Page Layout View</option>
+                  </select>
+                  <label htmlFor="options-default-sheet-count">Include this many sheets:</label>
+                  <input
+                    id="options-default-sheet-count"
+                    type="number"
+                    className="options-number-input"
+                    min={1}
+                    max={255}
+                    step={1}
+                    value={defaultSheetCountText}
+                    onChange={event => {
+                      setDefaultSheetCountText(event.currentTarget.value);
+                      setError('');
+                    }}
+                  />
+                </div>
+                {error && <p className="dialog-error" role="alert">{error}</p>}
+              </section>
+            </>
+          ) : (
+            <>
+              <div className="options-pane-banner">
+                <RibbonGlyph name="Formulas Options" size={26} />
+                <span>Change options related to formula calculation and error handling.</span>
+              </div>
+              <section className="options-pane" aria-label="Calculation options">
+                <h3 className="options-section-heading">Calculation options</h3>
+                <div className="options-calc-grid">
+                  <fieldset className="option-group">
+                    <legend>Workbook Calculation</legend>
+                    <label><input type="radio" name="native-calculation" value="automatic"
+                      checked={mode === 'automatic'} onChange={() => setMode('automatic')} /> Automatic</label>
+                    <label><input type="radio" name="native-calculation" value="manual"
+                      checked={mode === 'manual'} onChange={() => setMode('manual')} /> Manual</label>
+                  </fieldset>
+                  <fieldset className="option-group python-option-group">
+                    <legend>Python Calculation</legend>
+                    <label><input type="radio" value="automatic" checked={pythonMode === 'automatic'} name="python-calculation"
+                      onChange={() => setPythonMode('automatic')} /> Automatic</label>
+                    <label><input type="radio" value="manual" checked={pythonMode === 'manual'} name="python-calculation"
+                      onChange={() => setPythonMode('manual')} /> Manual</label>
+                  </fieldset>
+                </div>
+                <p className="options-python-note">Automatic runs Python cells when a workbook opens and after relevant edits. Python code runs locally and can access the network if it requests it. Choose Manual to run code only when you select Run.</p>
+              </section>
+              <section className="options-pane" aria-label="Error Checking">
+                <h3 className="options-section-heading">Error Checking</h3>
+                <label className="options-check">
+                  <input
+                    type="checkbox"
+                    checked={bgErrorChecking}
+                    onChange={event => setBgErrorChecking(event.currentTarget.checked)}
+                  />
+                  <span>Enable background error checking</span>
+                </label>
+                <div className="options-error-row">
+                  <span className="options-error-color-label">Indicate errors using this color:</span>
+                  <ColorControl
+                    label="Indicate errors using this color"
+                    value={errorColor}
+                    display="bar"
+                    disabled={!bgErrorChecking}
+                    onChange={next => { if (next) setErrorColor(next); }}
+                  />
+                  <button
+                    type="button"
+                    className="options-reset-btn"
+                    disabled={ignoredErrorCount === 0}
+                    onClick={() => onResetIgnoredErrors?.()}
+                  >
+                    Reset Ignored Errors
+                  </button>
+                </div>
+              </section>
+            </>
+          )}
         </div>
       </div>
     </ModalDialog>

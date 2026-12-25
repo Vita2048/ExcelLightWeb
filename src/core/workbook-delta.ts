@@ -44,6 +44,8 @@ export function sameAuthoredWorkbook(left: WorkbookDocument, right: WorkbookDocu
       !equalDto(left.customTableStyles ?? [], right.customTableStyles ?? []) ||
       !equalDto(left.customCellStyles ?? [], right.customCellStyles ?? []) ||
       left.defaultTableStyle !== right.defaultTableStyle ||
+      left.defaultFontFamily !== right.defaultFontFamily ||
+      left.defaultFontSize !== right.defaultFontSize ||
       left.sheets.length !== right.sheets.length) return false;
   return left.sheets.every((sheet, index) => {
     const other = right.sheets[index]!;
@@ -275,6 +277,8 @@ export function diffWorkbook(before: WorkbookDocument, after: WorkbookDocument):
       !equalDto(before.customTableStyles ?? [], after.customTableStyles ?? []) ||
       !equalDto(before.customCellStyles ?? [], after.customCellStyles ?? []) ||
       before.defaultTableStyle !== after.defaultTableStyle ||
+      before.defaultFontFamily !== after.defaultFontFamily ||
+      before.defaultFontSize !== after.defaultFontSize ||
       before.sheets.length !== after.sheets.length ||
       before.sheets.some((sheet, i) => sheet !== after.sheets[i] &&
         !equalDto(exactSheetState(sheet), exactSheetState(after.sheets[i]!)))) {
@@ -288,6 +292,8 @@ export function diffWorkbook(before: WorkbookDocument, after: WorkbookDocument):
         equalDto(before.customTableStyles ?? [], after.customTableStyles ?? []) &&
         equalDto(before.customCellStyles ?? [], after.customCellStyles ?? []) &&
         before.defaultTableStyle === after.defaultTableStyle &&
+        before.defaultFontFamily === after.defaultFontFamily &&
+        before.defaultFontSize === after.defaultFontSize &&
         before.sheets.length === after.sheets.length) {
       const compact = diffSheetStates(before, after);
       if (compact) return compact;

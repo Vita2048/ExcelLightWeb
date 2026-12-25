@@ -26,6 +26,7 @@ import { intersection, rewriteSheetReferences, sameSheet, shiftReferences, type 
 import { isDimensionEmpty } from '../core/outline';
 import { CSE_PARTIAL_EDIT_MESSAGE, cseExtentOf, extentsOverlap, isMultiCellCseAnchor } from '../core/cse-arrays';
 import { assertSheetPermission, assertSheetUnlockedForEdit, assertWorkbookStructureUnlocked } from '../core/protection';
+import type { SheetViewMode } from '../core/page-setup';
 import { documentLimits, emptySheet, type AxisDimension, type CellDocument, type CellExtent,
   type DocumentId, type IdFactory, type SheetDocument, type WorkbookName } from '../core/workbook';
 import { ordinalNameKey, requireDocument } from '../core/workbook-validation';
@@ -35,7 +36,7 @@ import { unlockedRangesForSheet, type WorkbookSnapshot } from './workbook-protoc
 import type { StructureCommand } from './workbook-session';
 
 export type SheetChange =
-  | { kind: 'add'; after: boolean }
+  | { kind: 'add'; after: boolean; viewMode?: SheetViewMode }
   | { kind: 'rename'; name: string }
   | { kind: 'delete' }
   | { kind: 'hide' }
@@ -160,7 +161,7 @@ export function changeSheet(basis: WorkbookSnapshot, id: string, change: SheetCh
     while (sheets.some(sheet => sameSheet(sheet.name, 'Sheet' + n))) n++;
     const name = 'Sheet' + n;
     active = makeId();
-    let next = emptySheet(active, name);
+    let next = emptySheet(active, name, change.kind === 'add' ? change.viewMode : undefined);
     let before = index;
     if (change.kind === 'add') {
       before += change.after ? 1 : 0;

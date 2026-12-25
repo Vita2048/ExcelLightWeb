@@ -87,6 +87,8 @@ interface RibbonProps {
   readonly getCell?: (() => CellDocument | undefined) | undefined;
   readonly style?: CellStyle | undefined;
   readonly fontMixed?: FontMixedState | undefined;
+  readonly defaultFontFamily?: string | undefined;
+  readonly defaultFontSize?: number | undefined;
   readonly borders: BorderRibbonProps;
   readonly onAppearance: (patch: AppearancePatch, focus?: boolean) => void;
   readonly onStepFontSize?: ((direction: 1 | -1) => void) | undefined;
@@ -412,7 +414,7 @@ function AutoSum({ onEdit }: { onEdit: RibbonProps['onEdit'] }) {
 }
 
 export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBackstage, onFocusGrid, onAlign, onMerge, merged, view, onView, onZoomToSelection, onZoomDialog, frozen, onFreeze, onEdit, hasRichClipboard = false, canPaste = true, onPasteSpecial, onStructure, calculationMode,
-  onCalculationMode, onCalculate, pythonOpen, onPython, recentFunctions, onInsertFunction, onOpenInsertFunctionDialog, cell, getCell, style = cell?.style, fontMixed, onNumberFormat, onAppearance, onStepFontSize, onAppearanceError, onFormatDialog, painter, onPainter, borders, conditionalFormatting,
+  onCalculationMode, onCalculate, pythonOpen, onPython, recentFunctions, onInsertFunction, onOpenInsertFunctionDialog, cell, getCell, style = cell?.style, fontMixed, defaultFontFamily, defaultFontSize, onNumberFormat, onAppearance, onStepFontSize, onAppearanceError, onFormatDialog, painter, onPainter, borders, conditionalFormatting,
   activeTable, onTableRename, onTableResize, onTableChangeDesign, customTableStyles, customCellStyles, defaultTableStyle, onApplyAndClearStyle, onOpenNewTableStyle, onOpenNewCellStyle, onModifyCustomStyle, onDuplicateTableStyle, onDeleteCustomStyle, onSetDefaultTableStyle, onFormatAsTable, onApplyCellStyle, onModifyCellStyle, onDuplicateCellStyle, onDeleteCustomCellStyle, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onInsertPictureFile, onSelectShapeTool, activeShapeToolId, onRecommendedCharts, onAllCharts, onInsertSparkline, onInsertHyperlink, sparklineRibbon, headerFooterRibbon, chartRibbon, pictureRibbon, shapeRibbon, drawRibbon, pageLayout, onExitDrawTab, selectionPaneOpen, onToggleSelectionPane, selectObjectsMode, onToggleSelectObjects, pivotRibbon,
   definedNames, activeSheetId, onNameManagerClick, onDefineNameClick, onApplyNamesClick, onUseInFormula, onPasteNamesClick, onCreateFromSelectionClick,
   filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter, onFlashFill, onRemoveDuplicates, onTextToColumns, outline, onFind, onReplace, dataValidation, comments, protection, sheetProtection, auditing }: RibbonProps) {
@@ -1010,7 +1012,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
                 </div>
               </div>
             </fieldset>
-            <FontRibbon style={style} mixed={fontMixed} onApply={onAppearance} onStepFontSize={onStepFontSize} onInvalid={onAppearanceError} borders={borderRibbonNode}
+            <FontRibbon style={style} mixed={fontMixed} defaultFontFamily={defaultFontFamily} defaultFontSize={defaultFontSize} onApply={onAppearance} onStepFontSize={onStepFontSize} onInvalid={onAppearanceError} borders={borderRibbonNode}
               onDialog={onFontDialog} disabled={!canFormatCells} />
             <AlignmentRibbon style={style} merged={merged} onAlign={onAlign} onMerge={onMerge} onDialog={onAlignmentDialog} disabled={!canFormatCells} />
             <NumberRibbon cell={cell} getCell={getCell} style={style} onFormat={onNumberFormat} onDialog={() => onStructure('format-cells')} disabled={!canFormatCells} />

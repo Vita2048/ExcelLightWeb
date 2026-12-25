@@ -2285,6 +2285,13 @@ export function validateWorkbook(document: WorkbookDocument): void {
   if (document.defaultTableStyle !== undefined) {
     requireDocument(isValidTableStyle(document.defaultTableStyle, document.customTableStyles), 'Invalid default table style.');
   }
+  if (document.defaultFontFamily !== undefined) {
+    requireDocument(typeof document.defaultFontFamily === 'string' && isFontFamily(document.defaultFontFamily), 'Invalid default font family.');
+  }
+  if (document.defaultFontSize !== undefined) {
+    requireDocument(typeof document.defaultFontSize === 'number' && Number.isFinite(document.defaultFontSize) &&
+      document.defaultFontSize >= 6 && document.defaultFontSize <= 72, 'Invalid default font size.');
+  }
   if (document.customCellStyles !== undefined) {
     requireDocument(Array.isArray(document.customCellStyles), 'Custom cell styles must be an array.');
     const seenIds = new Set<string>();

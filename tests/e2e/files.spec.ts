@@ -212,9 +212,22 @@ test('uses the desktop File backstage and persists the Formulas calculation choi
   await expect(options).toBeVisible();
   expect((await options.boundingBox())?.width).toBe(680);
   await expect(options.locator('.options-categories')).toHaveCount(0);
-  await expect(options.getByRole('listbox', { name: 'Options categories' }).getByRole('option')).toHaveText(['Formulas']);
+  await expect(options.getByRole('listbox', { name: 'Options categories' }).getByRole('option')).toHaveText(['General', 'Formulas']);
   await expect(options.getByRole('tab', { name: 'General' })).toHaveCount(0);
   await expect(options.getByLabel('Office Theme')).toHaveCount(0);
+  await expect(options.getByRole('option', { name: 'General', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(options.getByText('General options for working with Excel-Lite.')).toBeVisible();
+  await expect(options.getByRole('heading', { name: 'When creating new workbooks' })).toBeVisible();
+  await expect(options.getByLabel('Use this as the default font:')).toHaveValue('Segoe UI');
+  await expect(options.getByLabel('Font size:')).toHaveValue('11');
+  await expect(options.getByLabel('Default view for new sheets:')).toHaveValue('normal');
+  await expect(options.getByLabel('Include this many sheets:')).toHaveValue('1');
+  const generalHeight = (await options.boundingBox())?.height;
+  const generalOption = options.getByRole('option', { name: 'General', exact: true });
+  await expect(generalOption).toHaveCSS('border-top-width', '0px');
+  await expect(generalOption).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await options.getByRole('option', { name: 'Formulas', exact: true }).click();
+  expect((await options.boundingBox())?.height).toBe(generalHeight);
   await expect(options.getByRole('heading', { name: 'Calculation options' })).toBeVisible();
   await expect(options.getByRole('heading', { name: 'Error Checking' })).toBeVisible();
   await expect(options.locator('.python-option-group input[name="python-calculation"]').first()).toBeEnabled();
@@ -230,8 +243,63 @@ test('uses the desktop File backstage and persists the Formulas calculation choi
   await expect(page.getByRole('grid')).toBeVisible();
   await openFileBackstage(page);
   await page.getByRole('button', { name: 'Options', exact: true }).click();
+  await page.getByRole('option', { name: 'Formulas', exact: true }).click();
   await expect(page.locator('input[name="native-calculation"][value="manual"]')).toBeChecked();
   await expect(page.locator('input[name="python-calculation"][value="automatic"]')).toBeChecked();
+});
+
+test('Options General settings persist and apply to new workbooks and sheets', async ({ page }) => {
+  await page.goto(appPath);
+  await expect(page.getByRole('grid')).toBeVisible();
+  await openFileBackstage(page);
+  await page.getByRole('button', { name: 'Options', exact: true }).click();
+  const options = page.getByRole('dialog', { name: 'Excel-Lite Options' });
+  await expect(options).toBeVisible();
+  await expect(options.locator('.options-pane-banner svg')).toBeVisible();
+  await expect(options.getByLabel('Use this as the default font:')).toHaveValue('Segoe UI');
+  await expect(options.getByLabel('Font size:')).toHaveValue('11');
+  await expect(options.getByLabel('Default view for new sheets:')).toHaveValue('normal');
+  await expect(options.getByLabel('Include this many sheets:')).toHaveValue('1');
+
+  await options.getByLabel('Use this as the default font:').selectOption('Arial');
+  await options.getByLabel('Font size:').selectOption('14');
+  await options.getByLabel('Default view for new sheets:').selectOption('pageBreakPreview');
+  await options.getByLabel('Include this many sheets:').fill('3');
+  await options.getByRole('button', { name: 'OK' }).click();
+  await expect(options).not.toBeVisible();
+  await expect.poll(() => page.evaluate(async () => new Promise<number | undefined>((resolve, reject) => {
+    const open = indexedDB.open('excellight-workspace');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const request = db.transaction('preferences', 'readonly').objectStore('preferences').get('user');
+      request.onsuccess = () => { resolve(request.result?.defaultSheetCount); db.close(); };
+      request.onerror = () => { reject(request.error); db.close(); };
+    };
+  }))).toBe(3);
+
+  await page.reload();
+  await expect(page.getByRole('grid')).toBeVisible();
+  await expect(page.locator('[data-sheet-tab]')).toHaveText(['Sheet1', 'Sheet2', 'Sheet3']);
+  await expect(page.getByRole('button', { name: 'Page Break Preview' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('combobox', { name: 'Font family' })).toHaveValue('Arial');
+  await expect(page.getByRole('combobox', { name: 'Font size' })).toHaveValue('14');
+
+  await openFileBackstage(page);
+  await page.getByRole('button', { name: 'Options', exact: true }).click();
+  const reopened = page.getByRole('dialog', { name: 'Excel-Lite Options' });
+  await expect(reopened.getByLabel('Use this as the default font:')).toHaveValue('Arial');
+  await expect(reopened.getByLabel('Font size:')).toHaveValue('14');
+  await expect(reopened.getByLabel('Default view for new sheets:')).toHaveValue('pageBreakPreview');
+  await expect(reopened.getByLabel('Include this many sheets:')).toHaveValue('3');
+  await reopened.getByLabel('Default view for new sheets:').selectOption('pageLayout');
+  await reopened.getByRole('button', { name: 'OK' }).click();
+
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Page Layout' })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'New sheet' }).click();
+  await expect(page.locator('[data-sheet-tab]')).toHaveText(['Sheet1', 'Sheet4', 'Sheet2', 'Sheet3']);
+  await expect(page.getByRole('button', { name: 'Page Layout' })).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('Quick Access Save names the browser copy and Recent can remove it without touching disk', async ({ page }) => {
@@ -580,6 +648,7 @@ test('migrates v1 local settings and retains workspaces', async ({ page }) => {
   await openFileBackstage(page);
   await expect(page.getByRole('button', { name: 'Open recent Retained v1 workspace' })).toBeVisible();
   await page.getByRole('button', { name: 'Options', exact: true }).click();
+  await page.getByRole('option', { name: 'Formulas', exact: true }).click();
   await expect(page.locator('input[name="native-calculation"][value="manual"]')).toBeChecked();
   await expect(page.locator('input[name="python-calculation"][value="manual"]')).toBeChecked();
 });

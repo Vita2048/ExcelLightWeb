@@ -41,6 +41,7 @@ test('preloads Python without running workbook code and keeps explicit Manual Ru
   await page.getByRole('tab', { name: 'File' }).click();
   await page.getByRole('button', { name: 'Options', exact: true }).click();
   const options = page.getByRole('dialog', { name: 'Excel-Lite Options' });
+  await options.getByRole('option', { name: 'Formulas', exact: true }).click();
   await options.locator('input[name="python-calculation"][value="manual"]').check();
   await options.getByRole('button', { name: 'OK' }).click();
   await page.getByRole('button', { name: /Back/u }).click();

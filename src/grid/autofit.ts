@@ -1,11 +1,11 @@
 import type { Axis } from '../core/axis-edit';
 import { resolvedCellStyle, type AxisDimension, type SheetDocument } from '../core/workbook';
 import { gridMetrics, clamp } from './grid-geometry';
-import { cellFont, measureRichTextDimensions } from './cell-appearance';
+import { cellFont, measureRichTextDimensions, type DefaultCellFont } from './cell-appearance';
 import { cellDisplay } from './grid-selection';
 
 export function fitDimensions(sheet: SheetDocument, axis: Axis, indexes: readonly number[], showFormulas = false,
-  separator: ',' | ';' = ','): AxisDimension[] {
+  separator: ',' | ';' = ',', defaultFont?: DefaultCellFont): AxisDimension[] {
   const context = document.createElement('canvas').getContext('2d')!;
   const font = getComputedStyle(document.documentElement).fontFamily;
   const sizes = new Map(indexes.map(index => [index, 0]));
@@ -22,7 +22,7 @@ export function fitDimensions(sheet: SheetDocument, axis: Axis, indexes: readonl
     if (!value) continue;
     const merge = sheet.merges.find(merge => merge.row === cell.row && merge.column === cell.column);
     if (axis === 'column' && merge && merge.columns > 1) continue;
-    const measured = cellFont(style, font);
+    const measured = cellFont(style, font, 1, defaultFont);
     context.font = measured.css;
     const size = measured.size + Math.abs(measured.shift);
     const indent = (style?.indent ?? 0) * size * 1.5;

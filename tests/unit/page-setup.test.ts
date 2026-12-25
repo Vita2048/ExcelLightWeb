@@ -18,6 +18,8 @@ import {
 } from '../../src/core/page-setup';
 import { emptySheet, newWorkbook, type SheetDocument } from '../../src/core/workbook';
 import { validateWorkbook } from '../../src/core/workbook-validation';
+import { GridAxis, gridMetrics } from '../../src/grid/grid-geometry';
+import { hitTestPageBreakHandle } from '../../src/grid/page-break-preview';
 
 let seq = 0;
 const makeId = () => `00000000-0000-4000-8000-${String(++seq).padStart(12, '0')}`;
@@ -79,12 +81,50 @@ describe('page-setup core model', () => {
 });
 
 describe('computeSheetPagination', () => {
-  it('handles empty sheets as a single 1x1 page', () => {
+  it('handles empty sheets as a single 1x1 page flagged isEmpty and ignores page-break hit tests', () => {
     const sheet = emptySheet(makeId(), 'Empty');
     const result = computeSheetPagination(sheet);
+    expect(result.isEmpty).toBe(true);
     expect(result.pages).toHaveLength(1);
     expect(result.printableArea).toEqual({ row: 1, column: 1, rows: 1, columns: 1 });
     expect(result.scale).toBe(1);
+    const hit = hitTestPageBreakHandle(96, 26, {
+      preview: {
+        mode: 'pageBreakPreview',
+        pagination: result,
+        manualRowBreaks: new Set(),
+        manualColBreaks: new Set(),
+      },
+      rowAxis: new GridAxis(100, gridMetrics.row, sheet.rows, 1),
+      columnAxis: new GridAxis(100, gridMetrics.column, sheet.columns, 1),
+      scrollX: 0,
+      scrollY: 0,
+      left: 0,
+      top: 0,
+      width: 800,
+      height: 600,
+      scale: 1,
+      forced: false,
+      fontFamily: 'Segoe UI',
+    });
+    expect(hit).toBeUndefined();
+  });
+
+  it('starts automatic print pagination at top-left A1 while preserving explicit printArea origin', () => {
+    const singleCellSheet: SheetDocument = {
+      ...emptySheet(makeId(), 'Single'),
+      cells: [{ id: makeId(), row: 27, column: 9, content: { kind: 'number', value: 1 } }],
+    };
+    const auto = computeSheetPagination(singleCellSheet);
+    expect(auto.isEmpty).toBeUndefined();
+    expect(auto.printableArea).toEqual({ row: 1, column: 1, rows: 27, columns: 9 });
+
+    const explicit = computeSheetPagination({
+      ...singleCellSheet,
+      pageSetup: { printArea: { row: 5, column: 3, rows: 6, columns: 4 } },
+    });
+    expect(explicit.isEmpty).toBeUndefined();
+    expect(explicit.printableArea).toEqual({ row: 5, column: 3, rows: 6, columns: 4 });
   });
 
   it('switches printable area dimensions between portrait and landscape', () => {

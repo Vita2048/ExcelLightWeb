@@ -245,7 +245,7 @@ import type { DataValidationRule } from './data-validation';
 import type { DrawingObject, MediaAsset } from './drawing';
 import type { CellHyperlink } from './hyperlink';
 import type { InkStroke } from './ink';
-import type { SheetPageSetup } from './page-setup';
+import type { SheetPageSetup, SheetViewMode } from './page-setup';
 import type { PivotTableDocument } from './pivot';
 import type { ProtectedRange, SheetProtection, WorkbookProtection } from './protection';
 import type { CellTextRun } from './rich-text';
@@ -310,14 +310,56 @@ export interface WorkbookDocument {
   readonly customTableStyles?: readonly CustomTableStyle[];
   readonly customCellStyles?: readonly CustomCellStyle[];
   readonly defaultTableStyle?: TableStyleId;
+  readonly defaultFontFamily?: string;
+  readonly defaultFontSize?: number;
 }
 
-export function emptySheet(id: DocumentId, name: string): SheetDocument {
-  return { id, name, cells: [], rows: [], columns: [], merges: [], frozenPanes: { rows: 0, columns: 0 } };
+export const defaultWorkbookFontFamily = 'Segoe UI';
+export const defaultWorkbookFontSize = 11;
+export const defaultWorkbookSheetCount = 1;
+
+export interface NewWorkbookOptions {
+  readonly defaultFontFamily?: string;
+  readonly defaultFontSize?: number;
+  readonly defaultSheetView?: SheetViewMode;
+  readonly sheetCount?: number;
 }
 
-export function newWorkbook(makeId: IdFactory): WorkbookDocument {
-  return { id: makeId(), formatVersion: 1, dateSystem: '1900', sheets: [emptySheet(makeId(), 'Sheet1')], names: [] };
+export function emptySheet(id: DocumentId, name: string, viewMode?: SheetViewMode): SheetDocument {
+  return {
+    id,
+    name,
+    cells: [],
+    rows: [],
+    columns: [],
+    merges: [],
+    frozenPanes: { rows: 0, columns: 0 },
+    ...(viewMode && viewMode !== 'normal' ? { pageSetup: { viewMode } } : {}),
+  };
+}
+
+export function newWorkbook(makeId: IdFactory, options?: NewWorkbookOptions): WorkbookDocument {
+  const rawCount = options?.sheetCount ?? defaultWorkbookSheetCount;
+  const count = Number.isInteger(rawCount)
+    ? Math.max(1, Math.min(255, rawCount))
+    : defaultWorkbookSheetCount;
+  const sheets = Array.from({ length: count }, (_, index) =>
+    emptySheet(makeId(), 'Sheet' + (index + 1), options?.defaultSheetView),
+  );
+  const trimmedFont = options?.defaultFontFamily?.trim();
+  const fontSize = options?.defaultFontSize;
+  const customFontFamily = trimmedFont && trimmedFont !== defaultWorkbookFontFamily ? trimmedFont : undefined;
+  const customFontSize = fontSize !== undefined && Number.isFinite(fontSize) &&
+    fontSize >= 6 && fontSize <= 72 && fontSize !== defaultWorkbookFontSize ? fontSize : undefined;
+  return {
+    id: makeId(),
+    formatVersion: 1,
+    dateSystem: '1900',
+    sheets,
+    names: [],
+    ...(customFontFamily !== undefined ? { defaultFontFamily: customFontFamily } : {}),
+    ...(customFontSize !== undefined ? { defaultFontSize: customFontSize } : {}),
+  };
 }
 
 export function inRange(value: number, low: number, high: number): boolean {

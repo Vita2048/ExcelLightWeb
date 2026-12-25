@@ -111,6 +111,7 @@ export function hitTestPageBreakHandle(
 ): PageBreakHandle | undefined {
   const tolerance = 6;
   const { preview, rowAxis, columnAxis, scrollX, scrollY, left, top } = params;
+  if (preview.mode === 'pageBreakPreview' && preview.pagination.isEmpty) return undefined;
   const bounds = printAreaBounds(params);
   const area = preview.pagination.printableArea;
   const endRow = area.row + area.rows - 1;
@@ -196,6 +197,11 @@ export function drawPageBreakPreviewOverlay(
   // 1. Dimmed non-print regions outside printableArea
   ctx.fillStyle = forced ? 'GrayText' : 'rgba(0, 0, 0, 0.52)';
   if (forced) ctx.globalAlpha = 0.25;
+  if (preview.mode === 'pageBreakPreview' && pagination.isEmpty) {
+    ctx.fillRect(left, top, Math.max(0, width - left), Math.max(0, height - top));
+    ctx.restore();
+    return;
+  }
   if (clampedTop > top) {
     ctx.fillRect(left, top, width - left, clampedTop - top);
   }

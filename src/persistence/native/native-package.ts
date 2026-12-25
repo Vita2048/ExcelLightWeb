@@ -340,7 +340,7 @@ function readDocument(
   }
 
   const workbookRoot = requireObject(workbook, 'workbook.json');
-  rejectUnknown(workbookRoot, 'workbookId', 'sheets', 'names', 'pivots', 'charts', 'media', 'drawings', 'protection', 'theme', 'customTableStyles', 'customCellStyles', 'defaultTableStyle');
+  rejectUnknown(workbookRoot, 'workbookId', 'sheets', 'names', 'pivots', 'charts', 'media', 'drawings', 'protection', 'theme', 'customTableStyles', 'customCellStyles', 'defaultTableStyle', 'defaultFontFamily', 'defaultFontSize');
 
   if (requireGuid(requireProperty(workbookRoot, 'workbookId'), 'workbookId') !== workbookId) {
     throw new PackageException('Workbook id does not match the manifest.');
@@ -466,6 +466,18 @@ function readDocument(
     isValidTableStyle(workbookRoot.defaultTableStyle, customTableStyles)
     ? (workbookRoot.defaultTableStyle as TableStyleId)
     : undefined;
+  const defaultFontFamily = typeof workbookRoot.defaultFontFamily === 'string' &&
+    workbookRoot.defaultFontFamily.trim().length > 0 &&
+    workbookRoot.defaultFontFamily.length <= 100 &&
+    !/\p{Cc}/u.test(workbookRoot.defaultFontFamily)
+    ? workbookRoot.defaultFontFamily.trim()
+    : undefined;
+  const defaultFontSize = typeof workbookRoot.defaultFontSize === 'number' &&
+    Number.isFinite(workbookRoot.defaultFontSize) &&
+    workbookRoot.defaultFontSize >= 6 &&
+    workbookRoot.defaultFontSize <= 72
+    ? workbookRoot.defaultFontSize
+    : undefined;
 
   const doc: WorkbookDocument = {
     id: workbookId,
@@ -482,6 +494,8 @@ function readDocument(
     ...(customTableStyles && customTableStyles.length > 0 ? { customTableStyles } : {}),
     ...(customCellStyles && customCellStyles.length > 0 ? { customCellStyles } : {}),
     ...(defaultTableStyle !== undefined ? { defaultTableStyle } : {}),
+    ...(defaultFontFamily !== undefined ? { defaultFontFamily } : {}),
+    ...(defaultFontSize !== undefined ? { defaultFontSize } : {}),
   };
 
   return migrateDetachedHeaders(doc);
@@ -2685,6 +2699,12 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
     }
     if (owned.defaultTableStyle !== undefined) {
       workbookObj.defaultTableStyle = owned.defaultTableStyle;
+    }
+    if (owned.defaultFontFamily !== undefined) {
+      workbookObj.defaultFontFamily = owned.defaultFontFamily;
+    }
+    if (owned.defaultFontSize !== undefined) {
+      workbookObj.defaultFontSize = owned.defaultFontSize;
     }
     workbookObj.sheets = owned.sheets.map(sheet => ({
       id: sheet.id,

@@ -165,6 +165,7 @@ interface WorksheetProps {
   readonly tables?: readonly WorkbookName[];
   readonly workbookTheme?: WorkbookDocument['theme'] | undefined;
   readonly customTableStyles?: WorkbookDocument['customTableStyles'] | undefined;
+  readonly defaultFont?: { readonly fontFamily?: string | undefined; readonly fontSize?: number | undefined } | undefined;
   readonly rangePicking?: boolean;
   readonly onRangePickFinish?: (accept: boolean) => void;
   readonly onResizeTable?: (table: WorkbookName, rows: number, columns: number) => void;
@@ -1753,9 +1754,9 @@ export function Worksheet(props: WorksheetProps) {
         bottom: borderPreview.area.row + borderPreview.area.rows - 1, right: borderPreview.area.column + borderPreview.area.columns - 1 },
     } : { segments: borderPreview.segments, pen: props.borderPen ?? { style: 'dashed' } }),
     frozenRows: rows.frozen, frozenColumns: columns.frozen, frozenHeight: rows.frozenSize, frozenWidth: columns.frozenSize,
-    resizePreview, rowHeaderWidth: rowHeader, themeVersion: palette, workbookTheme: props.workbookTheme, customTableStyles: props.customTableStyles,
+    resizePreview, rowHeaderWidth: rowHeader, themeVersion: palette, workbookTheme: props.workbookTheme, customTableStyles: props.customTableStyles, defaultFont: props.defaultFont,
   }), [sheet, rows, columns, scale, headings, gridlines, showFormulas, staleCells, calculatingCells,
-    separator, props.referenceArea, props.copyArea, props.formulaHighlights, props.tables, props.workbookTheme, props.customTableStyles, conditionalFormats, sparklines, invalidValidationCells,
+    separator, props.referenceArea, props.copyArea, props.formulaHighlights, props.tables, props.workbookTheme, props.customTableStyles, props.defaultFont, conditionalFormats, sparklines, invalidValidationCells,
     errorIndicatorCells, props.errorIndicatorColor, props.auditArrows, pageBreakPreviewState, props.borderTool, props.borderPen, borderPreview, resizePreview, rowHeader, palette]);
   paintSceneRef.current = paintSceneArgs;
   hasScrollTrackedOverlaysRef.current = Boolean(
@@ -3625,7 +3626,9 @@ export function Worksheet(props: WorksheetProps) {
           return <div className="inline-cell-editor" style={{
             left: clampedLeft,
             top: editorTop < bodyHeight ? Math.min(editorTop, bodyHeight - editorHeight) : editorTop,
-            minWidth: editorWidth, maxWidth: editorMaxWidth, height: editorHeight, fontSize: Math.max(10, 14 * scale),
+            minWidth: editorWidth, maxWidth: editorMaxWidth, height: editorHeight,
+            fontSize: Math.max(10, (props.defaultFont?.fontSize ? props.defaultFont.fontSize * 4 / 3 : 14) * scale),
+            ...(props.defaultFont?.fontFamily ? { fontFamily: `"${props.defaultFont.fontFamily.replace(/["\\]/gu, '\\$&')}", sans-serif` } : {}),
           }}>{props.editor?.input}</div>;
         })()}
       </div>}

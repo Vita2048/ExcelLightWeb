@@ -14,7 +14,7 @@ import { displayCellValue } from '../core/formats/cell-format';
 import { drawBorder } from './border-rendering';
 import {
   applyConditionalFormatStyle, cellFont, drawCellFill, drawAlignedText, effectiveCellStyle,
-  usesLightPaper, type RichTextDrawOptions,
+  usesLightPaper, type DefaultCellFont, type RichTextDrawOptions,
 } from './cell-appearance';
 import { drawConditionalIcon, drawDataBar } from './conditional-format-rendering';
 import { drawSparkline } from './sparkline-rendering';
@@ -75,6 +75,7 @@ interface GridFrame {
   readonly themeVersion?: number;
   readonly workbookTheme?: WorkbookTheme | undefined;
   readonly customTableStyles?: readonly CustomTableStyle[] | undefined;
+  readonly defaultFont?: DefaultCellFont | undefined;
   readonly pageBreakPreview?: PageBreakPreviewState | undefined;
 }
 
@@ -127,6 +128,8 @@ interface BodyCacheKey {
   readonly theme: CachedTheme;
   readonly workbookTheme: WorkbookTheme | undefined;
   readonly customTableStyles: readonly CustomTableStyle[] | undefined;
+  readonly defaultFontFamily: string | undefined;
+  readonly defaultFontSize: number | undefined;
 }
 
 interface CachedBodyState {
@@ -166,7 +169,9 @@ function bodySceneEqual(a: BodyCacheKey, b: BodyCacheKey): boolean {
     && a.rowHeaderWidth === b.rowHeaderWidth
     && a.theme === b.theme
     && a.workbookTheme === b.workbookTheme
-    && a.customTableStyles === b.customTableStyles;
+    && a.customTableStyles === b.customTableStyles
+    && a.defaultFontFamily === b.defaultFontFamily
+    && a.defaultFontSize === b.defaultFontSize;
 }
 
 function bodyKeysEqual(a: BodyCacheKey, b: BodyCacheKey): boolean {
@@ -307,6 +312,8 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
     theme,
     workbookTheme: frame.workbookTheme,
     customTableStyles: frame.customTableStyles,
+    defaultFontFamily: frame.defaultFont?.fontFamily,
+    defaultFontSize: frame.defaultFont?.fontSize,
   } : undefined;
   const entry = currentKey ? bodyCache.get(canvas) : undefined;
   const bodyCacheHit = Boolean(currentKey && entry?.bodyCanvas && entry.bodyKey && bodyKeysEqual(entry.bodyKey, currentKey));
@@ -559,7 +566,7 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
     for (const entry of sparklineEntries) {
       drawSparkline(target, entry.sparkline, entry.rect, scale, forced);
     }
-    const defaultFontInfo = cellFont(undefined, fontFamily, scale);
+    const defaultFontInfo = cellFont(undefined, fontFamily, scale, frame.defaultFont);
     const defaultFont = defaultFontInfo.css;
     target.font = defaultFont;
     target.direction = 'ltr';
@@ -649,11 +656,11 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
         if (renderStyle?.textRotation) {
           target.save();
           drawAlignedText(target, label, renderStyle, fontFamily, scale,
-            textBox, value?.kind ?? 'blank', defaultFont, 'ltr', richOptions);
+            textBox, value?.kind ?? 'blank', defaultFont, 'ltr', richOptions, frame.defaultFont);
           target.restore();
         } else {
           drawAlignedText(target, label, renderStyle, fontFamily, scale,
-            textBox, value?.kind ?? 'blank', defaultFont, 'ltr', richOptions);
+            textBox, value?.kind ?? 'blank', defaultFont, 'ltr', richOptions, frame.defaultFont);
         }
       }
       if (isCalculating) {

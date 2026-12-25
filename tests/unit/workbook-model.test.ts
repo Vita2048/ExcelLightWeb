@@ -161,3 +161,38 @@ it('records a column resize on a fully styled sheet as a compact delta that fits
   expect(applyDelta(before, delta)).toEqual(after);
   expect(applyDelta(after, invertDelta(delta))).toEqual(before);
 });
+
+it('creates new workbooks with optional default font, sheet view, and sheet count and validates them', () => {
+  let seq = 0;
+  const makeId = () => `id-${++seq}`;
+  const defaults = newWorkbook(makeId, {
+    defaultFontFamily: 'Segoe UI',
+    defaultFontSize: 11,
+    defaultSheetView: 'normal',
+    sheetCount: 1,
+  });
+  expect(defaults.sheets).toHaveLength(1);
+  expect(defaults.sheets[0]!.pageSetup).toBeUndefined();
+  expect(defaults.defaultFontFamily).toBeUndefined();
+  expect(defaults.defaultFontSize).toBeUndefined();
+
+  const custom = newWorkbook(makeId, {
+    defaultFontFamily: 'Arial',
+    defaultFontSize: 14,
+    defaultSheetView: 'pageBreakPreview',
+    sheetCount: 3,
+  });
+  expect(custom.sheets.map(s => s.name)).toEqual(['Sheet1', 'Sheet2', 'Sheet3']);
+  expect(custom.sheets.every(s => s.pageSetup?.viewMode === 'pageBreakPreview')).toBe(true);
+  expect(custom.defaultFontFamily).toBe('Arial');
+  expect(custom.defaultFontSize).toBe(14);
+  expect(() => validateWorkbook(custom)).not.toThrow();
+
+  const pageLayoutBook = newWorkbook(makeId, { defaultSheetView: 'pageLayout' });
+  expect(pageLayoutBook.sheets[0]!.pageSetup?.viewMode).toBe('pageLayout');
+
+  expect(sameAuthoredWorkbook(custom, { ...custom, defaultFontSize: 12 })).toBe(false);
+  expect(sameAuthoredWorkbook(custom, { ...custom, defaultFontFamily: 'Calibri' })).toBe(false);
+  expect(() => validateWorkbook({ ...custom, defaultFontSize: 4 })).toThrow(/default font size/iu);
+  expect(() => validateWorkbook({ ...custom, defaultFontFamily: '' })).toThrow(/default font family/iu);
+});

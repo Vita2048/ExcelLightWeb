@@ -39,10 +39,12 @@ function ChoiceList({ label, choices, value, disabled = false, onChange }: {
   </select>;
 }
 
-export function FontTab({ style, family, size, conditionalFormatMode = false, setFamily, setSize, onChange, onNormal }: {
+export function FontTab({ style, family, size, defaultFontFamily = 'Segoe UI', defaultFontSize = 11, conditionalFormatMode = false, setFamily, setSize, onChange, onNormal }: {
   style: CellStyle;
   family: string;
   size: string;
+  defaultFontFamily?: string;
+  defaultFontSize?: number;
   conditionalFormatMode?: boolean;
   setFamily: (value: string) => void;
   setSize: (value: string) => void;
@@ -51,11 +53,12 @@ export function FontTab({ style, family, size, conditionalFormatMode = false, se
 }) {
   const { fillRgb: _background, fillDetails: _fill, ...fontAppearance } = style;
   const fontStyle = fontStyles[Number(!!style.bold) * 2 + Number(!!style.italic)]!;
+  const defaultSizeText = String(defaultFontSize);
   const normal = conditionalFormatMode
     ? !style.bold && !style.italic && !style.underline && !style.strikethrough && !style.script && !style.textRgb
     : !style.bold && !style.italic && !style.underline && !style.strikethrough && !style.script && !style.textRgb &&
-      (style.fontFamily === undefined || style.fontFamily === 'Segoe UI') && (style.fontSize ?? 11) === 11 &&
-      family === 'Segoe UI' && size === '11';
+      (style.fontFamily === undefined || style.fontFamily === defaultFontFamily) && (style.fontSize ?? defaultFontSize) === defaultFontSize &&
+      family === defaultFontFamily && size === defaultSizeText;
   return <div className="appearance-fields">
     <div className="font-dialog-columns">
       <div className="appearance-choice">
@@ -94,8 +97,8 @@ export function FontTab({ style, family, size, conditionalFormatMode = false, se
         </label>)}
       </fieldset>
       <fieldset className="font-preview"><legend>Preview</legend>
-        <AppearancePreview style={{ ...fontAppearance, fontSize: style.fontSize ?? 11 }}
-          label="Font sample" text={style.fontFamily ?? 'Segoe UI'} width="full" height={103} />
+        <AppearancePreview style={{ ...fontAppearance, fontSize: style.fontSize ?? defaultFontSize }}
+          label="Font sample" text={style.fontFamily ?? defaultFontFamily} width="full" height={103} />
       </fieldset>
     </div>
   </div>;

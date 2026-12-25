@@ -1931,31 +1931,37 @@ button.cell-style-tile {
   display: grid;
   grid-template-columns: 152px minmax(0, 1fr);
   flex: 1;
-  min-height: 360px;
-  max-height: min(540px, calc(100dvh - 140px));
+  height: min(410px, calc(100dvh - 140px));
+  min-height: 0;
 }
 .options-sidebar {
   display: flex;
   flex-direction: column;
-  padding: 6px 0;
-  background: var(--top-field);
+  gap: 2px;
+  padding: 4px;
+  background: var(--sheet);
   border-right: 1px solid var(--dialog-divider);
 }
-.options-sidebar-item {
+.el-dialog .options-sidebar-item {
   width: 100%;
   text-align: left;
-  padding: 7px 14px;
-  min-height: 30px;
-  border: 1px solid transparent;
-  border-radius: 0;
+  padding: 6px 10px;
+  min-height: 28px;
+  border: 0;
+  border-radius: 2px;
   background: transparent;
   color: var(--text);
   font-size: 13px;
+  font-weight: 400;
+  cursor: pointer;
 }
-.options-sidebar-item.active {
+.el-dialog .options-sidebar-item:hover {
   background: var(--raised);
-  border-top-color: var(--border);
-  border-bottom-color: var(--border);
+}
+.el-dialog .options-sidebar-item.active,
+.el-dialog .options-sidebar-item[aria-selected='true'] {
+  background: var(--accent);
+  color: var(--top-bar);
   font-weight: 600;
 }
 .options-content {
@@ -1986,6 +1992,39 @@ button.cell-style-tile {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+}
+.options-form-grid {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  align-items: center;
+  row-gap: 10px;
+  column-gap: 12px;
+  font-size: 13px;
+  color: var(--text);
+}
+.options-form-grid label {
+  color: var(--text);
+  white-space: nowrap;
+}
+.options-select,
+.options-number-input {
+  min-height: 28px;
+  padding: 3px 8px;
+  color: var(--text);
+  background: var(--top-field);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  font-size: 13px;
+  justify-self: start;
+}
+.options-select-wide {
+  width: min(220px, 100%);
+}
+.options-select-compact {
+  width: 72px;
+}
+.options-number-input {
+  width: 84px;
 }
 .options-python-note {
   margin: 4px 0 0;

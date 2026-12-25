@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
 import { WorkbookSession } from '../../src/application/workbook-session';
 import { runNativeGeneration } from '../../src/calculation/native-generation';
-import { ownDto, type CellDocument, type CellStyle, type WorkbookDocument } from '../../src/core/workbook';
+import { newWorkbook, ownDto, type CellDocument, type CellStyle, type WorkbookDocument } from '../../src/core/workbook';
 import { equalDto } from '../../src/core/workbook-delta';
 import {
   defaultPackageLimits,
@@ -559,5 +559,22 @@ describe('WorkbookSession adoption and save safety', () => {
     expect(a20?.spillKind).toBe('formula');
     expect(a20?.spillOwner).toBe(a19?.id);
     expect(a20?.content).toEqual({ kind: 'text', value: 'SO-1045' });
+  });
+
+  it('round-trips defaultFontFamily and defaultFontSize in workbook.json', async () => {
+    let seq = 0;
+    const makeId = () => `00000000-0000-4000-8000-${String(++seq).padStart(12, '0')}`;
+    const doc = newWorkbook(makeId, {
+      defaultFontFamily: 'Arial',
+      defaultFontSize: 14,
+      defaultSheetView: 'pageLayout',
+      sheetCount: 2,
+    });
+    const blob = await saveNativePackage(doc);
+    const loaded = await loadNativePackage(blob);
+    expect(loaded.defaultFontFamily).toBe('Arial');
+    expect(loaded.defaultFontSize).toBe(14);
+    expect(loaded.sheets).toHaveLength(2);
+    expect(loaded.sheets.every(sheet => sheet.pageSetup?.viewMode === 'pageLayout')).toBe(true);
   });
 });

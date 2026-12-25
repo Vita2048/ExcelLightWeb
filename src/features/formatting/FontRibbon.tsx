@@ -32,9 +32,11 @@ export interface FontMixedState {
   readonly underline?: boolean;
 }
 
-export const FontRibbon = memo(function FontRibbon({ style, mixed, onApply, onStepFontSize, onDialog, onInvalid, borders, disabled }: {
+export const FontRibbon = memo(function FontRibbon({ style, mixed, defaultFontFamily, defaultFontSize, onApply, onStepFontSize, onDialog, onInvalid, borders, disabled }: {
   style: CellStyle | undefined;
   mixed?: FontMixedState | undefined;
+  defaultFontFamily?: string | undefined;
+  defaultFontSize?: number | undefined;
   borders: ReactNode;
   onApply: (patch: AppearancePatch, focus?: boolean) => void;
   onStepFontSize?: ((direction: 1 | -1) => void) | undefined;
@@ -45,15 +47,17 @@ export const FontRibbon = memo(function FontRibbon({ style, mixed, onApply, onSt
   const [lastUnderline, setLastUnderline] = useState<Underline>('Single');
   const [text, setText] = useState<string | undefined>('FF0000');
   const [fill, setFill] = useState<string | undefined>('FFFF00');
-  const family = mixed?.fontFamily ? '' : (style?.fontFamily ?? 'Segoe UI');
-  const size = mixed?.fontSize ? undefined : (style?.fontSize ?? 11);
+  const fallbackFamily = defaultFontFamily ?? 'Segoe UI';
+  const fallbackSize = defaultFontSize ?? 11;
+  const family = mixed?.fontFamily ? '' : (style?.fontFamily ?? fallbackFamily);
+  const size = mixed?.fontSize ? undefined : (style?.fontSize ?? fallbackSize);
   const underline = underlineOf(style);
   function changeSize(direction: 1 | -1) {
     if (onStepFontSize) {
       onStepFontSize(direction);
       return;
     }
-    const current = size ?? style?.fontSize ?? 11;
+    const current = size ?? style?.fontSize ?? fallbackSize;
     const next = direction > 0 ? fontSizes.find(value => value > current) ?? 72 : [...fontSizes].reverse().find(value => value < current) ?? 6;
     onApply({ fontSize: next });
   }
@@ -62,12 +66,12 @@ export const FontRibbon = memo(function FontRibbon({ style, mixed, onApply, onSt
     <div className="font-ribbon-row">
       <FontInput key={'family-' + family} label="Font family" value={family} choices={fontFamilies} onCommit={(value, focus) => {
         if (!isFontFamily(value)) onInvalid('Enter a valid font family.', focus);
-        else onApply(!mixed?.fontFamily && value.trim() === (style?.fontFamily ?? 'Segoe UI') ? {} : { fontFamily: value.trim() }, focus);
+        else onApply(!mixed?.fontFamily && value.trim() === (style?.fontFamily ?? fallbackFamily) ? {} : { fontFamily: value.trim() }, focus);
       }} />
       <FontInput key={'size-' + String(size)} label="Font size" value={size === undefined ? '' : String(size)} choices={fontSizes.map(String)} onCommit={(value, focus) => {
         const points = parseFontSize(value);
         if (points === undefined) onInvalid('Font size must be 6 to 72 points.', focus);
-        else onApply(!mixed?.fontSize && points === (style?.fontSize ?? 11) ? {} : { fontSize: points }, focus);
+        else onApply(!mixed?.fontSize && points === (style?.fontSize ?? fallbackSize) ? {} : { fontSize: points }, focus);
       }} />
       <button type="button" aria-label="Increase Font Size" title="Increase Font Size" onClick={() => changeSize(1)}><RibbonGlyph name="fontIncrease" /></button>
       <button type="button" aria-label="Decrease Font Size" title="Decrease Font Size" onClick={() => changeSize(-1)}><RibbonGlyph name="fontDecrease" /></button>

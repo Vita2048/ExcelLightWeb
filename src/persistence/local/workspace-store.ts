@@ -1,4 +1,6 @@
 import type { SearchLook } from '../../application/search-commands';
+import { isFontFamily } from '../../core/formats/appearance';
+import type { SheetViewMode } from '../../core/page-setup';
 
 const databaseName = 'excellight-workspace';
 const databaseVersion = 2;
@@ -32,6 +34,10 @@ export interface LocalWorkspacePreferences {
   readonly customSortLists?: readonly (readonly string[])[];
   readonly backgroundErrorChecking?: boolean;
   readonly errorIndicatorColor?: string;
+  readonly defaultFontFamily?: string;
+  readonly defaultFontSize?: number;
+  readonly defaultSheetView?: SheetViewMode;
+  readonly defaultSheetCount?: number;
 }
 
 export interface WorkspaceFileHandle {
@@ -174,6 +180,10 @@ export function migrateLegacyPreferences(value: unknown): LocalWorkspacePreferen
     ...(value.customSortLists !== undefined && { customSortLists: value.customSortLists }),
     ...(value.backgroundErrorChecking !== undefined && { backgroundErrorChecking: value.backgroundErrorChecking }),
     ...(value.errorIndicatorColor !== undefined && { errorIndicatorColor: value.errorIndicatorColor }),
+    ...(value.defaultFontFamily !== undefined && { defaultFontFamily: value.defaultFontFamily }),
+    ...(value.defaultFontSize !== undefined && { defaultFontSize: value.defaultFontSize }),
+    ...(value.defaultSheetView !== undefined && { defaultSheetView: value.defaultSheetView }),
+    ...(value.defaultSheetCount !== undefined && { defaultSheetCount: value.defaultSheetCount }),
   });
 }
 
@@ -193,7 +203,11 @@ function validatePreferences(value: unknown): LocalWorkspacePreferences {
       !validRecentFunctions(value.recentFunctions) || !validUserName(value.userName) ||
       !validCustomSortLists(value.customSortLists) ||
       (value.backgroundErrorChecking !== undefined && typeof value.backgroundErrorChecking !== 'boolean') ||
-      !validErrorIndicatorColor(value.errorIndicatorColor)) {
+      !validErrorIndicatorColor(value.errorIndicatorColor) ||
+      (value.defaultFontFamily !== undefined && (typeof value.defaultFontFamily !== 'string' || !isFontFamily(value.defaultFontFamily))) ||
+      (value.defaultFontSize !== undefined && (typeof value.defaultFontSize !== 'number' || !Number.isFinite(value.defaultFontSize) || value.defaultFontSize < 6 || value.defaultFontSize > 72)) ||
+      (value.defaultSheetView !== undefined && value.defaultSheetView !== 'normal' && value.defaultSheetView !== 'pageBreakPreview' && value.defaultSheetView !== 'pageLayout') ||
+      (value.defaultSheetCount !== undefined && (typeof value.defaultSheetCount !== 'number' || !Number.isInteger(value.defaultSheetCount) || value.defaultSheetCount < 1 || value.defaultSheetCount > 255))) {
     throw new LocalWorkspaceError('Local settings are invalid; existing workspace data was kept.');
   }
   return value as unknown as LocalWorkspacePreferences;

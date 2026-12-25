@@ -309,7 +309,8 @@ test('in-cell error smart-tag menu ignores errors and Options resets ignored err
 
   const options = page.getByRole('dialog', { name: 'Excel-Lite Options' });
   await expect(options).toBeVisible();
-  await expect(options.getByRole('listbox', { name: 'Options categories' }).getByRole('option')).toHaveText(['Formulas']);
+  await expect(options.getByRole('listbox', { name: 'Options categories' }).getByRole('option')).toHaveText(['General', 'Formulas']);
+  await expect(options.getByRole('option', { name: 'Formulas', exact: true })).toHaveAttribute('aria-selected', 'true');
   await options.getByRole('button', { name: 'Reset Ignored Errors', exact: true }).click();
 
   // Toggle background error checking off and back on, then verify smart-tag returns after OK

@@ -574,6 +574,7 @@ export interface PrintPageSpec {
 
 export interface SheetPagination {
   readonly printableArea: CellExtent;
+  readonly isEmpty?: boolean;
   readonly paperWidthPx: number;
   readonly paperHeightPx: number;
   readonly contentWidthPx: number;
@@ -789,10 +790,10 @@ function sheetUsedExtent(
 
   if (maxRow === 0 || maxCol === 0) return undefined;
   return {
-    row: minRow,
-    column: minCol,
-    rows: maxRow - minRow + 1,
-    columns: maxCol - minCol + 1,
+    row: 1,
+    column: 1,
+    rows: maxRow,
+    columns: maxCol,
   };
 }
 
@@ -886,10 +887,11 @@ export function computeSheetPagination(sheet: SheetDocument, options?: Paginatio
   const rowSizeAt = buildSizeLookup(sheet.rows, defaultRowH);
   const colSizeAt = buildSizeLookup(sheet.columns, defaultColW);
 
-  const printableArea: CellExtent = options?.rangeOverride
+  const resolvedArea = options?.rangeOverride
     ?? (!options?.ignorePrintArea ? setup.printArea : undefined)
-    ?? sheetUsedExtent(sheet, options?.workbook, rowSizeAt, colSizeAt)
-    ?? { row: 1, column: 1, rows: 1, columns: 1 };
+    ?? sheetUsedExtent(sheet, options?.workbook, rowSizeAt, colSizeAt);
+  const isEmpty = resolvedArea === undefined;
+  const printableArea: CellExtent = resolvedArea ?? { row: 1, column: 1, rows: 1, columns: 1 };
 
   const headingWidthPx = setup.sheetOptions.printHeadings ? 44 : 0;
   const headingHeightPx = setup.sheetOptions.printHeadings ? 24 : 0;
@@ -982,6 +984,7 @@ export function computeSheetPagination(sheet: SheetDocument, options?: Paginatio
 
   return {
     printableArea,
+    ...(isEmpty ? { isEmpty: true } : {}),
     paperWidthPx,
     paperHeightPx,
     contentWidthPx,

@@ -119,4 +119,24 @@ describe('workspace tab leases', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('validates and migrates General new-workbook preferences', () => {
+    const valid = migrateLegacyPreferences({
+      ...defaultWorkspacePreferences,
+      defaultFontFamily: 'Arial',
+      defaultFontSize: 14,
+      defaultSheetView: 'pageBreakPreview',
+      defaultSheetCount: 3,
+    });
+    expect(valid.defaultFontFamily).toBe('Arial');
+    expect(valid.defaultFontSize).toBe(14);
+    expect(valid.defaultSheetView).toBe('pageBreakPreview');
+    expect(valid.defaultSheetCount).toBe(3);
+
+    expect(() => migrateLegacyPreferences({ ...defaultWorkspacePreferences, defaultFontFamily: '' })).toThrow(LocalWorkspaceError);
+    expect(() => migrateLegacyPreferences({ ...defaultWorkspacePreferences, defaultFontSize: 4 })).toThrow(LocalWorkspaceError);
+    expect(() => migrateLegacyPreferences({ ...defaultWorkspacePreferences, defaultSheetView: 'grid' })).toThrow(LocalWorkspaceError);
+    expect(() => migrateLegacyPreferences({ ...defaultWorkspacePreferences, defaultSheetCount: 0 })).toThrow(LocalWorkspaceError);
+    expect(() => migrateLegacyPreferences({ ...defaultWorkspacePreferences, defaultSheetCount: 256 })).toThrow(LocalWorkspaceError);
+  });
 });

@@ -107,7 +107,7 @@ import { CsvExportDialog } from '../features/files/CsvExportDialog';
 import { CsvImportDialog } from '../features/files/CsvImportDialog';
 import { FileBackstage, type FileAction } from '../features/files/FileBackstage';
 import { FileMessageDialog, OptionsDialog, RecoveryDialog, RemoveWorkspaceDialog, SaveAsDialog, UnsavedChangesDialog,
-  XlsxReportDialog, type OptionsApplyPayload, type ReplacementChoice, type ReportChoice } from '../features/files/FileDialogs';
+  XlsxReportDialog, type OptionsApplyPayload, type OptionsCategory, type ReplacementChoice, type ReportChoice } from '../features/files/FileDialogs';
 import {
   applyNames, applyTableStyleAndClearFormatting, changeTableDesign, createCustomTableStyle, createNamesFromSelection, createTable, defineName, deleteCustomTableStyle, deleteNames, deleteTableSelection, setDefaultTableStyle,
   nextTableName, parseNameExtent, pasteNameList, refersTo, renameTable, resizeTable, selectionHasHeaders,
@@ -363,7 +363,7 @@ import { WorkbookSession, type SetCellsCommand, type StructureCommand, type Work
 import type { Axis } from '../core/axis-edit';
 import type { NativeFunction } from '../calculation/formula-functions';
 import { NativeScheduler, type CalculationMode, type CalculationStatus } from '../calculation/native-scheduler';
-import { documentLimits, findCell, findReferencedCell, newWorkbook, resolvedCellStyle, worksheetViewport, type CellBorder, type CellExtent, type CellReference, type CellStyle, type Coordinate, type DocumentId, type SheetDocument, type WorkbookDocument } from '../core/workbook';
+import { defaultWorkbookFontFamily, defaultWorkbookFontSize, defaultWorkbookSheetCount, documentLimits, findCell, findReferencedCell, newWorkbook, resolvedCellStyle, worksheetViewport, type CellBorder, type CellExtent, type CellReference, type CellStyle, type Coordinate, type DocumentId, type NewWorkbookOptions, type SheetDocument, type WorkbookDocument } from '../core/workbook';
 import { requireDocument } from '../core/workbook-validation';
 import {
   findCircularReferences,
@@ -580,6 +580,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const [replacementPrompt, setReplacementPrompt] = useState(false);
   const replacementResolver = useRef<((choice: ReplacementChoice) => void) | undefined>(undefined);
   const [optionsOpen, setOptionsOpen] = useState(false);
+  const [optionsInitialCategory, setOptionsInitialCategory] = useState<OptionsCategory>('general');
   const optionsResolver = useRef<((options: OptionsApplyPayload | null) => void) | undefined>(undefined);
   const [saveAsOpen, setSaveAsOpen] = useState(false);
   const [saveNamePurpose, setSaveNamePurpose] = useState<'browser-save' | 'local-save-as'>('local-save-as');
@@ -1071,7 +1072,6 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         ]);
         if (!live) return;
         setPreferences(loadedPreferences);
-        setView({ ...loadedPreferences.view, workbookView: 'normal' });
         setSearchHistory(loadedPreferences.searchHistory);
         setSearchLook(loadedPreferences.searchLook);
         setRecentWorkbooks(recent);
@@ -1081,6 +1081,27 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           return;
         }
         const recovery = initialWorkbook ? undefined : recoveries[0];
+        const hasNewWorkbookDefaults = Boolean(
+          (loadedPreferences.defaultFontFamily && loadedPreferences.defaultFontFamily !== defaultWorkbookFontFamily) ||
+          (loadedPreferences.defaultFontSize !== undefined && loadedPreferences.defaultFontSize !== defaultWorkbookFontSize) ||
+          (loadedPreferences.defaultSheetView && loadedPreferences.defaultSheetView !== 'normal') ||
+          (loadedPreferences.defaultSheetCount !== undefined && loadedPreferences.defaultSheetCount !== defaultWorkbookSheetCount),
+        );
+        if (!initialWorkbook && !recovery && session.capture().authoredRevision === 0 && hasNewWorkbookDefaults) {
+          const freshDoc = {
+            ...newWorkbook(makeId, newWorkbookOptionsFromPreferences(loadedPreferences)),
+            id: blankId,
+          };
+          const basis = session.capture();
+          if (session.tryAdopt(basis, freshDoc, true)) {
+            resetWorkbookUi(freshDoc);
+          }
+          const initialSheet = freshDoc.sheets.find(item => !item.hidden) ?? freshDoc.sheets[0];
+          const initialViewMode = initialSheet?.pageSetup?.viewMode ?? 'normal';
+          setView({ ...loadedPreferences.view, workbookView: initialViewMode });
+        } else {
+          setView({ ...loadedPreferences.view, workbookView: 'normal' });
+        }
         if (recovery) {
           if (!await acquireRecoveryLease(lease, recovery.workbookId)) {
             setFileMessage({ title: 'Recovery already open', message: 'This workbook is open in another tab. That tab owns the recovery copy; your current workbook was kept.' });
@@ -1235,9 +1256,19 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     resolve?.(name);
   }
 
-  function askOptions(): Promise<OptionsApplyPayload | null> {
+  function newWorkbookOptionsFromPreferences(prefs: LocalWorkspacePreferences): NewWorkbookOptions {
+    return {
+      defaultFontFamily: prefs.defaultFontFamily ?? defaultWorkbookFontFamily,
+      defaultFontSize: prefs.defaultFontSize ?? defaultWorkbookFontSize,
+      defaultSheetView: prefs.defaultSheetView ?? 'normal',
+      sheetCount: prefs.defaultSheetCount ?? defaultWorkbookSheetCount,
+    };
+  }
+
+  function askOptions(initialCategory: OptionsCategory = 'general'): Promise<OptionsApplyPayload | null> {
     return new Promise(resolve => {
       optionsResolver.current = resolve;
+      setOptionsInitialCategory(initialCategory);
       setOptionsOpen(true);
     });
   }
@@ -1659,7 +1690,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   async function createBlankWorkbook(keepBackstage = false) {
     const oldId = session.active.id;
     if (!await confirmReplacement()) return;
-    const document = newWorkbook(makeId);
+    const document = newWorkbook(makeId, newWorkbookOptionsFromPreferences(preferences));
     const lease = workspaceLease.current!;
     if (!await lease.switchTo(document.id)) throw new WorkspaceConflictError(document.id);
     const basis = session.capture();
@@ -1822,12 +1853,12 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     }
     if (action === 'options') {
       if (root.current?.querySelector('dialog[open]')) return;
-      const options = await askOptions();
+      const options = await askOptions('general');
       if (options) {
         scheduler.current?.setMode(options.nativeCalculation);
         pythonExecution.setAutomatic(options.pythonCalculation === 'automatic');
         setPreferences(current => ({ ...current, ...options }));
-        setFileStatus('Calculation preferences saved.');
+        setFileStatus('Preferences saved.');
       }
       return;
     }
@@ -6007,7 +6038,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           return;
         }
       }
-      const nextSize = stepFontSizeValue(activeStyle?.fontSize ?? 11, direction);
+      const nextSize = stepFontSizeValue(activeStyle?.fontSize ?? snapshot.document.defaultFontSize ?? defaultWorkbookFontSize, direction);
       applyStyleCommand(formatStyles(basis, ranges(), { fontSize: nextSize }));
       scheduleFocusGrid();
     } catch (error) { editing.reject(error); }
@@ -6096,7 +6127,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   function performStructure(action: StructureAction, target: StructureTarget, captured: WorkbookSnapshot, input?: StructureInput) {
     const basis = currentAuthoredBasis(captured);
     if (action.endsWith('-sheet')) {
-      const change = action === 'insert-sheet' ? { kind: 'add', after: false } as const :
+      const change = action === 'insert-sheet' ? { kind: 'add', after: false, ...(preferences.defaultSheetView ? { viewMode: preferences.defaultSheetView } : {}) } as const :
         action === 'delete-sheet' ? { kind: 'delete' } as const :
         action === 'hide-sheet' ? { kind: 'hide' } as const :
         action === 'unhide-sheet' ? { kind: 'unhide' } as const :
@@ -6127,7 +6158,10 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       for (let index = Math.min(...indexes) - 1; hidden.has(index); index--) indexes.push(index);
       for (let index = Math.max(...indexes) + 1; hidden.has(index); index++) indexes.push(index);
     }
-    const patches = action.startsWith('fit-') ? fitDimensions(source, axis, indexes, view.showFormulas, separator) : indexes.map(index => ({
+    const patches = action.startsWith('fit-') ? fitDimensions(source, axis, indexes, view.showFormulas, separator,
+      snapshot.document.defaultFontFamily !== undefined || snapshot.document.defaultFontSize !== undefined
+        ? { fontFamily: snapshot.document.defaultFontFamily, fontSize: snapshot.document.defaultFontSize }
+        : undefined) : indexes.map(index => ({
       index, ...(action.startsWith('size-') ? { size: input!.size } : { hidden: action.startsWith('hide-') }),
     }));
     applyStructure(basis, changeDimensions(basis, target.id, axis, patches));
@@ -7589,7 +7623,15 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   function handleOpenOptionsDialog() {
     setErrorCheckingOpen(false);
     requestAnimationFrame(() => {
-      void runFileAction('options');
+      if (root.current?.querySelector('dialog[open]')) return;
+      void askOptions('formulas').then(options => {
+        if (options) {
+          scheduler.current?.setMode(options.nativeCalculation);
+          pythonExecution.setAutomatic(options.pythonCalculation === 'automatic');
+          setPreferences(current => ({ ...current, ...options }));
+          setFileStatus('Preferences saved.');
+        }
+      });
     });
   }
 
@@ -8486,7 +8528,10 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
 
       <Ribbon inert={backstageOpen || !!workspaceConflict} fileBackstageOpen={backstageOpen} onFileBackstage={ribbonHandlers.onFileBackstage} onFocusGrid={ribbonHandlers.onFocusGrid}
         onAlign={ribbonHandlers.onAlign} onMerge={ribbonHandlers.onMerge} merged={activeMerged} borders={ribbonBorders}
-        getCell={getActiveCell} style={ribbonStyle} fontMixed={ribbonFontMixed} onNumberFormat={ribbonHandlers.onNumberFormat} onAppearance={ribbonHandlers.onAppearance}
+        getCell={getActiveCell} style={ribbonStyle} fontMixed={ribbonFontMixed}
+        defaultFontFamily={snapshot.document.defaultFontFamily}
+        defaultFontSize={snapshot.document.defaultFontSize}
+        onNumberFormat={ribbonHandlers.onNumberFormat} onAppearance={ribbonHandlers.onAppearance}
         onStepFontSize={ribbonHandlers.onStepFontSize} onAppearanceError={ribbonHandlers.onAppearanceError} onFormatDialog={ribbonHandlers.onFormatDialog}
         painter={painterMode} onPainter={ribbonHandlers.onPainter} view={view} onView={ribbonHandlers.onView}
         onEdit={ribbonHandlers.onEdit} hasRichClipboard={editing.clipboardRange !== null} canPaste={editing.canPaste} onPasteSpecial={ribbonHandlers.onPasteSpecial} onStructure={ribbonHandlers.onStructure}
@@ -8704,6 +8749,9 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             workbookView={view.workbookView}
             workbookTheme={session.active.theme}
             customTableStyles={session.active.customTableStyles}
+            defaultFont={snapshot.document.defaultFontFamily !== undefined || snapshot.document.defaultFontSize !== undefined
+              ? { fontFamily: snapshot.document.defaultFontFamily, fontSize: snapshot.document.defaultFontSize }
+              : undefined}
             onPageBreakDragCommit={(handle: PageBreakHandle, targetIndex: number) => {
               try {
                 if (!editing.commit()) return;
@@ -9263,7 +9311,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
                 ? activeSheetIdRef.current
                 : sheet.id;
               try {
-                const next = changeSheet(basis, currentSheetId, { kind: 'add', after: true }, makeId);
+                const next = changeSheet(basis, currentSheetId, { kind: 'add', after: true, ...(preferences.defaultSheetView ? { viewMode: preferences.defaultSheetView } : {}) }, makeId);
                 applyStructure(basis, next.command, next.active);
               } catch (error) { editing.reject(error); }
             }}>+</button>
@@ -9383,6 +9431,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       {replacementPrompt && <UnsavedChangesDialog name={activeFile.name} onChoice={chooseReplacement} />}
       {optionsOpen && <OptionsDialog
         preferences={preferences}
+        initialCategory={optionsInitialCategory}
         ignoredErrorCount={ignoredErrors.size}
         onResetIgnoredErrors={handleResetIgnoredErrors}
         onApply={finishOptions}
@@ -9670,7 +9719,10 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         const draftSheet = formatDraft.basis.document.sheets.find(item => item.id === formatDraft.cell.sheetId);
         const draftCell = findReferencedCell(snapshot.document, formatDraft.cell);
         const draftStyle = draftSheet ? resolvedCellStyle(draftSheet, formatDraft.cell, draftCell) : draftCell?.style;
-        return <FormatCellsDialog cell={draftCell} style={formatDraft.styleOverride ?? draftStyle} locale={locale}
+        return <FormatCellsDialog cell={draftCell} style={formatDraft.styleOverride ?? draftStyle}
+          defaultFontFamily={snapshot.document.defaultFontFamily ?? defaultWorkbookFontFamily}
+          defaultFontSize={snapshot.document.defaultFontSize ?? defaultWorkbookFontSize}
+          locale={locale}
           usedCodes={usedNumberCodes} initialTab={formatDraft.tab} borderEditor={borderEditor}
           mergeEnabled={formatDraft.ranges.length === 1} merged={formatDraft.ranges.length === 1 ?
             mergeState(draftSheet!, formatDraft.ranges[0]!) : undefined}
