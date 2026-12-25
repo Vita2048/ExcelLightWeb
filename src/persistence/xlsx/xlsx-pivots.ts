@@ -337,9 +337,22 @@ export function buildWorkbookPivotsExport(
       return `<cacheField name="${escapeAttribute(name)}" numFmtId="0">${sharedItemsXml}</cacheField>`;
     }).join('');
 
+    const locArea: CellExtent = pivot.extent ?? {
+      row: pivot.target.row,
+      column: pivot.target.column,
+      rows: 1,
+      columns: 1,
+    };
+    const targetSheet = document.sheets[targetSheetIndex]!;
+    const pivotEndRow = locArea.row + Math.max(1, locArea.rows) - 1;
+    const hasCustomPivotRowHeights = targetSheet.rows.some(
+      r => r.size !== undefined && r.index >= locArea.row && r.index <= pivotEndRow,
+    );
+    const refreshOnLoadAttr = hasCustomPivotRowHeights ? '' : ' refreshOnLoad="1"';
+
     const cacheDefXml =
       '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
-      `<pivotCacheDefinition xmlns="${spreadsheetNamespace}" xmlns:r="${relationshipNamespace}" r:id="rId1" refreshOnLoad="1" createdVersion="6" refreshedVersion="6" minRefreshableVersion="3" recordCount="${recordCount}">` +
+      `<pivotCacheDefinition xmlns="${spreadsheetNamespace}" xmlns:r="${relationshipNamespace}" r:id="rId1"${refreshOnLoadAttr} createdVersion="6" refreshedVersion="6" minRefreshableVersion="3" recordCount="${recordCount}">` +
       `<cacheSource type="worksheet">${resolved.worksheetSourceXml}</cacheSource>` +
       `<cacheFields count="${fieldCount}">${cacheFieldsXml}</cacheFields>` +
       '</pivotCacheDefinition>';
@@ -367,16 +380,18 @@ export function buildWorkbookPivotsExport(
       '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
       `<pivotCacheRecords xmlns="${spreadsheetNamespace}" count="${recordCount}">${recordsXml}</pivotCacheRecords>`;
 
-    const locArea: CellExtent = pivot.extent ?? {
-      row: pivot.target.row,
-      column: pivot.target.column,
-      rows: 1,
-      columns: 1,
-    };
     const locRef = formatRef(locArea);
     const firstHeaderRow = 1;
     const firstDataRow = pivot.columns.length > 0 || pivot.values.length > 1 ? 2 : 1;
     const firstDataCol = pivot.rows.length > 0 ? 1 : 0;
+
+    const sortedItemIndicesByField = new Map<string, number[]>();
+    const compareSharedItems = (a: SharedItemValue, b: SharedItemValue, dir: 'asc' | 'desc'): number => {
+      const ka = sharedItemKey(a);
+      const kb = sharedItemKey(b);
+      const cmp = ka.localeCompare(kb, undefined, { numeric: true, sensitivity: 'base' });
+      return dir === 'desc' ? -cmp : cmp;
+    };
 
     const pivotFieldsXml = resolved.headers.map((name, idx) => {
       const rowField = pivot.rows.find(r => r.fieldName === name);
@@ -390,10 +405,9 @@ export function buildWorkbookPivotsExport(
       else if (isPage) attrs.push('axis="axisPage"');
       if (isData) attrs.push('dataField="1"');
       attrs.push('showAll="0"');
-      if (axisField?.sort?.direction === 'desc') {
-        attrs.push('sortType="descending"');
-      } else if (axisField?.sort?.direction === 'asc') {
-        attrs.push('sortType="ascending"');
+      if (axisField) {
+        const sortDir: 'asc' | 'desc' = axisField.sort?.direction === 'desc' ? 'desc' : 'asc';
+        attrs.push(`sortType="${sortDir === 'desc' ? 'descending' : 'ascending'}"`);
       }
       if (axisField?.subtotal === 'none') attrs.push('defaultSubtotal="0"');
       if (rowField && pivot.subtotals === 'bottom') attrs.push('subtotalTop="0"');
@@ -405,7 +419,13 @@ export function buildWorkbookPivotsExport(
       if (rowField || colField || isPage) {
         const items = fieldSharedItems[idx]!;
         const hiddenSet = hiddenItemsByField.get(name);
-        const itemEls = items.map((item, itemIdx) => {
+        const sortDir: 'asc' | 'desc' = axisField?.sort?.direction === 'desc' ? 'desc' : 'asc';
+        const orderedIndices = items
+          .map((_, itemIdx) => itemIdx)
+          .sort((ia, ib) => compareSharedItems(items[ia]!, items[ib]!, sortDir));
+        sortedItemIndicesByField.set(name, orderedIndices);
+        const itemEls = orderedIndices.map(itemIdx => {
+          const item = items[itemIdx]!;
           const hidden = hiddenSet?.has(sharedItemKey(item)) ? ' h="1"' : '';
           return `<item x="${itemIdx}"${hidden}/>`;
         });
@@ -414,6 +434,129 @@ export function buildWorkbookPivotsExport(
       }
       return `<pivotField ${attrs.join(' ')}/>`;
     }).join('');
+
+    const buildAxisItemsXml = (
+      tag: 'rowItems' | 'colItems',
+      axisFields: readonly { readonly fieldName: string; readonly subtotal?: string }[],
+      includeGrand: boolean,
+      subtotalsMode: PivotTableDocument['subtotals'],
+      trailingValueCount: number,
+    ): string => {
+      const itemsOut: string[] = [];
+      const emitX = (itemIdx: number) => (itemIdx === 0 ? '<x/>' : `<x v="${itemIdx}"/>`);
+
+      if (axisFields.length === 0) {
+        if (trailingValueCount > 1) {
+          for (let vi = 0; vi < trailingValueCount; vi++) {
+            itemsOut.push(`<i i="${vi}">${vi === 0 ? '<x/>' : `<x v="${vi}"/>`}</i>`);
+          }
+        } else if (includeGrand) {
+          itemsOut.push('<i t="grand"><x/></i>');
+        } else {
+          itemsOut.push('<i/>');
+        }
+        return `<${tag} count="${itemsOut.length}">${itemsOut.join('')}</${tag}>`;
+      }
+
+      const fieldIndices = axisFields
+        .map(f => ({ fieldName: f.fieldName, idx: fieldIndexByName.get(f.fieldName), subtotal: f.subtotal }))
+        .filter((e): e is { fieldName: string; idx: number; subtotal: string | undefined } => e.idx !== undefined);
+
+      if (fieldIndices.length === 0) {
+        itemsOut.push(includeGrand ? '<i t="grand"><x/></i>' : '<i/>');
+        return `<${tag} count="${itemsOut.length}">${itemsOut.join('')}</${tag}>`;
+      }
+
+      const visibleTuples: number[][] = [];
+      const seenTupleKeys = new Set<string>();
+      for (const rec of rawRecords) {
+        const tuple: number[] = [];
+        let hidden = false;
+        for (const f of fieldIndices) {
+          const val = rec[f.idx]!;
+          const key = sharedItemKey(val);
+          if (hiddenItemsByField.get(f.fieldName)?.has(key)) {
+            hidden = true;
+            break;
+          }
+          tuple.push(fieldSharedIndex[f.idx]!.get(key) ?? 0);
+        }
+        if (hidden) continue;
+        const tKey = tuple.join('\u0000');
+        if (!seenTupleKeys.has(tKey)) {
+          seenTupleKeys.add(tKey);
+          visibleTuples.push(tuple);
+        }
+      }
+
+      const rankMaps = fieldIndices.map(f => {
+        const order = sortedItemIndicesByField.get(f.fieldName) ?? [];
+        const map = new Map<number, number>();
+        order.forEach((origIdx, pos) => map.set(origIdx, pos));
+        return map;
+      });
+      visibleTuples.sort((a, b) => {
+        for (let k = 0; k < fieldIndices.length; k++) {
+          const ra = rankMaps[k]!.get(a[k]!) ?? a[k]!;
+          const rb = rankMaps[k]!.get(b[k]!) ?? b[k]!;
+          if (ra !== rb) return ra - rb;
+        }
+        return 0;
+      });
+
+      const showTopSubtotals = tag === 'rowItems' && fieldIndices.length > 1 && subtotalsMode !== 'off' && subtotalsMode !== 'bottom';
+      const showBottomSubtotals = tag === 'rowItems' && fieldIndices.length > 1 && subtotalsMode === 'bottom';
+
+      const emitGroup = (depth: number, tuples: readonly number[][], prevPrefix: number[]) => {
+        if (tuples.length === 0) return;
+        const isLeaf = depth === fieldIndices.length - 1;
+        let gStart = 0;
+        while (gStart < tuples.length) {
+          const valIdx = tuples[gStart]![depth]!;
+          let gEnd = gStart + 1;
+          while (gEnd < tuples.length && tuples[gEnd]![depth] === valIdx) gEnd++;
+          const group = tuples.slice(gStart, gEnd);
+
+          let sharedPrefixLen = 0;
+          if (prevPrefix.length > 0) {
+            while (sharedPrefixLen < depth && prevPrefix[sharedPrefixLen] === tuples[gStart]![sharedPrefixLen]) {
+              sharedPrefixLen++;
+            }
+          }
+
+          if (isLeaf) {
+            const rAttr = sharedPrefixLen > 0 ? ` r="${sharedPrefixLen}"` : '';
+            const xs = tuples[gStart]!.slice(sharedPrefixLen).map(emitX).join('');
+            itemsOut.push(`<i${rAttr}>${xs}</i>`);
+            prevPrefix.splice(0, prevPrefix.length, ...tuples[gStart]!);
+          } else {
+            const fieldAllowsSubtotal = fieldIndices[depth]!.subtotal !== 'none';
+            if (showTopSubtotals && fieldAllowsSubtotal) {
+              const rAttr = sharedPrefixLen > 0 ? ` r="${sharedPrefixLen}"` : '';
+              const prefixSlice = tuples[gStart]!.slice(sharedPrefixLen, depth + 1);
+              itemsOut.push(`<i${rAttr}>${prefixSlice.map(emitX).join('')}</i>`);
+              prevPrefix.splice(0, prevPrefix.length, ...tuples[gStart]!.slice(0, depth + 1));
+            }
+            emitGroup(depth + 1, group, prevPrefix);
+            if (showBottomSubtotals && fieldAllowsSubtotal) {
+              const subPrefixSlice = tuples[gStart]!.slice(0, depth + 1);
+              itemsOut.push(`<i t="default">${subPrefixSlice.map(emitX).join('')}</i>`);
+              prevPrefix.splice(0, prevPrefix.length, ...subPrefixSlice);
+            }
+          }
+          gStart = gEnd;
+        }
+      };
+
+      const prevPrefix: number[] = [];
+      emitGroup(0, visibleTuples, prevPrefix);
+
+      if (includeGrand) {
+        itemsOut.push('<i t="grand"><x/></i>');
+      }
+      if (itemsOut.length === 0) itemsOut.push('<i/>');
+      return `<${tag} count="${itemsOut.length}">${itemsOut.join('')}</${tag}>`;
+    };
 
     const rowFieldEntries: string[] = [];
     for (const r of pivot.rows) {
@@ -492,7 +635,7 @@ export function buildWorkbookPivotsExport(
       'applyFontFormats="0"',
       'applyPatternFormats="0"',
       'applyAlignmentFormats="0"',
-      'applyWidthHeightFormats="1"',
+      'applyWidthHeightFormats="0"',
       'dataCaption="Values"',
       `compact="${isCompact ? '1' : '0'}"`,
       `compactData="${isCompact ? '1' : '0'}"`,
@@ -503,7 +646,7 @@ export function buildWorkbookPivotsExport(
       `showDrill="${pivot.showButtons === false ? '0' : '1'}"`,
       `showHeaders="${pivot.showFieldHeaders === false ? '0' : '1'}"`,
       `showDropZones="${pivot.showFieldHeaders === false ? '0' : '1'}"`,
-      `useAutoFormatting="${pivot.autoFitColumns === false ? '0' : '1'}"`,
+      `useAutoFormatting="${pivot.autoFitColumns === false || hasCustomPivotRowHeights ? '0' : '1'}"`,
       'updatedVersion="6"',
       'createdVersion="6"',
       'minRefreshableVersion="3"',
@@ -521,13 +664,30 @@ export function buildWorkbookPivotsExport(
       ` showColStripes="${pivot.styleOptions.bandedColumns ? '1' : '0'}"` +
       ' showLastColumn="1"/>';
 
+    const rowItemsXml = buildAxisItemsXml(
+      'rowItems',
+      pivot.rows,
+      pivot.grandTotals.rows,
+      pivot.subtotals,
+      pivot.valuesInRows ? pivot.values.length : 0,
+    );
+    const colItemsXml = buildAxisItemsXml(
+      'colItems',
+      pivot.columns,
+      pivot.grandTotals.columns,
+      'off',
+      !pivot.valuesInRows ? pivot.values.length : 0,
+    );
+
     const pivotXml =
       '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
       `<pivotTableDefinition ${defAttrs.join(' ')}>` +
       `<location ref="${locRef}" firstHeaderRow="${firstHeaderRow}" firstDataRow="${firstDataRow}" firstDataCol="${firstDataCol}"/>` +
       `<pivotFields count="${fieldCount}">${pivotFieldsXml}</pivotFields>` +
       rowFieldsXml +
+      rowItemsXml +
       colFieldsXml +
+      colItemsXml +
       pageFieldsXml +
       dataFieldsXml +
       styleInfoXml +

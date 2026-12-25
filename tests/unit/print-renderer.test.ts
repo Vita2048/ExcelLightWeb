@@ -278,6 +278,93 @@ describe('print-renderer pure helpers', () => {
       [30, 30], // AD
     ]);
   });
+
+  it('matches Excel A4 Portrait vertical row breaks on Dashboard (after row 42) and Pivot (after row 33)', () => {
+    const base = makeWorkbookWithSheets();
+    const ptToPx = (pt: number) => pt / 0.75;
+
+    const dashboard: SheetDocument = {
+      ...base.sheets[0]!,
+      name: 'Dashboard',
+      defaultRowHeight: ptToPx(14.5),
+      pageSetup: {
+        paperSize: 'a4',
+        orientation: 'portrait',
+        margins: { top: 0.74803149606299213, bottom: 0.74803149606299213, left: 0.70866141732283472, right: 0.70866141732283472, header: 0.31496062992125984, footer: 0.31496062992125984 },
+      },
+      rows: [
+        { index: 1, size: ptToPx(25.5), hidden: false },
+        { index: 5, size: ptToPx(22.5), hidden: false },
+        { index: 7, size: ptToPx(16), hidden: false },
+        { index: 9, size: ptToPx(19.5), hidden: false },
+        { index: 10, size: ptToPx(19.5), hidden: false },
+        { index: 11, size: ptToPx(19.5), hidden: false },
+        { index: 12, size: ptToPx(19.5), hidden: false },
+        { index: 16, size: ptToPx(51), hidden: false },
+        { index: 25, size: ptToPx(16), hidden: false },
+      ],
+      cells: [
+        { id: 'a1', row: 1, column: 1, content: { kind: 'text', value: 'Sales dashboard' } } as CellDocument,
+        { id: 'a50', row: 50, column: 1, content: { kind: 'text', value: 'Bottom' } } as CellDocument,
+      ],
+    };
+    const dashPagination = computeSheetPagination(dashboard);
+    expect(dashPagination.pages.map(p => [p.extent.row, p.extent.row + p.extent.rows - 1])).toEqual([
+      [1, 42],
+      [43, 50],
+    ]);
+
+    const pivot: SheetDocument = {
+      ...base.sheets[0]!,
+      name: 'Pivot',
+      defaultRowHeight: ptToPx(14.5),
+      pageSetup: {
+        paperSize: 'a4',
+        orientation: 'portrait',
+        margins: { top: 0.75, bottom: 0.75, left: 0.25, right: 0.25, header: 0.3, footer: 0.3 },
+      },
+      rows: [
+        { index: 1, size: ptToPx(18.5), hidden: false },
+        { index: 17, size: ptToPx(152), hidden: false },
+        { index: 18, size: ptToPx(70.5), hidden: false },
+      ],
+      cells: [
+        { id: 'a1', row: 1, column: 1, content: { kind: 'text', value: 'Revenue' } } as CellDocument,
+        { id: 'a40', row: 40, column: 1, content: { kind: 'text', value: 'Bottom' } } as CellDocument,
+      ],
+    };
+    const pivotPagination = computeSheetPagination(pivot);
+    expect(pivotPagination.pages.map(p => [p.extent.row, p.extent.rows])).toEqual([
+      [1, 34],
+      [35, 6],
+    ]);
+  });
+
+  it('pads ink stroke bottom bounds so strokes ending near a row edge extend printableArea to the next row', () => {
+    const base = makeWorkbookWithSheets();
+    const rowH = 20;
+    const sheet: SheetDocument = {
+      ...base.sheets[0]!,
+      defaultRowHeight: rowH,
+      cells: [{ id: 'a1', row: 1, column: 1, content: { kind: 'text', value: 'Top' } } as CellDocument],
+      inkStrokes: [
+        {
+          id: 'ink-1',
+          tool: 'pen',
+          colorRgb: '888888',
+          width: 2,
+          opacity: 1,
+          points: [
+            { x: 10, y: 10 },
+            // Ends 2 px from the bottom of row 38 (y = 38 * 20 - 2 = 758); 6 px pad crosses into row 39
+            { x: 50, y: 38 * rowH - 2 },
+          ],
+        },
+      ],
+    };
+    const pagination = computeSheetPagination(sheet);
+    expect(pagination.printableArea.row + pagination.printableArea.rows - 1).toBe(39);
+  });
 });
 
 describe('page break preview drag helpers and movePageBreak command', () => {

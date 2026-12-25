@@ -1433,12 +1433,38 @@ function readDrawingEffects(
   };
 }
 
+const ooxmlArtisticEffectMap: Readonly<Record<string, string>> = {
+  artisticMarker: 'marker',
+  artisticPencilGrayscale: 'pencil-grayscale',
+  artisticPencilSketch: 'pencil-sketch',
+  artisticLineDrawing: 'line-drawing',
+  artisticChalkSketch: 'chalk-sketch',
+  artisticPaintStrokes: 'paint-strokes',
+  artisticPaintBrush: 'paint-brush',
+  artisticGlowDiffused: 'glow-diffused',
+  artisticBlur: 'blur',
+  artisticLightScreen: 'light-screen',
+  artisticWatercolorSponge: 'watercolor-sponge',
+  artisticFilmGrain: 'film-grain',
+  artisticMosaicBubbles: 'mosaic-bubbles',
+  artisticGlass: 'glass',
+  artisticCement: 'cement',
+  artisticTexturizer: 'texturizer',
+  artisticCrisscrossEtching: 'crisscross-etching',
+  artisticPastelsSmooth: 'pastels-smooth',
+  artisticPlasticWrap: 'plastic-wrap',
+  artisticCutout: 'cutout',
+  artisticPhotocopy: 'photocopy',
+  artisticGlowEdges: 'glow-edges',
+};
+
 export function importDrawings(
   document: WorkbookDocument,
   sheetMetas: readonly ChartSheetMeta[],
   parts: ReadonlyMap<string, Uint8Array>,
   themeColors: readonly string[],
   makeId: IdFactory,
+  decodedWdpMedia?: ReadonlyMap<string, Uint8Array>,
 ): ImportDrawingsResult {
   const importedDrawingParts = new Set<string>();
   const importedMediaParts = new Set<string>();
@@ -1489,17 +1515,19 @@ export function importDrawings(
       importedMediaParts.add(partKey);
       return existing;
     }
-    const rawBytes = parts.get(partKey);
+    const decodedWdp = decodedWdpMedia?.get(partKey);
+    const rawBytes = decodedWdp ?? parts.get(partKey);
     if (!rawBytes) return undefined;
     const ext = partKey.split('.').pop() ?? '';
-    const mimeType = mimeForExtension(ext);
+    const mimeType = decodedWdp ? 'image/png' : mimeForExtension(ext);
     if (!mimeType) return undefined;
     if (existingMedia.length >= mediaLimits.maxMediaAssets) return undefined;
     try {
       const inspected = inspectMediaBytes(mimeType, rawBytes);
       const finalBytes = inspected.sanitizedBytes ?? rawBytes;
       const dataBase64 = encodeBase64Bytes(finalBytes);
-      const fileName = rel.target.split('/').pop()?.slice(0, 255);
+      const rawFileName = rel.target.split('/').pop();
+      const fileName = (decodedWdp && rawFileName ? rawFileName.replace(/\.(wdp|jxr|hdp)$/iu, '.png') : rawFileName)?.slice(0, 255);
       const asset: MediaAsset = {
         id: makeId(),
         mimeType,
@@ -1520,7 +1548,13 @@ export function importDrawings(
   const resolveBlipAsset = (
     blipFillEl: Element | undefined,
     relMap: ReadonlyMap<string, DrawingRel>,
-  ): { readonly asset?: MediaAsset; readonly alpha?: number; readonly attempted: boolean } => {
+  ): {
+    readonly asset?: MediaAsset;
+    readonly originalAsset?: MediaAsset;
+    readonly artisticEffect?: string;
+    readonly alpha?: number;
+    readonly attempted: boolean;
+  } => {
     if (!blipFillEl) return { attempted: false };
     const blip = firstChild(blipFillEl, 'blip');
     if (!blip) return { attempted: false };
@@ -1531,6 +1565,24 @@ export function importDrawings(
     const svgBlip = descendantElements(blip, 'svgBlip')[0];
     const svgRid = relIdAttr(svgBlip, 'embed');
     const fallbackRid = relIdAttr(blip, 'embed');
+    const imgLayer = descendantElements(blip, 'imgLayer')[0];
+    const imgLayerRid = relIdAttr(imgLayer, 'embed');
+    const originalAsset = imgLayerRid && imgLayerRid !== fallbackRid
+      ? resolveMediaAsset(imgLayerRid, relMap)
+      : undefined;
+    let artisticEffect: string | undefined;
+    if (imgLayer) {
+      for (const imgEffect of descendantElements(imgLayer, 'imgEffect')) {
+        for (const child of childElements(imgEffect)) {
+          const mapped = child.localName ? ooxmlArtisticEffectMap[child.localName] : undefined;
+          if (mapped) {
+            artisticEffect = mapped;
+            break;
+          }
+        }
+        if (artisticEffect) break;
+      }
+    }
 
     if (svgRid) {
       const svgAsset = resolveMediaAsset(svgRid, relMap);
@@ -1540,12 +1592,32 @@ export function importDrawings(
           const fbRel = relMap.get(fallbackRid);
           if (fbRel && !fbRel.external) importedMediaParts.add(fbRel.target.toLowerCase());
         }
-        return { asset: svgAsset, ...(alpha !== undefined && { alpha }), attempted: true };
+        return {
+          asset: svgAsset,
+          ...(originalAsset && { originalAsset }),
+          ...(artisticEffect && { artisticEffect }),
+          ...(alpha !== undefined && { alpha }),
+          attempted: true,
+        };
       }
     }
     if (fallbackRid) {
       const asset = resolveMediaAsset(fallbackRid, relMap);
-      return { ...(asset && { asset }), ...(alpha !== undefined && { alpha }), attempted: true };
+      return {
+        ...(asset && { asset }),
+        ...(originalAsset && { originalAsset }),
+        ...(artisticEffect && { artisticEffect }),
+        ...(alpha !== undefined && { alpha }),
+        attempted: true,
+      };
+    }
+    if (originalAsset) {
+      return {
+        asset: originalAsset,
+        ...(artisticEffect && { artisticEffect }),
+        ...(alpha !== undefined && { alpha }),
+        attempted: true,
+      };
     }
     return { attempted: false };
   };
@@ -1616,7 +1688,7 @@ export function importDrawings(
           const spPr = firstChild(node, 'spPr');
           if (!spPr || !blipFill) return false;
 
-          const { asset, alpha, attempted } = resolveBlipAsset(blipFill, relMap);
+          const { asset, originalAsset, artisticEffect, alpha, attempted } = resolveBlipAsset(blipFill, relMap);
           if (!asset) {
             if (attempted) return false;
             return false;
@@ -1683,11 +1755,13 @@ export function importDrawings(
             id: makeId(),
             name: ensureUniqueName(attr(cNvPr, 'name'), 'Picture'),
             mediaId: asset.id,
+            ...(originalAsset && originalAsset.id !== asset.id && { originalMediaId: originalAsset.id }),
             placement,
             ...(lockAspectRatio !== undefined && { lockAspectRatio }),
             ...(crop && { crop }),
             ...(border && { border }),
             ...(alpha !== undefined && alpha < 1 && { opacity: alpha }),
+            ...(artisticEffect && { adjustments: { artisticEffect } }),
             ...(fx.effects && { effects: fx.effects }),
             ...(altText && { altText }),
             ...(hyperlink && { hyperlink }),

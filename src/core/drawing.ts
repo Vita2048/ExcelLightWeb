@@ -123,6 +123,7 @@ export interface PictureObject {
   readonly id: DocumentId;
   readonly name: string;
   readonly mediaId: DocumentId;
+  readonly originalMediaId?: DocumentId;
   readonly placement: DrawingPlacement;
   readonly inCell?: boolean;
   readonly lockAspectRatio?: boolean;
@@ -311,8 +312,10 @@ export function pruneUnreferencedMedia(
   if (!drawings || drawings.length === 0) return undefined;
   const usedIds = new Set<DocumentId>();
   for (const item of drawings) {
-    if (item.kind === 'picture') usedIds.add(item.mediaId);
-    else if (item.kind === 'shape' && item.fill?.kind === 'picture' && item.fill.mediaId) {
+    if (item.kind === 'picture') {
+      usedIds.add(item.mediaId);
+      if (item.originalMediaId) usedIds.add(item.originalMediaId);
+    } else if (item.kind === 'shape' && item.fill?.kind === 'picture' && item.fill.mediaId) {
       usedIds.add(item.fill.mediaId);
     }
   }

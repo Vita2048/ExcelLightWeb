@@ -429,7 +429,7 @@ export const pictureStylePresets: readonly PictureStyleGalleryItem[] = [
   },
 ];
 
-export function buildFilterString(adjustments?: PictureAdjustments): string {
+export function buildFilterString(adjustments?: PictureAdjustments, skipArtisticFilter = false): string {
   if (!adjustments) return '';
   const parts: string[] = [];
   if (adjustments.sharpness !== undefined && adjustments.sharpness !== 0) {
@@ -463,7 +463,7 @@ export function buildFilterString(adjustments?: PictureAdjustments): string {
     const preset = recolorPresets.find(r => r.id === adjustments.recolor);
     if (preset?.filter) parts.push(preset.filter);
   }
-  if (adjustments.artisticEffect && adjustments.artisticEffect !== 'none') {
+  if (!skipArtisticFilter && adjustments.artisticEffect && adjustments.artisticEffect !== 'none') {
     const preset = artisticEffectPresets.find(a => a.id === adjustments.artisticEffect);
     if (preset?.filter) parts.push(preset.filter);
   }
@@ -479,9 +479,9 @@ export interface PictureVisualStyles {
   readonly borderRadius?: string;
 }
 
-export function buildPictureVisualStyles(picture: Pick<PictureObject, 'adjustments' | 'effects'>): PictureVisualStyles {
+export function buildPictureVisualStyles(picture: Pick<PictureObject, 'adjustments' | 'effects' | 'originalMediaId'>): PictureVisualStyles {
   const fx = picture.effects;
-  const imgFilter = buildFilterString(picture.adjustments);
+  const imgFilter = buildFilterString(picture.adjustments, Boolean(picture.originalMediaId));
 
   const shadows: string[] = [];
   if (fx?.shadow && fx.shadow !== 'none') {

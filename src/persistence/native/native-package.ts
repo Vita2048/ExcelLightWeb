@@ -1361,7 +1361,7 @@ function readDrawingObject(raw: unknown): DrawingObject {
   }
   rejectUnknown(
     obj,
-    'kind', 'id', 'name', 'mediaId', 'placement', 'inCell', 'lockAspectRatio', 'crop', 'border', 'opacity', 'altText', 'decorative', 'hyperlink', 'adjustments', 'effects', 'groupId', 'hidden',
+    'kind', 'id', 'name', 'mediaId', 'originalMediaId', 'placement', 'inCell', 'lockAspectRatio', 'crop', 'border', 'opacity', 'altText', 'decorative', 'hyperlink', 'adjustments', 'effects', 'groupId', 'hidden',
   );
 
   let crop: PictureCrop | undefined;
@@ -1400,6 +1400,7 @@ function readDrawingObject(raw: unknown): DrawingObject {
     id,
     name,
     mediaId: requireGuid(requireProperty(obj, 'mediaId'), 'drawing.mediaId'),
+    ...(Object.hasOwn(obj, 'originalMediaId') ? { originalMediaId: requireGuid(obj.originalMediaId, 'drawing.originalMediaId') } : {}),
     placement,
     ...(Object.hasOwn(obj, 'inCell') ? { inCell: requireBool(obj.inCell, 'inCell') } : {}),
     ...(Object.hasOwn(obj, 'lockAspectRatio') ? { lockAspectRatio: requireBool(obj.lockAspectRatio, 'lockAspectRatio') } : {}),

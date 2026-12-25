@@ -87,6 +87,7 @@ describe('XLSX export parity: Live PivotTables & PivotCaches', () => {
     expect(parts.get('xl/pivotCache/pivotCacheDefinition1.xml')).toContain('refreshOnLoad="1"');
 
     const ptXml = parts.get('xl/pivotTables/pivotTable1.xml')!;
+    expect(ptXml).toContain('applyWidthHeightFormats="0"');
     expect(ptXml).toContain('compact="0"');
     expect(ptXml).toContain('outline="0"');
     expect(ptXml).toContain('showDataAs="percentOfTotal"');
@@ -196,5 +197,85 @@ describe('XLSX export parity: Live PivotTables & PivotCaches', () => {
     expect(cacheXml).toContain('<cacheField name="Units" numFmtId="0"><sharedItems containsSemiMixedTypes="0" containsString="0" containsNumber="1" containsInteger="1" minValue="2" maxValue="5"/></cacheField>');
     expect(cacheXml).toContain('<cacheField name="Price" numFmtId="0"><sharedItems containsSemiMixedTypes="0" containsString="0" containsNumber="1" minValue="19.5" maxValue="20.25"/></cacheField>');
     expect(cacheXml).toContain('<cacheField name="Note" numFmtId="0"><sharedItems containsBlank="1"/></cacheField>');
+  });
+
+  it('sets useAutoFormatting="0" and applyWidthHeightFormats="0" when custom row heights overlap the pivot range', async () => {
+    const makeId = makeGuidFactory();
+    const base = newWorkbook(makeId);
+    const sheetId = base.sheets[0]!.id;
+    const doc: WorkbookDocument = {
+      ...base,
+      sheets: [{
+        ...base.sheets[0]!,
+        name: 'Orders',
+        rows: [{ index: 2, size: 120, hidden: false }],
+        cells: [
+          { id: makeId(), row: 1, column: 1, content: { kind: 'text', value: 'Product' } },
+          { id: makeId(), row: 1, column: 2, content: { kind: 'text', value: 'Units' } },
+          { id: makeId(), row: 2, column: 1, content: { kind: 'text', value: 'Chair' } },
+          { id: makeId(), row: 2, column: 2, content: { kind: 'number', value: 5 } },
+        ],
+      }],
+    };
+    const session = new WorkbookSession(doc, { makeId });
+    session.execute(createPivotTable(session.capture(), {
+      source: { kind: 'range', area: { sheetId, row: 1, column: 1, rows: 2, columns: 2 } },
+      target: { sheetId, row: 1, column: 5 },
+      rows: [{ fieldName: 'Product' }],
+      values: [{ id: makeId(), fieldName: 'Units', aggregation: 'sum' }],
+    }, makeId));
+
+    const { blob } = await writeXlsx(session.active);
+    const parts = await partsOf(blob);
+    const cacheXml = parts.get('xl/pivotCache/pivotCacheDefinition1.xml')!;
+    expect(cacheXml).not.toContain('refreshOnLoad="1"');
+    const ptXml = parts.get('xl/pivotTables/pivotTable1.xml')!;
+    expect(ptXml).toContain('applyWidthHeightFormats="0"');
+    expect(ptXml).toContain('useAutoFormatting="0"');
+  });
+
+  it('emits sorted <pivotField> items plus valid <rowItems> and <colItems> matching Excel layout', async () => {
+    const makeId = makeGuidFactory();
+    const base = newWorkbook(makeId);
+    const sheetId = base.sheets[0]!.id;
+    const doc: WorkbookDocument = {
+      ...base,
+      sheets: [{
+        ...base.sheets[0]!,
+        name: 'Orders',
+        cells: [
+          { id: makeId(), row: 1, column: 1, content: { kind: 'text', value: 'Category' } },
+          { id: makeId(), row: 1, column: 2, content: { kind: 'text', value: 'Region' } },
+          { id: makeId(), row: 1, column: 3, content: { kind: 'text', value: 'Revenue' } },
+          // Deliberately unsorted source order: Stationery -> Furniture -> Accessories
+          { id: makeId(), row: 2, column: 1, content: { kind: 'text', value: 'Stationery' } },
+          { id: makeId(), row: 2, column: 2, content: { kind: 'text', value: 'West' } },
+          { id: makeId(), row: 2, column: 3, content: { kind: 'number', value: 100 } },
+          { id: makeId(), row: 3, column: 1, content: { kind: 'text', value: 'Furniture' } },
+          { id: makeId(), row: 3, column: 2, content: { kind: 'text', value: 'East' } },
+          { id: makeId(), row: 3, column: 3, content: { kind: 'number', value: 200 } },
+          { id: makeId(), row: 4, column: 1, content: { kind: 'text', value: 'Accessories' } },
+          { id: makeId(), row: 4, column: 2, content: { kind: 'text', value: 'North' } },
+          { id: makeId(), row: 4, column: 3, content: { kind: 'number', value: 300 } },
+        ],
+      }],
+    };
+    const session = new WorkbookSession(doc, { makeId });
+    session.execute(createPivotTable(session.capture(), {
+      source: { kind: 'range', area: { sheetId, row: 1, column: 1, rows: 4, columns: 3 } },
+      target: { sheetId, row: 1, column: 6 },
+      rows: [{ fieldName: 'Category' }],
+      columns: [{ fieldName: 'Region' }],
+      values: [{ id: makeId(), fieldName: 'Revenue', aggregation: 'sum' }],
+    }, makeId));
+
+    const { blob } = await writeXlsx(session.active);
+    const parts = await partsOf(blob);
+    const ptXml = parts.get('xl/pivotTables/pivotTable1.xml')!;
+    // sharedItems indices are 0=Stationery, 1=Furniture, 2=Accessories; sorted ascending => 2, 1, 0
+    expect(ptXml).toContain('<item x="2"/><item x="1"/><item x="0"/><item t="default"/>');
+    expect(ptXml).toContain('<rowItems count="4"><i><x v="2"/></i><i><x v="1"/></i><i><x/></i><i t="grand"><x/></i></rowItems>');
+    expect(ptXml).toContain('<colItems count="4">');
+    expect(ptXml).toContain('sortType="ascending"');
   });
 });

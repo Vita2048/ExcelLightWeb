@@ -1706,12 +1706,30 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
     importedDrawingParts: chartDrawingParts,
     hasUnsupportedCharts,
   } = importCharts(withPivotsDoc, sheetMetas, parts, makeId);
+  const wdpEntries = entries.filter(name => /^xl\/media\/.+\.(wdp|jxr|hdp)$/iu.test(name));
+  let decodedWdpMedia: Map<string, Uint8Array> | undefined;
+  if (wdpEntries.length > 0) {
+    try {
+      const { decodeJxrToPngBytes } = await import('../media/jxr-decoder');
+      const map = new Map<string, Uint8Array>();
+      for (const name of wdpEntries) {
+        const key = name.toLowerCase();
+        const raw = parts.get(key);
+        if (!raw) continue;
+        const png = await decodeJxrToPngBytes(raw);
+        if (png) map.set(key, png);
+      }
+      if (map.size > 0) decodedWdpMedia = map;
+    } catch {
+      // Leave decodedWdpMedia undefined so unsupported-media reporting falls through cleanly.
+    }
+  }
   const {
     document,
     importedDrawingParts: shapeDrawingParts,
     importedMediaParts,
     hasUnsupportedDrawings,
-  } = importDrawings(withChartsDoc, sheetMetas, parts, themeColors, makeId);
+  } = importDrawings(withChartsDoc, sheetMetas, parts, themeColors, makeId, decodedWdpMedia);
   const importedDrawingParts = new Set([...chartDrawingParts, ...shapeDrawingParts]);
 
   if (entries.some(name => tablePart.test(name) && !importedTableParts.has(name.toLowerCase()))) {

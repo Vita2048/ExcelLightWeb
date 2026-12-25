@@ -773,10 +773,11 @@ function sheetUsedExtent(
       if (pt.x > sMaxX) sMaxX = pt.x;
       if (pt.y > sMaxY) sMaxY = pt.y;
     }
+    const strokePad = Math.max(6, stroke.width / 2);
     const r1 = axisIndexAtOffset(sMinY, rowSizeAt, 1_048_576);
     const c1 = axisIndexAtOffset(sMinX, colSizeAt, 16_384);
-    const r2 = axisIndexAtOffset(sMaxY, rowSizeAt, 1_048_576);
-    const c2 = axisIndexAtOffset(sMaxX, colSizeAt, 16_384);
+    const r2 = axisIndexAtOffset(sMaxY + strokePad, rowSizeAt, 1_048_576);
+    const c2 = axisIndexAtOffset(sMaxX + strokePad, colSizeAt, 16_384);
     include(r1, c1, Math.max(r1, r2), Math.max(c1, c2));
   }
 
@@ -861,6 +862,8 @@ function sumRange(start: number, end: number, sizeAt: (index: number) => number)
 
 /** Excel prints 96-DPI screen columns ~5% wider than nominal screen px due to printer font/padding metrics. */
 const excelPrintColumnOverhead = 1.05;
+/** Excel prints 96-DPI screen rows ~5% taller than nominal screen px due to printer line/gridline rounding. */
+const excelPrintRowOverhead = 1.05;
 
 /**
  * Pure pagination engine for worksheet print preview, Page Break Preview, and printing.
@@ -890,7 +893,7 @@ export function computeSheetPagination(sheet: SheetDocument, options?: Paginatio
     scale = Math.max(pageSetupLimits.minScale, Math.min(pageSetupLimits.maxScale, setup.scaleMode.percent)) / 100;
   } else {
     const totalW = sumRange(printableArea.column, printableArea.column + printableArea.columns - 1, colSizeAt) * excelPrintColumnOverhead + headingWidthPx;
-    const totalH = sumRange(printableArea.row, printableArea.row + printableArea.rows - 1, rowSizeAt) + headingHeightPx;
+    const totalH = sumRange(printableArea.row, printableArea.row + printableArea.rows - 1, rowSizeAt) * excelPrintRowOverhead + headingHeightPx;
     let fitScale = 1;
     if (setup.scaleMode.width > 0 && totalW > 0) {
       const targetW = contentWidthPx * setup.scaleMode.width;
@@ -904,7 +907,7 @@ export function computeSheetPagination(sheet: SheetDocument, options?: Paginatio
   }
 
   const pageContentW = Math.max(1, (contentWidthPx / scale - headingWidthPx) / excelPrintColumnOverhead);
-  const pageContentH = Math.max(1, contentHeightPx / scale - headingHeightPx);
+  const pageContentH = Math.max(1, (contentHeightPx / scale - headingHeightPx) / excelPrintRowOverhead);
 
   const repeatRows = setup.printTitles?.repeatRows;
   const repeatColumns = setup.printTitles?.repeatColumns;

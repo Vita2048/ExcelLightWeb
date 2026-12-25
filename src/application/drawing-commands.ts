@@ -366,6 +366,15 @@ export function updatePictureStyle(
     else next.decorative = true;
   }
   if (patch.adjustments !== undefined) {
+    const replacingBakedArtistic = Boolean(current.originalMediaId) && (
+      patch.adjustments === null ||
+      (Object.hasOwn(patch.adjustments, 'artisticEffect') &&
+        patch.adjustments.artisticEffect !== current.adjustments?.artisticEffect)
+    );
+    if (replacingBakedArtistic && current.originalMediaId) {
+      next.mediaId = current.originalMediaId;
+      delete next.originalMediaId;
+    }
     if (patch.adjustments === null || Object.values(patch.adjustments).every(v => v === undefined)) {
       delete next.adjustments;
     } else {
@@ -403,6 +412,7 @@ export function resetPicture(
   requireDocument(current && current.kind === 'picture', 'Picture no longer exists.');
 
   const {
+    originalMediaId: _originalMediaId,
     crop: _crop,
     border: _border,
     opacity: _opacity,
@@ -410,11 +420,12 @@ export function resetPicture(
     effects: _effects,
     ...restPicture
   } = current;
+  const restoredMediaId = current.originalMediaId ?? current.mediaId;
   const { rotation: _rot, flipH: _flipH, flipV: _flipV, ...restPlacement } = current.placement;
   let nextPlacement: DrawingPlacement = restPlacement;
 
   if (resetSize) {
-    const asset = (basis.document.media ?? []).find(item => item.id === current.mediaId);
+    const asset = (basis.document.media ?? []).find(item => item.id === restoredMediaId);
     requireDocument(asset, 'Picture media asset is missing.');
     const scale = Math.min(1, 4096 / Math.max(1, asset.width), 4096 / Math.max(1, asset.height));
     nextPlacement = {
@@ -426,6 +437,7 @@ export function resetPicture(
 
   const updated: PictureObject = {
     ...restPicture,
+    mediaId: restoredMediaId,
     placement: nextPlacement,
   };
   return {

@@ -1999,6 +1999,10 @@ function validateMediaAndDrawings(document: WorkbookDocument, addId: (id: Docume
 
     if (drawing.kind === 'picture') {
       requireDocument(mediaIds.has(drawing.mediaId), 'Picture references a missing media asset.');
+      if (drawing.originalMediaId !== undefined) {
+        requireDocument(typeof drawing.originalMediaId === 'string' && mediaIds.has(drawing.originalMediaId),
+          'Picture originalMediaId references a missing media asset.');
+      }
       if (drawing.inCell !== undefined) {
         requireDocument(typeof drawing.inCell === 'boolean', 'Invalid picture inCell flag.');
       }
