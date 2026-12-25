@@ -1,3 +1,5 @@
+import type { CustomTableStyle, TableStyleId } from './table-style';
+
 export const documentLimits = Object.freeze({
   // Excel has no fixed worksheet cap (it is bounded only by available memory); this is a browser safety bound.
   sheets: 1000, rows: 1_048_576, columns: 16_384, cells: 200_000, formulas: 10_000,
@@ -107,7 +109,7 @@ export interface SheetSortState {
 }
 
 export interface TableDesign {
-  readonly style: 'Neutral' | 'Blue' | 'Green' | 'Orange' | 'Purple';
+  readonly style: TableStyleId;
   readonly headerRow: boolean;
   readonly totalRow: boolean;
   readonly firstColumn?: boolean;
@@ -304,6 +306,8 @@ export interface WorkbookDocument {
   readonly drawings?: readonly DrawingObject[];
   readonly protection?: WorkbookProtection;
   readonly theme?: WorkbookTheme;
+  readonly customTableStyles?: readonly CustomTableStyle[];
+  readonly defaultTableStyle?: TableStyleId;
 }
 
 export function emptySheet(id: DocumentId, name: string): SheetDocument {

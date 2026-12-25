@@ -57,10 +57,8 @@ test('uses the desktop table dialog, ribbon and contextual tab memory', async ({
   await expect(page.getByRole('checkbox', { name: 'Filter Button' })).toBeEnabled();
   await expect(page.getByRole('checkbox', { name: 'Banded Rows' })).toBeChecked();
   await expect(page.getByRole('checkbox', { name: 'Banded Columns' })).not.toBeChecked();
-  for (const style of ['Blue', 'Green', 'Orange', 'Purple']) {
-    await expect(page.getByRole('button', { name: style + ' table style' })).toBeVisible();
-  }
-  await expect(page.getByRole('button', { name: 'Blue table style' })).toHaveClass(/selected/);
+  await expect(page.getByRole('button', { name: /TableStyleMedium2/i })).toHaveClass(/selected/);
+  await expect(page.getByRole('button', { name: 'More Table Styles', exact: true })).toBeVisible();
   await page.getByRole('checkbox', { name: 'Header Row' }).click();
   await go(page, 'A2');
   await expect(page.getByRole('checkbox', { name: 'Header Row' })).not.toBeChecked();

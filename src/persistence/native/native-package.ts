@@ -65,6 +65,7 @@ import {
   type SparklineAxisScaleType, type SparklineColors, type SparklineEmptyCellMode,
   type SparklineGroup, type SparklineItem, type SparklineType,
 } from '../../core/sparkline';
+import { isValidTableStyle, type CustomTableStyle, type TableStyleId } from '../../core/table-style';
 import {
   isThemeColorSlot,
   isThemeEffectPreset,
@@ -338,7 +339,7 @@ function readDocument(
   }
 
   const workbookRoot = requireObject(workbook, 'workbook.json');
-  rejectUnknown(workbookRoot, 'workbookId', 'sheets', 'names', 'pivots', 'charts', 'media', 'drawings', 'protection', 'theme');
+  rejectUnknown(workbookRoot, 'workbookId', 'sheets', 'names', 'pivots', 'charts', 'media', 'drawings', 'protection', 'theme', 'customTableStyles', 'defaultTableStyle');
 
   if (requireGuid(requireProperty(workbookRoot, 'workbookId'), 'workbookId') !== workbookId) {
     throw new PackageException('Workbook id does not match the manifest.');
@@ -454,6 +455,13 @@ function readDocument(
 
   const protection = readWorkbookProtection(workbookRoot);
   const theme = readWorkbookThemePackage(workbookRoot);
+  const customTableStyles = Array.isArray(workbookRoot.customTableStyles)
+    ? (workbookRoot.customTableStyles as CustomTableStyle[])
+    : undefined;
+  const defaultTableStyle = typeof workbookRoot.defaultTableStyle === 'string' &&
+    isValidTableStyle(workbookRoot.defaultTableStyle, customTableStyles)
+    ? (workbookRoot.defaultTableStyle as TableStyleId)
+    : undefined;
 
   const doc: WorkbookDocument = {
     id: workbookId,
@@ -467,6 +475,8 @@ function readDocument(
     ...(drawings && drawings.length > 0 ? { drawings } : {}),
     ...(protection !== undefined ? { protection } : {}),
     ...(theme !== undefined ? { theme } : {}),
+    ...(customTableStyles && customTableStyles.length > 0 ? { customTableStyles } : {}),
+    ...(defaultTableStyle !== undefined ? { defaultTableStyle } : {}),
   };
 
   return migrateDetachedHeaders(doc);
@@ -493,7 +503,7 @@ function readWorkbookName(raw: unknown): WorkbookName {
     const dObj = requireObject(obj.Design, 'Design');
     rejectUnknown(dObj, 'Style', 'HeaderRow', 'TotalRow', 'FirstColumn', 'LastColumn', 'BandedRows', 'BandedColumns', 'FilterButton');
     const styleStr = requireString(requireProperty(dObj, 'Style'), 'Style');
-    if (!['Neutral', 'Blue', 'Green', 'Orange', 'Purple'].includes(styleStr)) {
+    if (!isValidTableStyle(styleStr)) {
       throw new PackageException('Invalid table design style.');
     }
     design = {
@@ -2660,6 +2670,12 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
     }
     if (owned.theme) {
       workbookObj.theme = owned.theme;
+    }
+    if (owned.customTableStyles && owned.customTableStyles.length > 0) {
+      workbookObj.customTableStyles = owned.customTableStyles;
+    }
+    if (owned.defaultTableStyle !== undefined) {
+      workbookObj.defaultTableStyle = owned.defaultTableStyle;
     }
     workbookObj.sheets = owned.sheets.map(sheet => ({
       id: sheet.id,

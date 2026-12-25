@@ -1,4 +1,5 @@
 import { isValidChartType, type ChartSeries } from './chart';
+import { isValidTableStyle, tableStyleElementKeys } from './table-style';
 import {
   isThemeColorSlot,
   isThemeEffectPreset,
@@ -1263,7 +1264,7 @@ function validateNames(document: WorkbookDocument, addId: (id: DocumentId) => vo
     requireDocument(entry.area.invalid || sheet, 'Name refers to a missing sheet.');
     const design = entry.design;
     requireDocument(design === undefined || design && entry.isTable &&
-      ['Neutral', 'Blue', 'Green', 'Orange', 'Purple'].includes(design.style) &&
+      isValidTableStyle(design.style, document.customTableStyles) &&
       (!design.totalRow || entry.area.rows >= (design.headerRow ? 2 : 1)), 'Invalid table design.');
     const labels = entry.headerLabels ?? [];
     requireDocument(Array.isArray(labels) && labels.length <= limits.columns && labels.every(label => validText(label)) &&
@@ -2235,6 +2236,55 @@ export function validateWorkbook(document: WorkbookDocument): void {
   validateCharts(document, addId);
   validateMediaAndDrawings(document, addId);
   validateWorkbookProtection(document.protection);
+  if (document.customTableStyles !== undefined) {
+    requireDocument(Array.isArray(document.customTableStyles), 'Custom table styles must be an array.');
+    const seenIds = new Set<string>();
+    const hex6 = /^[0-9a-fA-F]{6}$/u;
+    for (const cs of document.customTableStyles) {
+      requireDocument(cs && typeof cs === 'object', 'Invalid custom table style.');
+      requireDocument(typeof cs.id === 'string' && /^CustomTableStyle_[A-Za-z0-9_-]{1,64}$/u.test(cs.id), 'Invalid custom table style id.');
+      requireDocument(!seenIds.has(cs.id), 'Duplicate custom table style id.');
+      seenIds.add(cs.id);
+      requireDocument(typeof cs.name === 'string' && cs.name.trim().length > 0 && cs.name.length <= 128, 'Invalid custom table style name.');
+      requireDocument(cs.elements && typeof cs.elements === 'object', 'Invalid custom table style elements.');
+      for (const [k, rawFmt] of Object.entries(cs.elements)) {
+        requireDocument((tableStyleElementKeys as readonly string[]).includes(k), `Invalid table style element '${k}'.`);
+        if (!rawFmt) continue;
+        const fmt = rawFmt as {
+          fillRgb?: string;
+          fillDetails?: { pattern?: string; patternRgb?: string; gradientRgb?: string };
+          textRgb?: string;
+          borderRgb?: string;
+          stripeSize?: number;
+        };
+        if (fmt.fillRgb !== undefined) requireDocument(hex6.test(fmt.fillRgb), 'Invalid table element fillRgb.');
+        if (fmt.fillDetails !== undefined) {
+          requireDocument(
+            typeof fmt.fillDetails === 'object' && fmt.fillDetails !== null &&
+            typeof fmt.fillDetails.pattern === 'string' && fmt.fillDetails.pattern.length > 0,
+            'Invalid table element fillDetails.',
+          );
+          if (fmt.fillDetails.patternRgb !== undefined) {
+            requireDocument(hex6.test(fmt.fillDetails.patternRgb), 'Invalid table element fillDetails.patternRgb.');
+          }
+          if (fmt.fillDetails.gradientRgb !== undefined) {
+            requireDocument(hex6.test(fmt.fillDetails.gradientRgb), 'Invalid table element fillDetails.gradientRgb.');
+          }
+        }
+        if (fmt.textRgb !== undefined) requireDocument(hex6.test(fmt.textRgb), 'Invalid table element textRgb.');
+        if (fmt.borderRgb !== undefined) requireDocument(hex6.test(fmt.borderRgb), 'Invalid table element borderRgb.');
+        if (fmt.stripeSize !== undefined) {
+          requireDocument(
+            typeof fmt.stripeSize === 'number' && Number.isInteger(fmt.stripeSize) && fmt.stripeSize >= 1 && fmt.stripeSize <= 9,
+            'Invalid table element stripeSize.',
+          );
+        }
+      }
+    }
+  }
+  if (document.defaultTableStyle !== undefined) {
+    requireDocument(isValidTableStyle(document.defaultTableStyle, document.customTableStyles), 'Invalid default table style.');
+  }
   validateWorkbookTheme(document.theme);
   validateSpills(document);
   validateFigures(document);

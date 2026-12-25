@@ -56,7 +56,7 @@ describe('XLSX export parity: Excel Tables & User Defined Names', () => {
           area: { sheetId, row: 1, column: 1, rows: 4, columns: 2 },
           isTable: true,
           design: {
-            style: 'Green',
+            style: 'TableStyleMedium7',
             headerRow: true,
             totalRow: true,
             bandedRows: true,
@@ -119,7 +119,7 @@ describe('XLSX export parity: Excel Tables & User Defined Names', () => {
     expect(salesTbl).toBeDefined();
     expect(salesTbl.area).toMatchObject({ row: 1, column: 1, rows: 4, columns: 2 });
     expect(salesTbl.design).toMatchObject({
-      style: 'Green',
+      style: 'TableStyleMedium7',
       headerRow: true,
       totalRow: true,
       firstColumn: true,
@@ -131,7 +131,7 @@ describe('XLSX export parity: Excel Tables & User Defined Names', () => {
     const headerless = reimported.document.names.find(n => n.isTable && n.name === 'HeaderlessTbl')!;
     expect(headerless).toBeDefined();
     expect(headerless.design?.headerRow).toBe(false);
-    expect(headerless.design?.style).toBe('Orange');
+    expect(headerless.design?.style).toBe('TableStyleMedium3');
     expect(headerless.headerLabels).toEqual(['ColA', 'ColB']);
     expect(reimported.document.sheets[0]!.filter?.criteria).toEqual([{ column: 1, allowed: ['East'] }]);
     expect(reimported.document.sheets[0]!.filter?.sort).toEqual({ column: 2, ascending: false });

@@ -444,6 +444,8 @@ export function ShapeFormatRibbon({
   const [stylePage, setStylePage] = useState(0);
   const [wordArtPage, setWordArtPage] = useState(0);
   const [popup, setPopup] = useState<PopupKind | undefined>(undefined);
+  const [shapeStylesFilter, setShapeStylesFilter] = useState<'all' | 'theme' | 'presets'>('all');
+  const [shapeStylesFilterOpen, setShapeStylesFilterOpen] = useState(false);
   const [changeShapeOpen, setChangeShapeOpen] = useState(false);
   const [fillSub, setFillSub] = useState<FillSubKind | undefined>(undefined);
   const [outlineSub, setOutlineSub] = useState<OutlineSubKind | undefined>(undefined);
@@ -1154,23 +1156,75 @@ export function ShapeFormatRibbon({
           onPointerDown={event => event.stopPropagation()}
         >
           <div className="shape-styles-more-bar">
-            <button
-              type="button"
-              className="shape-styles-more-collapse"
-              aria-label="Close Shape Styles"
-              onClick={() => setPopup(undefined)}
-            >
-              <PagerChevronIcon kind="more" />
-            </button>
+            <div className="shape-styles-filter-wrap">
+              <button
+                type="button"
+                className="shape-styles-filter-trigger"
+                aria-label="Filter Shape Styles"
+                aria-haspopup="menu"
+                aria-expanded={shapeStylesFilterOpen}
+                onClick={() => setShapeStylesFilterOpen(prev => !prev)}
+              >
+                <span>
+                  {shapeStylesFilter === 'theme'
+                    ? 'Theme Styles'
+                    : shapeStylesFilter === 'presets'
+                      ? 'Presets'
+                      : 'All'}
+                </span>
+                <span className="ribbon-chevron" aria-hidden="true" />
+              </button>
+              {shapeStylesFilterOpen && (
+                <div
+                  role="menu"
+                  aria-label="Shape Styles Filter"
+                  className="shape-styles-filter-menu"
+                >
+                  {([
+                    { id: 'all', label: 'All' },
+                    { id: 'theme', label: 'Theme Styles' },
+                    { id: 'presets', label: 'Presets' },
+                  ] as const).map(opt => {
+                    const selected = shapeStylesFilter === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={selected}
+                        className={`shape-styles-filter-item${selected ? ' is-selected' : ''}`}
+                        onClick={() => {
+                          setShapeStylesFilter(opt.id);
+                          setShapeStylesFilterOpen(false);
+                        }}
+                      >
+                        <span className="shape-styles-filter-check" aria-hidden="true">
+                          {selected ? '✓' : ''}
+                        </span>
+                        <span>{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
-          <div className="picture-gallery-heading">Theme Styles</div>
-          <div className="picture-thumb-grid cols-7">
-            {themeStyleRows.map(stylePreset => renderShapeStyleSwatch(stylePreset, true))}
-          </div>
-          <div className="picture-gallery-heading">Presets</div>
-          <div className="picture-thumb-grid cols-7">
-            {presetStyleRows.map(stylePreset => renderShapeStyleSwatch(stylePreset, true))}
-          </div>
+          {(shapeStylesFilter === 'all' || shapeStylesFilter === 'theme') && (
+            <>
+              <div className="picture-gallery-heading">Theme Styles</div>
+              <div className="picture-thumb-grid cols-7">
+                {themeStyleRows.map(stylePreset => renderShapeStyleSwatch(stylePreset, true))}
+              </div>
+            </>
+          )}
+          {(shapeStylesFilter === 'all' || shapeStylesFilter === 'presets') && (
+            <>
+              <div className="picture-gallery-heading">Presets</div>
+              <div className="picture-thumb-grid cols-7">
+                {presetStyleRows.map(stylePreset => renderShapeStyleSwatch(stylePreset, true))}
+              </div>
+            </>
+          )}
         </div>,
         document.body,
       )}

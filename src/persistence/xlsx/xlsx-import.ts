@@ -1,6 +1,7 @@
 import type { Element } from '@xmldom/xmldom';
 import { BlobReader, ZipReader } from '@zip.js/zip.js';
 import { parseFormula, copyReferences } from '../../core/formula-references';
+import { normalizeOoxmlTableStyle, type CustomTableStyle } from '../../core/table-style';
 import {
   defaultPivotValueLabel,
   nextPivotName,
@@ -1012,12 +1013,21 @@ function readFreeze(raw: Element, report: XlsxReport): SheetDocument['frozenPane
   return { rows, columns };
 }
 
-function mapOoxmlTableStyle(styleName: string): TableDesign['style'] {
-  if (!styleName || /(?:light1|medium1|dark1|neutral|grey|gray)$/iu.test(styleName)) return 'Neutral';
+function mapOoxmlTableStyle(
+  styleName: string,
+  customTableStyles?: readonly CustomTableStyle[],
+): TableDesign['style'] {
+  if (!styleName || /^none$/iu.test(styleName.trim())) return 'None';
+  const trimmed = styleName.trim();
+  const custom = customTableStyles?.find(s => s.name.toLowerCase() === trimmed.toLowerCase());
+  if (custom) return custom.id;
+  const exact = normalizeOoxmlTableStyle(trimmed);
+  if (exact) return exact;
+  if (/(?:light1|medium1|dark1|neutral|grey|gray)$/iu.test(styleName)) return 'Neutral';
   if (/green|olive|accent6|(?:light|medium|dark)(?:7|14|21)$/iu.test(styleName)) return 'Green';
   if (/orange|gold|amber|brown|accent[24]|(?:light|medium|dark)(?:3|5|10|12|17|19)$/iu.test(styleName)) return 'Orange';
   if (/purple|violet|magenta|accent5|(?:light|medium|dark)(?:6|13|20)$/iu.test(styleName)) return 'Purple';
-  return 'Blue';
+  return 'TableStyleMedium2';
 }
 
 function mapOoxmlPivotStyle(styleName: string): PivotStyleId {
@@ -1089,7 +1099,7 @@ function importTables(
 
         const filterButton = headerRow && Boolean(firstChild(root, 'autoFilter'));
         const styleInfo = firstChild(root, 'tableStyleInfo');
-        const style = mapOoxmlTableStyle(attr(styleInfo, 'name') ?? '');
+        const style = mapOoxmlTableStyle(attr(styleInfo, 'name') ?? '', styles.customTableStyles);
         const base = newTableDesign;
         const design: TableDesign = {
           style,
@@ -1766,7 +1776,12 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
     throw error;
   }
   return {
-    document: workbookTheme ? { ...document, theme: workbookTheme } : document,
+    document: {
+      ...document,
+      ...(workbookTheme ? { theme: workbookTheme } : {}),
+      ...(styles.customTableStyles?.length ? { customTableStyles: styles.customTableStyles } : {}),
+      ...(styles.defaultTableStyle !== undefined ? { defaultTableStyle: styles.defaultTableStyle } : {}),
+    },
     report,
   };
 }

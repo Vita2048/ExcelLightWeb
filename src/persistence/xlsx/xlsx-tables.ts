@@ -1,5 +1,6 @@
 import { displayCellValue } from '../../core/formats/cell-format';
 import { columnLetters, quoteSheet } from '../../core/formula-references';
+import type { CustomTableStyle } from '../../core/table-style';
 import {
   findCell,
   type CellExtent,
@@ -33,13 +34,22 @@ export interface WorkbookTablesExport {
   readonly hasUnexportableTables: boolean;
 }
 
-function mapTableStyleToOoxml(style: TableDesign['style']): string {
+function mapTableStyleToOoxml(
+  style: TableDesign['style'],
+  customTableStyles?: readonly CustomTableStyle[],
+): string {
+  if (style === 'None') return '';
+  if (style.startsWith('TableStyle')) return style;
+  if (style.startsWith('CustomTableStyle_')) {
+    return customTableStyles?.find(s => s.id === style)?.name ?? 'TableStyleMedium2';
+  }
   switch (style) {
     case 'Neutral': return 'TableStyleMedium1';
     case 'Blue': return 'TableStyleMedium2';
     case 'Orange': return 'TableStyleMedium3';
     case 'Purple': return 'TableStyleMedium6';
     case 'Green': return 'TableStyleMedium7';
+    default: return 'TableStyleMedium2';
   }
 }
 
@@ -183,9 +193,9 @@ export function buildWorkbookTablesExport(
       }
     }
 
-    const ooxmlStyle = mapTableStyleToOoxml(design.style);
+    const ooxmlStyle = mapTableStyleToOoxml(design.style, document.customTableStyles);
     const tableStyleInfoXml =
-      `<tableStyleInfo name="${ooxmlStyle}"` +
+      `<tableStyleInfo name="${escapeAttribute(ooxmlStyle)}"` +
       ` showFirstColumn="${design.firstColumn ? '1' : '0'}"` +
       ` showLastColumn="${design.lastColumn ? '1' : '0'}"` +
       ` showRowStripes="${design.bandedRows ? '1' : '0'}"` +

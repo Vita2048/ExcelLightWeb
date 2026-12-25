@@ -1,5 +1,14 @@
 import type { Element } from '@xmldom/xmldom';
 import { normalizeDxfStyle } from '../../core/conditional-format';
+import {
+  normalizeOoxmlTableStyle,
+  tableStyleElementKeys,
+  type CustomTableStyle,
+  type CustomTableStyleId,
+  type TableElementFormat,
+  type TableStyleElementKey,
+  type TableStyleId,
+} from '../../core/table-style';
 import type { CellTextRun, CellRunStyle } from '../../core/rich-text';
 import { isFontFamily } from '../../core/formats/appearance';
 import {
@@ -346,6 +355,10 @@ export interface ReadStyles {
   numberFormatForId(numFmtId: number | undefined): string | undefined;
   /** Custom `<indexedColors>` palette when the styles part defines one. */
   readonly indexedPalette?: readonly string[];
+  /** Custom `<tableStyles>` definitions imported from `xl/styles.xml`. */
+  readonly customTableStyles?: readonly CustomTableStyle[];
+  /** Default table style name/id from `<tableStyles defaultTableStyle="..."/>`. */
+  readonly defaultTableStyle?: TableStyleId;
 }
 
 const emptyStyles: ReadStyles = Object.freeze({
@@ -489,12 +502,67 @@ export function readStyles(
     return parsed;
   }
 
+  const tableStylesEl = firstChild(root, 'tableStyles');
+  const customTableStyles: CustomTableStyle[] = [];
+  if (tableStylesEl) {
+    for (const tsEl of childElements(tableStylesEl, 'tableStyle')) {
+      if (attr(tsEl, 'table') === '0') continue;
+      const rawName = (attr(tsEl, 'name') ?? '').trim();
+      if (!rawName) continue;
+      const elements: Partial<Record<TableStyleElementKey, TableElementFormat>> = {};
+      for (const elNode of childElements(tsEl, 'tableStyleElement')) {
+        const elType = attr(elNode, 'type');
+        if (!elType || !(tableStyleElementKeys as readonly string[]).includes(elType)) continue;
+        const dxfIdAttr = attr(elNode, 'dxfId');
+        const dxf = dxfIdAttr !== undefined ? dxfStyle(Number(dxfIdAttr)) : undefined;
+        const sizeAttr = attr(elNode, 'size');
+        const sizeNum = sizeAttr !== undefined ? Number(sizeAttr) : undefined;
+        const stripeSize = sizeNum !== undefined && Number.isInteger(sizeNum) && sizeNum >= 1 && sizeNum <= 9
+          ? sizeNum
+          : undefined;
+        let borderOuter: boolean | undefined;
+        let borderRgb: string | undefined;
+        if (dxf?.borderDetails) {
+          const bd = dxf.borderDetails;
+          if (bd.top || bd.bottom || bd.left || bd.right) borderOuter = true;
+          borderRgb = bd.top?.rgb ?? bd.bottom?.rgb ?? bd.left?.rgb ?? bd.right?.rgb;
+        } else if (dxf?.borders) {
+          borderOuter = true;
+        }
+        const fmt: TableElementFormat = {
+          ...(dxf?.fillRgb ? { fillRgb: dxf.fillRgb } : {}),
+          ...(dxf?.fillDetails ? { fillDetails: dxf.fillDetails } : {}),
+          ...(dxf?.textRgb ? { textRgb: dxf.textRgb } : {}),
+          ...(dxf?.bold !== undefined ? { bold: dxf.bold } : {}),
+          ...(dxf?.italic !== undefined ? { italic: dxf.italic } : {}),
+          ...(dxf?.underline !== undefined ? { underline: dxf.underline } : {}),
+          ...(dxf?.strikethrough !== undefined ? { strikethrough: dxf.strikethrough } : {}),
+          ...(borderOuter ? { borderOuter: true } : {}),
+          ...(borderRgb ? { borderRgb } : {}),
+          ...(stripeSize !== undefined ? { stripeSize } : {}),
+        };
+        if (Object.keys(fmt).length > 0) {
+          elements[elType as TableStyleElementKey] = fmt;
+        }
+      }
+      const id = `CustomTableStyle_xlsx_${customTableStyles.length + 1}` as CustomTableStyleId;
+      customTableStyles.push({ id, name: rawName.slice(0, 128), elements });
+    }
+  }
+  const rawDefaultTableStyle = attr(tableStylesEl, 'defaultTableStyle')?.trim();
+  const defaultTableStyle: TableStyleId | undefined = rawDefaultTableStyle
+    ? customTableStyles.find(s => s.name.toLowerCase() === rawDefaultTableStyle.toLowerCase())?.id ??
+      normalizeOoxmlTableStyle(rawDefaultTableStyle)
+    : undefined;
+
   return {
     cellStyle,
     dxfStyle,
     isDateFormatted,
     numberFormatForId: (id: number | undefined) => numberFormatForId(id, false),
     ...(colorContext.indexedPalette ? { indexedPalette: colorContext.indexedPalette } : {}),
+    ...(customTableStyles.length > 0 ? { customTableStyles } : {}),
+    ...(defaultTableStyle !== undefined ? { defaultTableStyle } : {}),
   };
 }
 
@@ -636,6 +704,8 @@ export interface StyleWriter {
   dxfIndexOf(style: CellStyle): number;
   /** Register a number format code (or return built-in / 0 for General). */
   numberFormatIdOf(format: string | undefined): number;
+  /** Register custom table styles and default table style for `<tableStyles>` emission. */
+  registerTableStyles(customTableStyles?: readonly CustomTableStyle[], defaultTableStyle?: TableStyleId): void;
   /** Serialize the styles part after all cell styles were registered. */
   toXml(): string;
 }
@@ -659,6 +729,7 @@ export function createStyleWriter(theme: WorkbookTheme = defaultWorkbookTheme): 
   const xfIndex = new Map<string, number>([['', 0]]);
   const dxfs: string[] = [];
   const dxfIndex = new Map<string, number>();
+  let tableStylesXml = '';
 
   const numberFormatId = (code: string): number => {
     const builtIn = builtInByCode.get(code);
@@ -890,6 +961,57 @@ export function createStyleWriter(theme: WorkbookTheme = defaultWorkbookTheme): 
     return id;
   };
 
+  const registerTableStyles = (
+    customTableStyles?: readonly CustomTableStyle[],
+    defaultTableStyle?: TableStyleId,
+  ): void => {
+    const customs = customTableStyles ?? [];
+    if (customs.length === 0 && !defaultTableStyle) {
+      tableStylesXml = '';
+      return;
+    }
+    const entries: string[] = [];
+    for (const cs of customs) {
+      const elXmls: string[] = [];
+      for (const key of tableStyleElementKeys) {
+        const fmt = cs.elements[key];
+        if (!fmt) continue;
+        const borderSpec = fmt.borderOuter
+          ? {
+            top: { style: 'thin', ...(fmt.borderRgb ? { rgb: fmt.borderRgb } : {}) },
+            bottom: { style: 'thin', ...(fmt.borderRgb ? { rgb: fmt.borderRgb } : {}) },
+            left: { style: 'thin', ...(fmt.borderRgb ? { rgb: fmt.borderRgb } : {}) },
+            right: { style: 'thin', ...(fmt.borderRgb ? { rgb: fmt.borderRgb } : {}) },
+          }
+          : undefined;
+        const dxfCellStyle: CellStyle = {
+          ...(fmt.fillRgb ? { fillRgb: fmt.fillRgb } : {}),
+          ...(fmt.fillDetails ? { fillDetails: fmt.fillDetails } : {}),
+          ...(fmt.textRgb ? { textRgb: fmt.textRgb } : {}),
+          ...(fmt.bold !== undefined ? { bold: fmt.bold } : {}),
+          ...(fmt.italic !== undefined ? { italic: fmt.italic } : {}),
+          ...(fmt.underline !== undefined ? { underline: fmt.underline } : {}),
+          ...(fmt.strikethrough !== undefined ? { strikethrough: fmt.strikethrough } : {}),
+          ...(borderSpec ? { borderDetails: borderSpec } : {}),
+        };
+        const hasDxf = Object.keys(dxfCellStyle).length > 0;
+        const dxfAttr = hasDxf ? ` dxfId="${dxfIndexOf(dxfCellStyle)}"` : '';
+        const sizeAttr = fmt.stripeSize !== undefined ? ` size="${fmt.stripeSize}"` : '';
+        elXmls.push(`<tableStyleElement type="${key}"${sizeAttr}${dxfAttr}/>`);
+      }
+      entries.push(`<tableStyle name="${escapeAttribute(cs.name)}" pivot="0" count="${elXmls.length}">${elXmls.join('')}</tableStyle>`);
+    }
+    const defName = defaultTableStyle
+      ? (defaultTableStyle.startsWith('CustomTableStyle_')
+        ? (customs.find(c => c.id === defaultTableStyle)?.name ?? 'TableStyleMedium2')
+        : defaultTableStyle === 'None' ? '' : defaultTableStyle)
+      : 'TableStyleMedium2';
+    tableStylesXml =
+      `<tableStyles count="${entries.length}" defaultTableStyle="${escapeAttribute(defName)}" defaultPivotStyle="PivotStyleLight16">` +
+      entries.join('') +
+      '</tableStyles>';
+  };
+
   const toXml = (): string => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     `<styleSheet xmlns="${'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}">` +
     (numFmts.length ? `<numFmts count="${numFmts.length}">${numFmts.join('')}</numFmts>` : '') +
@@ -900,10 +1022,11 @@ export function createStyleWriter(theme: WorkbookTheme = defaultWorkbookTheme): 
     `<cellXfs count="${xfs.length}">${xfs.join('')}</cellXfs>` +
     '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' +
     (dxfs.length ? `<dxfs count="${dxfs.length}">${dxfs.join('')}</dxfs>` : '') +
+    tableStylesXml +
     '</styleSheet>';
   const numberFormatIdOf = (format: string | undefined): number =>
     !format || format === 'General' ? 0 : numberFormatId(format);
-  return { indexOf, dxfIndexOf, numberFormatIdOf, toXml };
+  return { indexOf, dxfIndexOf, numberFormatIdOf, registerTableStyles, toXml };
 }
 
 /** Desktop XlsxGradients.GradientXml: standard fill XML for the supported shading styles. */

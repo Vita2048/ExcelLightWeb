@@ -945,7 +945,7 @@ export function renderPrintPageToCanvas(
       const authoredStyle = cell?.style !== undefined
         ? cell.style
         : (merge ? findRowStyle(sheet, cellPoint.row) : rowStyle) ?? findColumnStyle(sheet, cellPoint.column);
-      const tableStyle = effectiveCellStyle(authoredStyle, cellPoint, tables, renderContext.workbook.theme);
+      const tableStyle = effectiveCellStyle(authoredStyle, cellPoint, tables, renderContext.workbook.theme, renderContext.workbook.customTableStyles);
       const cf = cfResult?.get(cellPoint.row, cellPoint.column);
       const effectiveRaw = applyConditionalFormatStyle(tableStyle, cf);
       const printStyle = sanitizeStyleForPrint(effectiveRaw, blackAndWhite, cell?.spillKind === 'pivot');
@@ -1041,7 +1041,7 @@ export function renderPrintPageToCanvas(
           const authoredStyle = leftCell.style !== undefined
             ? leftCell.style
             : rowStyle ?? findColumnStyle(sheet, leftCell.column);
-          const tableStyle = effectiveCellStyle(authoredStyle, leftCell, tables, renderContext.workbook.theme);
+          const tableStyle = effectiveCellStyle(authoredStyle, leftCell, tables, renderContext.workbook.theme, renderContext.workbook.customTableStyles);
           const cf = cfResult?.get(leftCell.row, leftCell.column);
           const effectiveRaw = applyConditionalFormatStyle(tableStyle, cf);
           const printStyle = sanitizeStyleForPrint(effectiveRaw, blackAndWhite, leftCell.spillKind === 'pivot');
@@ -1091,7 +1091,7 @@ export function renderPrintPageToCanvas(
         const authoredStyle = rightCell.style !== undefined
           ? rightCell.style
           : rowStyle ?? findColumnStyle(sheet, rightCell.column);
-        const tableStyle = effectiveCellStyle(authoredStyle, rightCell, tables, renderContext.workbook.theme);
+        const tableStyle = effectiveCellStyle(authoredStyle, rightCell, tables, renderContext.workbook.theme, renderContext.workbook.customTableStyles);
         const cf = cfResult?.get(rightCell.row, rightCell.column);
         const effectiveRaw = applyConditionalFormatStyle(tableStyle, cf);
         const printStyle = sanitizeStyleForPrint(effectiveRaw, blackAndWhite, rightCell.spillKind === 'pivot');

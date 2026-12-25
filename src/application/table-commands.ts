@@ -1,4 +1,5 @@
 import { rewriteChartFormulaRefs } from '../core/chart';
+import type { CustomTableStyle, CustomTableStyleId, TableStyleId } from '../core/table-style';
 import { assertSheetUnlockedForEdit } from '../core/protection';
 import { normalizeRulePriorities, rewriteConditionalFormatFormulas, withConditionalFormats } from '../core/conditional-format';
 import { rewriteDataValidationRuleFormulas, withDataValidations } from '../core/data-validation';
@@ -526,6 +527,107 @@ export function renameTable(basis: WorkbookSnapshot, id: string, name: string): 
   const trimmed = name.trim();
   requireDocument(trimmed.length > 0, 'Enter a valid table name.');
   return { kind: 'structure', label: 'Rename table', document: put(basis.document, { ...table, name: trimmed }) };
+}
+
+export function createCustomTableStyle(
+  basis: WorkbookSnapshot,
+  customStyle: CustomTableStyle,
+  options?: { readonly applyToTableId?: string; readonly setAsDefault?: boolean },
+): StructureCommand {
+  const existing = basis.document.customTableStyles ?? [];
+  const nextStyles = existing.some(s => s.id === customStyle.id)
+    ? existing.map(s => (s.id === customStyle.id ? customStyle : s))
+    : [...existing, customStyle];
+  let document: WorkbookDocument = {
+    ...basis.document,
+    customTableStyles: nextStyles,
+    ...(options?.setAsDefault ? { defaultTableStyle: customStyle.id } : {}),
+  };
+  if (options?.applyToTableId) {
+    const table = tableById(document, options.applyToTableId);
+    const design = { ...tableDesign(table), style: customStyle.id };
+    document = put(document, { ...table, design });
+  }
+  return { kind: 'structure', label: 'New table style', document };
+}
+
+export function applyTableStyleAndClearFormatting(
+  basis: WorkbookSnapshot,
+  tableId: string,
+  style: TableStyleId,
+): StructureCommand {
+  const table = tableById(basis.document, tableId);
+  const design = { ...tableDesign(table), style };
+  const area = table.area;
+  const sheets = basis.document.sheets.map(sheet => {
+    if (sheet.id !== area.sheetId) return sheet;
+    let changed = false;
+    const cells = sheet.cells.map(cell => {
+      if (
+        cell.row < area.row ||
+        cell.row > lastRow(area) ||
+        cell.column < area.column ||
+        cell.column > lastColumn(area) ||
+        !cell.style
+      ) {
+        return cell;
+      }
+      const {
+        fillRgb: _fillRgb,
+        fillTheme: _fillTheme,
+        fillDetails: _fillDetails,
+        textRgb: _textRgb,
+        textTheme: _textTheme,
+        bold: _bold,
+        italic: _italic,
+        underline: _underline,
+        strikethrough: _strikethrough,
+        borders: _borders,
+        borderDetails: _borderDetails,
+        ...restStyle
+      } = cell.style;
+      changed = true;
+      if (Object.keys(restStyle).length === 0) {
+        const { style: _removed, ...restCell } = cell;
+        return restCell;
+      }
+      return { ...cell, style: restStyle };
+    });
+    return changed ? { ...sheet, cells } : sheet;
+  });
+  const nextDoc = put({ ...basis.document, sheets }, { ...table, design });
+  return { kind: 'structure', label: 'Apply table style and clear formatting', document: nextDoc };
+}
+
+export function deleteCustomTableStyle(
+  basis: WorkbookSnapshot,
+  styleId: CustomTableStyleId,
+): StructureCommand {
+  const existing = basis.document.customTableStyles ?? [];
+  const nextStyles = existing.filter(s => s.id !== styleId);
+  const names = basis.document.names.map(name => {
+    if (!name.isTable || name.design?.style !== styleId) return name;
+    return { ...name, design: { ...tableDesign(name), style: 'TableStyleMedium2' as const } };
+  });
+  const { defaultTableStyle, customTableStyles: _oldStyles, ...restDoc } = basis.document;
+  const document: WorkbookDocument = {
+    ...restDoc,
+    names,
+    ...(nextStyles.length > 0 ? { customTableStyles: nextStyles } : {}),
+    ...(defaultTableStyle !== undefined && defaultTableStyle !== styleId ? { defaultTableStyle } : {}),
+  };
+  return { kind: 'structure', label: 'Delete table style', document };
+}
+
+export function setDefaultTableStyle(
+  basis: WorkbookSnapshot,
+  styleId: TableStyleId,
+): StructureCommand {
+  return {
+    kind: 'structure',
+    label: 'Set default table style',
+    document: { ...basis.document, defaultTableStyle: styleId },
+  };
 }
 
 export function deleteTableSelection(basis: WorkbookSnapshot, selections: readonly { sheetId: string; row: number; column: number; rows: number; columns: number }[]): StructureCommand | undefined {

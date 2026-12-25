@@ -164,6 +164,7 @@ interface WorksheetProps {
   readonly separator: ',' | ';';
   readonly tables?: readonly WorkbookName[];
   readonly workbookTheme?: WorkbookDocument['theme'] | undefined;
+  readonly customTableStyles?: WorkbookDocument['customTableStyles'] | undefined;
   readonly rangePicking?: boolean;
   readonly onRangePickFinish?: (accept: boolean) => void;
   readonly onResizeTable?: (table: WorkbookName, rows: number, columns: number) => void;
@@ -1752,9 +1753,9 @@ export function Worksheet(props: WorksheetProps) {
         bottom: borderPreview.area.row + borderPreview.area.rows - 1, right: borderPreview.area.column + borderPreview.area.columns - 1 },
     } : { segments: borderPreview.segments, pen: props.borderPen ?? { style: 'dashed' } }),
     frozenRows: rows.frozen, frozenColumns: columns.frozen, frozenHeight: rows.frozenSize, frozenWidth: columns.frozenSize,
-    resizePreview, rowHeaderWidth: rowHeader, themeVersion: palette, workbookTheme: props.workbookTheme,
+    resizePreview, rowHeaderWidth: rowHeader, themeVersion: palette, workbookTheme: props.workbookTheme, customTableStyles: props.customTableStyles,
   }), [sheet, rows, columns, scale, headings, gridlines, showFormulas, staleCells, calculatingCells,
-    separator, props.referenceArea, props.copyArea, props.formulaHighlights, props.tables, props.workbookTheme, conditionalFormats, sparklines, invalidValidationCells,
+    separator, props.referenceArea, props.copyArea, props.formulaHighlights, props.tables, props.workbookTheme, props.customTableStyles, conditionalFormats, sparklines, invalidValidationCells,
     errorIndicatorCells, props.errorIndicatorColor, props.auditArrows, pageBreakPreviewState, props.borderTool, props.borderPen, borderPreview, resizePreview, rowHeader, palette]);
   paintSceneRef.current = paintSceneArgs;
   hasScrollTrackedOverlaysRef.current = Boolean(

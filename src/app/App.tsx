@@ -109,7 +109,7 @@ import { FileBackstage, type FileAction } from '../features/files/FileBackstage'
 import { FileMessageDialog, OptionsDialog, RecoveryDialog, RemoveWorkspaceDialog, SaveAsDialog, UnsavedChangesDialog,
   XlsxReportDialog, type OptionsApplyPayload, type ReplacementChoice, type ReportChoice } from '../features/files/FileDialogs';
 import {
-  applyNames, changeTableDesign, createNamesFromSelection, createTable, defineName, deleteNames, deleteTableSelection,
+  applyNames, applyTableStyleAndClearFormatting, changeTableDesign, createCustomTableStyle, createNamesFromSelection, createTable, defineName, deleteCustomTableStyle, deleteNames, deleteTableSelection, setDefaultTableStyle,
   nextTableName, parseNameExtent, pasteNameList, refersTo, renameTable, resizeTable, selectionHasHeaders,
   setTotalFunction, type ApplyNamesOptions,
 } from '../application/table-commands';
@@ -350,6 +350,8 @@ import {
   type CreateFromSelectionOptions, type CreateNameCandidate,
 } from '../core/workbook-names';
 import { type DefinitionDraft, NameDefinitionDialog, NameManagerDialog, RangePickerWidget } from '../features/tables/TableDialogs';
+import { builtInStyleToCustomElements, type CustomTableStyle, type CustomTableStyleId, type TableStyleId } from '../core/table-style';
+import { NewTableStyleDialog } from '../features/tables/NewTableStyleDialog';
 import { ApplyNamesDialog, CreateFromSelectionDialog, PasteNameDialog } from '../features/tables/DefinedNameDialogs';
 import type { FigurePlacement, PythonFigure, TableDesign, WorkbookName } from '../core/workbook';
 import { putFigurePlacement, removeFigurePlacement } from '../application/figure-commands';
@@ -910,6 +912,10 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const tables = useMemo(() => tablesOnSheet(snapshot.document, sheet.id), [snapshot.document, sheet.id]);
   const activeTable = useMemo(() => tables.find(t => extentContains(t.area, selection.anchor)), [tables, selection.anchor]);
   const [definitionDraft, setDefinitionDraft] = useState<DefinitionDraft | undefined>();
+  const [tableStyleDialog, setTableStyleDialog] = useState<{
+    readonly mode: 'new' | 'modify' | 'duplicate';
+    readonly initialStyle?: CustomTableStyle;
+  } | undefined>(undefined);
   const [nameManagerOpen, setNameManagerOpen] = useState(false);
   const [pickedManagerExtent, setPickedManagerExtent] = useState<string | undefined>();
   const [applyNamesOpen, setApplyNamesOpen] = useState(false);
@@ -8470,7 +8476,48 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         onZoomToSelection={ribbonHandlers.onZoomToSelection} onZoomDialog={ribbonHandlers.onZoomDialog}
         frozen={sheetFrozen} onFreeze={ribbonHandlers.onFreeze} activeTable={activeTable}
         onTableRename={ribbonHandlers.onTableRename} onTableResize={ribbonHandlers.onTableResize}
-        onTableChangeDesign={ribbonHandlers.onTableChangeDesign} onTableClick={ribbonHandlers.onTableClick}
+        onTableChangeDesign={ribbonHandlers.onTableChangeDesign}
+        customTableStyles={session.active.customTableStyles}
+        defaultTableStyle={session.active.defaultTableStyle}
+        onApplyAndClearStyle={(style: TableStyleId) => {
+          if (!activeTable) return;
+          try {
+            const basis = session.capture();
+            applyStructure(basis, applyTableStyleAndClearFormatting(basis, activeTable.id, style));
+          } catch (error) {
+            editing.reject(error);
+          }
+        }}
+        onOpenNewTableStyle={() => setTableStyleDialog({ mode: 'new' })}
+        onModifyCustomStyle={(style: CustomTableStyle) => setTableStyleDialog({ mode: 'modify', initialStyle: style })}
+        onDuplicateTableStyle={(styleId: TableStyleId) => {
+          const elements = builtInStyleToCustomElements(styleId, session.active.theme, session.active.customTableStyles);
+          setTableStyleDialog({
+            mode: 'duplicate',
+            initialStyle: {
+              id: 'CustomTableStyle_dup' as CustomTableStyleId,
+              name: '',
+              elements,
+            },
+          });
+        }}
+        onDeleteCustomStyle={(styleId: CustomTableStyleId) => {
+          try {
+            const basis = session.capture();
+            applyStructure(basis, deleteCustomTableStyle(basis, styleId));
+          } catch (error) {
+            editing.reject(error);
+          }
+        }}
+        onSetDefaultTableStyle={(styleId: TableStyleId) => {
+          try {
+            const basis = session.capture();
+            applyStructure(basis, setDefaultTableStyle(basis, styleId));
+          } catch (error) {
+            editing.reject(error);
+          }
+        }}
+        onTableClick={ribbonHandlers.onTableClick}
         onPivotTableClick={ribbonHandlers.onPivotTableClick}
         onInsertPivotChart={ribbonHandlers.onInsertPivotChart}
         onInsertChart={ribbonHandlers.onInsertChart}
@@ -8573,6 +8620,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           }} sheet={sheet} selection={selection} onSelection={setSelection} onAdjacentSheet={chooseAdjacent}
             workbookView={view.workbookView}
             workbookTheme={session.active.theme}
+            customTableStyles={session.active.customTableStyles}
             onPageBreakDragCommit={(handle: PageBreakHandle, targetIndex: number) => {
               try {
                 if (!editing.commit()) return;
@@ -9883,6 +9931,40 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           try { performStructure(structure.action, structure.target, structure.basis, input); setStructure(undefined); }
           catch (error) { return error instanceof Error ? error.message : 'The structural edit failed.'; }
         }} />}
+      {tableStyleDialog && (
+        <NewTableStyleDialog
+          theme={session.active.theme}
+          existingCount={(session.active.customTableStyles ?? []).length}
+          mode={tableStyleDialog.mode}
+          initialStyle={tableStyleDialog.initialStyle}
+          initialSetAsDefault={
+            tableStyleDialog.mode === 'modify' &&
+            tableStyleDialog.initialStyle !== undefined &&
+            session.active.defaultTableStyle === tableStyleDialog.initialStyle.id
+          }
+          onSubmit={(customStyle, setAsDefault) => {
+            try {
+              const basis = session.capture();
+              const applyToTableId = activeTable?.id;
+              applyStructure(
+                basis,
+                createCustomTableStyle(basis, customStyle, {
+                  ...(applyToTableId ? { applyToTableId } : {}),
+                  setAsDefault,
+                }),
+              );
+              setTableStyleDialog(undefined);
+              scheduleFocusGrid();
+            } catch (error) {
+              editing.reject(error);
+            }
+          }}
+          onCancel={() => {
+            setTableStyleDialog(undefined);
+            scheduleFocusGrid();
+          }}
+        />
+      )}
       {definitionDraft && <NameDefinitionDialog definition={definitionDraft}
         sheets={snapshot.document.sheets}
         suspended={rangePicker !== undefined}

@@ -8,6 +8,7 @@ import {
   functionsByCategory, moreLibraryCategories, topLibraryCategories,
   type FunctionLibraryCategory, type InsertFunctionFilter,
 } from '../formulas/function-library';
+import type { CustomTableStyle, CustomTableStyleId, TableStyleId } from '../../core/table-style';
 import type { CellDocument, CellStyle, TableDesign, WorkbookName } from '../../core/workbook';
 import { ordinalNameKey } from '../../core/workbook-validation';
 import type { NumberFormatChange } from '../../application/number-format-command';
@@ -105,6 +106,14 @@ interface RibbonProps {
   readonly onTableRename?: (name: string) => void;
   readonly onTableResize?: () => void;
   readonly onTableChangeDesign?: (patch: Partial<TableDesign>) => void;
+  readonly customTableStyles?: readonly CustomTableStyle[] | undefined;
+  readonly defaultTableStyle?: TableStyleId | undefined;
+  readonly onApplyAndClearStyle?: ((style: TableStyleId) => void) | undefined;
+  readonly onOpenNewTableStyle?: (() => void) | undefined;
+  readonly onModifyCustomStyle?: ((style: CustomTableStyle) => void) | undefined;
+  readonly onDuplicateTableStyle?: ((styleId: TableStyleId) => void) | undefined;
+  readonly onDeleteCustomStyle?: ((styleId: CustomTableStyleId) => void) | undefined;
+  readonly onSetDefaultTableStyle?: ((styleId: TableStyleId) => void) | undefined;
   readonly onTableClick?: () => void;
   readonly onPivotTableClick?: () => void;
   readonly onInsertPivotChart?: () => void;
@@ -395,7 +404,7 @@ function AutoSum({ onEdit }: { onEdit: RibbonProps['onEdit'] }) {
 
 export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBackstage, onFocusGrid, onAlign, onMerge, merged, view, onView, onZoomToSelection, onZoomDialog, frozen, onFreeze, onEdit, hasRichClipboard = false, canPaste = true, onPasteSpecial, onStructure, calculationMode,
   onCalculationMode, onCalculate, pythonOpen, onPython, recentFunctions, onInsertFunction, onOpenInsertFunctionDialog, cell, getCell, style = cell?.style, fontMixed, onNumberFormat, onAppearance, onStepFontSize, onAppearanceError, onFormatDialog, painter, onPainter, borders, conditionalFormatting,
-  activeTable, onTableRename, onTableResize, onTableChangeDesign, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onInsertPictureFile, onSelectShapeTool, activeShapeToolId, onRecommendedCharts, onAllCharts, onInsertSparkline, onInsertHyperlink, sparklineRibbon, headerFooterRibbon, chartRibbon, pictureRibbon, shapeRibbon, drawRibbon, pageLayout, onExitDrawTab, selectionPaneOpen, onToggleSelectionPane, selectObjectsMode, onToggleSelectObjects, pivotRibbon,
+  activeTable, onTableRename, onTableResize, onTableChangeDesign, customTableStyles, defaultTableStyle, onApplyAndClearStyle, onOpenNewTableStyle, onModifyCustomStyle, onDuplicateTableStyle, onDeleteCustomStyle, onSetDefaultTableStyle, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onInsertPictureFile, onSelectShapeTool, activeShapeToolId, onRecommendedCharts, onAllCharts, onInsertSparkline, onInsertHyperlink, sparklineRibbon, headerFooterRibbon, chartRibbon, pictureRibbon, shapeRibbon, drawRibbon, pageLayout, onExitDrawTab, selectionPaneOpen, onToggleSelectionPane, selectObjectsMode, onToggleSelectObjects, pivotRibbon,
   definedNames, activeSheetId, onNameManagerClick, onDefineNameClick, onApplyNamesClick, onUseInFormula, onPasteNamesClick, onCreateFromSelectionClick,
   filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter, onFlashFill, onRemoveDuplicates, onTextToColumns, outline, onFind, onReplace, dataValidation, comments, protection, sheetProtection, auditing }: RibbonProps) {
   const [active, setActive] = useState<string>('Home');
@@ -774,9 +783,19 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
           {name === 'Table Design' && activeTable ? (
             <TableDesignRibbon
               table={activeTable}
+              theme={pageLayout?.themes?.theme}
+              customTableStyles={customTableStyles}
+              defaultTableStyle={defaultTableStyle}
               onRename={onTableRename ?? (() => {})}
               onResize={onTableResize ?? (() => {})}
               onChangeDesign={onTableChangeDesign ?? (() => {})}
+              onApplyAndClearStyle={onApplyAndClearStyle}
+              onOpenNewTableStyle={onOpenNewTableStyle}
+              onModifyCustomStyle={onModifyCustomStyle}
+              onDuplicateTableStyle={onDuplicateTableStyle}
+              onDeleteCustomStyle={onDeleteCustomStyle}
+              onSetDefaultTableStyle={onSetDefaultTableStyle}
+              onFocusGrid={onFocusGrid}
             />
           ) : name === 'PivotTable Analyze' && pivotRibbon ? (
             <PivotAnalyzeRibbon

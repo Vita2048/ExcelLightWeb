@@ -93,6 +93,7 @@ describe('Dialog design system consistency', () => {
       'src/features/charts/ChartDialogs.tsx',
       // Wave B
       'src/features/tables/TableDialogs.tsx',
+      'src/features/tables/NewTableStyleDialog.tsx',
       'src/features/tables/DefinedNameDialogs.tsx',
       'src/features/formatting/QuickConditionalFormatDialog.tsx',
       'src/features/formatting/ManageRulesDialog.tsx',
