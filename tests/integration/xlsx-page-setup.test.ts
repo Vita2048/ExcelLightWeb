@@ -301,9 +301,16 @@ describe('XLSX page setup OOXML import and export', () => {
     // And pageBreakPreview
     session.execute(setPageSetup(session.capture(), base.sheets[0]!.id, {
       viewMode: 'pageBreakPreview',
+      zoomScale: 60,
     })!);
     const pbpExport = await writeXlsx(session.active);
+    const pbpParts = await readProbeParts(pbpExport.blob);
+    expect(new TextDecoder().decode(pbpParts.get('xl/worksheets/sheet1.xml')!)).toContain('<sheetView view="pageBreakPreview" zoomScale="60" workbookViewId="0"/>');
     const pbpImport = await importXlsx(pbpExport.blob, { makeId: makeGuidFactory() });
     expect(pbpImport.document.sheets[0]!.pageSetup?.viewMode).toBe('pageBreakPreview');
+    expect(pbpImport.document.sheets[0]!.pageSetup?.zoomScale).toBe(60);
+
+    const pbpNative = await loadNativePackage(await saveNativePackage(pbpImport.document));
+    expect(pbpNative.sheets[0]!.pageSetup?.zoomScale).toBe(60);
   });
 });

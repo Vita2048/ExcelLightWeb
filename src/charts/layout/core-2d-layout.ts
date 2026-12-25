@@ -1,5 +1,6 @@
 import { chartCategoryOf, type ChartDocument } from '../../core/chart';
 import { formatNumber } from '../../core/formats/cell-format';
+import type { WorkbookTheme } from '../../core/theme';
 import type { ResolvedChartData, ResolvedChartSeries } from '../chart-data';
 import { getSeriesColor } from '../palettes';
 import { computeNiceAxisScale, formatAxisTick } from './scales';
@@ -381,6 +382,7 @@ export function computeCore2DChartLayout(
   chart: ChartDocument,
   width: number,
   height: number,
+  theme?: WorkbookTheme,
 ): ChartLayoutResult {
   const safeW = Math.max(120, width);
   const safeH = Math.max(90, height);
@@ -396,12 +398,12 @@ export function computeCore2DChartLayout(
   const legendInputs = category === 'pie'
     ? data.categories.map((cat, idx) => ({
       label: cat,
-      color: getSeriesColor(chart.paletteId, idx),
+      color: getSeriesColor(chart.paletteId, idx, undefined, theme),
       seriesIndex: idx,
     }))
     : activeSeries.map(entry => ({
       label: entry.series.name,
-      color: getSeriesColor(chart.paletteId, entry.index, entry.series.sourceSeries.fillRgb),
+      color: getSeriesColor(chart.paletteId, entry.index, entry.series.sourceSeries.fillRgb, theme),
       seriesIndex: entry.index,
     }));
 
@@ -508,7 +510,7 @@ export function computeCore2DChartLayout(
             labelY: mainCy + midR * Math.sin(0),
           });
         } else {
-          const sliceColor = getSeriesColor(chart.paletteId, pt.idx);
+          const sliceColor = getSeriesColor(chart.paletteId, pt.idx, undefined, theme);
           const midR = outerR * 0.65;
           slices.push({
             path: arcSectorPath(mainCx, mainCy, outerR, 0, angle, end),
@@ -540,7 +542,7 @@ export function computeCore2DChartLayout(
           const mid = (subAngle + end) / 2;
           slices.push({
             path: arcSectorPath(subCx, mainCy, subR, 0, subAngle, end),
-            fill: getSeriesColor(chart.paletteId, pt.idx),
+            fill: getSeriesColor(chart.paletteId, pt.idx, undefined, theme),
             stroke: '#181b20',
             seriesIndex: primary.index,
             categoryIndex: pt.idx,
@@ -572,7 +574,7 @@ export function computeCore2DChartLayout(
             y: curY,
             width: barW,
             height: h,
-            fill: getSeriesColor(chart.paletteId, pt.idx),
+            fill: getSeriesColor(chart.paletteId, pt.idx, undefined, theme),
             stroke: '#181b20',
             seriesIndex: primary.index,
             categoryIndex: pt.idx,
@@ -600,7 +602,7 @@ export function computeCore2DChartLayout(
         const labelR = (outerR + innerR) * 0.55;
         slices.push({
           path: arcSectorPath(scx, scy, outerR, innerR, angle, end),
-          fill: getSeriesColor(chart.paletteId, pt.idx),
+          fill: getSeriesColor(chart.paletteId, pt.idx, undefined, theme),
           stroke: '#181b20',
           seriesIndex: primary.index,
           categoryIndex: pt.idx,
@@ -719,7 +721,7 @@ export function computeCore2DChartLayout(
     const showMarkers = hasMarkersType(chart.chartType);
 
     for (const entry of scatterPointsBySeries) {
-      const color = getSeriesColor(chart.paletteId, entry.index, entry.series.sourceSeries.fillRgb);
+      const color = getSeriesColor(chart.paletteId, entry.index, entry.series.sourceSeries.fillRgb, theme);
       if (isBubble) {
         for (const p of entry.pts) {
           const r = 6 + Math.sqrt(p.size / Math.max(1e-9, maxSize)) * Math.min(26, Math.min(plotArea.width, plotArea.height) * 0.14);
@@ -883,7 +885,7 @@ export function computeCore2DChartLayout(
 
     for (let sIdx = 0; sIdx < activeSeries.length; sIdx++) {
       const entry = activeSeries[sIdx]!;
-      const color = getSeriesColor(chart.paletteId, entry.index, entry.series.sourceSeries.fillRgb);
+      const color = getSeriesColor(chart.paletteId, entry.index, entry.series.sourceSeries.fillRgb, theme);
       for (let c = 0; c < catCount; c++) {
         const pt = entry.series.points[c];
         if (!pt || pt.value === null) continue;
@@ -983,7 +985,7 @@ export function computeCore2DChartLayout(
     const negStacks = new Array<number>(catCount).fill(0);
     for (let sIdx = 0; sIdx < activeSeries.length; sIdx++) {
       const entry = activeSeries[sIdx]!;
-      const color = getSeriesColor(chart.paletteId, entry.index, entry.series.sourceSeries.fillRgb);
+      const color = getSeriesColor(chart.paletteId, entry.index, entry.series.sourceSeries.fillRgb, theme);
       for (let c = 0; c < catCount; c++) {
         const pt = entry.series.points[c];
         if (!pt || pt.value === null) continue;
@@ -1032,7 +1034,7 @@ export function computeCore2DChartLayout(
     const prevTops = new Array<number>(catCount).fill(0);
     for (let sIdx = 0; sIdx < activeSeries.length; sIdx++) {
       const entry = activeSeries[sIdx]!;
-      const color = getSeriesColor(chart.paletteId, entry.index, entry.series.sourceSeries.fillRgb);
+      const color = getSeriesColor(chart.paletteId, entry.index, entry.series.sourceSeries.fillRgb, theme);
       const segments: { x: number; y: number; baseY: number; idx: number; rawV: number; formatted: string }[][] = [];
       let currentSeg: { x: number; y: number; baseY: number; idx: number; rawV: number; formatted: string }[] = [];
 

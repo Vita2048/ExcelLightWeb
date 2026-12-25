@@ -277,5 +277,10 @@ describe('XLSX export parity: Live PivotTables & PivotCaches', () => {
     expect(ptXml).toContain('<rowItems count="4"><i><x v="2"/></i><i><x v="1"/></i><i><x/></i><i t="grand"><x/></i></rowItems>');
     expect(ptXml).toContain('<colItems count="4">');
     expect(ptXml).toContain('sortType="ascending"');
+
+    // Live PivotTable export strips dark-mode UI fills so Excel renders PivotStyleMedium9 natively
+    const stylesXml = parts.get('xl/styles.xml')!;
+    expect(stylesXml).not.toContain('1F3A52');
+    expect(stylesXml).not.toContain('15293A');
   });
 });

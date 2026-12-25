@@ -1,9 +1,10 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { ChartDocument } from '../../core/chart';
+import type { WorkbookTheme } from '../../core/theme';
 import type { ChartUpdatePatch } from '../../application/chart-commands';
 import type { ResolvedChartData } from '../../charts/chart-data';
-import { chartPalettes, getSeriesColor } from '../../charts/palettes';
+import { chartPalettes, getPaletteColors, getSeriesColor } from '../../charts/palettes';
 import { positionRibbonPopup, RibbonFlyout, type RibbonItem } from '../shell/RibbonFlyout';
 import {
   applyChartStylePatch,
@@ -32,6 +33,7 @@ import {
 export interface ChartDesignRibbonProps {
   readonly chart: ChartDocument;
   readonly data: ResolvedChartData;
+  readonly theme?: WorkbookTheme | undefined;
   readonly onUpdateChart: (patch: ChartUpdatePatch) => void;
   readonly onSwitchRowColumn: () => void;
   readonly onOpenSelectData: () => void;
@@ -42,9 +44,11 @@ export interface ChartDesignRibbonProps {
 
 function ChangeColorsFlyout({
   chart,
+  theme,
   onUpdateChart,
 }: {
   readonly chart: ChartDocument;
+  readonly theme?: WorkbookTheme | undefined;
   readonly onUpdateChart: (patch: ChartUpdatePatch) => void;
 }) {
   const id = useId();
@@ -122,8 +126,8 @@ function ChangeColorsFlyout({
         onClick={() => applyPalette(pal.id)}
       >
         <span className="chart-palette-swatches" aria-hidden="true">
-          {pal.colors.slice(0, 6).map(hex => (
-            <span key={hex} className="chart-palette-swatch" style={{ background: hex }} />
+          {getPaletteColors(pal.id, theme).slice(0, 6).map((hex, i) => (
+            <span key={`${pal.id}-${i}`} className="chart-palette-swatch" style={{ background: hex }} />
           ))}
         </span>
       </button>
@@ -171,6 +175,7 @@ function ChangeColorsFlyout({
 
 export function ChartDesignRibbon({
   chart,
+  theme,
   onUpdateChart,
   onSwitchRowColumn,
   onOpenSelectData,
@@ -535,6 +540,7 @@ export function ChartDesignRibbon({
         <legend>Chart Styles</legend>
         <ChangeColorsFlyout
           chart={chart}
+          theme={theme}
           onUpdateChart={onUpdateChart}
         />
         <div className="chart-design-styles-strip" role="listbox" aria-label="Chart Styles">
@@ -570,10 +576,10 @@ export function ChartDesignRibbon({
                 {preset.showGridlines && (
                   <line x1="6" y1="14" x2="40" y2="14" stroke="#2c3340" strokeWidth="1" />
                 )}
-                <rect x="8" y="15" width="6" height="11" fill={getSeriesColor(chart.paletteId, 0)} />
-                <rect x="16" y="10" width="6" height="16" fill={getSeriesColor(chart.paletteId, 1)} />
-                <rect x="24" y="13" width="6" height="13" fill={getSeriesColor(chart.paletteId, 2)} />
-                <rect x="32" y="8" width="6" height="18" fill={getSeriesColor(chart.paletteId, 0)} />
+                <rect x="8" y="15" width="6" height="11" fill={getSeriesColor(chart.paletteId, 0, undefined, theme)} />
+                <rect x="16" y="10" width="6" height="16" fill={getSeriesColor(chart.paletteId, 1, undefined, theme)} />
+                <rect x="24" y="13" width="6" height="13" fill={getSeriesColor(chart.paletteId, 2, undefined, theme)} />
+                <rect x="32" y="8" width="6" height="18" fill={getSeriesColor(chart.paletteId, 0, undefined, theme)} />
               </svg>
             </button>
           ))}

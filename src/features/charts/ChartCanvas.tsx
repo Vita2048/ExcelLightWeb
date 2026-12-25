@@ -1,5 +1,6 @@
 import { memo, useMemo, useState, type MouseEvent } from 'react';
 import { chartCategoryOf, type ChartDataLabelsConfig, type ChartDocument } from '../../core/chart';
+import type { WorkbookTheme } from '../../core/theme';
 import type { ResolvedChartData } from '../../charts/chart-data';
 import { computeChartLayout } from '../../charts/layout/advanced-layout';
 import { getSeriesColor } from '../../charts/palettes';
@@ -45,6 +46,7 @@ export interface ChartCanvasProps {
   readonly svgRef?: ((node: SVGSVGElement | null) => void) | undefined;
   readonly interactive?: boolean;
   readonly printLight?: boolean | undefined;
+  readonly theme?: WorkbookTheme | undefined;
   readonly selectedElement?: ChartSelectedElement | undefined;
   readonly editingTitle?: boolean;
   readonly onSelectElement?: ((el: ChartSelectedElement) => void) | undefined;
@@ -59,6 +61,7 @@ export const ChartCanvas = memo(function ChartCanvas({
   svgRef,
   interactive = true,
   printLight = false,
+  theme,
   selectedElement,
   editingTitle = false,
   onSelectElement,
@@ -73,8 +76,8 @@ export const ChartCanvas = memo(function ChartCanvas({
   const effectiveLayoutHeight = Math.max(80, height - dataTableHeight);
 
   const layout = useMemo(
-    () => computeChartLayout(data, chart, width, effectiveLayoutHeight),
-    [data, chart, width, effectiveLayoutHeight],
+    () => computeChartLayout(data, chart, width, effectiveLayoutHeight, theme),
+    [data, chart, width, effectiveLayoutHeight, theme],
   );
   const [tooltip, setTooltip] = useState<TooltipState | undefined>(undefined);
 
@@ -856,7 +859,7 @@ export const ChartCanvas = memo(function ChartCanvas({
               {dataTableRows.map((ser, sIdx) => {
                 const ry = tableY + 18 + sIdx * 16;
                 const origIdx = data.series.findIndex(s => s.id === ser.id);
-                const color = getSeriesColor(chart.paletteId, Math.max(0, origIdx), ser.sourceSeries.fillRgb);
+                const color = getSeriesColor(chart.paletteId, Math.max(0, origIdx), ser.sourceSeries.fillRgb, theme);
                 return (
                   <g key={`dt-r-${ser.id}`}>
                     <line

@@ -94,6 +94,7 @@ export interface PageSheetOptions {
 export interface SheetPageSetup {
   readonly orientation?: PageOrientation;
   readonly viewMode?: SheetViewMode;
+  readonly zoomScale?: number;
   readonly paperSize?: PaperSizeCode;
   readonly margins?: PageMargins;
   readonly scaleMode?: PageScaleMode;
@@ -466,6 +467,10 @@ export function normalizePageSetup(setup?: SheetPageSetup): SheetPageSetup | und
   if (!setup) return undefined;
   const orientation = setup.orientation && setup.orientation !== 'portrait' ? setup.orientation : undefined;
   const viewMode = setup.viewMode === 'pageBreakPreview' || setup.viewMode === 'pageLayout' ? setup.viewMode : undefined;
+  const zoomScale =
+    setup.zoomScale !== undefined && Number.isFinite(setup.zoomScale) && Math.round(setup.zoomScale) !== 100
+      ? Math.max(10, Math.min(400, Math.round(setup.zoomScale)))
+      : undefined;
   const paperSize = setup.paperSize && setup.paperSize !== 'letter' ? setup.paperSize : undefined;
   const margins = setup.margins && !sameMargins(setup.margins, defaultPageMargins)
     ? {
@@ -533,7 +538,7 @@ export function normalizePageSetup(setup?: SheetPageSetup): SheetPageSetup | und
     : undefined;
 
   if (
-    !orientation && !viewMode && !paperSize && !margins && !scaleMode &&
+    !orientation && !viewMode && zoomScale === undefined && !paperSize && !margins && !scaleMode &&
     printQualityDpi === undefined && firstPageNumber === undefined &&
     !printArea && !printTitles && !rowBreaks && !colBreaks && !headerFooter && !sheetOptions
   ) {
@@ -543,6 +548,7 @@ export function normalizePageSetup(setup?: SheetPageSetup): SheetPageSetup | und
   return {
     ...(orientation ? { orientation } : {}),
     ...(viewMode ? { viewMode } : {}),
+    ...(zoomScale !== undefined ? { zoomScale } : {}),
     ...(paperSize ? { paperSize } : {}),
     ...(margins ? { margins } : {}),
     ...(scaleMode ? { scaleMode } : {}),

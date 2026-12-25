@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { detectMeasurementUnit } from './measurement-unit';
+import { ThemesRibbonGroup, type ThemesRibbonGroupProps } from './ThemesRibbonGroup';
 import {
   formatMarginPresetDetail,
   formatPaperDimensions,
@@ -38,6 +39,7 @@ export interface PageLayoutRibbonProps {
   readonly onTogglePrintHeadings: (checked: boolean) => void;
   readonly onOpenPageSetup: (tab: PageSetupDialogTab) => void;
   readonly onFocusGrid?: (() => void) | undefined;
+  readonly themes?: ThemesRibbonGroupProps | undefined;
 }
 
 const fitPageOptions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
@@ -171,6 +173,7 @@ export function PageLayoutRibbon({
   onTogglePrintHeadings,
   onOpenPageSetup,
   onFocusGrid,
+  themes,
 }: PageLayoutRibbonProps) {
   const resolved = resolvePageSetup(pageSetup);
   const unit = detectMeasurementUnit(locale);
@@ -215,6 +218,7 @@ export function PageLayoutRibbon({
 
   return (
     <>
+      {themes && <ThemesRibbonGroup {...themes} onFocusGrid={onFocusGrid} />}
       <fieldset className="page-setup-ribbon">
         <legend>Page Setup</legend>
         <RibbonFlyout

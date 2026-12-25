@@ -1,4 +1,5 @@
 import { stepFontSizeValue } from './formats/appearance';
+import type { ThemeColorRef, ThemeFontScheme } from './theme';
 import type { CellStyle } from './workbook';
 
 export const richTextLimits = Object.freeze({
@@ -15,6 +16,8 @@ export interface CellRunStyle {
   readonly underlineKind?: string;
   readonly strikethrough?: boolean;
   readonly textRgb?: string;
+  readonly textTheme?: ThemeColorRef;
+  readonly fontScheme?: ThemeFontScheme;
   readonly script?: string;
 }
 
@@ -37,6 +40,8 @@ export const cellRunStyleKeys = Object.freeze([
   'underlineKind',
   'strikethrough',
   'textRgb',
+  'textTheme',
+  'fontScheme',
   'script',
 ] as const);
 

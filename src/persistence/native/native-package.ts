@@ -66,6 +66,16 @@ import {
   type SparklineGroup, type SparklineItem, type SparklineType,
 } from '../../core/sparkline';
 import {
+  isThemeColorSlot,
+  isThemeEffectPreset,
+  isThemeFontScheme,
+  themeColorSlots,
+  type ThemeColorRef,
+  type ThemeFontScheme,
+  type WorkbookTheme,
+  type WorkbookThemeColors,
+} from '../../core/theme';
+import {
   protectionLimits,
   sheetPermissionKeys,
   type ProtectedRange,
@@ -328,7 +338,7 @@ function readDocument(
   }
 
   const workbookRoot = requireObject(workbook, 'workbook.json');
-  rejectUnknown(workbookRoot, 'workbookId', 'sheets', 'names', 'pivots', 'charts', 'media', 'drawings', 'protection');
+  rejectUnknown(workbookRoot, 'workbookId', 'sheets', 'names', 'pivots', 'charts', 'media', 'drawings', 'protection', 'theme');
 
   if (requireGuid(requireProperty(workbookRoot, 'workbookId'), 'workbookId') !== workbookId) {
     throw new PackageException('Workbook id does not match the manifest.');
@@ -443,6 +453,7 @@ function readDocument(
   }
 
   const protection = readWorkbookProtection(workbookRoot);
+  const theme = readWorkbookThemePackage(workbookRoot);
 
   const doc: WorkbookDocument = {
     id: workbookId,
@@ -455,6 +466,7 @@ function readDocument(
     ...(media && media.length > 0 ? { media } : {}),
     ...(drawings && drawings.length > 0 ? { drawings } : {}),
     ...(protection !== undefined ? { protection } : {}),
+    ...(theme !== undefined ? { theme } : {}),
   };
 
   return migrateDetachedHeaders(doc);
@@ -1518,6 +1530,56 @@ function readProtectionPassword(raw: unknown, label: string): ProtectionPassword
   };
 }
 
+function readThemeColorRef(raw: unknown, label: string): ThemeColorRef | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const obj = requireObject(raw, label);
+  rejectUnknown(obj, 'slot', 'tint');
+  const slot = requireString(requireProperty(obj, 'slot'), `${label}.slot`);
+  if (!isThemeColorSlot(slot)) throw new PackageException(`Invalid theme color slot '${slot}'.`);
+  const tint = Object.hasOwn(obj, 'tint') ? requireFinite(obj.tint, `${label}.tint`) : undefined;
+  return tint !== undefined && tint !== 0 ? { slot, tint } : { slot };
+}
+
+function readThemeFontScheme(raw: unknown, label: string): ThemeFontScheme | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const val = requireString(raw, label);
+  if (!isThemeFontScheme(val)) throw new PackageException(`Invalid theme font scheme '${val}'.`);
+  return val;
+}
+
+function readWorkbookThemePackage(root: Record<string, unknown>): WorkbookTheme | undefined {
+  if (!Object.hasOwn(root, 'theme') || root.theme === null) return undefined;
+  const obj = requireObject(root.theme, 'workbook.theme');
+  rejectUnknown(obj, 'name', 'colors', 'fonts', 'effects', 'effectsName');
+  const name = requireString(requireProperty(obj, 'name'), 'workbook.theme.name');
+  const cObj = requireObject(requireProperty(obj, 'colors'), 'workbook.theme.colors');
+  const colorRecord: Record<string, string> = {
+    name: requireString(requireProperty(cObj, 'name'), 'workbook.theme.colors.name'),
+  };
+  for (const slot of themeColorSlots) {
+    colorRecord[slot] = requireString(requireProperty(cObj, slot), `workbook.theme.colors.${slot}`).toUpperCase();
+  }
+  const fObj = requireObject(requireProperty(obj, 'fonts'), 'workbook.theme.fonts');
+  rejectUnknown(fObj, 'name', 'major', 'minor');
+  const fonts = {
+    name: requireString(requireProperty(fObj, 'name'), 'workbook.theme.fonts.name'),
+    major: requireString(requireProperty(fObj, 'major'), 'workbook.theme.fonts.major'),
+    minor: requireString(requireProperty(fObj, 'minor'), 'workbook.theme.fonts.minor'),
+  };
+  const effects = requireString(requireProperty(obj, 'effects'), 'workbook.theme.effects');
+  if (!isThemeEffectPreset(effects)) throw new PackageException(`Invalid theme effects preset '${effects}'.`);
+  const effectsName = Object.hasOwn(obj, 'effectsName')
+    ? requireString(obj.effectsName, 'workbook.theme.effectsName')
+    : undefined;
+  return {
+    name,
+    colors: colorRecord as unknown as WorkbookThemeColors,
+    fonts,
+    effects,
+    ...(effectsName !== undefined ? { effectsName } : {}),
+  };
+}
+
 function readWorkbookProtection(root: Record<string, unknown>): WorkbookProtection | undefined {
   if (!Object.hasOwn(root, 'protection') || root.protection === null) return undefined;
   const obj = requireObject(root.protection, 'workbook.protection');
@@ -1601,7 +1663,7 @@ function readPageSetup(root: Record<string, unknown>): SheetPageSetup | undefine
   const obj = requireObject(root.pageSetup, 'pageSetup');
   rejectUnknown(
     obj,
-    'orientation', 'viewMode', 'paperSize', 'margins', 'scaleMode', 'printQualityDpi', 'firstPageNumber',
+    'orientation', 'viewMode', 'zoomScale', 'paperSize', 'margins', 'scaleMode', 'printQualityDpi', 'firstPageNumber',
     'printArea', 'printTitles', 'rowBreaks', 'colBreaks', 'headerFooter', 'sheetOptions',
   );
   let orientation: PageOrientation | undefined;
@@ -1618,6 +1680,9 @@ function readPageSetup(root: Record<string, unknown>): SheetPageSetup | undefine
     }
     viewMode = val;
   }
+  const zoomScale = Object.hasOwn(obj, 'zoomScale')
+    ? requireInt(obj.zoomScale, 'pageSetup.zoomScale')
+    : undefined;
   const paperSize = Object.hasOwn(obj, 'paperSize')
     ? requireString(obj.paperSize, 'pageSetup.paperSize') as PaperSizeCode
     : undefined;
@@ -1772,6 +1837,7 @@ function readPageSetup(root: Record<string, unknown>): SheetPageSetup | undefine
   return {
     ...(orientation ? { orientation } : {}),
     ...(viewMode ? { viewMode } : {}),
+    ...(zoomScale !== undefined ? { zoomScale } : {}),
     ...(paperSize ? { paperSize } : {}),
     ...(margins ? { margins } : {}),
     ...(scaleMode ? { scaleMode } : {}),
@@ -2158,6 +2224,14 @@ function readCell(item: unknown, styledRows?: ReadonlySet<number>, styledCols?: 
         if (Object.hasOwn(sObj, 'underlineKind')) parsedStyle.underlineKind = requireString(sObj.underlineKind, 'richText.style.underlineKind');
         if (Object.hasOwn(sObj, 'strikethrough')) parsedStyle.strikethrough = requireBool(sObj.strikethrough, 'richText.style.strikethrough');
         if (Object.hasOwn(sObj, 'textRgb')) parsedStyle.textRgb = requireString(sObj.textRgb, 'richText.style.textRgb').toUpperCase();
+        if (Object.hasOwn(sObj, 'textTheme')) {
+          const ref = readThemeColorRef(sObj.textTheme, 'richText.style.textTheme');
+          if (ref) parsedStyle.textTheme = ref;
+        }
+        if (Object.hasOwn(sObj, 'fontScheme')) {
+          const scheme = readThemeFontScheme(sObj.fontScheme, 'richText.style.fontScheme');
+          if (scheme) parsedStyle.fontScheme = scheme;
+        }
         if (Object.hasOwn(sObj, 'script')) parsedStyle.script = requireString(sObj.script, 'richText.style.script');
         if (Object.keys(parsedStyle).length > 0) runStyle = parsedStyle as CellRunStyle;
       }
@@ -2186,8 +2260,8 @@ function readCell(item: unknown, styledRows?: ReadonlySet<number>, styledCols?: 
 function readStyle(obj: Record<string, unknown>, preserveEmpty = false): CellStyle | undefined {
   rejectUnknown(
     obj,
-    'bold', 'numberFormat', 'fill', 'fontFamily', 'fontSize', 'italic', 'underline',
-    'textRgb', 'borders', 'alignment', 'wrap', 'doubleUnderline', 'verticalAlignment',
+    'bold', 'numberFormat', 'fill', 'fillTheme', 'fontFamily', 'fontScheme', 'fontSize', 'italic', 'underline',
+    'textRgb', 'textTheme', 'borders', 'alignment', 'wrap', 'doubleUnderline', 'verticalAlignment',
     'strikethrough', 'script', 'underlineKind', 'fillDetails', 'borderDetails',
     'textRotation', 'indent', 'shrinkToFit', 'readingOrder', 'justifyLastLine', 'locked', 'hidden',
   );
@@ -2195,11 +2269,14 @@ function readStyle(obj: Record<string, unknown>, preserveEmpty = false): CellSty
   const bold = Object.hasOwn(obj, 'bold') ? requireBool(obj.bold, 'bold') : false;
   const numberFormat = Object.hasOwn(obj, 'numberFormat') ? requireString(obj.numberFormat, 'numberFormat') : undefined;
   const fill = Object.hasOwn(obj, 'fill') ? requireString(obj.fill, 'fill').toUpperCase() : undefined;
+  const fillTheme = Object.hasOwn(obj, 'fillTheme') ? readThemeColorRef(obj.fillTheme, 'fillTheme') : undefined;
   const fontFamily = Object.hasOwn(obj, 'fontFamily') ? requireString(obj.fontFamily, 'fontFamily') : undefined;
+  const fontScheme = Object.hasOwn(obj, 'fontScheme') ? readThemeFontScheme(obj.fontScheme, 'fontScheme') : undefined;
   const fontSize = Object.hasOwn(obj, 'fontSize') ? requireFinite(obj.fontSize, 'fontSize') : undefined;
   const italic = Object.hasOwn(obj, 'italic') ? requireBool(obj.italic, 'italic') : false;
   const underline = Object.hasOwn(obj, 'underline') ? requireBool(obj.underline, 'underline') : false;
   const textRgb = Object.hasOwn(obj, 'textRgb') ? requireString(obj.textRgb, 'textRgb') : undefined;
+  const textTheme = Object.hasOwn(obj, 'textTheme') ? readThemeColorRef(obj.textTheme, 'textTheme') : undefined;
   const borders = Object.hasOwn(obj, 'borders') ? requireString(obj.borders, 'borders') : undefined;
   const alignment = Object.hasOwn(obj, 'alignment') ? requireString(obj.alignment, 'alignment') : undefined;
   const wrap = Object.hasOwn(obj, 'wrap') ? requireBool(obj.wrap, 'wrap') : false;
@@ -2240,11 +2317,14 @@ function readStyle(obj: Record<string, unknown>, preserveEmpty = false): CellSty
     ...(bold ? { bold: true } : {}),
     ...(numberFormat ? { numberFormat } : {}),
     ...(fill ? { fillRgb: fill } : {}),
+    ...(fillTheme ? { fillTheme } : {}),
     ...(fontFamily ? { fontFamily } : {}),
+    ...(fontScheme ? { fontScheme } : {}),
     ...(fontSize !== undefined ? { fontSize } : {}),
     ...(italic ? { italic: true } : {}),
     ...(underline ? { underline: true } : {}),
     ...(textRgb ? { textRgb } : {}),
+    ...(textTheme ? { textTheme } : {}),
     ...(borders ? { borders } : {}),
     ...(alignment ? { alignment } : {}),
     ...(wrap ? { wrap: true } : {}),
@@ -2578,6 +2658,9 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
     if (owned.protection) {
       workbookObj.protection = owned.protection;
     }
+    if (owned.theme) {
+      workbookObj.theme = owned.theme;
+    }
     workbookObj.sheets = owned.sheets.map(sheet => ({
       id: sheet.id,
       name: sheet.name,
@@ -2751,11 +2834,14 @@ function serializeStyle(s: CellStyle): Record<string, unknown> {
     bold: s.bold ?? false,
     ...(s.numberFormat !== undefined ? { numberFormat: s.numberFormat } : {}),
     ...(s.fillRgb !== undefined ? { fill: s.fillRgb } : {}),
+    ...(s.fillTheme !== undefined ? { fillTheme: s.fillTheme } : {}),
     ...(s.fontFamily !== undefined ? { fontFamily: s.fontFamily } : {}),
+    ...(s.fontScheme !== undefined ? { fontScheme: s.fontScheme } : {}),
     ...(s.fontSize !== undefined ? { fontSize: s.fontSize } : {}),
     italic: s.italic ?? false,
     underline: s.underline ?? false,
     ...(s.textRgb !== undefined ? { textRgb: s.textRgb } : {}),
+    ...(s.textTheme !== undefined ? { textTheme: s.textTheme } : {}),
     ...(s.borders !== undefined ? { borders: s.borders } : {}),
     ...(s.verticalAlignment !== undefined ? { verticalAlignment: s.verticalAlignment } : {}),
     ...(s.alignment !== undefined ? { alignment: s.alignment } : {}),

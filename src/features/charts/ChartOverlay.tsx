@@ -589,6 +589,7 @@ export function ChartOverlay({
                 else svgRefs.current.delete(chart.id);
               }}
               interactive={!isDraft && !rangePicking}
+              theme={workbook?.theme}
               selectedElement={selected ? selectedElement : undefined}
               editingTitle={isEditingTitle}
               onSelectElement={el => {
@@ -648,6 +649,7 @@ export function ChartOverlay({
               <ChartQuickButtons
                 chart={chart}
                 data={data}
+                theme={workbook?.theme}
                 flipLeft={flipLeft}
                 onUpdateChart={onUpdateChart}
                 onOpenSelectData={id => onOpenSelectData?.(id)}

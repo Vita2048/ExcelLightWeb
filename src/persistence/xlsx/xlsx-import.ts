@@ -44,6 +44,7 @@ import { readProtectedRanges, readSheetProtection, readWorkbookProtection } from
 import { readSheetSparklines } from './xlsx-sparklines';
 import { readOoxmlRichText, readStyles, type OoxmlRichText } from './xlsx-styles';
 import { readThemeColors } from './xlsx-colors';
+import { readWorkbookTheme } from './xlsx-theme';
 import {
   attr, childElements, firstChild, isTruthyAttribute, parseInvariantNumber, parseXmlPart,
   relationshipNamespace, textOf,
@@ -1643,7 +1644,9 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
     throw new PackageException(`The workbook has more than ${documentLimits.sheets} sheets. No document was adopted.`);
   }
 
-  const themeColors = readThemeColors(parts.get((themeTarget ?? 'xl/theme/theme1.xml').toLowerCase()));
+  const themeBytes = parts.get((themeTarget ?? 'xl/theme/theme1.xml').toLowerCase());
+  const themeColors = readThemeColors(themeBytes);
+  const workbookTheme = readWorkbookTheme(themeBytes);
   const styles = readStyles(parts.get('xl/styles.xml'), report, themeColors);
   const shared = readSharedStrings(parts.get('xl/sharedstrings.xml'), report, themeColors, styles.indexedPalette);
   const sheetMetas: ParsedSheetMeta[] = [];
@@ -1762,5 +1765,8 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
     }
     throw error;
   }
-  return { document, report };
+  return {
+    document: workbookTheme ? { ...document, theme: workbookTheme } : document,
+    report,
+  };
 }

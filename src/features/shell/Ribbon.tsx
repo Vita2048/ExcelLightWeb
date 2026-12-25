@@ -808,6 +808,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
             <ChartDesignRibbon
               chart={chartRibbon.chart}
               data={chartRibbon.data}
+              theme={chartRibbon.theme}
               onUpdateChart={chartRibbon.onUpdateChart}
               onSwitchRowColumn={chartRibbon.onSwitchRowColumn}
               onOpenSelectData={chartRibbon.onOpenSelectData}

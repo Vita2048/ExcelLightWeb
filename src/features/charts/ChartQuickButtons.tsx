@@ -6,9 +6,10 @@ import type {
   ChartLegendPosition,
 } from '../../core/chart';
 import type { DocumentId } from '../../core/workbook';
+import type { WorkbookTheme } from '../../core/theme';
 import type { ChartUpdatePatch } from '../../application/chart-commands';
 import type { ResolvedChartData } from '../../charts/chart-data';
-import { chartPalettes, getSeriesColor } from '../../charts/palettes';
+import { chartPalettes, getPaletteColors, getSeriesColor } from '../../charts/palettes';
 import {
   applyChartStylePatch,
   chartStylePresets,
@@ -80,6 +81,7 @@ function describeRefSource(refs: readonly (string | undefined)[], seriesBy: 'col
 export function ChartQuickButtons({
   chart,
   data,
+  theme,
   flipLeft,
   onUpdateChart,
   onOpenSelectData,
@@ -87,6 +89,7 @@ export function ChartQuickButtons({
 }: {
   readonly chart: ChartDocument;
   readonly data: ResolvedChartData;
+  readonly theme?: WorkbookTheme | undefined;
   readonly flipLeft?: boolean;
   readonly onUpdateChart: (chartId: DocumentId, patch: ChartUpdatePatch) => void;
   readonly onOpenSelectData: (chartId: DocumentId) => void;
@@ -644,10 +647,10 @@ export function ChartQuickButtons({
                         <line x1="8" y1="20" x2="48" y2="20" stroke="#2b313b" strokeWidth="1" />
                       </>
                     )}
-                    <rect x="11" y="16" width="7" height="11" fill={getSeriesColor(chart.paletteId, 0)} />
-                    <rect x="20" y="10" width="7" height="17" fill={getSeriesColor(chart.paletteId, 1)} />
-                    <rect x="29" y="13" width="7" height="14" fill={getSeriesColor(chart.paletteId, 2)} />
-                    <rect x="38" y="8" width="7" height="19" fill={getSeriesColor(chart.paletteId, 0)} />
+                    <rect x="11" y="16" width="7" height="11" fill={getSeriesColor(chart.paletteId, 0, undefined, theme)} />
+                    <rect x="20" y="10" width="7" height="17" fill={getSeriesColor(chart.paletteId, 1, undefined, theme)} />
+                    <rect x="29" y="13" width="7" height="14" fill={getSeriesColor(chart.paletteId, 2, undefined, theme)} />
+                    <rect x="38" y="8" width="7" height="19" fill={getSeriesColor(chart.paletteId, 0, undefined, theme)} />
                   </svg>
                   <span>{preset.name}</span>
                 </button>
@@ -666,8 +669,8 @@ export function ChartQuickButtons({
                   onClick={() => onUpdateChart(chart.id, { paletteId: pal.id })}
                 >
                   <span className="chart-palette-swatches">
-                    {pal.colors.slice(0, 6).map(hex => (
-                      <span key={hex} className="chart-palette-swatch" style={{ background: hex }} />
+                    {getPaletteColors(pal.id, theme).slice(0, 6).map((hex, i) => (
+                      <span key={`${pal.id}-${i}`} className="chart-palette-swatch" style={{ background: hex }} />
                     ))}
                   </span>
                 </button>
@@ -683,8 +686,8 @@ export function ChartQuickButtons({
                   onClick={() => onUpdateChart(chart.id, { paletteId: pal.id })}
                 >
                   <span className="chart-palette-swatches">
-                    {pal.colors.slice(0, 6).map(hex => (
-                      <span key={hex} className="chart-palette-swatch" style={{ background: hex }} />
+                    {getPaletteColors(pal.id, theme).slice(0, 6).map((hex, i) => (
+                      <span key={`${pal.id}-${i}`} className="chart-palette-swatch" style={{ background: hex }} />
                     ))}
                   </span>
                 </button>
@@ -746,7 +749,7 @@ export function ChartQuickButtons({
                     />
                     <span
                       className="chart-filter-dot"
-                      style={{ background: getSeriesColor(chart.paletteId, idx, s.sourceSeries.fillRgb) }}
+                      style={{ background: getSeriesColor(chart.paletteId, idx, s.sourceSeries.fillRgb, theme) }}
                     />
                     <span>{s.name}</span>
                   </label>

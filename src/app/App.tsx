@@ -125,6 +125,13 @@ import { ChangePivotSourceDialog, MovePivotTableDialog, PivotOptionsDialog } fro
 import { PivotFilterDropdown } from '../features/pivot/PivotFilterDropdown';
 import { PivotTableFieldsPane } from '../features/pivot/PivotTableFieldsPane';
 import type { PivotAxisField, PivotTableDocument, PivotValueField } from '../core/pivot';
+import {
+  setWorkbookTheme,
+  setWorkbookThemeColors,
+  setWorkbookThemeEffects,
+  setWorkbookThemeFonts,
+} from '../application/theme-commands';
+import type { ThemesRibbonGroupProps } from '../features/page-layout/ThemesRibbonGroup';
 import type { ChartDocument, ChartPlacement, ChartType } from '../core/chart';
 import { extentContainsPoint, findSparklineAt, type SparklineEmptyCellMode, type SparklineGroup, type SparklineType } from '../core/sparkline';
 import {
@@ -720,13 +727,19 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const [headerFooterInsertRequest, setHeaderFooterInsertRequest] = useState<HeaderFooterInsertRequest | undefined>(undefined);
   const headerFooterInsertSeq = useRef(0);
   const sheetWorkbookViewsRef = useRef<Map<DocumentId, 'normal' | 'pageBreakPreview' | 'pageLayout'>>(new Map());
+  const sheetZoomScalesRef = useRef<Map<DocumentId, number>>(new Map());
   useEffect(() => {
     setHeaderFooterEdit(undefined);
   }, [view.workbookView, activeSheetId]);
   useEffect(() => {
     const active = snapshot.document.sheets.find(item => item.id === activeSheetId);
     const targetMode = sheetWorkbookViewsRef.current.get(activeSheetId) ?? active?.pageSetup?.viewMode ?? 'normal';
-    setView(current => (current.workbookView === targetMode ? current : { ...current, workbookView: targetMode }));
+    const targetZoom = sheetZoomScalesRef.current.get(activeSheetId) ?? active?.pageSetup?.zoomScale ?? 100;
+    setView(current => (
+      current.workbookView === targetMode && current.zoom === targetZoom
+        ? current
+        : { ...current, workbookView: targetMode, zoom: targetZoom }
+    ));
   }, [activeSheetId]);
   const [pageSetupDialog, setPageSetupDialog] = useState<{
     tab: PageSetupDialogTab;
@@ -1288,9 +1301,15 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     activeSheetIdRef.current = (document.sheets.find(item => !item.hidden) ?? document.sheets[0]!).id;
     setActiveSheetId(activeSheetIdRef.current);
     sheetWorkbookViewsRef.current.clear();
+    sheetZoomScalesRef.current.clear();
     const initialSheet = document.sheets.find(item => item.id === activeSheetIdRef.current);
     const initialViewMode = initialSheet?.pageSetup?.viewMode ?? 'normal';
-    setView(current => (current.workbookView === initialViewMode ? current : { ...current, workbookView: initialViewMode }));
+    const initialZoom = initialSheet?.pageSetup?.zoomScale ?? 100;
+    setView(current => (
+      current.workbookView === initialViewMode && current.zoom === initialZoom
+        ? current
+        : { ...current, workbookView: initialViewMode, zoom: initialZoom }
+    ));
     setSelections(new Map());
     setMenu(undefined);
     setBorderTool(undefined);
@@ -1686,7 +1705,23 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       setFileStatus('Export cancelled. Your workbook is unchanged.');
       return;
     }
-    const { blob } = await writeXlsx(captured.document);
+    const exportDoc = (sheetZoomScalesRef.current.size > 0 || sheetWorkbookViewsRef.current.size > 0)
+      ? {
+          ...captured.document,
+          sheets: captured.document.sheets.map(s => {
+            const overrideMode = sheetWorkbookViewsRef.current.get(s.id);
+            const overrideZoom = sheetZoomScalesRef.current.get(s.id);
+            if (overrideMode === undefined && overrideZoom === undefined) return s;
+            const nextSetup = {
+              ...s.pageSetup,
+              ...(overrideMode !== undefined ? { viewMode: overrideMode } : {}),
+              ...(overrideZoom !== undefined ? { zoomScale: overrideZoom } : {}),
+            };
+            return { ...s, pageSetup: nextSetup };
+          }),
+        }
+      : captured.document;
+    const { blob } = await writeXlsx(exportDoc);
     const suggestedName = (activeFile.name || 'Book1') + '.xlsx';
     if (hasXlsxSavePicker()) {
       const handle = await pickXlsxSaveFile(suggestedName);
@@ -1936,6 +1971,9 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     if (!editing.commit()) return;
     if (patch.workbookView !== undefined) {
       sheetWorkbookViewsRef.current.set(activeSheetIdRef.current, patch.workbookView);
+    }
+    if (patch.zoom !== undefined && Number.isFinite(patch.zoom)) {
+      sheetZoomScalesRef.current.set(activeSheetIdRef.current, Math.max(10, Math.min(400, Math.round(patch.zoom))));
     }
     setView(current => ({ ...current, ...patch }));
   }
@@ -7213,11 +7251,18 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onTogglePrintHeadings: (_checked: boolean) => {},
     onOpenPageSetup: (_tab: PageSetupDialogTab) => {},
     onFocusGrid: () => {},
+    onApplyTheme: (_theme: Parameters<typeof setWorkbookTheme>[1]) => {},
+    onApplyThemeColors: (_colors: Parameters<typeof setWorkbookThemeColors>[1]) => {},
+    onApplyThemeFonts: (_fonts: Parameters<typeof setWorkbookThemeFonts>[1]) => {},
+    onApplyThemeEffects: (_effects: Parameters<typeof setWorkbookThemeEffects>[1], _effectsName?: string) => {},
   });
   pageLayoutCallbacksRef.current = {
     onView: patch => {
       if (patch.workbookView !== undefined) {
         sheetWorkbookViewsRef.current.set(activeSheetIdRef.current, patch.workbookView);
+      }
+      if (patch.zoom !== undefined && Number.isFinite(patch.zoom)) {
+        sheetZoomScalesRef.current.set(activeSheetIdRef.current, Math.max(10, Math.min(400, Math.round(patch.zoom))));
       }
       setView(prev => ({ ...prev, ...patch }));
     },
@@ -7307,11 +7352,47 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       setPageSetupDialog({ tab });
     },
     onFocusGrid: scheduleFocusGrid,
+    onApplyTheme: theme => {
+      if (!python.barrier()) return;
+      try {
+        const basis = session.capture();
+        applyStructure(basis, setWorkbookTheme(basis, theme));
+      } catch (error) { editing.reject(error); }
+    },
+    onApplyThemeColors: colors => {
+      if (!python.barrier()) return;
+      try {
+        const basis = session.capture();
+        applyStructure(basis, setWorkbookThemeColors(basis, colors));
+      } catch (error) { editing.reject(error); }
+    },
+    onApplyThemeFonts: fonts => {
+      if (!python.barrier()) return;
+      try {
+        const basis = session.capture();
+        applyStructure(basis, setWorkbookThemeFonts(basis, fonts));
+      } catch (error) { editing.reject(error); }
+    },
+    onApplyThemeEffects: (effects, effectsName) => {
+      if (!python.barrier()) return;
+      try {
+        const basis = session.capture();
+        applyStructure(basis, setWorkbookThemeEffects(basis, effects, effectsName));
+      } catch (error) { editing.reject(error); }
+    },
   };
+  const themesRibbonProps: ThemesRibbonGroupProps = useMemo(() => ({
+    theme: session.active.theme,
+    onApplyTheme: theme => pageLayoutCallbacksRef.current.onApplyTheme(theme),
+    onApplyThemeColors: colors => pageLayoutCallbacksRef.current.onApplyThemeColors(colors),
+    onApplyThemeFonts: fonts => pageLayoutCallbacksRef.current.onApplyThemeFonts(fonts),
+    onApplyThemeEffects: (effects, effectsName) => pageLayoutCallbacksRef.current.onApplyThemeEffects(effects, effectsName),
+  }), [session.active.theme]);
   const pageLayoutRibbonProps: PageLayoutRibbonProps = useMemo(() => ({
     pageSetup: sheet.pageSetup,
     locale,
     view,
+    themes: themesRibbonProps,
     onView: patch => pageLayoutCallbacksRef.current.onView(patch),
     onOrientation: orientation => pageLayoutCallbacksRef.current.onOrientation(orientation),
     onPaperSize: paperSize => pageLayoutCallbacksRef.current.onPaperSize(paperSize),
@@ -7326,7 +7407,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onTogglePrintHeadings: checked => pageLayoutCallbacksRef.current.onTogglePrintHeadings(checked),
     onOpenPageSetup: tab => pageLayoutCallbacksRef.current.onOpenPageSetup(tab),
     onFocusGrid: () => pageLayoutCallbacksRef.current.onFocusGrid(),
-  }), [sheet.pageSetup, locale, view]);
+  }), [sheet.pageSetup, locale, view, themesRibbonProps]);
 
   const inActiveTable = activeTable !== undefined;
   const inActivePivot = Boolean(activePivot?.extent);
@@ -7826,11 +7907,12 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       ? {
         chart: selectedChart,
         data: selectedChartData,
+        theme: session.active.theme,
         selectedElement: selectedChartElement,
         ...chartRibbonCallbacks,
       }
       : undefined
-  ), [selectedChart, selectedChartData, selectedChartElement, chartRibbonCallbacks, isMixedSelection]);
+  ), [selectedChart, selectedChartData, session.active.theme, selectedChartElement, chartRibbonCallbacks, isMixedSelection]);
   function handleSelectDrawing(id: DocumentId | undefined, additive = false) {
     if (id === undefined) {
       setSelectedDrawingIds([]);
@@ -8490,6 +8572,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             }
           }} sheet={sheet} selection={selection} onSelection={setSelection} onAdjacentSheet={chooseAdjacent}
             workbookView={view.workbookView}
+            workbookTheme={session.active.theme}
             onPageBreakDragCommit={(handle: PageBreakHandle, targetIndex: number) => {
               try {
                 if (!editing.commit()) return;

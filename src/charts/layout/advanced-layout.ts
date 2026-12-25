@@ -1,5 +1,6 @@
 import { chartCategoryOf, type ChartDocument, type ChartType } from '../../core/chart';
 import { formatNumber } from '../../core/formats/cell-format';
+import type { WorkbookTheme } from '../../core/theme';
 import {
   computeBoxWhiskerStats,
   computeErrorBars,
@@ -61,6 +62,7 @@ function squarifyTreemap(
   items: readonly { readonly label: string; readonly value: number; readonly formatted: string; readonly index: number }[],
   rect: ChartRect,
   paletteId: string,
+  theme?: WorkbookTheme,
 ): readonly ChartTreemapRect[] {
   const positive = items.filter(i => i.value > 0).sort((a, b) => b.value - a.value);
   const total = positive.reduce((s, i) => s + i.value, 0);
@@ -99,7 +101,7 @@ function squarifyTreemap(
           y: curY,
           width: Math.max(1, stripW),
           height: Math.max(1, h),
-          fill: getSeriesColor(paletteId, item.index),
+          fill: getSeriesColor(paletteId, item.index, undefined, theme),
           stroke: '#181b20',
           label: item.label,
           value: item.value,
@@ -119,7 +121,7 @@ function squarifyTreemap(
           y: ry,
           width: Math.max(1, w),
           height: Math.max(1, stripH),
-          fill: getSeriesColor(paletteId, item.index),
+          fill: getSeriesColor(paletteId, item.index, undefined, theme),
           stroke: '#181b20',
           label: item.label,
           value: item.value,
@@ -140,6 +142,7 @@ function attachCartesianOverlays(
   base: ChartLayoutResult,
   data: ResolvedChartData,
   chart: ChartDocument,
+  theme?: WorkbookTheme,
 ): ChartLayoutResult {
   const activeSeries = visibleSeriesList(data);
   if (activeSeries.length === 0 || base.isEmpty) return base;
@@ -197,7 +200,7 @@ function attachCartesianOverlays(
   const errorBars: ChartErrorBarGeom[] = [];
 
   for (const entry of activeSeries) {
-    const color = getSeriesColor(chart.paletteId, entry.index, entry.series.sourceSeries.fillRgb);
+    const color = getSeriesColor(chart.paletteId, entry.index, entry.series.sourceSeries.fillRgb, theme);
     const pts = entry.series.points;
 
     for (const trend of entry.series.sourceSeries.trendlines ?? []) {
@@ -280,6 +283,7 @@ function computeComboLayout(
   chart: ChartDocument,
   safeW: number,
   safeH: number,
+  theme?: WorkbookTheme,
 ): ChartLayoutResult {
   const activeSeries = visibleSeriesList(data);
   const { title, titleOffset, showLegend, legendLayout } = buildHeaderAndLegend(
@@ -289,7 +293,7 @@ function computeComboLayout(
     safeH,
     activeSeries.map(e => ({
       label: e.series.name,
-      color: getSeriesColor(chart.paletteId, e.index, e.series.sourceSeries.fillRgb),
+      color: getSeriesColor(chart.paletteId, e.index, e.series.sourceSeries.fillRgb, theme),
       seriesIndex: e.index,
     })),
   );
@@ -374,7 +378,7 @@ function computeComboLayout(
     const subType: ChartType = entry.series.chartType === 'combo'
       ? (sIdx < Math.ceil(activeSeries.length / 2) ? 'clusteredColumn' : 'line')
       : entry.series.chartType;
-    const color = getSeriesColor(chart.paletteId, entry.index, entry.series.sourceSeries.fillRgb);
+    const color = getSeriesColor(chart.paletteId, entry.index, entry.series.sourceSeries.fillRgb, theme);
     const valToY = entry.series.secondaryAxis ? sToY : pToY;
     const scaleUsed = entry.series.secondaryAxis ? sScale : pScale;
     const baselineY = valToY(Math.max(scaleUsed.min, Math.min(scaleUsed.max, 0)));
@@ -500,6 +504,7 @@ function computeComboLayout(
     },
     data,
     chart,
+    theme,
   );
 }
 
@@ -508,6 +513,7 @@ export function computeChartLayout(
   chart: ChartDocument,
   width: number,
   height: number,
+  theme?: WorkbookTheme,
 ): ChartLayoutResult {
   const safeW = Math.max(120, width);
   const safeH = Math.max(90, height);
@@ -517,12 +523,12 @@ export function computeChartLayout(
     cat === 'column' || cat === 'bar' || cat === 'line' ||
     cat === 'area' || cat === 'pie' || cat === 'scatter'
   ) {
-    const core = computeCore2DChartLayout(data, chart, safeW, safeH);
-    return cat === 'pie' ? core : attachCartesianOverlays(core, data, chart);
+    const core = computeCore2DChartLayout(data, chart, safeW, safeH, theme);
+    return cat === 'pie' ? core : attachCartesianOverlays(core, data, chart, theme);
   }
 
   if (cat === 'combo') {
-    return computeComboLayout(data, chart, safeW, safeH);
+    return computeComboLayout(data, chart, safeW, safeH, theme);
   }
 
   const activeSeries = visibleSeriesList(data);
@@ -643,7 +649,7 @@ export function computeChartLayout(
       data, chart, safeW, safeH,
       activeSeries.slice(0, 1).map(e => ({
         label: e.series.name,
-        color: getSeriesColor(chart.paletteId, e.index, e.series.sourceSeries.fillRgb),
+        color: getSeriesColor(chart.paletteId, e.index, e.series.sourceSeries.fillRgb, theme),
         seriesIndex: e.index,
       })),
     );
@@ -663,7 +669,7 @@ export function computeChartLayout(
     const vals = primary.series.points.map(p => Math.max(0, p.value ?? 0));
     const maxVal = Math.max(1e-9, ...vals);
     const bandH = plotArea.height / vals.length;
-    const fill = getSeriesColor(chart.paletteId, primary.index, primary.series.sourceSeries.fillRgb);
+    const fill = getSeriesColor(chart.paletteId, primary.index, primary.series.sourceSeries.fillRgb, theme);
     const bars: ChartBarRect[] = vals.map((v, i) => {
       const w = Math.max(4, (v / maxVal) * plotArea.width);
       const h = Math.max(4, bandH * 0.68);
@@ -710,7 +716,7 @@ export function computeChartLayout(
     const isPareto = chart.chartType === 'pareto';
     const legendInputs = primary
       ? [
-        { label: primary.series.name, color: getSeriesColor(chart.paletteId, 0, primary.series.sourceSeries.fillRgb), seriesIndex: 0 },
+        { label: primary.series.name, color: getSeriesColor(chart.paletteId, 0, primary.series.sourceSeries.fillRgb, theme), seriesIndex: 0 },
         ...(isPareto ? [{ label: 'Cumulative %', color: '#f38c4e', seriesIndex: 1 }] : []),
       ]
       : [];
@@ -748,7 +754,7 @@ export function computeChartLayout(
       plotArea.y + plotArea.height - ((v - scale.min) / Math.max(1e-9, scale.max - scale.min)) * plotArea.height;
     const pctToY = (pct: number) => plotArea.y + plotArea.height - pct * plotArea.height;
     const bandW = plotArea.width / Math.max(1, bins.length);
-    const barColor = getSeriesColor(chart.paletteId, 0, ss.fillRgb);
+    const barColor = getSeriesColor(chart.paletteId, 0, ss.fillRgb, theme);
     const bars: ChartBarRect[] = bins.map((b, i) => {
       const topY = valToY(b.count);
       const baseY = valToY(0);
@@ -831,7 +837,7 @@ export function computeChartLayout(
       data, chart, safeW, safeH,
       activeSeries.map(e => ({
         label: e.series.name,
-        color: getSeriesColor(chart.paletteId, e.index, e.series.sourceSeries.fillRgb),
+        color: getSeriesColor(chart.paletteId, e.index, e.series.sourceSeries.fillRgb, theme),
         seriesIndex: e.index,
       })),
     );
@@ -866,7 +872,7 @@ export function computeChartLayout(
     const boxW = Math.max(12, Math.min(48, bandW * 0.45));
     const boxWhiskers: ChartBoxWhiskerGeom[] = statsList.map(({ entry, stats }, i) => {
       const cx = plotArea.x + (i + 0.5) * bandW;
-      const color = getSeriesColor(chart.paletteId, entry.index, entry.series.sourceSeries.fillRgb);
+      const color = getSeriesColor(chart.paletteId, entry.index, entry.series.sourceSeries.fillRgb, theme);
       return {
         x: cx - boxW / 2,
         width: boxW,
@@ -930,7 +936,7 @@ export function computeChartLayout(
     }));
     const { title, titleOffset, showLegend, legendLayout } = buildHeaderAndLegend(
       data, chart, safeW, safeH,
-      items.map(it => ({ label: it.label, color: getSeriesColor(chart.paletteId, it.index), seriesIndex: it.index })),
+      items.map(it => ({ label: it.label, color: getSeriesColor(chart.paletteId, it.index, undefined, theme), seriesIndex: it.index })),
     );
     const plotArea: ChartRect = {
       x: 16 + legendLayout.padLeft,
@@ -949,7 +955,7 @@ export function computeChartLayout(
         ...(showLegend && { legend: legendLayout.items }),
         gridlines: [],
         bars: [], areas: [], lines: [], slices: [], calloutConnectors: [], bubbles: [],
-        treemapRects: squarifyTreemap(items, plotArea, chart.paletteId),
+        treemapRects: squarifyTreemap(items, plotArea, chart.paletteId, theme),
         isEmpty: false,
       };
     }
@@ -977,7 +983,7 @@ export function computeChartLayout(
         const midR = (rInner + rOuter) / 2;
         slices.push({
           path: arcSectorPath(cx, cy, rOuter, rInner, angle, end),
-          fill: getSeriesColor(chart.paletteId, i),
+          fill: getSeriesColor(chart.paletteId, i, undefined, theme),
           stroke: '#181b20',
           seriesIndex: sEntry.index,
           categoryIndex: i,
@@ -1010,7 +1016,7 @@ export function computeChartLayout(
     const minSeries = (hasVol ? 1 : 0) + (hasOpen ? 4 : 3);
     const { title, titleOffset, showLegend, legendLayout } = buildHeaderAndLegend(
       data, chart, safeW, safeH,
-      activeSeries.map(e => ({ label: e.series.name, color: getSeriesColor(chart.paletteId, e.index), seriesIndex: e.index })),
+      activeSeries.map(e => ({ label: e.series.name, color: getSeriesColor(chart.paletteId, e.index, undefined, theme), seriesIndex: e.index })),
     );
     const leftPad = 52 + legendLayout.padLeft;
     const rightPad = (hasVol ? 52 : 18) + legendLayout.padRight;
@@ -1131,7 +1137,7 @@ export function computeChartLayout(
     data, chart, safeW, safeH,
     activeSeries.map(e => ({
       label: e.series.name,
-      color: getSeriesColor(chart.paletteId, e.index, e.series.sourceSeries.fillRgb),
+      color: getSeriesColor(chart.paletteId, e.index, e.series.sourceSeries.fillRgb, theme),
       seriesIndex: e.index,
     })),
   );
@@ -1182,7 +1188,7 @@ export function computeChartLayout(
   const isFilled = chart.chartType === 'filledRadar';
   const showMarkers = chart.chartType === 'radarMarkers';
   const polygons = activeSeries.map(entry => {
-    const color = getSeriesColor(chart.paletteId, entry.index, entry.series.sourceSeries.fillRgb);
+    const color = getSeriesColor(chart.paletteId, entry.index, entry.series.sourceSeries.fillRgb, theme);
     const pts = data.categories.map((_, i) => {
       const v = entry.series.points[i]?.value ?? scale.min;
       const frac = Math.max(0, Math.min(1, (v - scale.min) / Math.max(1e-9, scale.max - scale.min)));

@@ -20,7 +20,7 @@ Exact desktop process parity is impossible under that constraint: browsers canno
 | Python | Pinned Pyodide, NumPy, pandas and Matplotlib in a module Web Worker | The shell stays responsive; worker startup does not run workbook source; explicit Agg PNG backend |
 | Editor | Lazy-loaded Monaco with locally bundled workers | Source editing, range picking and draft barriers |
 | Native format | Version-1 ZIP/JSON adapter with bounded zip.js streaming | Desktop `.exlt` interoperability |
-| XLSX | OOXML over zip.js with namespace-aware xmldom for small metadata parts | The desktop-supported subset, including detailed styles and `<conditionalFormatting>` / `<dxfs>` / `<x14:conditionalFormattings>` |
+| XLSX | OOXML over zip.js with namespace-aware xmldom for small metadata parts | The desktop-supported subset, including detailed styles, `xl/theme/theme1.xml` workbook themes, `<conditionalFormatting>` / `<dxfs>` / `<x14:conditionalFormattings>`, and lazy-loaded `public/wasm/jxr/` (`jxrlib` BSD-2-Clause WASM) decoding for `.wdp` / `<a14:imgLayer>` picture backups |
 | Storage | IndexedDB (thin idb adapter); File API download/upload fallback | Browser-local workspaces and portable files; optional File System Access when available |
 | Tests | Vitest + Playwright | Domain behavior, actual WASM runtime, browser interactions and static deployment |
 

@@ -579,10 +579,17 @@ export function readSheetPageSetup(
     rawViewAttr === 'pageLayout' || rawViewAttr === 'pageBreakPreview'
       ? rawViewAttr
       : undefined;
+  const rawZoomAttr = attr(sheetViewEl, 'zoomScale');
+  const parsedZoom = rawZoomAttr !== undefined ? Number(rawZoomAttr) : Number.NaN;
+  const zoomScale =
+    Number.isFinite(parsedZoom) && parsedZoom >= 10 && parsedZoom <= 400 && Math.round(parsedZoom) !== 100
+      ? Math.round(parsedZoom)
+      : undefined;
 
   const setup: SheetPageSetup = {
     ...(orientation !== undefined ? { orientation } : {}),
     ...(viewMode !== undefined ? { viewMode } : {}),
+    ...(zoomScale !== undefined ? { zoomScale } : {}),
     ...(paperSize !== undefined ? { paperSize } : {}),
     ...(margins !== undefined ? { margins } : {}),
     ...(scaleMode !== undefined ? { scaleMode } : {}),

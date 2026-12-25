@@ -2,6 +2,13 @@ import type { Element } from '@xmldom/xmldom';
 import { normalizeDxfStyle } from '../../core/conditional-format';
 import type { CellTextRun, CellRunStyle } from '../../core/rich-text';
 import { isFontFamily } from '../../core/formats/appearance';
+import {
+  defaultWorkbookTheme,
+  themeColorSlotToIndex,
+  type ThemeColorRef,
+  type ThemeFontScheme,
+  type WorkbookTheme,
+} from '../../core/theme';
 import type { CellBorder, CellFill, CellStyle } from '../../core/workbook';
 import { borderStyles } from '../../core/formats/borders';
 import { fillPatterns, type FillShading } from '../../core/formats/appearance';
@@ -68,8 +75,10 @@ interface FontRecord {
   readonly underline: UnderlineStyle;
   readonly script?: 'superscript' | 'subscript';
   readonly family?: string;
+  readonly fontScheme?: ThemeFontScheme;
   readonly size?: number;
   readonly color?: string;
+  readonly colorTheme?: ThemeColorRef;
   readonly shadow: boolean;
 }
 
@@ -110,8 +119,13 @@ function readFont(element: Element, report: XlsxReport, colors: ColorContext = d
   const underline: UnderlineStyle = underlineEl ? parseUnderlineValue(underlineEl) : 'none';
   const vertAlign = attr(firstChild(element, 'vertAlign'), 'val');
   const rawName = attr(firstChild(element, 'name'), 'val');
+  const rawScheme = attr(firstChild(element, 'scheme'), 'val');
+  const fontScheme: ThemeFontScheme | undefined = rawScheme === 'major' || rawScheme === 'minor' ? rawScheme : undefined;
   const size = parseClampedFontSize(firstChild(element, 'sz'), report);
-  const textRgb = readFontColorRgb(element, report, colors);
+  const colorResult = readColor(firstChild(element, 'color'), report, exchangeCodes.themeFont,
+    'Non-default theme/indexed font colors are omitted; explicit RGB colors are preserved.', true, colors);
+  const textRgb = colorResult === 'default' || colorResult === 'loss' ? undefined : colorResult.rgb;
+  const colorTheme = colorResult !== 'default' && colorResult !== 'loss' ? colorResult.themeRef : undefined;
   return {
     bold: flag(firstChild(element, 'b')),
     italic: flag(firstChild(element, 'i')),
@@ -119,14 +133,17 @@ function readFont(element: Element, report: XlsxReport, colors: ColorContext = d
     underline,
     ...(vertAlign === 'superscript' || vertAlign === 'subscript' ? { script: vertAlign } : {}),
     ...(rawName && rawName !== 'Calibri' ? { family: rawName } : {}),
+    ...(fontScheme ? { fontScheme } : {}),
     ...(size !== undefined && Math.abs(size - 11) >= .001 ? { size } : {}),
     ...(textRgb !== undefined ? { color: textRgb } : {}),
+    ...(colorTheme !== undefined ? { colorTheme } : {}),
     shadow: flag(firstChild(element, 'shadow')),
   };
 }
 
 interface FillRecord {
   readonly fillRgb?: string;
+  readonly fillTheme?: ThemeColorRef;
   readonly fillDetails?: CellFill;
   readonly gradient?: { readonly fillRgb: string; readonly fillDetails: CellFill };
 }
@@ -197,9 +214,9 @@ function readFill(element: Element, report: XlsxReport, colors: ColorContext = d
   const background = readColor(firstChild(pattern, 'bgColor'), report, exchangeCodes.themeFill,
     'A non-RGB fill was omitted.', false, colors);
   if (patternType === 'solid') {
-    const solid = foreground !== 'default' && foreground !== 'loss' ? foreground.rgb :
-      background !== 'default' && background !== 'loss' ? background.rgb : undefined;
-    return solid ? { fillRgb: solid } : {};
+    const chosen = foreground !== 'default' && foreground !== 'loss' ? foreground :
+      background !== 'default' && background !== 'loss' ? background : undefined;
+    return chosen ? { fillRgb: chosen.rgb, ...(chosen.themeRef ? { fillTheme: chosen.themeRef } : {}) } : {};
   }
   if (!Object.hasOwn(fillPatterns, patternType)) {
     report.add(exchangeCodes.patternFill, 'Unsupported fill patterns were omitted.');
@@ -247,7 +264,11 @@ function readPen(element: Element, report: XlsxReport, colors: ColorContext = de
   }
   const color = readColor(firstChild(element, 'color'), report, exchangeCodes.borderColors,
     'Theme/indexed border colors are replaced by Automatic; explicit RGB colors are retained.', true, colors);
-  return { style, ...(color !== 'default' && color !== 'loss' ? { rgb: color.rgb } : {}) };
+  return {
+    style,
+    ...(color !== 'default' && color !== 'loss' ? { rgb: color.rgb } : {}),
+    ...(color !== 'default' && color !== 'loss' && color.themeRef ? { colorTheme: color.themeRef } : {}),
+  };
 }
 
 interface XfRecord {
@@ -412,11 +433,14 @@ export function readStyles(
       ...(font?.bold ? { bold: true } : {}),
       ...(numberFormat ? { numberFormat } : {}),
       ...(fill?.fillRgb ? { fillRgb: fill.fillRgb } : {}),
+      ...(fill?.fillTheme ? { fillTheme: fill.fillTheme } : {}),
       ...(font?.family ? { fontFamily: font.family } : {}),
+      ...(font?.fontScheme && (xf.fontId !== 0 || font.fontScheme === 'major') ? { fontScheme: font.fontScheme } : {}),
       ...(font?.size !== undefined ? { fontSize: font.size } : {}),
       ...(font?.italic ? { italic: true } : {}),
       ...(font && font.underline !== 'none' ? { underline: true } : {}),
       ...(font?.color ? { textRgb: font.color } : {}),
+      ...(font?.colorTheme ? { textTheme: font.colorTheme } : {}),
       ...(legacyBorders ? { borders: legacyBorders } : {}),
       ...(horizontal && ['left', 'center', 'right', 'fill', 'justify', 'centerContinuous', 'distributed'].includes(horizontal)
         ? { alignment: horizontal } : {}),
@@ -616,11 +640,14 @@ export interface StyleWriter {
   toXml(): string;
 }
 
-export function createStyleWriter(): StyleWriter {
+export function createStyleWriter(theme: WorkbookTheme = defaultWorkbookTheme): StyleWriter {
+  const defaultMinorFont = theme.fonts.minor || 'Calibri';
   const numFmts: string[] = [];
   const numFmtIndex = new Map<string, number>();
-  const fonts: string[] = ['<font><sz val="11"/><color theme="1"/><name val="Calibri"/><family val="2"/></font>'];
-  const fontIndex = new Map<string, number>([['|||||Calibri|11|', 0]]);
+  const fonts: string[] = [
+    `<font><sz val="11"/><color theme="1"/><name val="${escapeAttribute(defaultMinorFont)}"/><family val="2"/><scheme val="minor"/></font>`,
+  ];
+  const fontIndex = new Map<string, number>([[`|||||${defaultMinorFont}|minor|11||`, 0]]);
   const fills: string[] = [
     '<fill><patternFill patternType="none"/></fill>',
     '<fill><patternFill patternType="gray125"/></fill>',
@@ -648,21 +675,30 @@ export function createStyleWriter(): StyleWriter {
     const underline = style.underlineKind === 'singleAccounting' ? '<u val="singleAccounting"/>' :
       style.underlineKind === 'doubleAccounting' ? '<u val="doubleAccounting"/>' :
       style.underline ? style.doubleUnderline ? '<u val="double"/>' : '<u/>' : '';
+    const fontName = style.fontFamily ?? defaultMinorFont;
+    const scheme = style.fontScheme ?? '';
+    const colorKey = style.textTheme
+      ? `t:${style.textTheme.slot}:${style.textTheme.tint ?? 0}`
+      : (style.textRgb ?? '');
     const key = [
       style.bold ? 'b' : '', style.italic ? 'i' : '', style.strikethrough ? 's' : '',
-      underline, style.script ?? '', style.fontFamily ?? 'Calibri', String(style.fontSize ?? 11),
-      style.textRgb ?? '',
+      underline, style.script ?? '', fontName, scheme, String(style.fontSize ?? 11),
+      colorKey,
     ].join('|');
     const existing = fontIndex.get(key);
     if (existing !== undefined) return existing;
     const id = fonts.length;
+    const colorXml = style.textTheme
+      ? `<color theme="${themeColorSlotToIndex(style.textTheme.slot)}"${style.textTheme.tint ? ` tint="${style.textTheme.tint}"` : ''}/>`
+      : style.textRgb ? `<color rgb="FF${style.textRgb}"/>` : '<color theme="1"/>';
+    const schemeXml = scheme ? `<scheme val="${scheme}"/>` : '';
     fonts.push('<font>' + (style.bold ? '<b/>' : '') + (style.italic ? '<i/>' : '') +
       (style.strikethrough ? '<strike/>' : '') + underline +
       (style.script === 'superscript' ? '<vertAlign val="superscript"/>' :
         style.script === 'subscript' ? '<vertAlign val="subscript"/>' : '') +
       `<sz val="${style.fontSize ?? 11}"/>` +
-      (style.textRgb ? `<color rgb="FF${style.textRgb}"/>` : '<color theme="1"/>') +
-      `<name val="${escapeAttribute(style.fontFamily ?? 'Calibri')}"/></font>`);
+      colorXml +
+      `<name val="${escapeAttribute(fontName)}"/>` + schemeXml + '</font>');
     fontIndex.set(key, id);
     return id;
   };
@@ -691,13 +727,20 @@ export function createStyleWriter(): StyleWriter {
       fillIndex.set(key, id);
       return id;
     }
-    if (!style.fillRgb) return 0;
-    const key = 'solid|' + style.fillRgb;
+    if (!style.fillRgb && !style.fillTheme) return 0;
+    const key = style.fillTheme
+      ? `solid|t:${style.fillTheme.slot}:${style.fillTheme.tint ?? 0}`
+      : 'solid|' + style.fillRgb;
     const existing = fillIndex.get(key);
     if (existing !== undefined) return existing;
     const id = fills.length;
-    fills.push(`<fill><patternFill patternType="solid"><fgColor rgb="FF${style.fillRgb}"/>` +
-      `<bgColor rgb="FF${style.fillRgb}"/></patternFill></fill>`);
+    const fgXml = style.fillTheme
+      ? `<fgColor theme="${themeColorSlotToIndex(style.fillTheme.slot)}"${style.fillTheme.tint ? ` tint="${style.fillTheme.tint}"` : ''}/>`
+      : `<fgColor rgb="FF${style.fillRgb}"/>`;
+    const bgXml = style.fillTheme
+      ? `<bgColor indexed="64"/>`
+      : `<bgColor rgb="FF${style.fillRgb}"/>`;
+    fills.push(`<fill><patternFill patternType="solid">${fgXml}${bgXml}</patternFill></fill>`);
     fillIndex.set(key, id);
     return id;
   };

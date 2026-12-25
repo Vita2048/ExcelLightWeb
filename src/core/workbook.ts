@@ -131,6 +131,7 @@ export interface WorkbookName {
 export interface CellBorder {
   readonly style: string;
   readonly rgb?: string;
+  readonly colorTheme?: ThemeColorRef;
 }
 export interface CellFill {
   readonly pattern: string;
@@ -143,11 +144,14 @@ export interface CellStyle {
   readonly bold?: boolean;
   readonly numberFormat?: string;
   readonly fillRgb?: string;
+  readonly fillTheme?: ThemeColorRef;
   readonly fontFamily?: string;
+  readonly fontScheme?: ThemeFontScheme;
   readonly fontSize?: number;
   readonly italic?: boolean;
   readonly underline?: boolean;
   readonly textRgb?: string;
+  readonly textTheme?: ThemeColorRef;
   readonly borders?: string;
   readonly alignment?: string;
   readonly wrap?: boolean;
@@ -230,6 +234,7 @@ export interface PythonBlock {
   readonly placements?: readonly FigurePlacement[];
 }
 
+import type { ThemeColorRef, ThemeFontScheme, WorkbookTheme } from './theme';
 import type { ChartDocument } from './chart';
 import type { CellComment } from './comment';
 import type { ConditionalFormatRule } from './conditional-format';
@@ -298,6 +303,7 @@ export interface WorkbookDocument {
   readonly media?: readonly MediaAsset[];
   readonly drawings?: readonly DrawingObject[];
   readonly protection?: WorkbookProtection;
+  readonly theme?: WorkbookTheme;
 }
 
 export function emptySheet(id: DocumentId, name: string): SheetDocument {

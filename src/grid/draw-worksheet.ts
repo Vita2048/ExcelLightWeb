@@ -5,6 +5,7 @@ import { findSparklineAt } from '../core/sparkline';
 import { defaultHyperlinkTextRgb } from '../core/hyperlink';
 import { isCellFormulaHidden } from '../core/protection';
 import { cellKey, findCell, findColumnStyle, findRowStyle, type CellBorder, type CellDocument, type CellExtent, type CellStyle, type SheetDocument, type WorkbookName } from '../core/workbook';
+import type { WorkbookTheme } from '../core/theme';
 import { extentContains, tableDesign } from '../core/workbook-names';
 import { mergeAt } from '../application/border-commands';
 import { cellBorders, type BorderSegment } from '../core/formats/borders';
@@ -71,6 +72,7 @@ interface GridFrame {
   readonly rowHeaderWidth: number;
   /** Incremented only when theme/forced-colors palette changes. */
   readonly themeVersion?: number;
+  readonly workbookTheme?: WorkbookTheme | undefined;
   readonly pageBreakPreview?: PageBreakPreviewState | undefined;
 }
 
@@ -121,6 +123,7 @@ interface BodyCacheKey {
   readonly frozenWidth: number;
   readonly rowHeaderWidth: number;
   readonly theme: CachedTheme;
+  readonly workbookTheme: WorkbookTheme | undefined;
 }
 
 interface CachedBodyState {
@@ -158,7 +161,8 @@ function bodySceneEqual(a: BodyCacheKey, b: BodyCacheKey): boolean {
     && a.frozenHeight === b.frozenHeight
     && a.frozenWidth === b.frozenWidth
     && a.rowHeaderWidth === b.rowHeaderWidth
-    && a.theme === b.theme;
+    && a.theme === b.theme
+    && a.workbookTheme === b.workbookTheme;
 }
 
 function bodyKeysEqual(a: BodyCacheKey, b: BodyCacheKey): boolean {
@@ -297,6 +301,7 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
     frozenWidth: frame.frozenWidth,
     rowHeaderWidth: frame.rowHeaderWidth,
     theme,
+    workbookTheme: frame.workbookTheme,
   } : undefined;
   const entry = currentKey ? bodyCache.get(canvas) : undefined;
   const bodyCacheHit = Boolean(currentKey && entry?.bodyCanvas && entry.bodyKey && bodyKeysEqual(entry.bodyKey, currentKey));
@@ -400,7 +405,7 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
         const cell = findCell(frame.sheet, cellPoint);
         const authoredStyle = cell?.style !== undefined ? cell.style :
           (merge ? findRowStyle(frame.sheet, cellPoint.row) : rowStyle) ?? findColumnStyle(frame.sheet, cellPoint.column);
-        const tableCellStyle = effectiveCellStyle(authoredStyle, cellPoint, visibleTables);
+        const tableCellStyle = effectiveCellStyle(authoredStyle, cellPoint, visibleTables, frame.workbookTheme);
         const cf = frame.conditionalFormats?.get(cellPoint.row, cellPoint.column);
         const cellStyle = applyConditionalFormatStyle(tableCellStyle, cf);
         const borderStyle = cf?.dxf?.borders || cf?.dxf?.borderDetails
@@ -440,7 +445,7 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
           const across = (index: number): { cell: CellDocument; style: CellStyle | undefined; rawStyle: CellStyle | undefined } | undefined => {
             const candidate = findCell(frame.sheet, { row: row.index, column: index });
             const rawStyle = candidate?.style !== undefined ? candidate.style : rowStyle ?? findColumnStyle(frame.sheet, index);
-            const candidateStyle = effectiveCellStyle(rawStyle, { row: row.index, column: index }, visibleTables);
+            const candidateStyle = effectiveCellStyle(rawStyle, { row: row.index, column: index }, visibleTables, frame.workbookTheme);
             return candidate && candidateStyle?.alignment === 'centerContinuous' && !mergeAt(frame.sheet, row.index, index) ?
               { cell: candidate, style: candidateStyle, rawStyle } : undefined;
           };
@@ -503,7 +508,7 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
         const track = frame.columnAxis.track(candidate.column);
         if (!track) continue;
         const authoredStyle = candidate.style !== undefined ? candidate.style : rowStyle ?? findColumnStyle(frame.sheet, candidate.column);
-        const tableCellStyle = effectiveCellStyle(authoredStyle, { row: row.index, column: candidate.column }, visibleTables);
+        const tableCellStyle = effectiveCellStyle(authoredStyle, { row: row.index, column: candidate.column }, visibleTables, frame.workbookTheme);
         const candidateCf = frame.conditionalFormats?.get(row.index, candidate.column);
         const cellStyle = applyConditionalFormatStyle(tableCellStyle, candidateCf);
         const value = displayCellValue(candidate, frame.showFormulas);

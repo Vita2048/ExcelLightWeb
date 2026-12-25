@@ -1,5 +1,11 @@
 import { isValidChartType, type ChartSeries } from './chart';
 import {
+  isThemeColorSlot,
+  isThemeEffectPreset,
+  themeColorSlots,
+  type WorkbookTheme,
+} from './theme';
+import {
   commentLimits,
   isValidCommentGeometry,
   type CellComment,
@@ -804,7 +810,7 @@ function validatePageSetup(setup: SheetPageSetup | undefined): void {
   if (setup === undefined) return;
   requireDocument(typeof setup === 'object' && setup !== null && !Array.isArray(setup), 'Invalid page setup.');
   const allowed = new Set([
-    'orientation', 'viewMode', 'paperSize', 'margins', 'scaleMode', 'printQualityDpi', 'firstPageNumber',
+    'orientation', 'viewMode', 'zoomScale', 'paperSize', 'margins', 'scaleMode', 'printQualityDpi', 'firstPageNumber',
     'printArea', 'printTitles', 'rowBreaks', 'colBreaks', 'headerFooter', 'sheetOptions',
   ]);
   requireDocument(Object.keys(setup).every(k => allowed.has(k)), 'Invalid page setup property.');
@@ -823,6 +829,12 @@ function validatePageSetup(setup: SheetPageSetup | undefined): void {
     requireDocument(
       setup.viewMode === 'normal' || setup.viewMode === 'pageBreakPreview' || setup.viewMode === 'pageLayout',
       'Invalid sheet view mode.',
+    );
+  }
+  if (setup.zoomScale !== undefined) {
+    requireDocument(
+      Number.isInteger(setup.zoomScale) && inRange(setup.zoomScale, 10, 400),
+      'Sheet zoom scale must be an integer between 10 and 400.',
     );
   }
   if (setup.paperSize !== undefined) {
@@ -2184,6 +2196,27 @@ function validateMediaAndDrawings(document: WorkbookDocument, addId: (id: Docume
   }
 }
 
+function validateWorkbookTheme(theme: WorkbookTheme | undefined): void {
+  if (theme === undefined) return;
+  requireDocument(Boolean(theme) && typeof theme === 'object', 'Workbook theme must be an object.');
+  requireDocument(validText(theme.name, 128) && theme.name.trim().length > 0, 'Invalid workbook theme name.');
+  requireDocument(Boolean(theme.colors) && typeof theme.colors === 'object', 'Workbook theme colors must be an object.');
+  requireDocument(validText(theme.colors.name, 128) && theme.colors.name.trim().length > 0, 'Invalid theme color scheme name.');
+  for (const slot of themeColorSlots) {
+    const val = theme.colors[slot];
+    requireDocument(typeof val === 'string' && /^[0-9A-F]{6}$/iu.test(val), `Invalid theme color slot '${slot}'.`);
+  }
+  requireDocument(Boolean(theme.fonts) && typeof theme.fonts === 'object', 'Workbook theme fonts must be an object.');
+  requireDocument(validText(theme.fonts.name, 128) && theme.fonts.name.trim().length > 0, 'Invalid theme font scheme name.');
+  requireDocument(validText(theme.fonts.major, 128) && theme.fonts.major.trim().length > 0, 'Invalid theme major font.');
+  requireDocument(validText(theme.fonts.minor, 128) && theme.fonts.minor.trim().length > 0, 'Invalid theme minor font.');
+  requireDocument(isThemeEffectPreset(theme.effects), 'Invalid theme effect preset.');
+  if (theme.effectsName !== undefined) {
+    requireDocument(validText(theme.effectsName, 128), 'Invalid theme effect preset name.');
+  }
+  void isThemeColorSlot;
+}
+
 export function validateWorkbook(document: WorkbookDocument): void {
   requireDocument(document?.formatVersion === 1 && document.dateSystem === '1900', 'Unsupported document version or date system.');
   requireDocument(Array.isArray(document.sheets) && inRange(document.sheets.length, 1, limits.sheets),
@@ -2202,6 +2235,7 @@ export function validateWorkbook(document: WorkbookDocument): void {
   validateCharts(document, addId);
   validateMediaAndDrawings(document, addId);
   validateWorkbookProtection(document.protection);
+  validateWorkbookTheme(document.theme);
   validateSpills(document);
   validateFigures(document);
 }

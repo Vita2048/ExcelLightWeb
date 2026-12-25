@@ -7617,3 +7617,218 @@ button:disabled { cursor: default; opacity: .5; }
     border-color: CanvasText;
   }
 }
+
+/* Page Layout -> Themes group (Sprint 5.7) */
+.themes-ribbon-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.themes-stacked-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.themes-stacked-controls .ribbon-compact {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 6px;
+  font-size: 12px;
+  justify-content: flex-start;
+  white-space: nowrap;
+}
+.themes-stacked-controls .ribbon-chevron {
+  margin-left: auto;
+}
+.theme-gallery-menu {
+  padding: 8px;
+  min-width: 400px;
+  max-height: 440px;
+  overflow-y: auto;
+}
+.theme-gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(70px, 1fr));
+  gap: 6px;
+}
+.theme-gallery-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+  min-width: 0;
+}
+.theme-gallery-card:hover,
+.theme-gallery-card:focus-visible {
+  background: var(--raised);
+  border-color: var(--accent);
+}
+.theme-gallery-card.is-selected {
+  border-color: var(--accent);
+  background: var(--selected);
+}
+.theme-card-preview {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  width: 62px;
+  height: 44px;
+  padding: 4px 12px 4px 5px;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.theme-card-sidebar {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 9px;
+}
+.theme-card-aa {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.05;
+  color: var(--text);
+}
+.theme-card-label {
+  font-size: 10px;
+  color: var(--muted);
+  text-align: center;
+  line-height: 1.15;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.theme-effects-menu {
+  padding: 8px;
+  min-width: 356px;
+  max-height: 420px;
+  overflow-y: auto;
+}
+.theme-effects-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(78px, 1fr));
+  gap: 6px;
+}
+.theme-effect-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+  min-width: 0;
+}
+.theme-effect-card:hover,
+.theme-effect-card:focus-visible {
+  background: var(--raised);
+  border-color: var(--accent);
+}
+.theme-effect-card.is-selected {
+  border-color: var(--accent);
+  background: var(--selected);
+}
+.theme-effect-preview {
+  display: grid;
+  place-items: center;
+  width: 68px;
+  height: 48px;
+  border-radius: 2px;
+  background: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+}
+.theme-effect-svg {
+  display: block;
+}
+.theme-swatch-strip {
+  display: inline-flex;
+  gap: 1px;
+  align-items: center;
+}
+.theme-swatch-chip {
+  width: 6px;
+  height: 6px;
+  border-radius: 1px;
+  border: 1px solid rgba(0, 0, 0, 0.16);
+}
+.theme-list-menu {
+  padding: 4px;
+  min-width: 220px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+.theme-list-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+.theme-list-item:hover,
+.theme-list-item:focus-visible {
+  background: var(--raised);
+}
+.theme-list-item.is-selected {
+  background: var(--selected);
+  border-color: var(--accent);
+}
+.theme-list-label {
+  font-size: 12px;
+  color: var(--text);
+}
+.theme-font-sample {
+  font-size: 18px;
+  font-weight: 600;
+  width: 26px;
+  text-align: center;
+  flex: none;
+}
+.theme-font-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.theme-font-sub {
+  font-size: 10px;
+  color: var(--muted);
+}
+@media (forced-colors: active) {
+  .theme-gallery-card,
+  .theme-effect-card,
+  .theme-list-item {
+    forced-color-adjust: auto;
+  }
+  .theme-gallery-card.is-selected,
+  .theme-effect-card.is-selected,
+  .theme-list-item.is-selected {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .theme-effect-preview {
+    forced-color-adjust: none;
+    border-color: CanvasText;
+  }
+  .theme-swatch-chip {
+    forced-color-adjust: none;
+    border-color: CanvasText;
+  }
+}

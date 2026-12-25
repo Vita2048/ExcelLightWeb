@@ -200,7 +200,7 @@ export function captureClipboard(basis: WorkbookSnapshot, selection: EditRange, 
       requireDocument(!isPythonSpill, 'Copy or move the complete Python spill.');
       cells.push(cell ?? null);
       const resolved = resolvedCellStyle(sheet, { row, column }, cell);
-      const effective = effectiveCellStyle(resolved, { row, column }, sheetTables);
+      const effective = effectiveCellStyle(resolved, { row, column }, sheetTables, basis.document.theme);
       styles.push(effective ?? null);
     }
   }

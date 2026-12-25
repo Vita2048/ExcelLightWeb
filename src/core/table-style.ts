@@ -1,3 +1,4 @@
+import { applyThemeTint, type WorkbookTheme } from './theme';
 import type { CellStyle, Coordinate, WorkbookName } from './workbook';
 import { extentContains, tableDesign } from './workbook-names';
 
@@ -31,10 +32,35 @@ export const tablePalettes = {
   },
 } as const;
 
+function themeAccentForTableStyle(
+  styleName: ReturnType<typeof tableDesign>['style'],
+  theme: WorkbookTheme | undefined,
+): { accent: string; band: string; plain: string; headerText: string } {
+  if (theme && styleName !== 'Neutral') {
+    const c = theme.colors;
+    const accent =
+      styleName === 'Orange' ? c.accent2
+      : styleName === 'Green' ? c.accent6
+      : styleName === 'Purple' ? c.accent5
+      : c.accent1;
+    const band = applyThemeTint(accent, 0.6);
+    const plain = applyThemeTint(accent, 0.8);
+    return { accent, band, plain, headerText: 'F5F5F5' };
+  }
+  switch (styleName) {
+    case 'Blue': return { accent: '4F81BD', plain: 'DCE6F1', band: 'B8CCE4', headerText: 'F5F5F5' };
+    case 'Green': return { accent: '548235', plain: 'E2EFDA', band: 'C6DFB2', headerText: 'F5F5F5' };
+    case 'Orange': return { accent: 'C65911', plain: 'FCE4D6', band: 'F8CBAD', headerText: 'F5F5F5' };
+    case 'Purple': return { accent: '8064A2', plain: 'E4DFEC', band: 'CCC0DA', headerText: 'F5F5F5' };
+    default: return { accent: '303844', plain: '23262B', band: '2A3037', headerText: 'F5F5F5' };
+  }
+}
+
 export function effectiveCellStyle(
   style: CellStyle | undefined,
   point: Coordinate,
   tables: readonly WorkbookName[],
+  theme?: WorkbookTheme,
 ): CellStyle | undefined {
   if (!tables.length) return style;
   let table: WorkbookName | undefined;
@@ -62,29 +88,24 @@ export function effectiveCellStyle(
       if (strong) return stripedRow ? palette.strongBand : palette.strongBody;
       return stripedRow ? palette.band : palette.plain;
     }
+    if (theme) {
+      const { accent, band, plain, headerText } = themeAccentForTableStyle(design.style, theme);
+      if (strong) return { fillRgb: accent, textRgb: headerText, bold: true };
+      return striped
+        ? { fillRgb: band, textRgb: '172B4D', bold: false }
+        : { fillRgb: plain, textRgb: '172B4D', bold: false };
+    }
     const palette = tablePalettes[design.style];
     return strong ? palette.strong : striped ? palette.band : palette.plain;
   }
 
-  let accent: string, plain: string, band: string;
-  switch (design.style) {
-    case 'Blue':
-      accent = '4F81BD'; plain = 'DCE6F1'; band = 'B8CCE4'; break;
-    case 'Green':
-      accent = '548235'; plain = 'E2EFDA'; band = 'C6DFB2'; break;
-    case 'Orange':
-      accent = 'C65911'; plain = 'FCE4D6'; band = 'F8CBAD'; break;
-    case 'Purple':
-      accent = '8064A2'; plain = 'E4DFEC'; band = 'CCC0DA'; break;
-    default:
-      accent = '303844'; plain = '23262B'; band = '2A3037'; break;
-  }
+  const { accent, plain, band, headerText } = themeAccentForTableStyle(design.style, theme);
   const fill = design.style === 'Neutral'
     ? (header || total ? accent : stripedRow ? band : plain)
     : (strong ? accent : striped ? band : plain);
 
   const fillRgb = style.fillRgb ?? (style.fillDetails ? undefined : fill);
-  const textRgb = style.textRgb ?? (strong || design.style === 'Neutral' ? 'F5F5F5' : '172B4D');
+  const textRgb = style.textRgb ?? (strong || design.style === 'Neutral' ? headerText : '172B4D');
   const bold = Boolean(style.bold || strong);
 
   return {

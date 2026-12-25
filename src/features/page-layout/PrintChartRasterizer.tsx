@@ -37,6 +37,7 @@ export function PrintChartRasterizer({
       data: resolveChartData(workbook, chart),
       width: Math.max(1, Math.round(chart.placement.width)),
       height: Math.max(1, Math.round(chart.placement.height)),
+      theme: workbook.theme,
     })),
     [workbook, charts],
   );
@@ -107,6 +108,7 @@ export function PrintChartRasterizer({
             height={height}
             interactive={false}
             printLight
+            theme={workbook.theme}
             svgRef={node => {
               if (node) svgRefs.current.set(chart.id, node);
               else svgRefs.current.delete(chart.id);

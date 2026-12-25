@@ -8,6 +8,7 @@ test('Page Layout ribbon updates setup, keeps grid focus, and commits fixed-size
   const pageLayoutTab = page.getByRole('tab', { name: 'Page Layout', exact: true });
   await pageLayoutTab.click();
   await expect(page.locator('.ribbon-panel:not([hidden]) > fieldset > legend')).toHaveText([
+    'Themes',
     'Page Setup',
     'Scale to Fit',
     'Sheet Options',

@@ -1,5 +1,6 @@
 import { documentLimits, DocumentError, type DocumentId, type WorkbookDocument } from './workbook';
 import type { Drawing3dEffects } from './drawing-3d';
+import type { ThemeColorRef } from './theme';
 import {
   connectorDisplayNamePrefix,
   shapeDisplayNamePrefix,
@@ -80,6 +81,7 @@ export type DrawingLineSketch = (typeof drawingLineSketches)[number];
 
 export interface DrawingBorderStyle {
   readonly colorRgb?: string;
+  readonly colorTheme?: ThemeColorRef;
   readonly width?: number;
   readonly dash?: DrawingLineDash;
   readonly sketch?: DrawingLineSketch;
@@ -142,6 +144,7 @@ export interface PictureObject {
 export interface DrawingFillStyle {
   readonly kind: 'solid' | 'none' | 'gradient' | 'texture' | 'picture';
   readonly colorRgb?: string;
+  readonly colorTheme?: ThemeColorRef;
   readonly gradientVariant?: string;
   readonly textureId?: string;
   readonly mediaId?: DocumentId;
@@ -164,6 +167,7 @@ export interface DrawingTextStyle {
   readonly italic?: boolean;
   readonly underline?: boolean;
   readonly colorRgb?: string;
+  readonly colorTheme?: ThemeColorRef;
   readonly outlineColorRgb?: string;
   readonly shadow?: 'none' | 'drop' | 'glow';
   readonly glowColorRgb?: string;

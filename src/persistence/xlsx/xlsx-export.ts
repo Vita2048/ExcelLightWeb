@@ -51,6 +51,7 @@ import {
 import { writeProtectedRangesXml, writeSheetProtectionXml, writeWorkbookProtectionXml } from './xlsx-protection';
 import { writeSheetSparklines } from './xlsx-sparklines';
 import { createStyleWriter } from './xlsx-styles';
+import { themeContentType, themeRelType, writeWorkbookThemeXml } from './xlsx-theme';
 import { escapeAttribute, escapeText } from './xlsx-xml';
 import { exchangeCodes, XlsxReport } from './xlsx-report';
 import { addXlfnPrefixes, isDynamicArrayFormula, serializeStructuredReferencesForExport } from './xlsx-formulas';
@@ -298,9 +299,13 @@ function paneXml(sheet: SheetDocument): string {
   const { rows, columns } = sheet.frozenPanes;
   const viewMode = sheet.pageSetup?.viewMode;
   const viewAttr = viewMode === 'pageLayout' || viewMode === 'pageBreakPreview' ? ` view="${viewMode}"` : '';
-  if (rows === 0 && columns === 0) return `<sheetView${viewAttr} workbookViewId="0"/>`;
+  const rawZoom = sheet.pageSetup?.zoomScale;
+  const zoomAttr = rawZoom !== undefined && Number.isInteger(rawZoom) && rawZoom >= 10 && rawZoom <= 400 && rawZoom !== 100
+    ? ` zoomScale="${rawZoom}"`
+    : '';
+  if (rows === 0 && columns === 0) return `<sheetView${viewAttr}${zoomAttr} workbookViewId="0"/>`;
   const activePane = rows > 0 && columns > 0 ? 'bottomRight' : rows > 0 ? 'bottomLeft' : 'topRight';
-  return `<sheetView${viewAttr} workbookViewId="0"><pane${columns > 0 ? ` xSplit="${columns}"` : ''}` +
+  return `<sheetView${viewAttr}${zoomAttr} workbookViewId="0"><pane${columns > 0 ? ` xSplit="${columns}"` : ''}` +
     `${rows > 0 ? ` ySplit="${rows}"` : ''} topLeftCell="${address(rows + 1, columns + 1)}"` +
     ` activePane="${activePane}" state="frozen"/></sheetView>`;
 }
@@ -346,7 +351,20 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
     }
     const rowCells = (cellsByRow.get(index) ?? [])
       .sort((left, right) => left.column - right.column)
-      .map(cell => cellXml(cell, styleIndexes(cell.style), strings, report, exportState, allTables, sheet.id)).join('');
+      .map(cell => {
+        let exportStyle = cell.style;
+        if (cell.spillKind === 'pivot' && sheetPivots.length > 0 && exportStyle) {
+          const {
+            fillRgb: _fillRgb,
+            fillTheme: _fillTheme,
+            fillDetails: _fillDetails,
+            borderDetails: _borderDetails,
+            ...restStyle
+          } = exportStyle;
+          exportStyle = Object.keys(restStyle).length > 0 ? restStyle : undefined;
+        }
+        return cellXml(cell, styleIndexes(exportStyle), strings, report, exportState, allTables, sheet.id);
+      }).join('');
     return `<row ${attributes.join(' ')}>${rowCells}</row>`;
   }).join('');
 
@@ -526,6 +544,7 @@ function contentTypesXml(
       `<Default Extension="${escapeAttribute(m.extension)}" ContentType="${escapeAttribute(m.mimeType)}"/>`).join('') +
     `<Override PartName="/xl/workbook.xml" ContentType="${workbookContentType}"/>` +
     `<Override PartName="/xl/styles.xml" ContentType="${stylesContentType}"/>` +
+    `<Override PartName="/xl/theme/theme1.xml" ContentType="${themeContentType}"/>` +
     (hasSharedStrings ? `<Override PartName="/xl/sharedStrings.xml" ContentType="${sharedStringsContentType}"/>` : '') +
     (hasDynamicArrays ? `<Override PartName="/xl/metadata.xml" ContentType="${sheetMetadataContentType}"/>` : '') +
     Array.from({ length: sheetCount }, (_, index) =>
@@ -577,6 +596,7 @@ function relationships(
   let id = count + 1;
   const extra: string[] = [
     `<Relationship Id="rId${id++}" Type="${relationshipNamespace}/styles" Target="styles.xml"/>`,
+    `<Relationship Id="rId${id++}" Type="${themeRelType}" Target="theme/theme1.xml"/>`,
   ];
   if (hasSharedStrings) {
     extra.push(`<Relationship Id="rId${id++}" Type="${relationshipNamespace}/sharedStrings" Target="sharedStrings.xml"/>`);
@@ -601,7 +621,7 @@ function relationships(
 export async function writeXlsx(document: WorkbookDocument): Promise<XlsxExport> {
   validateWorkbook(document);
   const report = inspectXlsxExport(document);
-  const styles = createStyleWriter();
+  const styles = createStyleWriter(document.theme);
   const strings = new SharedStrings();
   const exportState = { hasDynamicArrays: false };
   const allTables = document.names.filter(entry => entry.isTable);
@@ -639,6 +659,7 @@ export async function writeXlsx(document: WorkbookDocument): Promise<XlsxExport>
     await writer.add('xl/workbook.xml', new TextReader(workbookXml(document, wbRels.pivotCacheRels)));
     await writer.add('xl/_rels/workbook.xml.rels', new TextReader(wbRels.xml));
     await writer.add('xl/styles.xml', new TextReader(styles.toXml()));
+    await writer.add('xl/theme/theme1.xml', new TextReader(writeWorkbookThemeXml(document.theme)));
     if (hasSharedStrings) await writer.add('xl/sharedStrings.xml', new TextReader(strings.xml));
     if (exportState.hasDynamicArrays) await writer.add('xl/metadata.xml', new TextReader(writeDynamicArrayMetadataXml()));
     for (const tablePart of tablesExport.allTables) {
