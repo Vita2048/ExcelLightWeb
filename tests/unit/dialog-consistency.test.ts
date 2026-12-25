@@ -86,6 +86,7 @@ describe('Dialog design system consistency', () => {
     const modalDialogFiles = [
       // Wave A
       'src/features/formatting/FormatCellsDialog.tsx',
+      'src/features/formatting/NewCellStyleDialog.tsx',
       'src/features/search/FindReplaceDialog.tsx',
       'src/features/pivot/FieldSettingsDialog.tsx',
       'src/features/validation/DataValidationDialog.tsx',

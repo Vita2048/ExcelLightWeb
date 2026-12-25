@@ -1,4 +1,5 @@
 import { isDimensionEmpty } from '../core/outline';
+import type { CellStylePreset, CustomCellStyle } from '../core/cell-styles';
 import { assertSheetPermission } from '../core/protection';
 import { propagateCellFontStyleToRuns } from '../core/rich-text';
 import { cellKey, documentLimits, findCell, findColumnStyle, findRowStyle, ownDto, resolvedCellStyle,
@@ -448,4 +449,111 @@ export function paintStyles(basis: WorkbookSnapshot, target: EditRange, brush: F
   const range = target.rows === 1 && target.columns === 1 ? { ...target, rows: brush.rows, columns: brush.columns } : target;
   return changeStyles(basis, [range], 'Format Painter', (_style, row, column) =>
     brush.styles[((row - range.row) % brush.rows) * brush.columns + (column - range.column) % brush.columns] ?? undefined, false, true);
+}
+
+export function createCustomCellStyle(
+  basis: WorkbookSnapshot,
+  customStyle: CustomCellStyle,
+): StructureCommand {
+  const existing = basis.document.customCellStyles ?? [];
+  const nextStyles = existing.some(s => s.id === customStyle.id)
+    ? existing.map(s => (s.id === customStyle.id ? customStyle : s))
+    : [...existing, customStyle];
+  return {
+    kind: 'structure',
+    label: 'New cell style',
+    document: { ...basis.document, customCellStyles: nextStyles },
+  };
+}
+
+export function deleteCustomCellStyle(
+  basis: WorkbookSnapshot,
+  styleId: string,
+): StructureCommand {
+  const nextStyles = (basis.document.customCellStyles ?? []).filter(s => s.id !== styleId);
+  const { customCellStyles: _old, ...rest } = basis.document;
+  return {
+    kind: 'structure',
+    label: 'Delete cell style',
+    document: nextStyles.length > 0 ? { ...rest, customCellStyles: nextStyles } : rest,
+  };
+}
+
+function stripUndefined<T extends Record<string, unknown>>(obj: T): Partial<T> {
+  return Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined)) as Partial<T>;
+}
+
+/**
+ * Applies a built-in or custom CellStylePreset atomically across all 6 Excel style categories
+ * (Number, Alignment, Font, Border, Fill, Protection), respecting `include*` flags on custom styles.
+ */
+export function applyCellStylePreset(
+  basis: WorkbookSnapshot,
+  ranges: readonly EditRange[],
+  preset: CellStylePreset,
+): WorkbookCommand {
+  return changeStyles(basis, ranges, 'Cell Style', current => {
+    if (preset.id === 'normal') {
+      return undefined;
+    }
+    const cs = preset.customStyle;
+    if (cs) {
+      const src = cs.style;
+      const next: Record<string, unknown> = { ...(current ?? {}) };
+      if (cs.includeNumber !== false) {
+        next.numberFormat = src.numberFormat;
+      }
+      if (cs.includeAlignment !== false) {
+        next.alignment = src.alignment;
+        next.verticalAlignment = src.verticalAlignment;
+        next.indent = src.indent;
+        next.wrap = src.wrap;
+        next.shrinkToFit = src.shrinkToFit;
+        next.justifyLastLine = src.justifyLastLine;
+        next.readingOrder = src.readingOrder;
+        next.textRotation = src.textRotation;
+      }
+      if (cs.includeFont !== false) {
+        next.fontFamily = src.fontFamily;
+        next.fontScheme = src.fontScheme;
+        next.fontSize = src.fontSize;
+        next.bold = src.bold;
+        next.italic = src.italic;
+        next.underline = src.underline;
+        next.doubleUnderline = src.doubleUnderline;
+        next.underlineKind = src.underlineKind;
+        next.strikethrough = src.strikethrough;
+        next.script = src.script;
+        next.textRgb = src.textRgb;
+        next.textTheme = src.textTheme;
+      }
+      if (cs.includeBorder !== false) {
+        next.borderDetails = src.borderDetails;
+        next.borders = src.borders;
+      }
+      if (cs.includeFill !== false) {
+        next.fillRgb = src.fillRgb;
+        next.fillTheme = src.fillTheme;
+        next.fillDetails = src.fillDetails;
+      }
+      if (cs.includeProtection !== false) {
+        next.locked = src.locked;
+        next.hidden = src.hidden;
+      }
+      return normalizeStyle(stripUndefined(next) as CellStyle);
+    }
+
+    let next: CellStyle = updateAppearance(current, preset.patch);
+    if ('fillRgb' in preset.patch) {
+      const { fillDetails: _fd, fillTheme: _ft, ...rest } = next;
+      next = rest;
+    }
+    if (preset.numberFormat !== undefined) {
+      next = { ...next, numberFormat: preset.numberFormat };
+    }
+    if (preset.cellStyle?.borderDetails) {
+      next = { ...next, borderDetails: preset.cellStyle.borderDetails };
+    }
+    return normalizeStyle(stripUndefined(next as Record<string, unknown>) as CellStyle);
+  });
 }

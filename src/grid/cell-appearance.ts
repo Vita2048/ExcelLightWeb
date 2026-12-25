@@ -1,6 +1,6 @@
 import type { EvaluatedCellConditionalFormat } from '../calculation/conditional-format';
 import { resolveRunCellStyle, type CellTextRun } from '../core/rich-text';
-import type { CellStyle } from '../core/workbook';
+import type { CellFill, CellStyle } from '../core/workbook';
 export { effectiveCellStyle } from '../core/table-style';
 
 export interface RichTextDrawOptions {
@@ -585,6 +585,68 @@ function patternInk(pattern: string, x: number, y: number): boolean {
     case 'darkTrellis': case 'lightTrellis': return down || up;
     default: return false;
   }
+}
+
+export function cellFillCssBackground(
+  fillRgb: string | undefined,
+  fillDetails: CellFill | undefined,
+): {
+  readonly backgroundColor?: string;
+  readonly backgroundImage?: string;
+  readonly backgroundRepeat?: string;
+  readonly backgroundSize?: string;
+} {
+  if (!fillDetails) return {};
+  const paper = (fillRgb ?? 'FFFFFF').replace(/^#/u, '');
+  const shading = fillDetails.shading;
+  if (shading) {
+    const end = (fillDetails.gradientRgb ?? '5B9BD5').replace(/^#/u, '');
+    const variant = fillDetails.variant ?? 0;
+    if (shading === 'center' || shading === 'corner') {
+      const reversed = shading === 'center' && variant % 2 === 1;
+      const start = reversed ? end : paper;
+      const finish = reversed ? paper : end;
+      const at = shading === 'center'
+        ? 'center'
+        : `${variant % 2 ? 'right' : 'left'} ${variant >= 2 ? 'bottom' : 'top'}`;
+      return {
+        backgroundColor: `#${paper}`,
+        backgroundImage: `radial-gradient(circle at ${at}, #${start}, #${finish})`,
+      };
+    }
+    const angle = shading === 'horizontal' ? '180deg'
+      : shading === 'vertical' ? '90deg'
+      : shading === 'diagonalDown' ? '135deg'
+      : '45deg';
+    const [first, second] = variant % 2 ? [end, paper] : [paper, end];
+    const stops = variant >= 2
+      ? `#${first} 0%, #${second} 50%, #${first} 100%`
+      : `#${first} 0%, #${second} 100%`;
+    return {
+      backgroundColor: `#${paper}`,
+      backgroundImage: `linear-gradient(${angle}, ${stops})`,
+    };
+  }
+  if (fillDetails.pattern === 'none') return {};
+  const ink = (fillDetails.patternRgb ?? '000000').replace(/^#/u, '');
+  let d = '';
+  for (let row = 0; row < 8; row++) {
+    for (let col = 0; col < 8; col++) {
+      if (patternInk(fillDetails.pattern, col, row)) {
+        d += `M${col} ${row}h1v1h-1z`;
+      }
+    }
+  }
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8" shape-rendering="crispEdges">` +
+    `<rect width="8" height="8" fill="#${paper}"/>` +
+    (d ? `<path d="${d}" fill="#${ink}"/>` : '') +
+    `</svg>`;
+  return {
+    backgroundColor: `#${paper}`,
+    backgroundImage: `url("data:image/svg+xml,${encodeURIComponent(svg)}")`,
+    backgroundRepeat: 'repeat',
+    backgroundSize: '8px 8px',
+  };
 }
 
 const patterns = new WeakMap<CanvasRenderingContext2D, Map<string, CanvasPattern>>();

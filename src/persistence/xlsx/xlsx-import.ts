@@ -1781,6 +1781,7 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
       ...(workbookTheme ? { theme: workbookTheme } : {}),
       ...(styles.customTableStyles?.length ? { customTableStyles: styles.customTableStyles } : {}),
       ...(styles.defaultTableStyle !== undefined ? { defaultTableStyle: styles.defaultTableStyle } : {}),
+      ...(styles.customCellStyles?.length ? { customCellStyles: styles.customCellStyles } : {}),
     },
     report,
   };

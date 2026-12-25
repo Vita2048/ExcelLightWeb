@@ -1,4 +1,5 @@
 import type { Element } from '@xmldom/xmldom';
+import type { CustomCellStyle } from '../../core/cell-styles';
 import { normalizeDxfStyle } from '../../core/conditional-format';
 import {
   normalizeOoxmlTableStyle,
@@ -359,6 +360,8 @@ export interface ReadStyles {
   readonly customTableStyles?: readonly CustomTableStyle[];
   /** Default table style name/id from `<tableStyles defaultTableStyle="..."/>`. */
   readonly defaultTableStyle?: TableStyleId;
+  /** Custom `<cellStyles>` definitions (without `builtinId`) imported from `xl/styles.xml`. */
+  readonly customCellStyles?: readonly CustomCellStyle[];
 }
 
 const emptyStyles: ReadStyles = Object.freeze({
@@ -422,16 +425,12 @@ export function readStyles(
     return xf ? numberFormatForId(xf.numFmtId, true) : undefined;
   };
 
-  function cellStyle(index: number | undefined): CellStyle | undefined {
-    if (index === undefined) return undefined;
-    if (cached.has(index)) return cached.get(index);
-    const xf = xfs[index];
-    if (!xf) return undefined;
+  function buildStyleFromXf(xf: XfRecord, warnNumFmt: boolean): CellStyle | undefined {
     const font = fonts[xf.fontId] ?? fonts[0];
     const fill = fills[xf.fillId];
     const border = borders[xf.borderId];
     const alignment = xf.alignment;
-    const numberFormat = formatFor(index);
+    const numberFormat = numberFormatForId(xf.numFmtId, warnNumFmt);
     const horizontal = attr(alignment, 'horizontal');
     const vertical = attr(alignment, 'vertical');
     const readingOrder = attr(alignment, 'readingOrder');
@@ -479,6 +478,15 @@ export function readStyles(
     };
     const result = Object.keys(style).length > 0 ? style : undefined;
     if (font?.shadow) report.add(exchangeCodes.fontEffects, 'Unsupported font effects are omitted.');
+    return result;
+  }
+
+  function cellStyle(index: number | undefined): CellStyle | undefined {
+    if (index === undefined) return undefined;
+    if (cached.has(index)) return cached.get(index);
+    const xf = xfs[index];
+    if (!xf) return undefined;
+    const result = buildStyleFromXf(xf, true);
     cached.set(index, result);
     return result;
   }
@@ -555,6 +563,51 @@ export function readStyles(
       normalizeOoxmlTableStyle(rawDefaultTableStyle)
     : undefined;
 
+  const cellStyleXfEls = childElements(firstChild(root, 'cellStyleXfs'), 'xf');
+  const cellStylesEl = firstChild(root, 'cellStyles');
+  const customCellStyles: CustomCellStyle[] = [];
+  if (cellStylesEl && cellStyleXfEls.length > 0) {
+    const applyEnabled = (value: string | undefined): boolean => value !== '0' && value !== 'false';
+    for (const csEl of childElements(cellStylesEl, 'cellStyle')) {
+      if (attr(csEl, 'builtinId') !== undefined) continue;
+      const rawName = (attr(csEl, 'name') ?? '').trim();
+      if (!rawName) continue;
+      const xfId = numericAttribute(csEl, 'xfId', -1);
+      if (!Number.isInteger(xfId) || xfId < 0 || xfId >= cellStyleXfEls.length) continue;
+      const styleXfEl = cellStyleXfEls[xfId]!;
+      const applyProtection = attr(styleXfEl, 'applyProtection');
+      const protectionEl = applyProtection === '0' || applyProtection === 'false'
+        ? undefined
+        : firstChild(styleXfEl, 'protection');
+      const styleXfRecord: XfRecord = {
+        fontId: numericAttribute(styleXfEl, 'fontId', 0),
+        fillId: numericAttribute(styleXfEl, 'fillId', 0),
+        borderId: numericAttribute(styleXfEl, 'borderId', 0),
+        numFmtId: numericAttribute(styleXfEl, 'numFmtId', 0),
+        ...(firstChild(styleXfEl, 'alignment') ? { alignment: firstChild(styleXfEl, 'alignment')! } : {}),
+        ...(protectionEl ? { protection: protectionEl } : {}),
+      };
+      const resolvedStyle = buildStyleFromXf(styleXfRecord, false) ?? {};
+      const includeNumber = applyEnabled(attr(styleXfEl, 'applyNumberFormat'));
+      const includeFont = applyEnabled(attr(styleXfEl, 'applyFont'));
+      const includeFill = applyEnabled(attr(styleXfEl, 'applyFill'));
+      const includeBorder = applyEnabled(attr(styleXfEl, 'applyBorder'));
+      const includeAlignment = applyEnabled(attr(styleXfEl, 'applyAlignment'));
+      const includeProtection = applyEnabled(applyProtection);
+      customCellStyles.push({
+        id: `CustomCellStyle_xlsx_${customCellStyles.length + 1}`,
+        name: rawName.slice(0, 128),
+        style: resolvedStyle,
+        includeNumber,
+        includeFont,
+        includeFill,
+        includeBorder,
+        includeAlignment,
+        includeProtection,
+      });
+    }
+  }
+
   return {
     cellStyle,
     dxfStyle,
@@ -563,6 +616,7 @@ export function readStyles(
     ...(colorContext.indexedPalette ? { indexedPalette: colorContext.indexedPalette } : {}),
     ...(customTableStyles.length > 0 ? { customTableStyles } : {}),
     ...(defaultTableStyle !== undefined ? { defaultTableStyle } : {}),
+    ...(customCellStyles.length > 0 ? { customCellStyles } : {}),
   };
 }
 
@@ -706,6 +760,8 @@ export interface StyleWriter {
   numberFormatIdOf(format: string | undefined): number;
   /** Register custom table styles and default table style for `<tableStyles>` emission. */
   registerTableStyles(customTableStyles?: readonly CustomTableStyle[], defaultTableStyle?: TableStyleId): void;
+  /** Register custom cell styles for `<cellStyleXfs>` and `<cellStyles>` emission. */
+  registerCellStyles(customCellStyles?: readonly CustomCellStyle[]): void;
   /** Serialize the styles part after all cell styles were registered. */
   toXml(): string;
 }
@@ -729,6 +785,8 @@ export function createStyleWriter(theme: WorkbookTheme = defaultWorkbookTheme): 
   const xfIndex = new Map<string, number>([['', 0]]);
   const dxfs: string[] = [];
   const dxfIndex = new Map<string, number>();
+  const cellStyleXfs: string[] = ['<xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>'];
+  const cellStyles: string[] = ['<cellStyle name="Normal" xfId="0" builtinId="0"/>'];
   let tableStylesXml = '';
 
   const numberFormatId = (code: string): number => {
@@ -1012,21 +1070,49 @@ export function createStyleWriter(theme: WorkbookTheme = defaultWorkbookTheme): 
       '</tableStyles>';
   };
 
+  const registerCellStyles = (customCellStyles?: readonly CustomCellStyle[]): void => {
+    cellStyleXfs.length = 1;
+    cellStyles.length = 1;
+    for (const cs of customCellStyles ?? []) {
+      const style = cs.style;
+      const numFmtId = cs.includeNumber !== false && style.numberFormat ? numberFormatId(style.numberFormat) : 0;
+      const font = cs.includeFont !== false ? fontId(style) : 0;
+      const fill = cs.includeFill !== false ? fillId(style) : 0;
+      const border = cs.includeBorder !== false ? borderId(style) : 0;
+      const alignment = cs.includeAlignment !== false ? alignmentXml(style) : '';
+      const protection = cs.includeProtection !== false ? protectionXml(style) : '';
+      const applyAttrs =
+        (cs.includeNumber === false ? ' applyNumberFormat="0"' : numFmtId ? ' applyNumberFormat="1"' : '') +
+        (cs.includeFont === false ? ' applyFont="0"' : font ? ' applyFont="1"' : '') +
+        (cs.includeFill === false ? ' applyFill="0"' : fill ? ' applyFill="1"' : '') +
+        (cs.includeBorder === false ? ' applyBorder="0"' : border ? ' applyBorder="1"' : '') +
+        (cs.includeAlignment === false ? ' applyAlignment="0"' : alignment ? ' applyAlignment="1"' : '') +
+        (cs.includeProtection === false ? ' applyProtection="0"' : protection ? ' applyProtection="1"' : '');
+      const children = alignment + protection;
+      const xfIdx = cellStyleXfs.length;
+      cellStyleXfs.push(
+        `<xf numFmtId="${numFmtId}" fontId="${font}" fillId="${fill}" borderId="${border}"${applyAttrs}` +
+        (children ? `>${children}</xf>` : '/>'),
+      );
+      cellStyles.push(`<cellStyle name="${escapeAttribute(cs.name)}" xfId="${xfIdx}"/>`);
+    }
+  };
+
   const toXml = (): string => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     `<styleSheet xmlns="${'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}">` +
     (numFmts.length ? `<numFmts count="${numFmts.length}">${numFmts.join('')}</numFmts>` : '') +
     `<fonts count="${fonts.length}">${fonts.join('')}</fonts>` +
     `<fills count="${fills.length}">${fills.join('')}</fills>` +
     `<borders count="${borders.length}">${borders.join('')}</borders>` +
-    '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+    `<cellStyleXfs count="${cellStyleXfs.length}">${cellStyleXfs.join('')}</cellStyleXfs>` +
     `<cellXfs count="${xfs.length}">${xfs.join('')}</cellXfs>` +
-    '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' +
+    `<cellStyles count="${cellStyles.length}">${cellStyles.join('')}</cellStyles>` +
     (dxfs.length ? `<dxfs count="${dxfs.length}">${dxfs.join('')}</dxfs>` : '') +
     tableStylesXml +
     '</styleSheet>';
   const numberFormatIdOf = (format: string | undefined): number =>
     !format || format === 'General' ? 0 : numberFormatId(format);
-  return { indexOf, dxfIndexOf, numberFormatIdOf, registerTableStyles, toXml };
+  return { indexOf, dxfIndexOf, numberFormatIdOf, registerTableStyles, registerCellStyles, toXml };
 }
 
 /** Desktop XlsxGradients.GradientXml: standard fill XML for the supported shading styles. */

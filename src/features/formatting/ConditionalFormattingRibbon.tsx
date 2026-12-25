@@ -30,6 +30,7 @@ export interface ConditionalFormattingRibbonProps {
   readonly onPreviewRule: (input: ConditionalFormatRuleInput | undefined) => void;
   readonly onClearRules: (scope: 'selection' | 'sheet' | 'table' | 'pivot') => void;
   readonly disabled?: boolean;
+  readonly children?: ReactNode;
 }
 
 type SubmenuId =
@@ -601,6 +602,7 @@ export function ConditionalFormattingRibbon(props: ConditionalFormattingRibbonPr
         </>,
         document.body,
       )}
+      {props.children}
     </fieldset>
   );
 }

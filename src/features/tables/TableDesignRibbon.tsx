@@ -44,7 +44,7 @@ function legacyMatchesExcel(designStyle: TableStyleId, excelId: TableStyleId): b
   return false;
 }
 
-function NewTableStyleIcon() {
+export function NewTableStyleIcon() {
   return (
     <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
       <rect x="3" y="4" width="11" height="10" fill="#1E3A5F" stroke="#60A5FA" strokeWidth="1" />
@@ -89,6 +89,9 @@ export function TableStyleSwatch({
   const bandBg = p.bandFill ? `#${p.bandFill}` : '#ffffff';
   const plainBg = p.plainFill ? `#${p.plainFill}` : '#ffffff';
   const bodyLine = `#${p.bodyText}`;
+  const gridStroke = p.dividerColor ? `#${p.dividerColor}` : borderColor;
+  const sideBg = p.frameSideColumns && p.strongFill ? `#${p.strongFill}` : undefined;
+  const sideLine = p.frameSideColumns ? `#${p.strongText}` : bodyLine;
   const width = large ? 96 : 42;
   const height = large ? 68 : 29;
 
@@ -109,25 +112,39 @@ export function TableStyleSwatch({
         return (
           <g key={rowIdx}>
             <rect x="1" y={y} width="44" height="6" fill={fill} />
+            {sideBg && (
+              <>
+                <rect x="1" y={y} width="9" height="6" fill={sideBg} />
+                <rect x="37" y={y} width="8" height="6" fill={sideBg} />
+              </>
+            )}
             <g stroke={bodyLine} strokeWidth="0.9" strokeOpacity="0.65">
-              <line x1="3" y1={y + 3} x2="8" y2={y + 3} />
+              <line x1="3" y1={y + 3} x2="8" y2={y + 3} stroke={sideBg ? sideLine : bodyLine} />
               <line x1="12" y1={y + 3} x2="17" y2={y + 3} />
               <line x1="21" y1={y + 3} x2="26" y2={y + 3} />
               <line x1="30" y1={y + 3} x2="35" y2={y + 3} />
-              <line x1="39" y1={y + 3} x2="43" y2={y + 3} />
+              <line x1="39" y1={y + 3} x2="43" y2={y + 3} stroke={sideBg ? sideLine : bodyLine} />
             </g>
-            {p.hasInnerGrid && (
-              <line x1="1" y1={y} x2="45" y2={y} stroke={borderColor} strokeWidth="0.6" strokeOpacity="0.55" />
+            {(p.hasInnerGrid || p.hasHorizontalLines) && (
+              <line x1="1" y1={y} x2="45" y2={y} stroke={gridStroke} strokeWidth="0.6" strokeOpacity="0.65" />
             )}
           </g>
         );
       })}
       {p.hasInnerGrid && (
-        <g stroke={borderColor} strokeWidth="0.6" strokeOpacity="0.45">
+        <g stroke={gridStroke} strokeWidth="0.6" strokeOpacity="0.55">
           <line x1="10" y1="7" x2="10" y2="31" />
           <line x1="19" y1="7" x2="19" y2="31" />
           <line x1="28" y1="7" x2="28" y2="31" />
           <line x1="37" y1="7" x2="37" y2="31" />
+        </g>
+      )}
+      {p.dividerColor && (
+        <g stroke={gridStroke} strokeWidth="0.6" strokeOpacity="0.65">
+          <line x1="10" y1="1" x2="10" y2="7" />
+          <line x1="19" y1="1" x2="19" y2="7" />
+          <line x1="28" y1="1" x2="28" y2="7" />
+          <line x1="37" y1="1" x2="37" y2="7" />
         </g>
       )}
       {p.hasHeaderTopBottom && (

@@ -65,6 +65,7 @@ import {
   type SparklineAxisScaleType, type SparklineColors, type SparklineEmptyCellMode,
   type SparklineGroup, type SparklineItem, type SparklineType,
 } from '../../core/sparkline';
+import type { CustomCellStyle } from '../../core/cell-styles';
 import { isValidTableStyle, type CustomTableStyle, type TableStyleId } from '../../core/table-style';
 import {
   isThemeColorSlot,
@@ -339,7 +340,7 @@ function readDocument(
   }
 
   const workbookRoot = requireObject(workbook, 'workbook.json');
-  rejectUnknown(workbookRoot, 'workbookId', 'sheets', 'names', 'pivots', 'charts', 'media', 'drawings', 'protection', 'theme', 'customTableStyles', 'defaultTableStyle');
+  rejectUnknown(workbookRoot, 'workbookId', 'sheets', 'names', 'pivots', 'charts', 'media', 'drawings', 'protection', 'theme', 'customTableStyles', 'customCellStyles', 'defaultTableStyle');
 
   if (requireGuid(requireProperty(workbookRoot, 'workbookId'), 'workbookId') !== workbookId) {
     throw new PackageException('Workbook id does not match the manifest.');
@@ -458,6 +459,9 @@ function readDocument(
   const customTableStyles = Array.isArray(workbookRoot.customTableStyles)
     ? (workbookRoot.customTableStyles as CustomTableStyle[])
     : undefined;
+  const customCellStyles = Array.isArray(workbookRoot.customCellStyles)
+    ? (workbookRoot.customCellStyles as CustomCellStyle[])
+    : undefined;
   const defaultTableStyle = typeof workbookRoot.defaultTableStyle === 'string' &&
     isValidTableStyle(workbookRoot.defaultTableStyle, customTableStyles)
     ? (workbookRoot.defaultTableStyle as TableStyleId)
@@ -476,6 +480,7 @@ function readDocument(
     ...(protection !== undefined ? { protection } : {}),
     ...(theme !== undefined ? { theme } : {}),
     ...(customTableStyles && customTableStyles.length > 0 ? { customTableStyles } : {}),
+    ...(customCellStyles && customCellStyles.length > 0 ? { customCellStyles } : {}),
     ...(defaultTableStyle !== undefined ? { defaultTableStyle } : {}),
   };
 
@@ -2380,12 +2385,13 @@ function readFillDetails(obj: Record<string, unknown>): CellFill {
   const patternRgb = Object.hasOwn(obj, 'PatternRgb') && obj.PatternRgb !== null ? requireString(obj.PatternRgb, 'PatternRgb') : undefined;
   const gradientRgb = Object.hasOwn(obj, 'GradientRgb') && obj.GradientRgb !== null ? requireString(obj.GradientRgb, 'GradientRgb') : undefined;
   const shading = Object.hasOwn(obj, 'Shading') && obj.Shading !== null ? requireString(obj.Shading, 'Shading') : undefined;
+  const variant = Object.hasOwn(obj, 'Variant') && obj.Variant !== null ? requireInt(obj.Variant, 'Variant') : undefined;
   return {
     pattern: Object.hasOwn(obj, 'Pattern') ? requireString(obj.Pattern, 'Pattern') : 'none',
     ...(patternRgb !== undefined ? { patternRgb } : {}),
     ...(gradientRgb !== undefined ? { gradientRgb } : {}),
     ...(shading !== undefined ? { shading } : {}),
-    variant: Object.hasOwn(obj, 'Variant') ? requireInt(obj.Variant, 'Variant') : 0,
+    ...(variant !== undefined ? { variant } : {}),
   };
 }
 
@@ -2674,6 +2680,9 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
     if (owned.customTableStyles && owned.customTableStyles.length > 0) {
       workbookObj.customTableStyles = owned.customTableStyles;
     }
+    if (owned.customCellStyles && owned.customCellStyles.length > 0) {
+      workbookObj.customCellStyles = owned.customCellStyles;
+    }
     if (owned.defaultTableStyle !== undefined) {
       workbookObj.defaultTableStyle = owned.defaultTableStyle;
     }
@@ -2888,7 +2897,7 @@ function serializeStyle(s: CellStyle): Record<string, unknown> {
         ...(s.fillDetails.patternRgb ? { PatternRgb: s.fillDetails.patternRgb } : {}),
         ...(s.fillDetails.gradientRgb ? { GradientRgb: s.fillDetails.gradientRgb } : {}),
         ...(s.fillDetails.shading ? { Shading: s.fillDetails.shading } : {}),
-        Variant: s.fillDetails.variant ?? 0,
+        ...(s.fillDetails.variant !== undefined ? { Variant: s.fillDetails.variant } : {}),
       },
     } : {}),
     ...(s.doubleUnderline ? { doubleUnderline: true } : {}),

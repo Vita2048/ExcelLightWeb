@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  builtInCellStyles,
+  cellStyleCategories,
+  customCellStyleToPreset,
+  getBuiltInCellStyles,
+  resolveCellStylePreset,
+  type CustomCellStyle,
+} from '../../src/core/cell-styles';
+import { applyCellStylePreset, createCustomCellStyle, deleteCustomCellStyle } from '../../src/application/style-commands';
+import {
   builtInStyleToCustomElements,
   effectiveCellStyle,
   excelTableStyles,
@@ -9,7 +18,7 @@ import {
   tableStyleElementKeys,
   type CustomTableStyle,
 } from '../../src/core/table-style';
-import { builtInThemes } from '../../src/core/theme';
+import { applyThemeTint, builtInThemes } from '../../src/core/theme';
 import { newWorkbook, type WorkbookDocument } from '../../src/core/workbook';
 import { validateWorkbook } from '../../src/core/workbook-validation';
 import { WorkbookSession } from '../../src/application/workbook-session';
@@ -20,6 +29,7 @@ import {
   setDefaultTableStyle,
 } from '../../src/application/table-commands';
 import { loadNativePackage, saveNativePackage } from '../../src/persistence/native/native-package';
+import { cellFillCssBackground } from '../../src/grid/cell-appearance';
 import { writeXlsx } from '../../src/persistence/xlsx/xlsx-export';
 import { importXlsx } from '../../src/persistence/xlsx/xlsx-import';
 import { buildWorkbookTablesExport } from '../../src/persistence/xlsx/xlsx-tables';
@@ -79,7 +89,7 @@ describe('Excel Table Styles parity', () => {
     // Dark 2 has dk1 (000000) header and accent1 band
     const d2 = makeTable('TableStyleDark2');
     expect(effectiveCellStyle(undefined, { row: 1, column: 1 }, [d2], berlin)?.fillRgb).toBe('000000');
-    expect(resolveTableStylePalette('TableStyleDark2', berlin).bandFill).toBe('F09415');
+    expect(resolveTableStylePalette('TableStyleDark2', berlin).bandFill).toBe(applyThemeTint('F09415', -0.35));
 
     // None applies no override
     const noneTable = makeTable('None');
@@ -409,8 +419,8 @@ describe('Excel Table Styles parity', () => {
           totalRow: true,
           bandedRows: true,
           bandedColumns: false,
-          firstColumn: false,
-          lastColumn: false,
+          firstColumn: true,
+          lastColumn: true,
           filterButton: true,
         },
       }],
@@ -422,5 +432,250 @@ describe('Excel Table Styles parity', () => {
     expect(effectiveCellStyle(undefined, { row: 4, column: 1 }, doc.names, undefined, doc.customTableStyles)?.fillRgb).toBe('0000AA');
     expect(effectiveCellStyle(undefined, { row: 4, column: 2 }, doc.names, undefined, doc.customTableStyles)?.fillRgb).toBe('222222');
     expect(effectiveCellStyle(undefined, { row: 4, column: 3 }, doc.names, undefined, doc.customTableStyles)?.fillRgb).toBe('AAAA00');
+
+    // When firstColumn / lastColumn are unchecked, corners fall back to headerRow / totalRow (Excel behavior)
+    const noSideCols: WorkbookDocument = {
+      ...doc,
+      names: [{
+        ...doc.names[0]!,
+        design: { ...doc.names[0]!.design!, firstColumn: false, lastColumn: false },
+      }],
+    };
+    expect(effectiveCellStyle(undefined, { row: 1, column: 1 }, noSideCols.names, undefined, noSideCols.customTableStyles)?.fillRgb).toBe('111111');
+    expect(effectiveCellStyle(undefined, { row: 1, column: 3 }, noSideCols.names, undefined, noSideCols.customTableStyles)?.fillRgb).toBe('111111');
+    expect(effectiveCellStyle(undefined, { row: 4, column: 1 }, noSideCols.names, undefined, noSideCols.customTableStyles)?.fillRgb).toBe('222222');
+    expect(effectiveCellStyle(undefined, { row: 4, column: 3 }, noSideCols.names, undefined, noSideCols.customTableStyles)?.fillRgb).toBe('222222');
+  });
+
+  it('provides Excel Cell Styles grouped into 5 categories and adapts themed styles', () => {
+    expect(cellStyleCategories).toHaveLength(5);
+    expect(builtInCellStyles.length).toBeGreaterThanOrEqual(40);
+    const berlin = builtInThemes.find(t => t.name === 'Berlin')!;
+    const accent1 = resolveCellStylePreset('accent1', berlin);
+    expect(accent1?.preview.bg).toBe('#F09415');
+    expect(accent1?.patch.fillRgb).toBe('F09415');
+    expect(getBuiltInCellStyles(berlin).find(s => s.id === 'currency')?.numberFormat).toBe('$#,##0.00');
+  });
+
+  it('creates, validates, round-trips, and deletes custom cell styles', async () => {
+    const makeId = makeGuidFactory();
+    const base = newWorkbook(makeId);
+    const session = new WorkbookSession(base, { makeId });
+    const cs: CustomCellStyle = {
+      id: 'CustomCellStyle_kpi1',
+      name: 'KPI Highlight',
+      style: { fillRgb: '156082', textRgb: 'FFFFFF', bold: true, numberFormat: '$#,##0' },
+      includeFill: true,
+      includeFont: true,
+      includeNumber: true,
+    };
+
+    session.execute(createCustomCellStyle(session.capture(), cs));
+    expect(session.active.customCellStyles).toEqual([cs]);
+    expect(() => validateWorkbook(session.active)).not.toThrow();
+
+    const preset = customCellStyleToPreset(cs);
+    expect(preset.preview.bg).toBe('#156082');
+    expect(preset.preview.color).toBe('#FFFFFF');
+    expect(preset.numberFormat).toBe('$#,##0');
+
+    const pkg = await saveNativePackage(session.active);
+    const loaded = await loadNativePackage(pkg);
+    expect(loaded.customCellStyles).toEqual([cs]);
+
+    session.execute(deleteCustomCellStyle(session.capture(), cs.id));
+    expect(session.active.customCellStyles).toBeUndefined();
+  });
+
+  it('applies all 6 style categories atomically and respects include flags', () => {
+    const makeId = makeGuidFactory();
+    const base = newWorkbook(makeId);
+    const sheet = base.sheets[0]!;
+    const session = new WorkbookSession(base, { makeId });
+    const range = [{ sheetId: sheet.id, row: 1, column: 1, rows: 1, columns: 1 }];
+
+    const fullStyle: CustomCellStyle = {
+      id: 'CustomCellStyle_all6',
+      name: 'All Six',
+      style: {
+        numberFormat: '0.00%',
+        alignment: 'center',
+        verticalAlignment: 'center',
+        wrap: true,
+        bold: true,
+        textRgb: 'FFFFFF',
+        fillRgb: '156082',
+        borderDetails: { bottom: { style: 'thin', rgb: '000000' } },
+        locked: false,
+      },
+      includeNumber: true,
+      includeAlignment: true,
+      includeFont: true,
+      includeBorder: true,
+      includeFill: true,
+      includeProtection: true,
+    };
+
+    session.execute(applyCellStylePreset(session.capture(), range, customCellStyleToPreset(fullStyle)));
+    const applied = session.active.sheets[0]?.cells.find(c => c.row === 1 && c.column === 1)?.style;
+    expect(applied?.numberFormat).toBe('0.00%');
+    expect(applied?.alignment).toBe('center');
+    expect(applied?.verticalAlignment).toBe('center');
+    expect(applied?.wrap).toBe(true);
+    expect(applied?.bold).toBe(true);
+    expect(applied?.textRgb).toBe('FFFFFF');
+    expect(applied?.fillRgb).toBe('156082');
+    expect(applied?.borderDetails?.bottom?.rgb).toBe('000000');
+    expect(applied?.locked).toBe(false);
+
+    // Undo restores in one step
+    session.undo();
+    expect(session.active.sheets[0]?.cells.find(c => c.row === 1 && c.column === 1)?.style).toBeUndefined();
+
+    // Respects includeAlignment: false and includeFill: false
+    const partialStyle: CustomCellStyle = {
+      ...fullStyle,
+      id: 'CustomCellStyle_partial',
+      includeAlignment: false,
+      includeFill: false,
+    };
+    session.execute(applyCellStylePreset(session.capture(), range, customCellStyleToPreset(partialStyle)));
+    const partial = session.active.sheets[0]?.cells.find(c => c.row === 1 && c.column === 1)?.style;
+    expect(partial?.alignment).toBeUndefined();
+    expect(partial?.verticalAlignment).toBeUndefined();
+    expect(partial?.fillRgb).toBeUndefined();
+    expect(partial?.bold).toBe(true);
+
+    // Built-in fill styles (e.g. Good) clear prior pattern fillDetails; pure number formats preserve it
+    const patternStyle: CustomCellStyle = {
+      id: 'CustomCellStyle_patclear',
+      name: 'Patterned',
+      style: { fillRgb: 'FFFFFF', fillDetails: { pattern: 'lightDown', patternRgb: '000000' } },
+      includeFill: true,
+    };
+    session.execute(applyCellStylePreset(session.capture(), range, customCellStyleToPreset(patternStyle)));
+    expect(session.active.sheets[0]?.cells.find(c => c.row === 1 && c.column === 1)?.style?.fillDetails).toEqual({
+      pattern: 'lightDown',
+      patternRgb: '000000',
+    });
+
+    const currency = resolveCellStylePreset('currency')!;
+    session.execute(applyCellStylePreset(session.capture(), range, currency));
+    expect(session.active.sheets[0]?.cells.find(c => c.row === 1 && c.column === 1)?.style?.fillDetails).toEqual({
+      pattern: 'lightDown',
+      patternRgb: '000000',
+    });
+
+    const good = resolveCellStylePreset('good')!;
+    session.execute(applyCellStylePreset(session.capture(), range, good));
+    const afterGood = session.active.sheets[0]?.cells.find(c => c.row === 1 && c.column === 1)?.style;
+    expect(afterGood?.fillRgb).toBe('C6EFCE');
+    expect(afterGood?.fillDetails).toBeUndefined();
+  });
+
+  it('round-trips pattern fillDetails without adding variant and matches Excel table style features', async () => {
+    const makeId = makeGuidFactory();
+    const base = newWorkbook(makeId);
+    const sheet = base.sheets[0]!;
+    const doc: WorkbookDocument = {
+      ...base,
+      sheets: [{
+        ...sheet,
+        cells: [{
+          id: makeId(),
+          row: 1,
+          column: 1,
+          content: { kind: 'text', value: 'Pattern' },
+          style: { fillRgb: 'FFFFFF', fillDetails: { pattern: 'lightDown', patternRgb: '333333' } },
+        }],
+      }],
+    };
+    const pkg = await saveNativePackage(doc);
+    const loaded = await loadNativePackage(pkg);
+    const loadedFd = loaded.sheets[0]?.cells[0]?.style?.fillDetails;
+    expect(loadedFd).toEqual({ pattern: 'lightDown', patternRgb: '333333' });
+    expect(Object.hasOwn(loadedFd!, 'variant')).toBe(false);
+
+    const berlin = builtInThemes.find(t => t.name === 'Berlin')!;
+    expect(resolveTableStylePalette('TableStyleMedium9', berlin).frameSideColumns).toBe(true);
+    expect(resolveTableStylePalette('TableStyleMedium23', berlin).headerText).toBe('172B4D');
+    expect(resolveTableStylePalette('TableStyleDark2', berlin).headerFill).toBe('000000');
+  });
+
+  it('round-trips custom cell styles through XLSX export and import', async () => {
+    const makeId = makeGuidFactory();
+    const base = newWorkbook(makeId);
+    const custom: CustomCellStyle = {
+      id: 'CustomCellStyle_mygood',
+      name: 'MyGood',
+      style: {
+        fillRgb: 'C6EFCE',
+        fillDetails: { pattern: 'lightDown', patternRgb: '006100' },
+        textRgb: '006100',
+      },
+      includeNumber: false,
+      includeFont: true,
+      includeFill: true,
+      includeBorder: false,
+      includeAlignment: false,
+      includeProtection: false,
+    };
+    const doc: WorkbookDocument = {
+      ...base,
+      customCellStyles: [custom],
+    };
+
+    const xlsx = await writeXlsx(doc);
+    const reimported = await importXlsx(xlsx.blob);
+    expect(reimported.document.customCellStyles).toHaveLength(1);
+    const imp = reimported.document.customCellStyles![0]!;
+    expect(imp.name).toBe('MyGood');
+    expect(imp.style.fillRgb).toBe('C6EFCE');
+    expect(imp.style.fillDetails).toEqual({ pattern: 'lightDown', patternRgb: '006100' });
+    expect(imp.style.textRgb).toBe('006100');
+    expect(imp.includeNumber).toBe(false);
+    expect(imp.includeFont).toBe(true);
+    expect(imp.includeFill).toBe(true);
+    expect(imp.includeBorder).toBe(false);
+    expect(imp.includeAlignment).toBe(false);
+    expect(imp.includeProtection).toBe(false);
+  });
+
+  it('exposes fillDetails in custom cell style previews and builds CSS backgrounds for patterns and gradients', () => {
+    const patterned: CustomCellStyle = {
+      id: 'CustomCellStyle_preview_pat',
+      name: 'Pattern Preview',
+      style: {
+        fillRgb: 'C6EFCE',
+        fillDetails: { pattern: 'lightDown', patternRgb: '006100' },
+      },
+      includeFill: true,
+    };
+    const includedPreset = customCellStyleToPreset(patterned);
+    expect(includedPreset.preview.fillDetails).toEqual({ pattern: 'lightDown', patternRgb: '006100' });
+
+    const excludedPreset = customCellStyleToPreset({ ...patterned, includeFill: false });
+    expect(excludedPreset.preview.fillDetails).toBeUndefined();
+
+    // Pattern CSS background uses repeating 8x8 SVG data URI
+    const lightDownCss = cellFillCssBackground('C6EFCE', { pattern: 'lightDown', patternRgb: '006100' });
+    expect(lightDownCss.backgroundColor).toBe('#C6EFCE');
+    expect(lightDownCss.backgroundImage).toMatch(/^url\("data:image\/svg\+xml,/u);
+    expect(lightDownCss.backgroundRepeat).toBe('repeat');
+    expect(lightDownCss.backgroundSize).toBe('8px 8px');
+
+    const mediumGrayCss = cellFillCssBackground('FFFFFF', { pattern: 'mediumGray', patternRgb: '333333' });
+    expect(mediumGrayCss.backgroundImage).toMatch(/^url\("data:image\/svg\+xml,/u);
+
+    // Gradient CSS backgrounds
+    const horizCss = cellFillCssBackground('FFFFFF', { pattern: 'none', gradientRgb: '5B9BD5', shading: 'horizontal', variant: 0 });
+    expect(horizCss.backgroundImage).toBe('linear-gradient(180deg, #FFFFFF 0%, #5B9BD5 100%)');
+
+    const centerCss = cellFillCssBackground('FFFFFF', { pattern: 'none', gradientRgb: '5B9BD5', shading: 'center', variant: 0 });
+    expect(centerCss.backgroundImage).toBe('radial-gradient(circle at center, #FFFFFF, #5B9BD5)');
+
+    // No pattern or shading returns empty object
+    expect(cellFillCssBackground('FFFFFF', undefined)).toEqual({});
+    expect(cellFillCssBackground('FFFFFF', { pattern: 'none' })).toEqual({});
   });
 });

@@ -428,9 +428,11 @@ export function NewTableStyleDialog({
         dialogRef={dialogRef}
         title={mode === 'modify' ? 'Modify Table Style' : 'New Table Style'}
         className="new-table-style-dialog"
+        onSubmit={handleSubmit}
         onCancel={onCancel}
+        footer={<DialogActions confirmLabel="OK" onCancel={onCancel} />}
       >
-        <form onSubmit={handleSubmit} className="new-table-style-form">
+        <div className="new-table-style-form">
           <label className="name-dialog-row">
             <span>Name:</span>
             <input
@@ -537,12 +539,7 @@ export function NewTableStyleDialog({
           </label>
 
           {error && <p className="dialog-error" role="alert">{error}</p>}
-
-          <DialogActions
-            confirmLabel="OK"
-            onCancel={onCancel}
-          />
-        </form>
+        </div>
       </ModalDialog>
 
       {formatDialogOpen && (

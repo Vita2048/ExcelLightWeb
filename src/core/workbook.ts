@@ -1,3 +1,4 @@
+import type { CustomCellStyle } from './cell-styles';
 import type { CustomTableStyle, TableStyleId } from './table-style';
 
 export const documentLimits = Object.freeze({
@@ -307,6 +308,7 @@ export interface WorkbookDocument {
   readonly protection?: WorkbookProtection;
   readonly theme?: WorkbookTheme;
   readonly customTableStyles?: readonly CustomTableStyle[];
+  readonly customCellStyles?: readonly CustomCellStyle[];
   readonly defaultTableStyle?: TableStyleId;
 }
 

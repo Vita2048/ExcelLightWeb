@@ -89,6 +89,9 @@ export interface ResolvedTableStylePalette {
   readonly borderRgb?: string;
   readonly hasInnerGrid?: boolean;
   readonly hasHeaderTopBottom?: boolean;
+  readonly hasHorizontalLines?: boolean;
+  readonly frameSideColumns?: boolean;
+  readonly dividerColor?: string;
 }
 
 export const tablePalettes = {
@@ -307,8 +310,8 @@ export function resolveTableStylePalette(
 
   if (category === 'Light') {
     if (idx <= 7) {
-      // Light 1..7: white/transparent header with dark text, light tinted row stripes
-      const band = colIdx === 0 ? 'F2F2F2' : applyThemeTint(slot, 0.8);
+      // Light 1..7: white header with accent text & top/bottom border, subtle tinted stripes
+      const band = colIdx === 0 ? (idx === 1 ? 'FFFFFF' : 'E7E6E6') : applyThemeTint(slot, 0.8);
       return {
         headerFill: 'FFFFFF',
         headerText: slot,
@@ -321,39 +324,39 @@ export function resolveTableStylePalette(
         strongText: '172B4D',
         borderRgb: slot,
         hasHeaderTopBottom: true,
+        ...(idx === 1 ? {} : { hasHorizontalLines: true }),
       };
     }
     if (idx <= 14) {
-      // Light 8..14: solid accent header, very light tinted stripes
-      const band = colIdx === 0 ? 'E7E6E6' : applyThemeTint(slot, 0.8);
+      // Light 8..14: solid accent header, clean white body with accent horizontal row borders
       const hdrText = contrastTextRgb(slot);
       return {
         headerFill: slot,
         headerText: hdrText,
         totalFill: 'FFFFFF',
         totalText: slot,
-        bandFill: band,
+        bandFill: 'FFFFFF',
         plainFill: 'FFFFFF',
         bodyText: '172B4D',
         strongFill: slot,
         strongText: hdrText,
         borderRgb: slot,
         hasHeaderTopBottom: true,
+        hasHorizontalLines: true,
       };
     }
-    // Light 15..21: solid accent header + bordered inner grid
-    const band = colIdx === 0 ? 'E7E6E6' : applyThemeTint(slot, 0.8);
-    const hdrText = contrastTextRgb(slot);
+    // Light 15..21: white header with crisp full colored inner grid
+    const hdrText = colIdx === 0 ? slot : slot;
     return {
-      headerFill: slot,
+      headerFill: 'FFFFFF',
       headerText: hdrText,
       totalFill: 'FFFFFF',
       totalText: slot,
-      bandFill: band,
+      bandFill: colIdx === 0 ? 'F2F2F2' : applyThemeTint(slot, 0.9),
       plainFill: 'FFFFFF',
       bodyText: '172B4D',
-      strongFill: slot,
-      strongText: hdrText,
+      strongFill: colIdx === 0 ? 'D9D9D9' : applyThemeTint(slot, 0.8),
+      strongText: '172B4D',
       borderRgb: slot,
       hasInnerGrid: true,
       hasHeaderTopBottom: true,
@@ -363,7 +366,7 @@ export function resolveTableStylePalette(
   if (category === 'Medium') {
     const hdrText = contrastTextRgb(slot);
     if (idx <= 7) {
-      // Medium 1..7: solid header, 80% tint band, white plain (Excel default = Medium 2)
+      // Medium 1..7: solid header, 80% tint band, white plain, horizontal lines (Excel default = Medium 2)
       const band = colIdx === 0 ? 'D9D9D9' : applyThemeTint(slot, 0.8);
       return {
         headerFill: slot,
@@ -376,28 +379,31 @@ export function resolveTableStylePalette(
         strongFill: slot,
         strongText: hdrText,
         borderRgb: slot,
+        hasHorizontalLines: true,
       };
     }
     if (idx <= 14) {
-      // Medium 8..14: solid header, 60% tint band, 80% tint plain
+      // Medium 8..14: solid header + solid framed side columns, tinted stripes, white gridlines
       const band = colIdx === 0 ? 'BFBFBF' : applyThemeTint(slot, 0.6);
       const plain = colIdx === 0 ? 'E6E6E6' : applyThemeTint(slot, 0.8);
       return {
         headerFill: slot,
         headerText: hdrText,
-        totalFill: band,
-        totalText: '172B4D',
+        totalFill: slot,
+        totalText: hdrText,
         bandFill: band,
         plainFill: plain,
         bodyText: '172B4D',
         strongFill: slot,
         strongText: hdrText,
         borderRgb: slot,
+        frameSideColumns: true,
         hasInnerGrid: true,
+        dividerColor: 'FFFFFF',
       };
     }
     if (idx <= 21) {
-      // Medium 15..21: solid header, neutral light gray band, white plain
+      // Medium 15..21: solid header + solid framed side columns, neutral gray band, white plain
       return {
         headerFill: slot,
         headerText: hdrText,
@@ -409,24 +415,28 @@ export function resolveTableStylePalette(
         strongFill: slot,
         strongText: hdrText,
         borderRgb: slot,
+        frameSideColumns: true,
         hasHeaderTopBottom: true,
+        dividerColor: 'FFFFFF',
       };
     }
-    // Medium 22..28: solid header, 40% tint band, 60% tint plain
-    const band = colIdx === 0 ? 'A6A6A6' : applyThemeTint(slot, 0.4);
-    const plain = colIdx === 0 ? 'D9D9D9' : applyThemeTint(slot, 0.6);
+    // Medium 22..28: soft pastel header (60% tint, dark text), 80%/90% tinted body, full crisp grid
+    const hdrFill = colIdx === 0 ? 'BFBFBF' : applyThemeTint(slot, 0.6);
+    const band = colIdx === 0 ? 'D9D9D9' : applyThemeTint(slot, 0.8);
+    const plain = colIdx === 0 ? 'EFEFEF' : applyThemeTint(slot, 0.9);
     return {
-      headerFill: slot,
-      headerText: hdrText,
-      totalFill: slot,
-      totalText: hdrText,
+      headerFill: hdrFill,
+      headerText: '172B4D',
+      totalFill: hdrFill,
+      totalText: '172B4D',
       bandFill: band,
       plainFill: plain,
       bodyText: '172B4D',
-      strongFill: slot,
-      strongText: hdrText,
-      borderRgb: slot,
+      strongFill: hdrFill,
+      strongText: '172B4D',
+      borderRgb: colIdx === 0 ? '000000' : applyThemeTint(slot, -0.2),
       hasInnerGrid: true,
+      hasHeaderTopBottom: true,
     };
   }
 
@@ -443,22 +453,26 @@ export function resolveTableStylePalette(
       strongFill: c.dk1,
       strongText: 'FFFFFF',
       borderRgb: '7F7F7F',
+      hasInnerGrid: true,
+      dividerColor: 'FFFFFF',
     };
   }
   if (idx <= 7) {
-    const plain = applyThemeTint(slot, -0.25);
-    const bodyText = contrastTextRgb(plain);
+    const band = applyThemeTint(slot, -0.35);
+    const plain = applyThemeTint(slot, -0.5);
     return {
       headerFill: c.dk1,
       headerText: 'FFFFFF',
       totalFill: c.dk1,
       totalText: 'FFFFFF',
-      bandFill: slot,
+      bandFill: band,
       plainFill: plain,
-      bodyText,
+      bodyText: 'FFFFFF',
       strongFill: c.dk1,
       strongText: 'FFFFFF',
       borderRgb: slot,
+      hasInnerGrid: true,
+      dividerColor: 'FFFFFF',
     };
   }
   if (idx === 8) {
@@ -549,10 +563,10 @@ export function effectiveCellStyle(
     if (lastCol) layers.push(custom.elements.lastColumn);
     if (header) layers.push(custom.elements.headerRow);
     if (total) layers.push(custom.elements.totalRow);
-    if (header && point.column === area.column) layers.push(custom.elements.firstHeaderCell);
-    if (header && point.column === area.column + area.columns - 1) layers.push(custom.elements.lastHeaderCell);
-    if (total && point.column === area.column) layers.push(custom.elements.firstTotalCell);
-    if (total && point.column === area.column + area.columns - 1) layers.push(custom.elements.lastTotalCell);
+    if (header && firstCol) layers.push(custom.elements.firstHeaderCell);
+    if (header && lastCol) layers.push(custom.elements.lastHeaderCell);
+    if (total && firstCol) layers.push(custom.elements.firstTotalCell);
+    if (total && lastCol) layers.push(custom.elements.lastTotalCell);
 
     let fillRgb: string | undefined;
     let fillDetails: CellFill | undefined;

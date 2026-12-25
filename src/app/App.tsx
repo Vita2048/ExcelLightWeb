@@ -351,6 +351,9 @@ import {
 } from '../core/workbook-names';
 import { type DefinitionDraft, NameDefinitionDialog, NameManagerDialog, RangePickerWidget } from '../features/tables/TableDialogs';
 import { builtInStyleToCustomElements, type CustomTableStyle, type CustomTableStyleId, type TableStyleId } from '../core/table-style';
+import { cellStylePresetToCustomStyle, customCellStyleToPreset, type CellStylePreset, type CustomCellStyle } from '../core/cell-styles';
+import { applyCellStylePreset, createCustomCellStyle, deleteCustomCellStyle } from '../application/style-commands';
+import { NewCellStyleDialog } from '../features/formatting/NewCellStyleDialog';
 import { NewTableStyleDialog } from '../features/tables/NewTableStyleDialog';
 import { ApplyNamesDialog, CreateFromSelectionDialog, PasteNameDialog } from '../features/tables/DefinedNameDialogs';
 import type { FigurePlacement, PythonFigure, TableDesign, WorkbookName } from '../core/workbook';
@@ -915,6 +918,11 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const [tableStyleDialog, setTableStyleDialog] = useState<{
     readonly mode: 'new' | 'modify' | 'duplicate';
     readonly initialStyle?: CustomTableStyle;
+  } | undefined>(undefined);
+  const pendingTableStyleRef = useRef<TableStyleId | undefined>(undefined);
+  const [cellStyleDialog, setCellStyleDialog] = useState<{
+    readonly mode: 'new' | 'modify' | 'duplicate';
+    readonly initialStyle?: CustomCellStyle;
   } | undefined>(undefined);
   const [nameManagerOpen, setNameManagerOpen] = useState(false);
   const [pickedManagerExtent, setPickedManagerExtent] = useState<string | undefined>();
@@ -2123,6 +2131,19 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       if (isTable) {
         if (!isEdit) {
           command = createTable(basis, entry, headers, makeId);
+          const pendingStyle = pendingTableStyleRef.current;
+          pendingTableStyleRef.current = undefined;
+          if (pendingStyle && command.kind === 'structure') {
+            const nextDoc = {
+              ...command.document,
+              names: command.document.names.map(n =>
+                n.id === entry.id && n.design
+                  ? { ...n, design: { ...n.design, style: pendingStyle } }
+                  : n,
+              ),
+            };
+            command = { ...command, document: nextDoc };
+          }
         } else {
           command = resizeTable(basis, entry, makeId);
         }
@@ -8478,6 +8499,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         onTableRename={ribbonHandlers.onTableRename} onTableResize={ribbonHandlers.onTableResize}
         onTableChangeDesign={ribbonHandlers.onTableChangeDesign}
         customTableStyles={session.active.customTableStyles}
+        customCellStyles={session.active.customCellStyles}
         defaultTableStyle={session.active.defaultTableStyle}
         onApplyAndClearStyle={(style: TableStyleId) => {
           if (!activeTable) return;
@@ -8489,6 +8511,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           }
         }}
         onOpenNewTableStyle={() => setTableStyleDialog({ mode: 'new' })}
+        onOpenNewCellStyle={() => setCellStyleDialog({ mode: 'new' })}
         onModifyCustomStyle={(style: CustomTableStyle) => setTableStyleDialog({ mode: 'modify', initialStyle: style })}
         onDuplicateTableStyle={(styleId: TableStyleId) => {
           const elements = builtInStyleToCustomElements(styleId, session.active.theme, session.active.customTableStyles);
@@ -8513,6 +8536,66 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           try {
             const basis = session.capture();
             applyStructure(basis, setDefaultTableStyle(basis, styleId));
+          } catch (error) {
+            editing.reject(error);
+          }
+        }}
+        onFormatAsTable={(styleId: TableStyleId) => {
+          if (activeTable) {
+            try {
+              const basis = session.capture();
+              applyStructure(basis, changeTableDesign(basis, activeTable.id, { style: styleId }, makeId));
+              scheduleFocusGrid();
+            } catch (error) {
+              editing.reject(error);
+            }
+          } else {
+            pendingTableStyleRef.current = styleId;
+            openCreateDialog(true);
+          }
+        }}
+        onApplyCellStyle={(preset: CellStylePreset) => {
+          try {
+            const basis = session.capture();
+            const ranges = selectionAreas(selection).map(a => ({
+              sheetId: sheet.id,
+              row: a.top,
+              column: a.left,
+              rows: a.bottom - a.top + 1,
+              columns: a.right - a.left + 1,
+            }));
+            if (ranges.length > 0) {
+              const cmd = applyCellStylePreset(basis, ranges, preset);
+              session.execute(cmd);
+              setSnapshot(session.capture());
+            }
+          } catch (error) {
+            editing.reject(error);
+          }
+        }}
+        onModifyCellStyle={(preset: CellStylePreset) => {
+          if (preset.customStyle) {
+            setCellStyleDialog({ mode: 'modify', initialStyle: preset.customStyle });
+          } else {
+            const id = `CustomCellStyle_${Date.now().toString(36)}_mod`;
+            setCellStyleDialog({
+              mode: 'new',
+              initialStyle: cellStylePresetToCustomStyle(preset, id, `${preset.label} Custom`),
+            });
+          }
+        }}
+        onDuplicateCellStyle={(preset: CellStylePreset) => {
+          const nextNum = (session.active.customCellStyles ?? []).length + 1;
+          const id = `CustomCellStyle_${Date.now().toString(36)}_dup`;
+          setCellStyleDialog({
+            mode: 'duplicate',
+            initialStyle: cellStylePresetToCustomStyle(preset, id, `Style ${nextNum}`),
+          });
+        }}
+        onDeleteCustomCellStyle={(styleId: string) => {
+          try {
+            const basis = session.capture();
+            applyStructure(basis, deleteCustomCellStyle(basis, styleId));
           } catch (error) {
             editing.reject(error);
           }
@@ -9931,6 +10014,40 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           try { performStructure(structure.action, structure.target, structure.basis, input); setStructure(undefined); }
           catch (error) { return error instanceof Error ? error.message : 'The structural edit failed.'; }
         }} />}
+      {cellStyleDialog && (
+        <NewCellStyleDialog
+          existingCount={(session.active.customCellStyles ?? []).length}
+          mode={cellStyleDialog.mode}
+          initialStyle={cellStyleDialog.initialStyle}
+          onSubmit={(customStyle: CustomCellStyle) => {
+            try {
+              const basis = session.capture();
+              applyStructure(basis, createCustomCellStyle(basis, customStyle));
+              const ranges = selectionAreas(selection).map(a => ({
+                sheetId: sheet.id,
+                row: a.top,
+                column: a.left,
+                rows: a.bottom - a.top + 1,
+                columns: a.right - a.left + 1,
+              }));
+              if (ranges.length > 0 && cellStyleDialog.mode !== 'modify') {
+                const afterSave = session.capture();
+                const preset = customCellStyleToPreset(customStyle);
+                session.execute(applyCellStylePreset(afterSave, ranges, preset));
+                setSnapshot(session.capture());
+              }
+              setCellStyleDialog(undefined);
+              scheduleFocusGrid();
+            } catch (error) {
+              editing.reject(error);
+            }
+          }}
+          onCancel={() => {
+            setCellStyleDialog(undefined);
+            scheduleFocusGrid();
+          }}
+        />
+      )}
       {tableStyleDialog && (
         <NewTableStyleDialog
           theme={session.active.theme}

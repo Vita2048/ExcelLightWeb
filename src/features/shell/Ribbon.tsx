@@ -20,6 +20,8 @@ import {
   ConditionalFormattingRibbon,
   type ConditionalFormattingRibbonProps,
 } from '../formatting/ConditionalFormattingRibbon';
+import type { CellStylePreset, CustomCellStyle } from '../../core/cell-styles';
+import { HomeStylesControls } from '../formatting/HomeStylesControls';
 import { FontRibbon, type FontMixedState } from '../formatting/FontRibbon';
 import type { FormatTab } from '../formatting/FormatCellsDialog';
 import type { AppearancePatch } from '../../core/formats/appearance';
@@ -107,13 +109,20 @@ interface RibbonProps {
   readonly onTableResize?: () => void;
   readonly onTableChangeDesign?: (patch: Partial<TableDesign>) => void;
   readonly customTableStyles?: readonly CustomTableStyle[] | undefined;
+  readonly customCellStyles?: readonly CustomCellStyle[] | undefined;
   readonly defaultTableStyle?: TableStyleId | undefined;
   readonly onApplyAndClearStyle?: ((style: TableStyleId) => void) | undefined;
   readonly onOpenNewTableStyle?: (() => void) | undefined;
+  readonly onOpenNewCellStyle?: (() => void) | undefined;
   readonly onModifyCustomStyle?: ((style: CustomTableStyle) => void) | undefined;
   readonly onDuplicateTableStyle?: ((styleId: TableStyleId) => void) | undefined;
   readonly onDeleteCustomStyle?: ((styleId: CustomTableStyleId) => void) | undefined;
   readonly onSetDefaultTableStyle?: ((styleId: TableStyleId) => void) | undefined;
+  readonly onFormatAsTable?: ((style: TableStyleId) => void) | undefined;
+  readonly onApplyCellStyle?: ((preset: CellStylePreset) => void) | undefined;
+  readonly onModifyCellStyle?: ((preset: CellStylePreset) => void) | undefined;
+  readonly onDuplicateCellStyle?: ((preset: CellStylePreset) => void) | undefined;
+  readonly onDeleteCustomCellStyle?: ((styleId: string) => void) | undefined;
   readonly onTableClick?: () => void;
   readonly onPivotTableClick?: () => void;
   readonly onInsertPivotChart?: () => void;
@@ -404,7 +413,7 @@ function AutoSum({ onEdit }: { onEdit: RibbonProps['onEdit'] }) {
 
 export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBackstage, onFocusGrid, onAlign, onMerge, merged, view, onView, onZoomToSelection, onZoomDialog, frozen, onFreeze, onEdit, hasRichClipboard = false, canPaste = true, onPasteSpecial, onStructure, calculationMode,
   onCalculationMode, onCalculate, pythonOpen, onPython, recentFunctions, onInsertFunction, onOpenInsertFunctionDialog, cell, getCell, style = cell?.style, fontMixed, onNumberFormat, onAppearance, onStepFontSize, onAppearanceError, onFormatDialog, painter, onPainter, borders, conditionalFormatting,
-  activeTable, onTableRename, onTableResize, onTableChangeDesign, customTableStyles, defaultTableStyle, onApplyAndClearStyle, onOpenNewTableStyle, onModifyCustomStyle, onDuplicateTableStyle, onDeleteCustomStyle, onSetDefaultTableStyle, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onInsertPictureFile, onSelectShapeTool, activeShapeToolId, onRecommendedCharts, onAllCharts, onInsertSparkline, onInsertHyperlink, sparklineRibbon, headerFooterRibbon, chartRibbon, pictureRibbon, shapeRibbon, drawRibbon, pageLayout, onExitDrawTab, selectionPaneOpen, onToggleSelectionPane, selectObjectsMode, onToggleSelectObjects, pivotRibbon,
+  activeTable, onTableRename, onTableResize, onTableChangeDesign, customTableStyles, customCellStyles, defaultTableStyle, onApplyAndClearStyle, onOpenNewTableStyle, onOpenNewCellStyle, onModifyCustomStyle, onDuplicateTableStyle, onDeleteCustomStyle, onSetDefaultTableStyle, onFormatAsTable, onApplyCellStyle, onModifyCellStyle, onDuplicateCellStyle, onDeleteCustomCellStyle, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onInsertPictureFile, onSelectShapeTool, activeShapeToolId, onRecommendedCharts, onAllCharts, onInsertSparkline, onInsertHyperlink, sparklineRibbon, headerFooterRibbon, chartRibbon, pictureRibbon, shapeRibbon, drawRibbon, pageLayout, onExitDrawTab, selectionPaneOpen, onToggleSelectionPane, selectObjectsMode, onToggleSelectObjects, pivotRibbon,
   definedNames, activeSheetId, onNameManagerClick, onDefineNameClick, onApplyNamesClick, onUseInFormula, onPasteNamesClick, onCreateFromSelectionClick,
   filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter, onFlashFill, onRemoveDuplicates, onTextToColumns, outline, onFind, onReplace, dataValidation, comments, protection, sheetProtection, auditing }: RibbonProps) {
   const [active, setActive] = useState<string>('Home');
@@ -1005,7 +1014,30 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
               onDialog={onFontDialog} disabled={!canFormatCells} />
             <AlignmentRibbon style={style} merged={merged} onAlign={onAlign} onMerge={onMerge} onDialog={onAlignmentDialog} disabled={!canFormatCells} />
             <NumberRibbon cell={cell} getCell={getCell} style={style} onFormat={onNumberFormat} onDialog={() => onStructure('format-cells')} disabled={!canFormatCells} />
-            {conditionalFormatting && <ConditionalFormattingRibbon {...conditionalFormatting} disabled={!canFormatCells} />}
+            {conditionalFormatting && (
+              <ConditionalFormattingRibbon {...conditionalFormatting} disabled={!canFormatCells}>
+                <HomeStylesControls
+                  theme={pageLayout?.themes?.theme}
+                  customTableStyles={customTableStyles}
+                  customCellStyles={customCellStyles}
+                  defaultTableStyle={defaultTableStyle}
+                  disabled={!canFormatCells}
+                  onFormatAsTable={onFormatAsTable}
+                  onApplyAndClearStyle={onApplyAndClearStyle}
+                  onOpenNewTableStyle={onOpenNewTableStyle}
+                  onOpenNewCellStyle={onOpenNewCellStyle}
+                  onModifyCustomStyle={onModifyCustomStyle}
+                  onDuplicateTableStyle={onDuplicateTableStyle}
+                  onDeleteCustomStyle={onDeleteCustomStyle}
+                  onSetDefaultTableStyle={onSetDefaultTableStyle}
+                  onApplyCellStyle={onApplyCellStyle}
+                  onModifyCellStyle={onModifyCellStyle}
+                  onDuplicateCellStyle={onDuplicateCellStyle}
+                  onDeleteCustomCellStyle={onDeleteCustomCellStyle}
+                  onFocusGrid={onFocusGrid}
+                />
+              </ConditionalFormattingRibbon>
+            )}
             <StructureRibbon onAction={onStructure} disabledActions={disabledStructureActions} />
             <fieldset>
               <legend>Editing</legend><div className="ribbon-stack">

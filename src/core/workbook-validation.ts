@@ -2285,6 +2285,18 @@ export function validateWorkbook(document: WorkbookDocument): void {
   if (document.defaultTableStyle !== undefined) {
     requireDocument(isValidTableStyle(document.defaultTableStyle, document.customTableStyles), 'Invalid default table style.');
   }
+  if (document.customCellStyles !== undefined) {
+    requireDocument(Array.isArray(document.customCellStyles), 'Custom cell styles must be an array.');
+    const seenIds = new Set<string>();
+    for (const cs of document.customCellStyles) {
+      requireDocument(cs && typeof cs === 'object', 'Invalid custom cell style.');
+      requireDocument(typeof cs.id === 'string' && /^CustomCellStyle_[A-Za-z0-9_-]{1,64}$/u.test(cs.id), 'Invalid custom cell style id.');
+      requireDocument(!seenIds.has(cs.id), 'Duplicate custom cell style id.');
+      seenIds.add(cs.id);
+      requireDocument(typeof cs.name === 'string' && cs.name.trim().length > 0 && cs.name.length <= 128, 'Invalid custom cell style name.');
+      requireDocument(cs.style !== undefined && typeof cs.style === 'object' && cs.style !== null, 'Invalid custom cell style definition.');
+    }
+  }
   validateWorkbookTheme(document.theme);
   validateSpills(document);
   validateFigures(document);

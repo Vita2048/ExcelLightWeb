@@ -627,6 +627,7 @@ export async function writeXlsx(document: WorkbookDocument): Promise<XlsxExport>
   const allTables = document.names.filter(entry => entry.isTable);
   const tablesExport = buildWorkbookTablesExport(document, dxf => styles.dxfIndexOf(dxf));
   styles.registerTableStyles(document.customTableStyles, document.defaultTableStyle);
+  styles.registerCellStyles(document.customCellStyles);
   const pivotsExport = buildWorkbookPivotsExport(document, fmt => styles.numberFormatIdOf(fmt));
   const drawingsExport = buildWorkbookDrawingsExport(document);
   const drawingBySheetIndex = new Map(drawingsExport.sheetDrawings.map(d => [d.sheetIndex, d]));
