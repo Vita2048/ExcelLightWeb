@@ -95,10 +95,16 @@ import {
   defaultWorkspacePreferences, LocalWorkspaceError, LocalWorkspaceStore, WorkspaceConflictError, WorkspaceLease,
   type LocalWorkspacePreferences, type LocalWorkspaceRecord, type RecoveryRecord, type WorkspaceFileHandle,
 } from '../persistence/local';
-import { downloadNativePackage, downloadXlsxFile, fileVersion, hasNativeSavePicker, hasXlsxSavePicker,
-  pickNativeOpenFile, pickNativeSaveFile, pickXlsxSaveFile, sameFileEntry, writeNativeFile,
+import { downloadCsvFile, downloadNativePackage, downloadXlsxFile, fileVersion, hasCsvSavePicker, hasNativeSavePicker, hasXlsxSavePicker,
+  pickCsvSaveFile, pickNativeOpenFile, pickNativeSaveFile, pickXlsxSaveFile, sameFileEntry, writeNativeFile,
   type OpenedNativeFile } from '../persistence/local';
 import { importXlsx, inspectXlsxExport, writeXlsx, type ExchangeIssue } from '../persistence/xlsx';
+import {
+  buildWorkbookFromCsv, csvLimits, serializeSheetToCsv,
+  type CsvExportOptions, type CsvImportOptions,
+} from '../persistence/csv';
+import { CsvExportDialog } from '../features/files/CsvExportDialog';
+import { CsvImportDialog } from '../features/files/CsvImportDialog';
 import { FileBackstage, type FileAction } from '../features/files/FileBackstage';
 import { FileMessageDialog, OptionsDialog, RecoveryDialog, RemoveWorkspaceDialog, SaveAsDialog, UnsavedChangesDialog,
   XlsxReportDialog, type OptionsApplyPayload, type ReplacementChoice, type ReportChoice } from '../features/files/FileDialogs';
@@ -345,7 +351,7 @@ import { WorkbookSession, type SetCellsCommand, type StructureCommand, type Work
 import type { Axis } from '../core/axis-edit';
 import type { NativeFunction } from '../calculation/formula-functions';
 import { NativeScheduler, type CalculationMode, type CalculationStatus } from '../calculation/native-scheduler';
-import { documentLimits, findCell, findReferencedCell, newWorkbook, resolvedCellStyle, worksheetViewport, type CellBorder, type CellExtent, type CellReference, type CellStyle, type Coordinate, type DocumentId, type WorkbookDocument } from '../core/workbook';
+import { documentLimits, findCell, findReferencedCell, newWorkbook, resolvedCellStyle, worksheetViewport, type CellBorder, type CellExtent, type CellReference, type CellStyle, type Coordinate, type DocumentId, type SheetDocument, type WorkbookDocument } from '../core/workbook';
 import { requireDocument } from '../core/workbook-validation';
 import {
   findCircularReferences,
@@ -419,7 +425,7 @@ const dialogActions: ReadonlySet<StructureAction> = new Set(['insert-cells', 'de
 
 interface ActiveFileContext {
   readonly name: string;
-  readonly source: 'untitled' | 'native' | 'xlsx' | 'recovery';
+  readonly source: 'untitled' | 'native' | 'xlsx' | 'csv' | 'recovery';
   /** Imported XLSX provenance survives a native Save As for this session, so Export stays XLSX. */
   readonly importedXlsx?: boolean;
   /** Prompt for a browser-local workbook name on the first Save after importing an .xlsx file. */
@@ -569,6 +575,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const [workspaceToRemove, setWorkspaceToRemove] = useState<LocalWorkspaceRecord>();
   const [fileMessage, setFileMessage] = useState<{ title: string; message: string }>();
   const [xlsxReport, setXlsxReport] = useState<{ title: string; issues: readonly ExchangeIssue[] }>();
+  const [csvImportRequest, setCsvImportRequest] = useState<{ fileName: string; bytes: Uint8Array }>();
+  const [csvExportRequest, setCsvExportRequest] = useState<{ sheet: SheetDocument; sheetCount: number; workbookName: string }>();
   const [selectedChartIds, setSelectedChartIds] = useState<readonly DocumentId[]>([]);
   const [selectedChartElement, setSelectedChartElement] = useState<ChartSelectedElement>({ kind: 'chartArea' });
   const [selectedDrawingIds, setSelectedDrawingIds] = useState<readonly DocumentId[]>([]);
@@ -632,6 +640,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     readonly sourceFormula: string;
   } | undefined>(undefined);
   const xlsxReportResolver = useRef<((choice: ReportChoice) => void) | undefined>(undefined);
+  const csvImportResolver = useRef<((options: CsvImportOptions | null) => void) | undefined>(undefined);
+  const csvExportResolver = useRef<((options: CsvExportOptions | null) => void) | undefined>(undefined);
   const workspaceLease = useRef<WorkspaceLease | undefined>(undefined);
   const workspaceConflictRef = useRef<(id: string) => void>(() => {});
   workspaceConflictRef.current = id => {
@@ -1231,6 +1241,30 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     setXlsxReport(undefined);
     resolve?.(choice);
   }
+  function askCsvImport(fileName: string, bytes: Uint8Array): Promise<CsvImportOptions | null> {
+    return new Promise(resolve => {
+      csvImportResolver.current = resolve;
+      setCsvImportRequest({ fileName, bytes });
+    });
+  }
+  function finishCsvImport(options: CsvImportOptions | null) {
+    const resolve = csvImportResolver.current;
+    csvImportResolver.current = undefined;
+    setCsvImportRequest(undefined);
+    resolve?.(options);
+  }
+  function askCsvExport(sheet: SheetDocument, sheetCount: number, workbookName: string): Promise<CsvExportOptions | null> {
+    return new Promise(resolve => {
+      csvExportResolver.current = resolve;
+      setCsvExportRequest({ sheet, sheetCount, workbookName });
+    });
+  }
+  function finishCsvExport(options: CsvExportOptions | null) {
+    const resolve = csvExportResolver.current;
+    csvExportResolver.current = undefined;
+    setCsvExportRequest(undefined);
+    resolve?.(options);
+  }
 
   async function refreshRecent() {
     try { setRecentWorkbooks(await localStore.listRecent()); }
@@ -1423,13 +1457,13 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     const captured = session.capture();
     const packageBlob = await saveNativePackage(captured.document);
     const now = Date.now();
-    const context: ActiveFileContext = { name, source: activeFile.source === 'xlsx' ? 'xlsx' : 'native',
+    const context: ActiveFileContext = { name, source: activeFile.source === 'xlsx' ? 'xlsx' : activeFile.source === 'csv' ? 'csv' : 'native',
       ...(activeFile.importedXlsx && { importedXlsx: true }),
       ...(activeFile.sourceFileHandle && { sourceFileHandle: activeFile.sourceFileHandle }),
       ...(activeFile.sourceFileName && { sourceFileName: activeFile.sourceFileName }) };
     await localStore.saveWorkspace({
       id: captured.document.id, name, package: packageBlob, createdAt: now, updatedAt: now,
-      lastUsedAt: now, source: context.source === 'xlsx' ? 'xlsx' : 'native',
+      lastUsedAt: now, source: context.source === 'xlsx' ? 'xlsx' : context.source === 'csv' ? 'csv' : 'native',
       ...(context.sourceFileName && { sourceFileName: context.sourceFileName }),
     }, workspaceLease.current!.owner);
     if (!session.markSaved(captured)) throw new LocalWorkspaceError('The save completed for an earlier workbook snapshot.');
@@ -1479,8 +1513,9 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     }
     pythonExecution.adopted();
     const active: ActiveFileContext = {
-      name: record.name, source: saved ? (record.source === 'xlsx' ? 'xlsx' : 'native') : 'recovery',
+      name: record.name, source: saved ? (record.source === 'xlsx' ? 'xlsx' : record.source === 'csv' ? 'csv' : 'native') : 'recovery',
       ...(record.source === 'xlsx' && saved ? { importedXlsx: true, needsSaveName: true } : {}),
+      ...(record.source === 'csv' && saved ? { needsSaveName: true } : {}),
       ...(record.fileHandle && { fileHandle: record.fileHandle }),
       ...(sourceFileHandle && { sourceFileHandle }),
       ...(record.fileSize !== undefined && { fileSize: record.fileSize }),
@@ -1506,8 +1541,9 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     if (!chosen) { setFileStatus('Open cancelled.'); return; }
     const fileName = chosen.file.name.toLowerCase();
     if (fileName.endsWith('.xlsx')) return openXlsxWorkbook(chosen);
+    if (fileName.endsWith('.csv') || fileName.endsWith('.tsv')) return openCsvWorkbook(chosen);
     if (!fileName.endsWith('.exlt')) {
-      throw new LocalWorkspaceError('Open an .exlt or .xlsx workbook.');
+      throw new LocalWorkspaceError('Open an .exlt, .xlsx, .csv, or .tsv file.');
     }
     setFileStatus('Opening ' + chosen.file.name + '…');
     const document = await loadNativePackage(chosen.file);
@@ -1544,6 +1580,39 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     };
     await adoptOpened(document, record, true, chosen.handle);
     setFileStatus('Opened ' + chosen.file.name + '. This workbook is stored in this browser; Export writes a separate .xlsx copy.');
+  }
+
+  async function openCsvWorkbook(chosen: OpenedNativeFile) {
+    if (chosen.file.size > csvLimits.maxBytes) {
+      throw new LocalWorkspaceError(`CSV file exceeds the maximum allowed size of ${csvLimits.maxBytes / (1024 * 1024)} MiB.`);
+    }
+    const bytes = new Uint8Array(await chosen.file.arrayBuffer());
+    const options = await askCsvImport(chosen.file.name, bytes);
+    if (!options) {
+      setFileStatus('CSV import cancelled. Your current workbook was kept.');
+      return;
+    }
+    setFileStatus('Importing ' + chosen.file.name + '…');
+    const result = buildWorkbookFromCsv(bytes, chosen.file.name, options, makeId);
+    const version = fileVersion(chosen.file);
+    const name = chosen.file.name.replace(/\.(?:csv|tsv)$/iu, '') || chosen.file.name;
+    const packageBlob = await saveNativePackage(result.document);
+    const now = Date.now();
+    const record: LocalWorkspaceRecord = {
+      id: result.document.id,
+      name,
+      package: packageBlob,
+      createdAt: now,
+      updatedAt: now,
+      lastUsedAt: now,
+      source: 'csv',
+      sourceFileName: chosen.file.name,
+      fileSize: version.size,
+      fileLastModified: version.lastModified,
+    };
+    await adoptOpened(result.document, record, true);
+    setFileStatus(`Imported ${chosen.file.name} (${result.rowCount} rows × ${result.columnCount} columns).`);
+    scheduleFocusGrid();
   }
 
   async function openRecentWorkbook(record: LocalWorkspaceRecord) {
@@ -1634,6 +1703,32 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     setBackstageOpen(false);
   }
 
+  async function exportCsvWorkbook() {
+    const captured = session.capture();
+    const activeSheet = captured.document.sheets.find(item => item.id === activeSheetId) ?? captured.document.sheets[0]!;
+    const workbookName = activeFile.name || 'Book1';
+    const options = await askCsvExport(activeSheet, captured.document.sheets.length, workbookName);
+    if (!options) {
+      setFileStatus('Export cancelled. Your workbook is unchanged.');
+      return;
+    }
+    const result = serializeSheetToCsv(activeSheet, options);
+    const blobBytes = new Uint8Array(result.bytes.byteLength);
+    blobBytes.set(result.bytes);
+    const blob = new Blob([blobBytes], { type: result.mimeType });
+    const suggestedName = `${workbookName}${result.extension}`;
+    if (hasCsvSavePicker()) {
+      const handle = await pickCsvSaveFile(suggestedName, result.extension);
+      if (!handle) { setFileStatus('Export cancelled.'); return; }
+      await writeNativeFile(handle, blob);
+      setFileStatus('Exported ' + handle.name + '. The local saved state is unchanged.');
+    } else {
+      downloadCsvFile(blob, suggestedName, result.extension);
+      setFileStatus('CSV export download started. This does not change the local saved state.');
+    }
+    setBackstageOpen(false);
+  }
+
   async function runFileOperation(title: string, action: () => Promise<void>) {
     if (fileBusyRef.current) return;
     if (!preferencesReady) { setFileStatus('Local workspace is still starting. Try again in a moment.'); return; }
@@ -1708,6 +1803,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           break;
         case 'exportXlsx': await exportXlsxWorkbook(); break;
         case 'exportExlt': await exportExltWorkbook(); break;
+        case 'exportCsv': await exportCsvWorkbook(); break;
         case 'close': await createBlankWorkbook(true); break;
       }
     });
@@ -9096,6 +9192,19 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       {fileMessage && <FileMessageDialog title={fileMessage.title} message={fileMessage.message} onClose={() => setFileMessage(undefined)} />}
       {xlsxReport && <XlsxReportDialog title={xlsxReport.title} issues={xlsxReport.issues}
         onChoice={finishXlsxReport} />}
+      {csvImportRequest && <CsvImportDialog
+        fileName={csvImportRequest.fileName}
+        bytes={csvImportRequest.bytes}
+        onImport={options => finishCsvImport(options)}
+        onCancel={() => finishCsvImport(null)}
+      />}
+      {csvExportRequest && <CsvExportDialog
+        sheet={csvExportRequest.sheet}
+        sheetCount={csvExportRequest.sheetCount}
+        workbookName={csvExportRequest.workbookName}
+        onExport={options => finishCsvExport(options)}
+        onCancel={() => finishCsvExport(null)}
+      />}
       {workspaceConflict && <div className="workspace-conflict-cover" role="alertdialog" aria-modal="true" aria-labelledby="workspace-conflict-title">
         <section>
           <h2 id="workspace-conflict-title">Workbook open in another tab</h2>

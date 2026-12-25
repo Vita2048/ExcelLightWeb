@@ -129,6 +129,9 @@ describe('Dialog design system consistency', () => {
       // Sprint 5.1
       'src/features/protection/AllowEditRangesDialog.tsx',
       'src/features/protection/UnlockRangePasswordDialog.tsx',
+      // Sprint 5.5
+      'src/features/files/CsvImportDialog.tsx',
+      'src/features/files/CsvExportDialog.tsx',
     ];
     for (const relPath of modalDialogFiles) {
       const source = readFileSync(resolve(root, relPath), 'utf8');

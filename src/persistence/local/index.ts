@@ -12,3 +12,6 @@ export {
 export {
   downloadXlsxFile, hasXlsxSavePicker, pickXlsxSaveFile, sameFileEntry,
 } from './xlsx-files';
+export {
+  downloadCsvFile, hasCsvSavePicker, pickCsvSaveFile,
+} from './csv-files';

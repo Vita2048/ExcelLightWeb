@@ -7516,3 +7516,96 @@ button:disabled { cursor: default; opacity: .5; }
     color: HighlightText;
   }
 }
+
+/* CSV / TSV Import & Export dialogs */
+.csv-import-dialog { width: min(760px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); }
+.csv-export-dialog { width: min(620px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); }
+.csv-options-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px 14px;
+  margin-bottom: 10px;
+}
+.csv-field { display: grid; gap: 4px; font-size: 12px; color: var(--text); }
+.csv-field > select,
+.csv-field > input[type='text'] {
+  background: var(--top-field);
+  color: var(--text);
+  border: 1px solid var(--dialog-divider);
+  border-radius: 3px;
+  padding: 5px 8px;
+  font-size: 12px;
+}
+.csv-field > select:focus-visible,
+.csv-field > input[type='text']:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.csv-checkbox { font-size: 12px; color: var(--text); margin: 4px 0 8px; display: inline-flex; align-items: center; gap: 8px; }
+.csv-safety-note { margin: 0 0 10px; font-size: 12px; line-height: 1.4; color: var(--muted); }
+.csv-preview-wrap {
+  max-height: 280px;
+  overflow: auto;
+  border: 1px solid var(--dialog-divider);
+  background: var(--sheet);
+}
+.csv-preview-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  color: var(--text);
+}
+.csv-preview-table th,
+.csv-preview-table td {
+  border: 1px solid var(--dialog-divider);
+  padding: 3px 8px;
+  white-space: nowrap;
+  text-align: left;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.csv-preview-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--top-field);
+  color: var(--muted);
+  text-align: center;
+  font-weight: 600;
+}
+.csv-preview-table tbody th {
+  position: sticky;
+  left: 0;
+  background: var(--top-field);
+  color: var(--muted);
+  text-align: right;
+  font-weight: 400;
+  min-width: 34px;
+}
+.csv-preview-corner { left: 0; z-index: 2; }
+.csv-preview-empty { text-align: center; color: var(--muted); padding: 14px; }
+.csv-preview-more { margin: 6px 8px; font-size: 11px; color: var(--muted); }
+.csv-export-preview {
+  margin: 4px 0 0;
+  padding: 10px 12px;
+  max-height: 220px;
+  overflow: auto;
+  border: 1px solid var(--dialog-divider);
+  background: var(--sheet);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: pre;
+}
+@media (forced-colors: active) {
+  .csv-field > select,
+  .csv-field > input[type='text'],
+  .csv-preview-wrap,
+  .csv-export-preview {
+    background: Canvas;
+    color: CanvasText;
+    border-color: CanvasText;
+  }
+  .csv-preview-table th,
+  .csv-preview-table td {
+    border-color: CanvasText;
+  }
+}

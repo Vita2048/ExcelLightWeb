@@ -55,7 +55,7 @@ export interface LocalWorkspaceRecord {
   readonly createdAt: number;
   readonly updatedAt: number;
   readonly lastUsedAt: number;
-  readonly source: 'native' | 'xlsx';
+  readonly source: 'native' | 'xlsx' | 'csv';
   readonly sourceFileName?: string;
   readonly fileHandle?: WorkspaceFileHandle;
   readonly fileSize?: number;

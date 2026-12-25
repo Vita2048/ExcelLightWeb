@@ -41,6 +41,45 @@ describe('linked native file writes', () => {
     expect(savePicker).toHaveBeenCalledOnce();
   });
 
+  it('passes all four extension filter groups to showOpenFilePicker', async () => {
+    const openPicker = vi.fn().mockRejectedValue(new DOMException('Picker closed.', 'AbortError'));
+    vi.stubGlobal('window', { showOpenFilePicker: openPicker });
+    await expect(pickNativeOpenFile()).resolves.toBeNull();
+    expect(openPicker).toHaveBeenCalledWith({
+      multiple: false,
+      types: [
+        {
+          description: 'All supported files',
+          accept: {
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'],
+            'application/zip': ['.exlt'],
+            'text/csv': ['.csv'],
+            'text/tab-separated-values': ['.tsv'],
+          },
+        },
+        {
+          description: 'CSV / TSV files',
+          accept: {
+            'text/csv': ['.csv'],
+            'text/tab-separated-values': ['.tsv'],
+          },
+        },
+        {
+          description: 'ExcelLightWeb workbooks',
+          accept: {
+            'application/zip': ['.exlt'],
+          },
+        },
+        {
+          description: 'Excel workbooks',
+          accept: {
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'],
+          },
+        },
+      ],
+    });
+  });
+
   it('does not create a writer when permission is denied or revoked', async () => {
     const { handle, calls } = makeHandle({ permission: 'prompt', requestPermission: 'denied' });
     await expect(writeNativeFile(handle, new Blob(['new']))).rejects.toThrow('File access was denied');

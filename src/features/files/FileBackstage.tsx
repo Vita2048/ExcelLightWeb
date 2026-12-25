@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from 'react';
 import type { LocalWorkspaceRecord } from '../../persistence/local';
 import { FilePrintPane, type FilePrintPaneProps } from '../page-layout/FilePrintPane';
 
-export type FileAction = 'new' | 'example' | 'exampleSales' | 'open' | 'save' | 'saveAs' | 'print' | 'exportXlsx' | 'exportExlt' | 'close' | 'options';
+export type FileAction = 'new' | 'example' | 'exampleSales' | 'open' | 'save' | 'saveAs' | 'print' | 'exportXlsx' | 'exportExlt' | 'exportCsv' | 'close' | 'options';
 export type FileBackstagePage = 'home' | 'print' | 'export' | 'account';
 
 export function FileBackstage({ open, initialPage = 'home', busy, recent, activeWorkspaceId, storageError,
@@ -29,7 +29,7 @@ export function FileBackstage({ open, initialPage = 'home', busy, recent, active
   useEffect(() => {
     if (!open) return;
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !document.querySelector('dialog[open]')) {
         event.preventDefault();
         onBack();
       }
@@ -96,6 +96,17 @@ export function FileBackstage({ open, initialPage = 'home', busy, recent, active
             <span className="file-export-card-title">ExcelLight Package (.exlt)</span>
             <span className="file-export-card-desc">
               Saves a lossless portable backup including Python code, bindings, figures, and all native workbook features.
+            </span>
+          </button>
+          <button
+            type="button"
+            className="file-export-card"
+            disabled={busy}
+            onClick={() => onAction('exportCsv')}
+          >
+            <span className="file-export-card-title">CSV / TSV Text (.csv, .tsv)</span>
+            <span className="file-export-card-desc">
+              Exports the active sheet as delimited plain text (CSV or TSV) with configurable delimiter, encoding, and formatting. Formulas, styles, and other sheets are not saved.
             </span>
           </button>
         </div>

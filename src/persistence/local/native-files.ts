@@ -11,10 +11,31 @@ const nativeType: PickerType = {
 };
 const openTypes: readonly PickerType[] = [
   {
-    description: 'Excel workbook',
+    description: 'All supported files',
     accept: {
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'],
       'application/zip': ['.exlt'],
+      'text/csv': ['.csv'],
+      'text/tab-separated-values': ['.tsv'],
+    },
+  },
+  {
+    description: 'CSV / TSV files',
+    accept: {
+      'text/csv': ['.csv'],
+      'text/tab-separated-values': ['.tsv'],
+    },
+  },
+  {
+    description: 'ExcelLightWeb workbooks',
+    accept: {
+      'application/zip': ['.exlt'],
+    },
+  },
+  {
+    description: 'Excel workbooks',
+    accept: {
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'],
     },
   },
 ];
@@ -56,7 +77,7 @@ function pickWithInput(): Promise<OpenedNativeFile | null> {
   return new Promise((resolve, reject) => {
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = '.exlt,.xlsx,application/zip,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    input.accept = '.exlt,.xlsx,.csv,.tsv,application/zip,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/tab-separated-values';
     input.setAttribute('aria-label', 'Open workbook');
     Object.assign(input.style, { position: 'fixed', left: '-10000px', top: '0', width: '1px', height: '1px' });
     document.body.append(input);

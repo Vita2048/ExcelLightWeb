@@ -122,31 +122,48 @@ function parseClock(text: string): number | undefined {
   return (hours * 3600 + m * 60 + s + Number(fraction?.replace(',', '.') ?? 0)) / 86_400;
 }
 
+const monthCandidatesCache = new Map<string, readonly { readonly month: number; readonly candidates: readonly string[] }[]>();
+
+function monthNameCandidates(tag: string): readonly { readonly month: number; readonly candidates: readonly string[] }[] {
+  const cached = monthCandidatesCache.get(tag);
+  if (cached) return cached;
+  const entries: { readonly month: number; readonly candidates: readonly string[] }[] = [];
+  for (let month = 0; month < 12; month++) {
+    const sample = new Date(Date.UTC(2000, month, 15));
+    const unique = new Set<string>();
+    for (const width of ['long', 'short'] as const) {
+      const label = nameOf(sample, tag, 'month', width).toLocaleLowerCase(tag);
+      const contextual = new Intl.DateTimeFormat(tag, { month: width, day: 'numeric', timeZone: 'UTC' })
+        .formatToParts(sample).find(part => part.type === 'month')?.value.toLocaleLowerCase(tag);
+      if (label) unique.add(label);
+      if (contextual) unique.add(contextual);
+    }
+    entries.push({ month: month + 1, candidates: [...unique] });
+  }
+  monthCandidatesCache.set(tag, entries);
+  return entries;
+}
+
 function parseDate(text: string, pattern: string, tag: string): [number, number, number] | undefined {
   const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})$/u.exec(text);
   if (iso) return [Number(iso[1]), Number(iso[2]), Number(iso[3])];
   const order = [...pattern.replace(/"[^"]*"/gu, '').matchAll(/y+|M+|d+/gu)].map(match => match[0]![0]);
   const split = (input: string) => input.split(/[\s.,/-]+/u).filter(Boolean);
   const numericText = [...pattern.matchAll(/"([^"]*)"/gu)].reduce((value, match) => value.replace(match[1]!, ''), text);
+  if (!/\d/u.test(numericText)) return;
   const fields = split(numericText);
   if (fields.some(field => !/^\d+$/u.test(field))) {
     const normalized = numericText.toLocaleLowerCase(tag);
-    for (let month = 0; month < 12; month++) {
-      const sample = new Date(Date.UTC(2000, month, 15));
-      for (const width of ['long', 'short'] as const) {
-        const label = nameOf(sample, tag, 'month', width).toLocaleLowerCase(tag);
-        const contextual = new Intl.DateTimeFormat(tag, { month: width, day: 'numeric', timeZone: 'UTC' })
-          .formatToParts(sample).find(part => part.type === 'month')?.value.toLocaleLowerCase(tag);
-        for (const candidate of new Set([label, contextual])) {
-          if (!candidate || !normalized.includes(candidate)) continue;
-          const values = split(normalized.replace(candidate, '@'));
-          if (values.length !== 3 || !values.includes('@')) continue;
-          const dates = values.filter(value => value !== '@');
-          if (dates.length !== 2 || dates.some(value => !/^\d+$/u.test(value))) continue;
-          const longYear = dates.findIndex(value => value.length === 4);
-          const yearIndex = longYear >= 0 ? longYear : order[0] === 'y' ? 0 : 1;
-          return [entryYear(dates[yearIndex]!), month + 1, Number(dates[1 - yearIndex])];
-        }
+    for (const { month, candidates } of monthNameCandidates(tag)) {
+      for (const candidate of candidates) {
+        if (!normalized.includes(candidate)) continue;
+        const values = split(normalized.replace(candidate, '@'));
+        if (values.length !== 3 || !values.includes('@')) continue;
+        const dates = values.filter(value => value !== '@');
+        if (dates.length !== 2 || dates.some(value => !/^\d+$/u.test(value))) continue;
+        const longYear = dates.findIndex(value => value.length === 4);
+        const yearIndex = longYear >= 0 ? longYear : order[0] === 'y' ? 0 : 1;
+        return [entryYear(dates[yearIndex]!), month, Number(dates[1 - yearIndex])];
       }
     }
   }
