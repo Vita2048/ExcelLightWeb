@@ -12,6 +12,49 @@ import {
   shadowPresets,
 } from './picture-effects';
 import { textTransformPresets } from './text-effects';
+import { renderWarpedTextToCanvas } from './text-warp-renderer';
+
+const warpPreviewCache = new Map<string, string>();
+
+function getWarpPreviewDataUrl(presetId: string): string | undefined {
+  if (typeof document === 'undefined') return undefined;
+  const cached = warpPreviewCache.get(presetId);
+  if (cached) return cached;
+  const canvas = document.createElement('canvas');
+  renderWarpedTextToCanvas(canvas, {
+    width: 44,
+    height: 30,
+    presetId,
+    text: 'abcde',
+    textStyle: { fontSize: 12, bold: true, colorRgb: '111827' },
+    scale: 1,
+    dpr: 3,
+  });
+  try {
+    const url = canvas.toDataURL('image/png');
+    warpPreviewCache.set(presetId, url);
+    return url;
+  } catch {
+    return undefined;
+  }
+}
+
+function TransformPreviewTile({ presetId }: { readonly presetId: string }) {
+  const url = getWarpPreviewDataUrl(presetId);
+  if (!url) {
+    return <span className="text-transform-sample">abcde</span>;
+  }
+  return (
+    <img
+      src={url}
+      alt=""
+      width={38}
+      height={26}
+      draggable={false}
+      style={{ display: 'block', objectFit: 'contain' }}
+    />
+  );
+}
 
 export type TextEffectSub = 'shadow' | 'reflection' | 'glow' | 'bevel' | 'rotation3d' | 'transform';
 
@@ -76,7 +119,12 @@ function TextEffectCategoryIcon({ kind }: { readonly kind: TextEffectSub }) {
   }
   return (
     <svg className="ribbon-glyph" width={18} height={18} viewBox="0 0 24 24" aria-hidden="true">
-      <text x="12" y="16" textAnchor="middle" fontSize="11.5" fontStyle="italic" fontWeight="700" fill="#c8d0dc">abc</text>
+      <defs>
+        <path id="tx-cat-abc-arc" d="M 2,17 Q 12,8 22,17" />
+      </defs>
+      <text fontSize="11.5" fontWeight="700" fontStyle="italic" fill="#c8d0dc">
+        <textPath href="#tx-cat-abc-arc" startOffset="50%" textAnchor="middle">abc</textPath>
+      </text>
     </svg>
   );
 }
@@ -201,6 +249,7 @@ export function TextEffectsFlyout({
               role="menu"
               aria-label={`Text Effects ${sub}`}
               className="ribbon-flyout picture-effects-submenu text-effects-submenu"
+              style={sub === 'transform' ? { maxHeight: 'min(520px, calc(100dvh - 48px))', overflowY: 'auto' } : undefined}
               onPointerDown={event => event.stopPropagation()}
             >
               {sub === 'shadow' && (
@@ -378,7 +427,7 @@ export function TextEffectsFlyout({
                       aria-checked={activeBevel === 'none'}
                       aria-label="No Bevel"
                       title="No Bevel"
-                      className={'picture-effect-swatch text-effect-swatch' + (activeBevel === 'none' ? ' selected' : '')}
+                      className={'picture-effect-swatch' + (activeBevel === 'none' ? ' selected' : '')}
                       onClick={() => {
                         onUpdateTextStyle({ bevel: undefined });
                         setOpen(false);
@@ -503,8 +552,8 @@ export function TextEffectsFlyout({
                             <defs>
                               <path id={`tx-path-${item.id}`} d={item.pathD} />
                             </defs>
-                            <text fontSize="18" fontWeight="600" fill="#1e293b">
-                              <textPath href={`#tx-path-${item.id}`} startOffset="50%" textAnchor="middle">
+                            <text fontSize="18" fontWeight="600" fill="#111827">
+                              <textPath href={`#tx-path-${item.id}`} startOffset={item.startOffset ?? '50%'} textAnchor="middle">
                                 abcdefg
                               </textPath>
                             </text>
@@ -530,9 +579,7 @@ export function TextEffectsFlyout({
                             setOpen(false);
                           }}
                         >
-                          <span className="text-transform-sample" style={{ transform: item.cssTransform }}>
-                            abcde
-                          </span>
+                          <TransformPreviewTile presetId={item.id} />
                         </button>
                       ))}
                     </div>

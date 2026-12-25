@@ -331,9 +331,8 @@ test('insert PNG and SVG pictures, format via Picture Format ribbon, crop, move,
   await picContext.getByRole('menuitem', { name: 'Format Picture...', exact: true }).click();
   await expect(formatPane).toBeVisible();
   await expect(formatPane.getByRole('tab', { name: 'Effects' })).toHaveAttribute('aria-selected', 'true');
-  await expect(formatPane.locator('select')).toHaveCount(0);
-  await expect(formatPane.locator('summary', { hasText: 'Bevel' })).toBeVisible();
-  await expect(formatPane.locator('summary', { hasText: '3-D Format' })).toHaveCount(0);
+  await expect(formatPane.locator('select')).toHaveCount(3);
+  await expect(formatPane.locator('summary', { hasText: '3-D Format' })).toBeVisible();
   await expect(formatPane.getByRole('button', { name: 'Shadow Presets', exact: true })).toBeVisible();
   await expect(formatPane.getByRole('button', { name: 'Bevel Presets', exact: true })).toBeVisible();
   await formatPane.getByRole('button', { name: 'Shadow Presets', exact: true }).click();

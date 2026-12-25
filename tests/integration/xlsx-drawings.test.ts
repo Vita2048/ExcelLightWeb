@@ -292,6 +292,16 @@ describe('OOXML XLSX drawings & media interchange (xl/drawings/ + xl/media/*)', 
       softEdges: 2.5,
       bevel: 'soft-round',
       rotation3d: 'iso-left-down',
+      format3d: {
+        cameraPreset: 'iso-left-down',
+        lightDir: 't',
+        lightRig: 'threePt',
+        topBevel: {
+          preset: 'soft-round',
+          widthPt: 6,
+          heightPt: 2,
+        },
+      },
     });
     expect(impHero.hyperlink).toEqual({ target: 'https://example.com/docs', tooltip: 'Open docs' });
 
@@ -310,7 +320,20 @@ describe('OOXML XLSX drawings & media interchange (xl/drawings/ + xl/media/*)', 
     expect(impRoundRect.textStyle?.verticalAlign).toBe('top');
     expect(impRoundRect.textStyle?.padding).toEqual({ top: 8, right: 10, bottom: 8, left: 10 });
     expect(impRoundRect.textStyle?.transform).toBe('arch-up');
-    expect(impRoundRect.effects).toEqual({ shadow: 'persp-below', reflection: 'half-4pt', bevel: 'circle' });
+    expect(impRoundRect.effects).toEqual({
+      shadow: 'persp-below',
+      reflection: 'half-4pt',
+      bevel: 'circle',
+      format3d: {
+        lightDir: 't',
+        lightRig: 'threePt',
+        topBevel: {
+          preset: 'circle',
+          widthPt: 6,
+          heightPt: 2,
+        },
+      },
+    });
     expect(impRoundRect.textRuns).toHaveLength(3);
     expect(impRoundRect.textRuns![0]!.style?.bold).toBe(true);
     expect(impRoundRect.textRuns![2]!.style?.italic).toBe(true);
@@ -591,19 +614,33 @@ describe('OOXML XLSX drawings & media interchange (xl/drawings/ + xl/media/*)', 
     expect(document.drawings).toHaveLength(2);
 
     const pic = document.drawings![0]! as PictureObject;
-    expect(pic.effects).toEqual({
+    expect(pic.effects).toMatchObject({
       shadow: 'persp-below',
       glow: { colorRgb: '4472C4', size: 18 },
       softEdges: 5,
       bevel: 'circle',
+      format3d: {
+        topBevel: { preset: 'circle', widthPt: 7.5, heightPt: 2.5 },
+        contourW: 0.6,
+        lightRig: 'contrasting',
+        lightDir: 't',
+        lightAngle: 50,
+      },
     });
 
     const arrow = document.drawings![1]! as ShapeObject;
-    expect(arrow.effects).toEqual({ bevel: 'soft-round' });
+    expect(arrow.effects).toMatchObject({
+      bevel: 'soft-round',
+      format3d: {
+        topBevel: { preset: 'soft-round', widthPt: 12, heightPt: 4 },
+        lightRig: 'threePt',
+        lightDir: 't',
+      },
+    });
     expect(arrow.textStyle?.transform).toBe('arch-up');
   });
 
-  it('reports unsupported drawing constructs (SmartArt, true 3D extrusion/materials, EMF media, ActiveX) under exchangeCodes.drawings', async () => {
+  it('reports unsupported drawing constructs (SmartArt, EMF media, ActiveX) under exchangeCodes.drawings', async () => {
     const wbRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
       '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
       '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
@@ -663,7 +700,7 @@ describe('OOXML XLSX drawings & media interchange (xl/drawings/ + xl/media/*)', 
     expect(document.drawings![0]!.name).toBe('3D Box');
   });
 
-  it('preserves exact <a:xfrm><a:ext> dimensions for twoCellAnchor shapes even when web cell sizes differ from Excel', async () => {
+  it('honors <xdr:from>/<xdr:to> bounds over stale <a:xfrm><a:ext> for moveAndSize twoCellAnchor shapes and preserves <a:xfrm><a:ext> for oneCellAnchor', async () => {
     const drawingXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
       '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" ' +
       'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">' +
@@ -671,14 +708,14 @@ describe('OOXML XLSX drawings & media interchange (xl/drawings/ + xl/media/*)', 
       '<xdr:from><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>1</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>' +
       '<xdr:to><xdr:col>2</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>8</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>' +
       '<xdr:sp><xdr:nvSpPr><xdr:cNvPr id="2" name="Arrow: Right 1"/><xdr:cNvSpPr/></xdr:nvSpPr>' +
-      '<xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="3302000" cy="1333500"/></a:xfrm>' +
+      '<xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="3302000" cy="2286000"/></a:xfrm>' +
       '<a:prstGeom prst="rightArrow"><a:avLst/></a:prstGeom></xdr:spPr></xdr:sp><xdr:clientData/></xdr:twoCellAnchor>' +
-      '<xdr:twoCellAnchor>' +
+      '<xdr:oneCellAnchor>' +
       '<xdr:from><xdr:col>3</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>1</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>' +
-      '<xdr:to><xdr:col>4</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>6</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>' +
+      '<xdr:ext cx="984250" cy="939800"/>' +
       '<xdr:sp><xdr:nvSpPr><xdr:cNvPr id="3" name="Cross 2"/><xdr:cNvSpPr/></xdr:nvSpPr>' +
       '<xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="984250" cy="939800"/></a:xfrm>' +
-      '<a:prstGeom prst="plus"><a:avLst><a:gd name="adj" fmla="val 37195"/></a:avLst></a:prstGeom></xdr:spPr></xdr:sp><xdr:clientData/></xdr:twoCellAnchor>' +
+      '<a:prstGeom prst="plus"><a:avLst><a:gd name="adj" fmla="val 37195"/></a:avLst></a:prstGeom></xdr:spPr></xdr:sp><xdr:clientData/></xdr:oneCellAnchor>' +
       '</xdr:wsDr>';
 
     const wbRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
@@ -700,8 +737,12 @@ describe('OOXML XLSX drawings & media interchange (xl/drawings/ + xl/media/*)', 
     const { document } = await importXlsx(blob);
     const arrow = document.drawings!.find(d => d.name === 'Arrow: Right 1')!;
     const cross = document.drawings!.find(d => d.name === 'Cross 2')!;
-    expect(arrow.placement.width).toBeCloseTo(3302000 / 9525, 1);
-    expect(arrow.placement.height).toBeCloseTo(1333500 / 9525, 1);
+    // moveAndSize twoCellAnchor uses <xdr:from>→<xdr:to> cell span, not stale <a:xfrm><a:ext>
+    expect(arrow.placement.width).not.toBeCloseTo(3302000 / 9525, 1);
+    expect(arrow.placement.height).not.toBeCloseTo(2286000 / 9525, 1);
+    expect(arrow.placement.width).toBeCloseTo(64, 1);
+    expect(arrow.placement.height).toBeCloseTo(140, 1);
+    // oneCellAnchor preserves exact <a:xfrm><a:ext> dimensions
     expect(cross.placement.width).toBeCloseTo(984250 / 9525, 1);
     expect(cross.placement.height).toBeCloseTo(939800 / 9525, 1);
     expect(cross.kind).toBe('shape');
@@ -765,5 +806,64 @@ describe('OOXML XLSX drawings & media interchange (xl/drawings/ + xl/media/*)', 
     // 215 / 96 = 2.239 -> to col 2; 100 / 26 = 3.846 -> to row 3
     expect(drawingXml).toContain('<xdr:to><xdr:col>2</xdr:col>');
     expect(drawingXml).toContain('<xdr:row>3</xdr:row>');
+  });
+
+  it('clamps stale colOff/rowOff to cell bounds and preserves explicit customWidth columns beyond usedMaxColumn', async () => {
+    const sheetWithCols = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ' +
+      'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+      '<sheetFormatPr defaultRowHeight="14.5"/>' +
+      '<cols><col min="12" max="14" width="13.54296875" customWidth="1"/></cols>' +
+      '<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Only A1</t></is></c></row></sheetData>' +
+      '<drawing r:id="rId1"/></worksheet>';
+
+    const drawingXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" ' +
+      'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">' +
+      '<xdr:twoCellAnchor>' +
+      '<xdr:from><xdr:col>10</xdr:col><xdr:colOff>482600</xdr:colOff><xdr:row>2</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>' +
+      '<xdr:to><xdr:col>11</xdr:col><xdr:colOff>2006600</xdr:colOff><xdr:row>4</xdr:row><xdr:rowOff>500000</xdr:rowOff></xdr:to>' +
+      '<xdr:sp><xdr:nvSpPr><xdr:cNvPr id="2" name="Clamped Scroll"/><xdr:cNvSpPr/></xdr:nvSpPr>' +
+      '<xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="2133600" cy="1438275"/></a:xfrm>' +
+      '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:sp><xdr:clientData/></xdr:twoCellAnchor>' +
+      '</xdr:wsDr>';
+
+    const wbRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+      '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+      '</Relationships>';
+
+    const blob = await buildCustomXlsx({
+      '[Content_Types].xml': baseContentTypes,
+      'xl/workbook.xml': baseWorkbook,
+      'xl/_rels/workbook.xml.rels': wbRels,
+      'xl/styles.xml': baseStyles,
+      'xl/worksheets/sheet1.xml': sheetWithCols,
+      'xl/worksheets/_rels/sheet1.xml.rels': baseSheetRels,
+      'xl/drawings/drawing1.xml': drawingXml,
+    });
+
+    const { document } = await importXlsx(blob);
+    const sheet = document.sheets[0]!;
+    const expectedColW = 13.54296875 * 7 + 5;
+    const expectedRowH = 14.5 / 0.75;
+
+    // Explicit customWidth columns 12..14 beyond A1 (usedMaxColumn=1) must be preserved
+    for (const colIdx of [12, 13, 14]) {
+      const col = sheet.columns.find(c => c.index === colIdx);
+      expect(col?.size).toBeCloseTo(expectedColW, 2);
+    }
+
+    // Stale colOff/rowOff must be clamped to the cell's width/height
+    const shape = document.drawings!.find(d => d.name === 'Clamped Scroll')!;
+    expect(shape.placement.column).toBe(11);
+    expect(shape.placement.offsetX).toBeCloseTo(482600 / 9525, 1);
+    // Right edge ends flush with the end of col 12 (0-based col 11):
+    // from.x = col10_end + 482600/9525, to.x = col11_end + expectedColW
+    // width = (64 - 482600/9525) + expectedColW
+    expect(shape.placement.width).toBeCloseTo((64 - 482600 / 9525) + expectedColW, 1);
+    // height = 2 rows + clamped rowOff (expectedRowH) = 3 * expectedRowH
+    expect(shape.placement.height).toBeCloseTo(3 * expectedRowH, 1);
   });
 });

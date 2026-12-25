@@ -3212,7 +3212,16 @@ export function Worksheet(props: WorksheetProps) {
         })()}
       </div>
       {((props.charts && props.charts.length > 0) || props.chartRangeHandle || (props.drawings && props.drawings.length > 0) || drawPreview || marqueePreview || (props.inkActiveTool !== undefined && props.inkActiveTool !== 'select') || (props.inkStrokes !== undefined && props.inkStrokes.length > 0)) && (
-        <div ref={floatingLayerRef} className="worksheet-floating-layer" style={objectsLocked ? { pointerEvents: 'none' } : undefined}>
+        <div
+          ref={floatingLayerRef}
+          className="worksheet-floating-layer"
+          style={{
+            ...(objectsLocked ? { pointerEvents: 'none' } : {}),
+            ...(view.width > 0 && view.height > 0
+              ? { right: 'auto', bottom: 'auto', width: view.width, height: view.height }
+              : {}),
+          }}
+        >
           {((props.charts && props.charts.length > 0) || props.chartRangeHandle) && (
             <ChartOverlay
               workbook={props.document}

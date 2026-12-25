@@ -14,6 +14,13 @@ import {
   type DataValidationRule,
 } from './data-validation';
 import {
+  drawing3dLimits,
+  isValidDrawing3dBevelPreset,
+  isValidDrawing3dLightDirection,
+  isValidDrawing3dLightRig,
+  isValidDrawing3dMaterial,
+} from './drawing-3d';
+import {
   isValidDrawingLineDash, isValidMediaMimeType, mediaLimits,
   type DrawingBorderStyle, type DrawingHyperlink,
 } from './drawing';
@@ -1710,6 +1717,87 @@ function validateDrawingEffects(fx: unknown, label: string): void {
       `${label} glow color must be 6 uppercase hex digits.`);
     requireDocument(Number.isFinite(glow.size) && (glow.size as number) >= 0 && (glow.size as number) <= 150,
       `Invalid ${label} glow size.`);
+  }
+  if (effects.format3d !== undefined) {
+    validateDrawing3dEffects(effects.format3d, label);
+  }
+}
+
+function validateDrawing3dBevel(raw: unknown, label: string, field: string): void {
+  requireDocument(raw && typeof raw === 'object' && !Array.isArray(raw), `Invalid ${label} ${field}.`);
+  const b = raw as Record<string, unknown>;
+  requireDocument(isValidDrawing3dBevelPreset(b.preset), `Invalid ${label} ${field} preset.`);
+  requireDocument(
+    typeof b.widthPt === 'number' && Number.isFinite(b.widthPt) && b.widthPt >= 0 && b.widthPt <= drawing3dLimits.maxBevelPt,
+    `Invalid ${label} ${field} width.`,
+  );
+  requireDocument(
+    typeof b.heightPt === 'number' && Number.isFinite(b.heightPt) && b.heightPt >= 0 && b.heightPt <= drawing3dLimits.maxBevelPt,
+    `Invalid ${label} ${field} height.`,
+  );
+}
+
+function validateDrawing3dEffects(raw: unknown, label: string): void {
+  requireDocument(raw && typeof raw === 'object' && !Array.isArray(raw), `Invalid ${label} format3d effects.`);
+  const f = raw as Record<string, unknown>;
+  if (f.topBevel !== undefined) validateDrawing3dBevel(f.topBevel, label, 'topBevel');
+  if (f.bottomBevel !== undefined) validateDrawing3dBevel(f.bottomBevel, label, 'bottomBevel');
+  if (f.extrusionH !== undefined) {
+    requireDocument(
+      typeof f.extrusionH === 'number' && Number.isFinite(f.extrusionH) && f.extrusionH >= 0 && f.extrusionH <= drawing3dLimits.maxExtrusionPt,
+      `Invalid ${label} extrusionH.`,
+    );
+  }
+  if (f.contourW !== undefined) {
+    requireDocument(
+      typeof f.contourW === 'number' && Number.isFinite(f.contourW) && f.contourW >= 0 && f.contourW <= drawing3dLimits.maxContourPt,
+      `Invalid ${label} contourW.`,
+    );
+  }
+  for (const colorKey of ['extrusionColorRgb', 'contourColorRgb'] as const) {
+    const c = f[colorKey];
+    if (c !== undefined) {
+      requireDocument(
+        typeof c === 'string' && /^[0-9A-F]{6}$/u.test(c),
+        `${label} ${colorKey} must be 6 uppercase hex digits.`,
+      );
+    }
+  }
+  if (f.material !== undefined) {
+    requireDocument(isValidDrawing3dMaterial(f.material), `Invalid ${label} 3D material.`);
+  }
+  if (f.lightRig !== undefined) {
+    requireDocument(isValidDrawing3dLightRig(f.lightRig), `Invalid ${label} 3D light rig.`);
+  }
+  if (f.lightDir !== undefined) {
+    requireDocument(isValidDrawing3dLightDirection(f.lightDir), `Invalid ${label} 3D light direction.`);
+  }
+  for (const angleKey of ['lightAngle', 'rotX', 'rotY', 'rotZ'] as const) {
+    const a = f[angleKey];
+    if (a !== undefined) {
+      requireDocument(
+        typeof a === 'number' && Number.isFinite(a) && a >= 0 && a <= 360,
+        `Invalid ${label} 3D ${angleKey}.`,
+      );
+    }
+  }
+  if (f.fov !== undefined) {
+    requireDocument(
+      typeof f.fov === 'number' && Number.isFinite(f.fov) && f.fov >= drawing3dLimits.minFovDeg && f.fov <= drawing3dLimits.maxFovDeg,
+      `Invalid ${label} 3D camera fov.`,
+    );
+  }
+  if (f.distanceFromGroundPt !== undefined) {
+    requireDocument(
+      typeof f.distanceFromGroundPt === 'number' &&
+        Number.isFinite(f.distanceFromGroundPt) &&
+        f.distanceFromGroundPt >= -drawing3dLimits.maxDistancePt &&
+        f.distanceFromGroundPt <= drawing3dLimits.maxDistancePt,
+      `Invalid ${label} 3D distanceFromGroundPt.`,
+    );
+  }
+  if (f.cameraPreset !== undefined) {
+    requireDocument(typeof f.cameraPreset === 'string' && validText(f.cameraPreset, 64), `Invalid ${label} 3D cameraPreset.`);
   }
 }
 

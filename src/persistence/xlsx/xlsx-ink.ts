@@ -2,7 +2,9 @@ import type { Element } from '@xmldom/xmldom';
 import {
   inkLimits,
   inkStrokeBounds,
+  isValidInkEffect,
   type InkBounds,
+  type InkEffect,
   type InkPoint,
   type InkStroke,
   type InkTool,
@@ -51,6 +53,7 @@ interface TraceFormatInfo {
 interface BrushInfo {
   readonly tool: InkTool;
   readonly colorRgb: string;
+  readonly effect?: InkEffect;
   readonly widthPx: number;
   readonly opacity: number;
   readonly ignorePressure: boolean;
@@ -251,6 +254,7 @@ function readBrush(brushEl: Element | undefined): BrushInfo {
   let colorRgb: string | undefined;
   let tip = '';
   let rasterOp = '';
+  let inkEffects = '';
   let transparency: number | undefined;
   let ignorePressure = false;
 
@@ -268,6 +272,8 @@ function readBrush(brushEl: Element | undefined): BrushInfo {
       tip = (rawVal ?? '').trim().toLowerCase();
     } else if (name === 'rasterop') {
       rasterOp = (rawVal ?? '').trim().toLowerCase();
+    } else if (name === 'inkeffects') {
+      inkEffects = (rawVal ?? '').trim().toLowerCase();
     } else if (name === 'transparency' && rawVal !== undefined) {
       const t = Number(rawVal);
       if (Number.isFinite(t)) transparency = clamp(t, 0, 1);
@@ -276,18 +282,29 @@ function readBrush(brushEl: Element | undefined): BrushInfo {
     }
   }
 
-  const isHighlighter = rasterOp === 'maskpen' || tip === 'rectangle';
-  const rawMaxPx = Math.max(widthPx, heightPx);
-  const resolvedWidth = rawMaxPx > 0
-    ? clamp(round2(rawMaxPx), inkLimits.minWidth, inkLimits.maxWidth)
+  const isPencil = inkEffects === 'pencil';
+  const isHighlighter = !isPencil && (rasterOp === 'maskpen' || tip === 'rectangle');
+  const tool: InkTool = isHighlighter ? 'highlighter' : isPencil ? 'pencil' : 'pen';
+  const rawEffect = inkEffects === 'bronze' ? 'gold' : inkEffects;
+  const effect: InkEffect | undefined = rawEffect && isValidInkEffect(rawEffect) && rawEffect !== 'solid'
+    ? rawEffect
+    : undefined;
+  // Pencil/pen use brush width directly (Excel emits e.g. width=0.05cm, height=0.3cm for pencil);
+  // highlighters use the chisel tip's max dimension.
+  const rawWidthPx = isHighlighter
+    ? Math.max(widthPx, heightPx)
+    : (widthPx > 0 ? widthPx : heightPx);
+  const resolvedWidth = rawWidthPx > 0
+    ? clamp(round2(rawWidthPx), inkLimits.minWidth, inkLimits.maxWidth)
     : isHighlighter ? 16 : 2;
   const opacity = transparency !== undefined
     ? clamp(round2(1 - transparency), inkLimits.minOpacity, inkLimits.maxOpacity)
-    : isHighlighter ? 0.45 : 1;
+    : isHighlighter ? 0.45 : isPencil ? 0.78 : 1;
 
   return {
-    tool: isHighlighter ? 'highlighter' : 'pen',
+    tool,
     colorRgb: colorRgb ?? '000000',
+    ...(effect ? { effect } : {}),
     widthPx: resolvedWidth,
     opacity,
     ignorePressure,
@@ -434,6 +451,7 @@ export function parseInkMlPart(
       ...(name ? { name } : {}),
       tool: trace.brush.tool,
       colorRgb: trace.brush.colorRgb,
+      ...(trace.brush.effect ? { effect: trace.brush.effect } : {}),
       width: trace.brush.widthPx,
       opacity: trace.brush.opacity,
       points: finalPoints,

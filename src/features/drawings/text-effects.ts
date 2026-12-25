@@ -12,7 +12,7 @@ export interface TextTransformPreset {
   readonly group: 'none' | 'followPath' | 'warp';
   readonly label: string;
   readonly pathD?: string;
-  readonly cssTransform?: string;
+  readonly startOffset?: string;
 }
 
 export const textTransformPresets: readonly TextTransformPreset[] = [
@@ -20,37 +20,45 @@ export const textTransformPresets: readonly TextTransformPreset[] = [
   // Follow Path (4)
   { id: 'arch-up', group: 'followPath', label: 'Arch Up', pathD: 'M 8,72 A 42,42 0 0 1 92,72' },
   { id: 'arch-down', group: 'followPath', label: 'Arch Down', pathD: 'M 8,28 A 42,42 0 0 0 92,28' },
-  { id: 'circle', group: 'followPath', label: 'Circle', pathD: 'M 50,14 A 36,36 0 1 1 49.9,14' },
+  { id: 'circle', group: 'followPath', label: 'Circle', pathD: 'M 50,12 A 38,38 0 1 1 49.9,12', startOffset: '25%' },
   { id: 'button', group: 'followPath', label: 'Button', pathD: 'M 10,64 A 40,26 0 0 1 90,64' },
-  // Warp (28 Excel presets)
-  { id: 'square', group: 'warp', label: 'Square', cssTransform: 'scale(1.02, 1.15)' },
-  { id: 'arch-up-pour', group: 'warp', label: 'Arch Up (Pour)', cssTransform: 'perspective(300px) rotateX(18deg)' },
-  { id: 'arch-down-pour', group: 'warp', label: 'Arch Down (Pour)', cssTransform: 'perspective(300px) rotateX(-18deg)' },
-  { id: 'chevron-up', group: 'warp', label: 'Chevron Up', cssTransform: 'perspective(260px) rotateX(14deg) scaleY(1.1)' },
-  { id: 'chevron-down', group: 'warp', label: 'Chevron Down', cssTransform: 'perspective(260px) rotateX(-14deg) scaleY(1.1)' },
-  { id: 'triangle-up', group: 'warp', label: 'Triangle Up', cssTransform: 'perspective(220px) rotateX(22deg) scaleX(0.95)' },
-  { id: 'triangle-down', group: 'warp', label: 'Triangle Down', cssTransform: 'perspective(220px) rotateX(-22deg) scaleX(0.95)' },
-  { id: 'fade-right', group: 'warp', label: 'Fade Right', cssTransform: 'perspective(260px) rotateY(-20deg)' },
-  { id: 'fade-left', group: 'warp', label: 'Fade Left', cssTransform: 'perspective(260px) rotateY(20deg)' },
-  { id: 'fade-up', group: 'warp', label: 'Fade Up', cssTransform: 'perspective(240px) rotateX(22deg)' },
-  { id: 'fade-down', group: 'warp', label: 'Fade Down', cssTransform: 'perspective(240px) rotateX(-22deg)' },
-  { id: 'slant-up', group: 'warp', label: 'Slant Up', cssTransform: 'skewY(-9deg)' },
-  { id: 'slant-down', group: 'warp', label: 'Slant Down', cssTransform: 'skewY(9deg)' },
-  { id: 'stop', group: 'warp', label: 'Stop', cssTransform: 'scale(0.96, 1.12)' },
-  { id: 'double-wave-1', group: 'warp', label: 'Double Wave 1', cssTransform: 'skewX(-10deg) skewY(4deg)' },
-  { id: 'wave-1', group: 'warp', label: 'Wave 1', cssTransform: 'skewX(8deg) skewY(-3deg)' },
-  { id: 'wave-2', group: 'warp', label: 'Wave 2', cssTransform: 'skewX(-8deg) skewY(-3deg)' },
-  { id: 'double-wave-2', group: 'warp', label: 'Double Wave 2', cssTransform: 'skewX(10deg) skewY(4deg)' },
-  { id: 'inflate', group: 'warp', label: 'Inflate', cssTransform: 'scale(1.12, 1.18)' },
-  { id: 'deflate', group: 'warp', label: 'Deflate', cssTransform: 'scale(1.08, 0.88)' },
-  { id: 'inflate-bottom', group: 'warp', label: 'Inflate Bottom', cssTransform: 'perspective(260px) rotateX(-16deg) scaleY(1.1)' },
-  { id: 'deflate-bottom', group: 'warp', label: 'Deflate Bottom', cssTransform: 'perspective(260px) rotateX(14deg) scaleY(0.95)' },
-  { id: 'inflate-top', group: 'warp', label: 'Inflate Top', cssTransform: 'perspective(260px) rotateX(16deg) scaleY(1.1)' },
-  { id: 'deflate-top', group: 'warp', label: 'Deflate Top', cssTransform: 'perspective(260px) rotateX(-14deg) scaleY(0.95)' },
-  { id: 'deflate-inflate', group: 'warp', label: 'Deflate-Inflate', cssTransform: 'scale(1.06, 0.94) skewY(-3deg)' },
-  { id: 'deflate-inflate-deflate', group: 'warp', label: 'Deflate-Inflate-Deflate', cssTransform: 'scale(1.06, 0.94) skewY(3deg)' },
-  { id: 'can-up', group: 'warp', label: 'Can Up', cssTransform: 'perspective(280px) rotateX(-12deg)' },
-  { id: 'can-down', group: 'warp', label: 'Can Down', cssTransform: 'perspective(280px) rotateX(12deg)' },
+  // Warp (36 ECMA-376 ST_TextShapeType presets, ordered to match Excel's gallery)
+  { id: 'square', group: 'warp', label: 'Square' },
+  { id: 'fade-right', group: 'warp', label: 'Fade Right' },
+  { id: 'fade-left', group: 'warp', label: 'Fade Left' },
+  { id: 'fade-up', group: 'warp', label: 'Fade Up' },
+  { id: 'fade-down', group: 'warp', label: 'Fade Down' },
+  { id: 'slant-up', group: 'warp', label: 'Slant Up' },
+  { id: 'slant-down', group: 'warp', label: 'Slant Down' },
+  { id: 'cascade-up', group: 'warp', label: 'Cascade Up' },
+  { id: 'cascade-down', group: 'warp', label: 'Cascade Down' },
+  { id: 'arch-up-pour', group: 'warp', label: 'Arch Up (Pour)' },
+  { id: 'arch-down-pour', group: 'warp', label: 'Arch Down (Pour)' },
+  { id: 'circle-pour', group: 'warp', label: 'Circle (Pour)' },
+  { id: 'button-pour', group: 'warp', label: 'Button (Pour)' },
+  { id: 'curve-up', group: 'warp', label: 'Curve Up' },
+  { id: 'curve-down', group: 'warp', label: 'Curve Down' },
+  { id: 'can-up', group: 'warp', label: 'Can Up' },
+  { id: 'can-down', group: 'warp', label: 'Can Down' },
+  { id: 'wave-1', group: 'warp', label: 'Wave 1' },
+  { id: 'wave-2', group: 'warp', label: 'Wave 2' },
+  { id: 'double-wave-1', group: 'warp', label: 'Double Wave 1' },
+  { id: 'double-wave-2', group: 'warp', label: 'Double Wave 2' },
+  { id: 'inflate', group: 'warp', label: 'Inflate' },
+  { id: 'deflate', group: 'warp', label: 'Deflate' },
+  { id: 'inflate-bottom', group: 'warp', label: 'Inflate Bottom' },
+  { id: 'deflate-bottom', group: 'warp', label: 'Deflate Bottom' },
+  { id: 'inflate-top', group: 'warp', label: 'Inflate Top' },
+  { id: 'deflate-top', group: 'warp', label: 'Deflate Top' },
+  { id: 'deflate-inflate', group: 'warp', label: 'Deflate-Inflate' },
+  { id: 'deflate-inflate-deflate', group: 'warp', label: 'Deflate-Inflate-Deflate' },
+  { id: 'triangle-up', group: 'warp', label: 'Triangle Up' },
+  { id: 'triangle-down', group: 'warp', label: 'Triangle Down' },
+  { id: 'chevron-up', group: 'warp', label: 'Chevron Up' },
+  { id: 'chevron-down', group: 'warp', label: 'Chevron Down' },
+  { id: 'ring-inside', group: 'warp', label: 'Ring Inside' },
+  { id: 'ring-outside', group: 'warp', label: 'Ring Outside' },
+  { id: 'stop', group: 'warp', label: 'Stop' },
 ];
 
 export interface TextVisualEffectStyles {
@@ -112,9 +120,7 @@ export function buildTextEffectStyles(
   const transformPreset = textStyle.transform && textStyle.transform !== 'none'
     ? textTransformPresets.find(item => item.id === textStyle.transform)
     : undefined;
-  if (transformPreset?.cssTransform) {
-    transforms.push(transformPreset.cssTransform);
-  }
+  // Warp presets are rendered geometrically by text-warp-renderer.ts; do not double-transform via CSS.
 
   const reflection = textStyle.reflection && textStyle.reflection !== 'none'
     ? reflectionPresets.find(item => item.id === textStyle.reflection)

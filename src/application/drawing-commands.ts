@@ -8,6 +8,7 @@ import {
   nextConnectorName,
   nextPictureName,
   nextShapeName,
+  normalizeDrawing3dEffects,
   pruneUnreferencedMedia,
   type ConnectorObject,
   type ConnectorPoint,
@@ -342,7 +343,12 @@ export function updatePictureStyle(
   if (patch.effects !== undefined) {
     if (patch.effects === null) delete next.effects;
     else {
-      const mergedFx = { ...current.effects, ...patch.effects };
+      const mergedFx: Record<string, unknown> = { ...current.effects, ...patch.effects };
+      if (Object.hasOwn(patch.effects, 'format3d')) {
+        const norm3d = normalizeDrawing3dEffects(patch.effects.format3d);
+        if (norm3d) mergedFx.format3d = norm3d;
+        else delete mergedFx.format3d;
+      }
       const cleaned = Object.fromEntries(Object.entries(mergedFx).filter(([, v]) => v !== undefined)) as PictureEffects;
       if (Object.keys(cleaned).length === 0) delete next.effects;
       else next.effects = cleaned;
@@ -999,7 +1005,12 @@ export function updateShapeStyle(
   if (patch.effects !== undefined) {
     if (patch.effects === null) delete next.effects;
     else {
-      const mergedFx = { ...current.effects, ...patch.effects };
+      const mergedFx: Record<string, unknown> = { ...current.effects, ...patch.effects };
+      if (Object.hasOwn(patch.effects, 'format3d')) {
+        const norm3d = normalizeDrawing3dEffects(patch.effects.format3d);
+        if (norm3d) mergedFx.format3d = norm3d;
+        else delete mergedFx.format3d;
+      }
       const cleaned = Object.fromEntries(Object.entries(mergedFx).filter(([, v]) => v !== undefined)) as PictureEffects;
       if (Object.keys(cleaned).length === 0) delete next.effects;
       else next.effects = cleaned;
@@ -1342,7 +1353,12 @@ export function updateConnector(
   if (patch.effects !== undefined) {
     if (patch.effects === null) delete next.effects;
     else {
-      const mergedFx = { ...current.effects, ...patch.effects };
+      const mergedFx: Record<string, unknown> = { ...current.effects, ...patch.effects };
+      if (Object.hasOwn(patch.effects, 'format3d')) {
+        const norm3d = normalizeDrawing3dEffects(patch.effects.format3d);
+        if (norm3d) mergedFx.format3d = norm3d;
+        else delete mergedFx.format3d;
+      }
       const cleaned = Object.fromEntries(Object.entries(mergedFx).filter(([, v]) => v !== undefined)) as PictureEffects;
       if (Object.keys(cleaned).length === 0) delete next.effects;
       else next.effects = cleaned;

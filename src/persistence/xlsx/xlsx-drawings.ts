@@ -1,13 +1,27 @@
 import type { Element } from '@xmldom/xmldom';
 import {
+  bevelPresetToOoxml,
   decodeBase64Bytes,
   encodeBase64Bytes,
   extensionForMime,
   inspectMediaBytes,
+  isValidDrawing3dLightDirection,
   isValidDrawingLineDash,
+  lightRigToOoxml,
+  materialToOoxml,
   mediaLimits,
   mimeForExtension,
+  normalizeDrawing3dEffects,
+  ooxmlToBevelPreset,
+  ooxmlToLightRig,
+  ooxmlToMaterial,
   type ConnectorObject,
+  type Drawing3dBevel,
+  type Drawing3dBevelPreset,
+  type Drawing3dEffects,
+  type Drawing3dLightDirection,
+  type Drawing3dLightRig,
+  type Drawing3dMaterial,
   type DrawingBorderStyle,
   type DrawingFillStyle,
   type DrawingHyperlink,
@@ -299,6 +313,15 @@ function axisStartPx(dimensions: readonly AxisDimension[], defaultSize: number, 
   return pos;
 }
 
+function axisTrackSize(dimensions: readonly AxisDimension[], defaultSize: number, index1Based: number): number {
+  const clampedIndex = Math.max(1, index1Based);
+  for (const dim of dimensions) {
+    if (dim.index === clampedIndex) return dim.hidden ? 0 : (dim.size ?? defaultSize);
+    if (dim.index > clampedIndex) break;
+  }
+  return defaultSize;
+}
+
 function axisTrackAtPx(
   dimensions: readonly AxisDimension[],
   defaultSize: number,
@@ -546,8 +569,10 @@ function readAnchorMarkerPx(
   const rowOffRaw = Number(textOf(firstChild(marker, 'rowOff')) ?? '0');
   const col1 = Number.isFinite(colRaw) ? clamp(Math.round(colRaw) + 1, 1, documentLimits.columns) : 1;
   const row1 = Number.isFinite(rowRaw) ? clamp(Math.round(rowRaw) + 1, 1, documentLimits.rows) : 1;
-  const offsetX = Number.isFinite(colOffRaw) ? colOffRaw / emuPerPx : 0;
-  const offsetY = Number.isFinite(rowOffRaw) ? rowOffRaw / emuPerPx : 0;
+  const colWidth = axisTrackSize(axis.columns, axis.defaultColWidth, col1);
+  const rowHeight = axisTrackSize(axis.rows, axis.defaultRowHeight, row1);
+  const offsetX = clamp(Number.isFinite(colOffRaw) ? colOffRaw / emuPerPx : 0, 0, colWidth);
+  const offsetY = clamp(Number.isFinite(rowOffRaw) ? rowOffRaw / emuPerPx : 0, 0, rowHeight);
   return {
     x: axisStartPx(axis.columns, axis.defaultColWidth, col1) + offsetX,
     y: axisStartPx(axis.rows, axis.defaultRowHeight, row1) + offsetY,
@@ -1116,6 +1141,14 @@ const textWarpOoxmlToId: Readonly<Record<string, string>> = {
   textplain: 'square',
   textarchuppour: 'arch-up-pour',
   textarchdownpour: 'arch-down-pour',
+  textcirclepour: 'circle-pour',
+  textbuttonpour: 'button-pour',
+  textcurveup: 'curve-up',
+  textcurvedown: 'curve-down',
+  textcascadeup: 'cascade-up',
+  textcascadedown: 'cascade-down',
+  textringinside: 'ring-inside',
+  textringoutside: 'ring-outside',
   textchevron: 'chevron-up',
   textchevroninverted: 'chevron-down',
   texttriangle: 'triangle-up',
@@ -1128,6 +1161,7 @@ const textWarpOoxmlToId: Readonly<Record<string, string>> = {
   textslantdown: 'slant-down',
   textstop: 'stop',
   textdoublewave1: 'double-wave-1',
+  textdoublewave2: 'double-wave-2',
   textwave1: 'wave-1',
   textwave2: 'wave-2',
   textwave4: 'double-wave-2',
@@ -1151,6 +1185,14 @@ const textWarpIdToOoxml: Readonly<Record<string, string>> = {
   square: 'textPlain',
   'arch-up-pour': 'textArchUpPour',
   'arch-down-pour': 'textArchDownPour',
+  'circle-pour': 'textCirclePour',
+  'button-pour': 'textButtonPour',
+  'curve-up': 'textCurveUp',
+  'curve-down': 'textCurveDown',
+  'cascade-up': 'textCascadeUp',
+  'cascade-down': 'textCascadeDown',
+  'ring-inside': 'textRingInside',
+  'ring-outside': 'textRingOutside',
   'chevron-up': 'textChevron',
   'chevron-down': 'textChevronInverted',
   'triangle-up': 'textTriangle',
@@ -1163,9 +1205,9 @@ const textWarpIdToOoxml: Readonly<Record<string, string>> = {
   'slant-down': 'textSlantDown',
   stop: 'textStop',
   'double-wave-1': 'textDoubleWave1',
+  'double-wave-2': 'textDoubleWave2',
   'wave-1': 'textWave1',
   'wave-2': 'textWave2',
-  'double-wave-2': 'textWave4',
   inflate: 'textInflate',
   deflate: 'textDeflate',
   'inflate-bottom': 'textInflateBottom',
@@ -1258,44 +1300,124 @@ function readDrawingEffects(
   }
 
   const scene3d = firstChild(spPr, 'scene3d');
+  const sp3d = firstChild(spPr, 'sp3d');
+  let format3dDraft: Record<string, unknown> | undefined;
+  const ensureFormat3d = () => {
+    if (!format3dDraft) format3dDraft = {};
+    return format3dDraft;
+  };
+
   if (scene3d) {
     const camera = firstChild(scene3d, 'camera');
-    const rawPrst = attr(camera, 'prst');
-    const prstKey = rawPrst?.toLowerCase();
-    const rotEl = firstChild(camera, 'rot');
-    const hasCustomRot = Boolean(rotEl && (
-      Number(attr(rotEl, 'lat') ?? '0') !== 0 ||
-      Number(attr(rotEl, 'lon') ?? '0') !== 0 ||
-      Number(attr(rotEl, 'rev') ?? '0') !== 0
-    ));
-    if (prstKey === 'orthographicfront') {
-      if (hasCustomRot) hasUnsupported3d = true;
-    } else if (prstKey && cameraOoxmlToId[prstKey]) {
-      rotation3d = cameraOoxmlToId[prstKey];
-      if (hasCustomRot) hasUnsupported3d = true;
-    } else {
-      hasUnsupported3d = true;
+    if (camera) {
+      const rawPrst = attr(camera, 'prst');
+      const prstKey = rawPrst?.toLowerCase();
+      if (prstKey === 'orthographicfront') {
+        // Default camera; only record custom attributes below
+      } else if (prstKey && cameraOoxmlToId[prstKey]) {
+        rotation3d = cameraOoxmlToId[prstKey];
+        ensureFormat3d().cameraPreset = rotation3d;
+      } else if (rawPrst) {
+        ensureFormat3d().cameraPreset = rawPrst.slice(0, 64);
+      }
+
+      const fovRaw = attr(camera, 'fov');
+      if (fovRaw !== undefined) {
+        const fovVal = Number(fovRaw) / angleUnitPerDeg;
+        if (Number.isFinite(fovVal) && fovVal > 0) {
+          ensureFormat3d().fov = clamp(Math.round(fovVal * 100) / 100, 0, 120);
+        }
+      }
+
+      const rotEl = firstChild(camera, 'rot');
+      if (rotEl) {
+        const lat = Number(attr(rotEl, 'lat') ?? '0') / angleUnitPerDeg;
+        const lon = Number(attr(rotEl, 'lon') ?? '0') / angleUnitPerDeg;
+        const rev = Number(attr(rotEl, 'rev') ?? '0') / angleUnitPerDeg;
+        if (Number.isFinite(lat) && lat !== 0) ensureFormat3d().rotX = ((lat % 360) + 360) % 360;
+        if (Number.isFinite(lon) && lon !== 0) ensureFormat3d().rotY = ((lon % 360) + 360) % 360;
+        if (Number.isFinite(rev) && rev !== 0) ensureFormat3d().rotZ = ((rev % 360) + 360) % 360;
+      }
+    }
+
+    const lightRigEl = firstChild(scene3d, 'lightRig');
+    if (lightRigEl) {
+      const rawRig = (attr(lightRigEl, 'rig') ?? '').toLowerCase();
+      const mappedRig = ooxmlToLightRig[rawRig];
+      if (mappedRig) {
+        ensureFormat3d().lightRig = mappedRig;
+      }
+      const rawDir = (attr(lightRigEl, 'dir') ?? '').toLowerCase();
+      if (isValidDrawing3dLightDirection(rawDir)) {
+        ensureFormat3d().lightDir = rawDir;
+      }
+      const rigRotEl = firstChild(lightRigEl, 'rot');
+      if (rigRotEl) {
+        const rev = Number(attr(rigRotEl, 'rev') ?? '0') / angleUnitPerDeg;
+        if (Number.isFinite(rev) && rev !== 0) {
+          ensureFormat3d().lightAngle = ((rev % 360) + 360) % 360;
+        }
+      }
     }
   }
 
-  const sp3d = firstChild(spPr, 'sp3d');
   if (sp3d) {
-    const extrusionH = Number(attr(sp3d, 'extrusionH') ?? '0');
-    const prstMaterial = attr(sp3d, 'prstMaterial');
-    const bevelT = firstChild(sp3d, 'bevelT');
-    const bevelB = firstChild(sp3d, 'bevelB');
-    if (Number.isFinite(extrusionH) && extrusionH > 0) hasUnsupported3d = true;
-    if (bevelB) hasUnsupported3d = true;
-    if (prstMaterial && prstMaterial !== 'warmMatte') hasUnsupported3d = true;
+    const readBevelEl = (el: Element | undefined): Drawing3dBevel | undefined => {
+      if (!el) return undefined;
+      const prstKey = (attr(el, 'prst') ?? 'circle').toLowerCase();
+      const mapped: Drawing3dBevelPreset = ooxmlToBevelPreset[prstKey] ?? bevelOoxmlToId[prstKey] as Drawing3dBevelPreset ?? 'circle';
+      const wRaw = Number(attr(el, 'w') ?? String(6 * emuPerPt));
+      const hRaw = Number(attr(el, 'h') ?? String(2 * emuPerPt));
+      const widthPt = Number.isFinite(wRaw) ? clamp(Math.round((wRaw / emuPerPt) * 100) / 100, 0, 1584) : 6;
+      const heightPt = Number.isFinite(hRaw) ? clamp(Math.round((hRaw / emuPerPt) * 100) / 100, 0, 1584) : 2;
+      return { preset: mapped, widthPt, heightPt };
+    };
+
+    const extrusionHRaw = Number(attr(sp3d, 'extrusionH') ?? '0');
+    if (Number.isFinite(extrusionHRaw) && extrusionHRaw > 0) {
+      ensureFormat3d().extrusionH = clamp(Math.round((extrusionHRaw / emuPerPt) * 100) / 100, 0, 1584);
+    }
+
+    const contourWRaw = Number(attr(sp3d, 'contourW') ?? '0');
+    if (Number.isFinite(contourWRaw) && contourWRaw > 0) {
+      ensureFormat3d().contourW = clamp(Math.round((contourWRaw / emuPerPt) * 100) / 100, 0, 1584);
+    }
+
+    const zRaw = Number(attr(sp3d, 'z') ?? '0');
+    if (Number.isFinite(zRaw) && zRaw !== 0) {
+      ensureFormat3d().distanceFromGroundPt = clamp(Math.round((zRaw / emuPerPt) * 100) / 100, -1584, 1584);
+    }
+
+    const prstMaterialRaw = (attr(sp3d, 'prstMaterial') ?? '').toLowerCase();
+    if (prstMaterialRaw) {
+      const mappedMat = ooxmlToMaterial[prstMaterialRaw];
+      if (mappedMat) ensureFormat3d().material = mappedMat;
+    }
+
+    const bevelT = readBevelEl(firstChild(sp3d, 'bevelT'));
     if (bevelT) {
-      const prstKey = (attr(bevelT, 'prst') ?? 'circle').toLowerCase();
-      const mapped = bevelOoxmlToId[prstKey];
-      if (mapped) bevel = mapped;
-      else hasUnsupported3d = true;
+      bevel = bevelT.preset;
+      ensureFormat3d().topBevel = bevelT;
+    }
+
+    const bevelB = readBevelEl(firstChild(sp3d, 'bevelB'));
+    if (bevelB) {
+      ensureFormat3d().bottomBevel = bevelB;
+    }
+
+    const extrusionClr = resolveColorElement(firstChild(sp3d, 'extrusionClr'), themeColors);
+    if (extrusionClr?.rgb) {
+      ensureFormat3d().extrusionColorRgb = extrusionClr.rgb;
+    }
+
+    const contourClr = resolveColorElement(firstChild(sp3d, 'contourClr'), themeColors);
+    if (contourClr?.rgb) {
+      ensureFormat3d().contourColorRgb = contourClr.rgb;
     }
   }
 
-  const hasAny = Boolean(shadow || reflection || glow || softEdges !== undefined || bevel || rotation3d);
+  const format3d = format3dDraft ? normalizeDrawing3dEffects(format3dDraft as Drawing3dEffects) : undefined;
+  const hasAny = Boolean(shadow || reflection || glow || softEdges !== undefined || bevel || rotation3d || format3d);
   if (!hasAny) return { hasUnsupported3d };
   return {
     effects: {
@@ -1305,6 +1427,7 @@ function readDrawingEffects(
       ...(softEdges !== undefined && { softEdges }),
       ...(bevel && { bevel }),
       ...(rotation3d && { rotation3d }),
+      ...(format3d && { format3d }),
     },
     hasUnsupported3d,
   };
@@ -1505,9 +1628,13 @@ export function importDrawings(
           const flipH = parentFlipH !== Boolean(xfrm?.flipH);
           const flipV = parentFlipV !== Boolean(xfrm?.flipV);
           const effectiveRect: PixelRect =
-            !groupId && xfrm && xfrm.cx > 0 && xfrm.cy > 0
+            !groupId && mode !== 'moveAndSize' && xfrm && xfrm.cx > 0 && xfrm.cy > 0
               ? { x: rect.x, y: rect.y, width: xfrm.cx / emuPerPx, height: xfrm.cy / emuPerPx }
-              : rect;
+              : (rect.width > 0 && rect.height > 0
+                ? rect
+                : (xfrm && xfrm.cx > 0 && xfrm.cy > 0
+                  ? { x: rect.x, y: rect.y, width: xfrm.cx / emuPerPx, height: xfrm.cy / emuPerPx }
+                  : rect));
           const placement = pixelRectToPlacement(
             effectiveRect,
             sheetMeta.id,
@@ -1589,9 +1716,13 @@ export function importDrawings(
           const flipH = parentFlipH !== Boolean(xfrm?.flipH);
           const flipV = parentFlipV !== Boolean(xfrm?.flipV);
           const effectiveRect: PixelRect =
-            !groupId && xfrm && xfrm.cx > 0 && xfrm.cy > 0
+            !groupId && mode !== 'moveAndSize' && xfrm && xfrm.cx > 0 && xfrm.cy > 0
               ? { x: rect.x, y: rect.y, width: xfrm.cx / emuPerPx, height: xfrm.cy / emuPerPx }
-              : rect;
+              : (rect.width > 0 && rect.height > 0
+                ? rect
+                : (xfrm && xfrm.cx > 0 && xfrm.cy > 0
+                  ? { x: rect.x, y: rect.y, width: xfrm.cx / emuPerPx, height: xfrm.cy / emuPerPx }
+                  : rect));
           const placement = pixelRectToPlacement(
             effectiveRect,
             sheetMeta.id,
@@ -2104,16 +2235,70 @@ function buildEffectsXml(effects: PictureEffects | undefined): string {
   }
 
   const effectLstXml = lstParts.length > 0 ? `<a:effectLst>${lstParts.join('')}</a:effectLst>` : '';
-  const bevelPrst = effects.bevel && effects.bevel !== 'none' ? bevelIdToOoxml[effects.bevel] : undefined;
-  const camPrst = effects.rotation3d && effects.rotation3d !== 'none'
-    ? cameraIdToOoxml[effects.rotation3d]
-    : (bevelPrst ? 'orthographicFront' : undefined);
-  const scene3dXml = camPrst
-    ? `<a:scene3d><a:camera prst="${camPrst}"/><a:lightRig rig="threePt" dir="t"/></a:scene3d>`
-    : '';
-  const sp3dXml = bevelPrst
-    ? `<a:sp3d><a:bevelT w="76200" h="25400" prst="${bevelPrst}"/></a:sp3d>`
-    : '';
+  const f3d = effects.format3d;
+  const hasBevelFallback = Boolean(effects.bevel && effects.bevel !== 'none' && bevelIdToOoxml[effects.bevel]);
+  const hasRotFallback = Boolean(effects.rotation3d && effects.rotation3d !== 'none' && cameraIdToOoxml[effects.rotation3d]);
+  const needsScene3d = Boolean(
+    hasRotFallback ||
+    hasBevelFallback ||
+    f3d?.cameraPreset ||
+    f3d?.rotX || f3d?.rotY || f3d?.rotZ || f3d?.fov ||
+    f3d?.lightRig || f3d?.lightDir || f3d?.lightAngle ||
+    f3d?.topBevel || f3d?.bottomBevel || f3d?.extrusionH || f3d?.contourW || f3d?.material,
+  );
+  let scene3dXml = '';
+  if (needsScene3d) {
+    const camId = f3d?.cameraPreset ?? effects.rotation3d;
+    const camPrst = (camId && camId !== 'none' && cameraIdToOoxml[camId]) ? cameraIdToOoxml[camId] : 'orthographicFront';
+    const fovAttr = f3d?.fov && f3d.fov > 0 ? ` fov="${Math.round(f3d.fov * angleUnitPerDeg)}"` : '';
+    const hasCamRot = Boolean(f3d?.rotX || f3d?.rotY || f3d?.rotZ);
+    const camXml = hasCamRot
+      ? `<a:camera prst="${camPrst}"${fovAttr}><a:rot lat="${Math.round((f3d?.rotX ?? 0) * angleUnitPerDeg)}" lon="${Math.round((f3d?.rotY ?? 0) * angleUnitPerDeg)}" rev="${Math.round((f3d?.rotZ ?? 0) * angleUnitPerDeg)}"/></a:camera>`
+      : `<a:camera prst="${camPrst}"${fovAttr}/>`;
+    const rigVal = f3d?.lightRig ? lightRigToOoxml[f3d.lightRig] : 'threePt';
+    const dirVal: Drawing3dLightDirection = f3d?.lightDir ?? 't';
+    const rigXml = f3d?.lightAngle
+      ? `<a:lightRig rig="${rigVal}" dir="${dirVal}"><a:rot lat="0" lon="0" rev="${Math.round(f3d.lightAngle * angleUnitPerDeg)}"/></a:lightRig>`
+      : `<a:lightRig rig="${rigVal}" dir="${dirVal}"/>`;
+    scene3dXml = `<a:scene3d>${camXml}${rigXml}</a:scene3d>`;
+  }
+
+  let sp3dXml = '';
+  const hasSp3d = Boolean(
+    hasBevelFallback ||
+    f3d?.topBevel || f3d?.bottomBevel ||
+    f3d?.extrusionH || f3d?.extrusionColorRgb ||
+    f3d?.contourW || f3d?.contourColorRgb ||
+    f3d?.material || f3d?.distanceFromGroundPt,
+  );
+  if (hasSp3d) {
+    const attrs: string[] = [];
+    if (f3d?.distanceFromGroundPt) attrs.push(`z="${Math.round(f3d.distanceFromGroundPt * emuPerPt)}"`);
+    if (f3d?.extrusionH && f3d.extrusionH > 0) attrs.push(`extrusionH="${Math.round(f3d.extrusionH * emuPerPt)}"`);
+    if (f3d?.contourW && f3d.contourW > 0) attrs.push(`contourW="${Math.round(f3d.contourW * emuPerPt)}"`);
+    if (f3d?.material) attrs.push(`prstMaterial="${materialToOoxml[f3d.material]}"`);
+    const children: string[] = [];
+    if (f3d?.topBevel) {
+      children.push(
+        `<a:bevelT w="${Math.round(f3d.topBevel.widthPt * emuPerPt)}" h="${Math.round(f3d.topBevel.heightPt * emuPerPt)}" prst="${bevelPresetToOoxml[f3d.topBevel.preset]}"/>`,
+      );
+    } else if (hasBevelFallback && effects.bevel) {
+      children.push(`<a:bevelT w="76200" h="25400" prst="${bevelIdToOoxml[effects.bevel]}"/>`);
+    }
+    if (f3d?.bottomBevel) {
+      children.push(
+        `<a:bevelB w="${Math.round(f3d.bottomBevel.widthPt * emuPerPt)}" h="${Math.round(f3d.bottomBevel.heightPt * emuPerPt)}" prst="${bevelPresetToOoxml[f3d.bottomBevel.preset]}"/>`,
+      );
+    }
+    if (f3d?.extrusionColorRgb) {
+      children.push(`<a:extrusionClr><a:srgbClr val="${f3d.extrusionColorRgb}"/></a:extrusionClr>`);
+    }
+    if (f3d?.contourColorRgb) {
+      children.push(`<a:contourClr><a:srgbClr val="${f3d.contourColorRgb}"/></a:contourClr>`);
+    }
+    const attrStr = attrs.length > 0 ? ` ${attrs.join(' ')}` : '';
+    sp3dXml = children.length > 0 ? `<a:sp3d${attrStr}>${children.join('')}</a:sp3d>` : `<a:sp3d${attrStr}/>`;
+  }
   return `${effectLstXml}${scene3dXml}${sp3dXml}`;
 }
 

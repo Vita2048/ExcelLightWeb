@@ -42,7 +42,10 @@ import {
   getSheetRowBlockers,
   getSheetRowMerges,
 } from '../../grid/cell-overflow';
-import type { DrawingTextRun, DrawingTextStyle, ShapeObject } from '../../core/drawing';
+import { hasTrue3dEffects, type DrawingTextRun, type DrawingTextStyle, type PictureObject, type ShapeObject } from '../../core/drawing';
+import { renderDrawing3dToDataUrl } from '../drawings/drawing-3d-renderer';
+import { textTransformPresets } from '../drawings/text-effects';
+import { renderWarpedTextToCanvas } from '../drawings/text-warp-renderer';
 import { getShapeSvgFilterSpec } from '../drawings/shape-svg-effects';
 import { drawBorder } from '../../grid/border-rendering';
 import { drawConditionalIcon, drawDataBar } from '../../grid/conditional-format-rendering';
@@ -321,6 +324,20 @@ export interface PrintRenderContext {
 export function buildShapeEffectSvgDataUrl(
   drawing: ShapeObject,
 ): { readonly dataUrl: string; readonly pad: number } | undefined {
+  if (hasTrue3dEffects(drawing.effects)) {
+    const w = Math.max(1, drawing.placement.width);
+    const h = Math.max(1, drawing.placement.height);
+    const geom = buildShapeSvgPaths(drawing.preset, w, h, drawing.adjustments);
+    const rendered = renderDrawing3dToDataUrl({
+      width: w,
+      height: h,
+      svgPaths: geom.paths.map(p => p.d),
+      effects: drawing.effects!,
+      ...(drawing.fill?.colorRgb !== undefined ? { baseColorRgb: drawing.fill.colorRgb } : {}),
+      ...(drawing.opacity !== undefined ? { opacity: drawing.opacity } : {}),
+    });
+    if (rendered) return { dataUrl: rendered.dataUrl, pad: rendered.pad };
+  }
   const spec = getShapeSvgFilterSpec(drawing.effects, drawing.outline?.sketch);
   if (!spec.active) return undefined;
 
@@ -338,10 +355,22 @@ export function buildShapeEffectSvgDataUrl(
       `<feGaussianBlur in="SourceAlpha" stdDeviation="${bevel.stdDeviation}" result="bevBlur"/>`,
       `<feSpecularLighting in="bevBlur" surfaceScale="${bevel.surfaceScale}" specularConstant="${bevel.specularConstant}" specularExponent="${bevel.specularExponent}" lighting-color="#ffffff" result="bevSpec"><feDistantLight azimuth="${bevel.azimuth}" elevation="${bevel.elevation}"/></feSpecularLighting>`,
       `<feComposite in="bevSpec" in2="SourceAlpha" operator="in" result="bevHighlight"/>`,
-      `<feSpecularLighting in="bevBlur" surfaceScale="${bevel.surfaceScale}" specularConstant="0.65" specularExponent="14" lighting-color="#000000" result="bevDarkLight"><feDistantLight azimuth="${(bevel.azimuth + 180) % 360}" elevation="${Math.max(16, bevel.elevation - 8)}"/></feSpecularLighting>`,
-      `<feComposite in="bevDarkLight" in2="SourceAlpha" operator="in" result="bevDarkClip"/>`,
-      `<feComposite in="SourceGraphic" in2="bevHighlight" operator="arithmetic" k1="0" k2="1" k3="0.72" k4="0" result="bevLit"/>`,
-      `<feBlend in="bevLit" in2="bevDarkClip" mode="normal" result="bevBase"/>`,
+      `<feSpecularLighting in="bevBlur" surfaceScale="${bevel.surfaceScale}" specularConstant="0.62" specularExponent="14" lighting-color="#ffffff" result="bevDarkLight"><feDistantLight azimuth="${(bevel.azimuth + 180) % 360}" elevation="${Math.max(16, bevel.elevation - 8)}"/></feSpecularLighting>`,
+      `<feColorMatrix in="bevDarkLight" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.34 0" result="bevDarkTinted"/>`,
+      `<feComposite in="bevDarkTinted" in2="SourceAlpha" operator="in" result="bevDarkClip"/>`,
+      `<feComposite in="SourceGraphic" in2="bevHighlight" operator="arithmetic" k1="0" k2="1" k3="0.42" k4="0" result="bevLit"/>`,
+      `<feMerge result="bevPrimary"><feMergeNode in="bevLit"/><feMergeNode in="bevDarkClip"/></feMerge>`,
+      bevel.stepRadius
+        ? `<feMorphology in="SourceAlpha" operator="erode" radius="${bevel.stepRadius}" result="bevStepAlpha"/>` +
+          `<feGaussianBlur in="bevStepAlpha" stdDeviation="1.1" result="bevStepBlur"/>` +
+          `<feSpecularLighting in="bevStepBlur" surfaceScale="${bevel.surfaceScale}" specularConstant="0.9" specularExponent="22" lighting-color="#ffffff" result="bevStepSpec"><feDistantLight azimuth="${bevel.azimuth}" elevation="${bevel.elevation}"/></feSpecularLighting>` +
+          `<feComposite in="bevStepSpec" in2="bevStepAlpha" operator="in" result="bevStepHi"/>` +
+          `<feSpecularLighting in="bevStepBlur" surfaceScale="${bevel.surfaceScale}" specularConstant="0.75" specularExponent="16" lighting-color="#ffffff" result="bevStepDarkRaw"><feDistantLight azimuth="${(bevel.azimuth + 180) % 360}" elevation="${Math.max(16, bevel.elevation - 8)}"/></feSpecularLighting>` +
+          `<feColorMatrix in="bevStepDarkRaw" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.46 0" result="bevStepDarkTinted"/>` +
+          `<feComposite in="bevStepDarkTinted" in2="SourceAlpha" operator="in" result="bevStepDark"/>` +
+          `<feComposite in="bevPrimary" in2="bevStepHi" operator="arithmetic" k1="0" k2="1" k3="0.45" k4="0" result="bevStepLit"/>` +
+          `<feMerge result="bevBase"><feMergeNode in="bevStepLit"/><feMergeNode in="bevStepDark"/></feMerge>`
+        : `<feOffset in="bevPrimary" dx="0" dy="0" result="bevBase"/>`,
     );
   } else {
     parts.push(`<feOffset in="SourceGraphic" dx="0" dy="0" result="bevBase"/>`);
@@ -412,6 +441,28 @@ export function buildShapeEffectSvgDataUrl(
     dataUrl: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
     pad,
   };
+}
+
+export function buildDrawingEffectImageDataUrl(
+  drawing: ShapeObject | PictureObject,
+  mediaImages?: ReadonlyMap<DocumentId, HTMLImageElement>,
+): { readonly dataUrl: string; readonly pad: number } | undefined {
+  if (drawing.kind === 'shape') {
+    return buildShapeEffectSvgDataUrl(drawing);
+  }
+  if (!hasTrue3dEffects(drawing.effects)) return undefined;
+  const w = Math.max(1, drawing.placement.width);
+  const h = Math.max(1, drawing.placement.height);
+  const img = mediaImages?.get(drawing.mediaId);
+  const rendered = renderDrawing3dToDataUrl({
+    width: w,
+    height: h,
+    svgPaths: [`M 0 0 L ${w} 0 L ${w} ${h} L 0 ${h} Z`],
+    effects: drawing.effects!,
+    ...(drawing.opacity !== undefined ? { opacity: drawing.opacity } : {}),
+    ...(img && img.complete && img.naturalWidth > 0 ? { frontImage: img } : {}),
+  });
+  return rendered ? { dataUrl: rendered.dataUrl, pad: rendered.pad } : undefined;
 }
 
 function buildSizeMap(sheet: SheetDocument): {
@@ -585,6 +636,28 @@ function drawShapeTextRuns(
   const padTop = (textStyle?.padding?.top ?? 4) + (textInsets?.top ?? 0);
   const padBottom = (textStyle?.padding?.bottom ?? 4) + (textInsets?.bottom ?? 0);
   const maxWidth = Math.max(8, width - padLeft - padRight);
+  const warpPreset = textStyle?.transform && textStyle.transform !== 'none'
+    ? textTransformPresets.find(p => p.id === textStyle.transform && p.group === 'warp')
+    : undefined;
+  if (warpPreset && typeof document !== 'undefined') {
+    const innerH = Math.max(8, height - padTop - padBottom);
+    const warpCanvas = document.createElement('canvas');
+    renderWarpedTextToCanvas(warpCanvas, {
+      width: maxWidth,
+      height: innerH,
+      presetId: warpPreset.id,
+      text,
+      textStyle,
+      textRuns,
+      scale: 1,
+      dpr: 2,
+      defaultFontFamily,
+      defaultColor: '#000000',
+      blackAndWhite,
+    });
+    ctx.drawImage(warpCanvas, padLeft, padTop, maxWidth, innerH);
+    return;
+  }
   const align = textStyle?.align ?? 'center';
   const vAlign = textStyle?.verticalAlign ?? 'middle';
 
@@ -1222,9 +1295,20 @@ export function renderPrintPageToCanvas(
     }
 
     if (drawing.kind === 'picture') {
-      const img = renderContext.mediaImages?.get(drawing.mediaId);
-      if (img && img.complete && img.naturalWidth > 0) {
-        ctx.drawImage(img, 0, 0, w, h);
+      const effectEntry = !blackAndWhite ? renderContext.drawingImages?.get(drawing.id) : undefined;
+      if (effectEntry && effectEntry.img.complete && effectEntry.img.naturalWidth > 0) {
+        ctx.drawImage(
+          effectEntry.img,
+          -effectEntry.pad,
+          -effectEntry.pad,
+          w + effectEntry.pad * 2,
+          h + effectEntry.pad * 2,
+        );
+      } else {
+        const img = renderContext.mediaImages?.get(drawing.mediaId);
+        if (img && img.complete && img.naturalWidth > 0) {
+          ctx.drawImage(img, 0, 0, w, h);
+        }
       }
     } else if (drawing.kind === 'shape') {
       const geom = buildShapeSvgPaths(drawing.preset, w, h, drawing.adjustments);

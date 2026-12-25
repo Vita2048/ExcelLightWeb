@@ -947,10 +947,11 @@ function readDimensions(raw: Element, usedMaxRow: number, usedMaxColumn: number,
     const collapsed = isTruthyAttribute(column, 'collapsed');
     // Whole-sheet ranges such as min=1 max=16384 record a default width. ClosedXML exposes only
     // columns of the used range, so keep the intersection with used/supported columns unless styled or outlined.
+    const isExplicitRange = declaredMax < documentLimits.columns && (isTruthyAttribute(column, 'customWidth') || isTruthyAttribute(column, 'hidden'));
     const max = Math.min(
       declaredMax,
       documentLimits.columns,
-      style !== undefined || outlineLevel !== undefined || collapsed ? documentLimits.columns : usedMaxColumn,
+      style !== undefined || outlineLevel !== undefined || collapsed || isExplicitRange ? documentLimits.columns : usedMaxColumn,
     );
     if (min > max) continue;
     const hidden = isTruthyAttribute(column, 'hidden');

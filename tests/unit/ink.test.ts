@@ -19,6 +19,7 @@ import {
 } from '../../src/core/ink';
 import { newWorkbook, type WorkbookDocument } from '../../src/core/workbook';
 import { validateWorkbook } from '../../src/core/workbook-validation';
+import { parseInkMlPart } from '../../src/persistence/xlsx/xlsx-ink';
 
 function makeGuidFactory() {
   let n = 0;
@@ -199,5 +200,60 @@ describe('ink geometry, hit-testing, and validation', () => {
     const vert = buildChiselHighlighterPath([{ x: 50, y: 10 }, { x: 50, y: 110 }], 20);
     expect(vert).toContain('46.8 ');
     expect(vert).toContain('53.2 ');
+  });
+
+  it('imports InkML pencil brush using brush width rather than chisel height, while keeping highlighter max dimension', () => {
+    const makeId = makeGuidFactory();
+    const enc = new TextEncoder();
+    const pencilXml = enc.encode(
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<inkml:ink xmlns:inkml="http://www.w3.org/2003/InkML">' +
+      '<inkml:definitions>' +
+      '<inkml:brush xml:id="br0">' +
+      '<inkml:brushProperty name="width" value="0.05" units="cm"/>' +
+      '<inkml:brushProperty name="height" value="0.3" units="cm"/>' +
+      '<inkml:brushProperty name="color" value="#849398"/>' +
+      '<inkml:brushProperty name="ignorePressure" value="1"/>' +
+      '<inkml:brushProperty name="inkEffects" value="pencil"/>' +
+      '</inkml:brush>' +
+      '</inkml:definitions>' +
+      '<inkml:trace brushRef="#br0">0 0, 100 50, 200 100</inkml:trace>' +
+      '</inkml:ink>',
+    );
+    const pencilStrokes = parseInkMlPart(
+      pencilXml,
+      { x: 10, y: 10, width: 100, height: 100 },
+      { zIndex: 1, remainingStrokes: 10, remainingPoints: 1000 },
+      makeId,
+    );
+    expect(pencilStrokes).toHaveLength(1);
+    expect(pencilStrokes![0]!.tool).toBe('pencil');
+    // 0.05 cm * (96/2.54) ≈ 1.89 px (NOT 0.3 cm ≈ 11.34 px)
+    expect(pencilStrokes![0]!.width).toBeCloseTo(1.89, 1);
+
+    const hlXml = enc.encode(
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<inkml:ink xmlns:inkml="http://www.w3.org/2003/InkML">' +
+      '<inkml:definitions>' +
+      '<inkml:brush xml:id="br0">' +
+      '<inkml:brushProperty name="width" value="0.3" units="cm"/>' +
+      '<inkml:brushProperty name="height" value="0.6" units="cm"/>' +
+      '<inkml:brushProperty name="color" value="#00F900"/>' +
+      '<inkml:brushProperty name="tip" value="rectangle"/>' +
+      '<inkml:brushProperty name="rasterOp" value="maskPen"/>' +
+      '</inkml:brush>' +
+      '</inkml:definitions>' +
+      '<inkml:trace brushRef="#br0">0 0, 100 50, 200 100</inkml:trace>' +
+      '</inkml:ink>',
+    );
+    const hlStrokes = parseInkMlPart(
+      hlXml,
+      { x: 10, y: 10, width: 100, height: 100 },
+      { zIndex: 1, remainingStrokes: 10, remainingPoints: 1000 },
+      makeId,
+    );
+    expect(hlStrokes).toHaveLength(1);
+    expect(hlStrokes![0]!.tool).toBe('highlighter');
+    expect(hlStrokes![0]!.width).toBeCloseTo(22.68, 1);
   });
 });

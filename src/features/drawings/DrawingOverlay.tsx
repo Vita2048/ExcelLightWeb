@@ -11,19 +11,25 @@ import {
 import { createPortal } from 'react-dom';
 import { ShapeTextMiniToolbar } from './ShapeTextMiniToolbar';
 import { buildTextEffectStyles } from './text-effects';
-import type {
-  ConnectorObject,
-  ConnectorPoint,
-  DrawingFillStyle,
-  DrawingObject,
-  DrawingPlacement,
-  DrawingTextRun,
-  MediaAsset,
-  PictureCrop,
-  PictureObject,
-  ShapeCustomSubpath,
-  ShapeObject,
+import { renderWarpedTextToCanvas } from './text-warp-renderer';
+import {
+  hasTrue3dEffects,
+  resolveEffective3d,
+  type ConnectorObject,
+  type ConnectorPoint,
+  type DrawingFillStyle,
+  type DrawingObject,
+  type DrawingPlacement,
+  type DrawingTextRun,
+  type MediaAsset,
+  type PictureCrop,
+  type PictureEffects,
+  type PictureObject,
+  type ShapeCustomSubpath,
+  type ShapeObject,
 } from '../../core/drawing';
+import { compute3dRenderPadding } from './drawing-3d-mesh';
+import { renderDrawing3dToCanvas } from './drawing-3d-renderer';
 import {
   buildConnectorSvgPath,
   buildShapeSvgPaths,
@@ -156,16 +162,66 @@ function ShapeFilterElement({ id, spec }: { readonly id: string; readonly spec: 
           <feSpecularLighting
             in="bevBlur"
             surfaceScale={bevel.surfaceScale}
-            specularConstant={0.65}
+            specularConstant={0.62}
             specularExponent={14}
-            lightingColor="#000000"
+            lightingColor="#ffffff"
             result="bevDarkLight"
           >
             <feDistantLight azimuth={(bevel.azimuth + 180) % 360} elevation={Math.max(16, bevel.elevation - 8)} />
           </feSpecularLighting>
-          <feComposite in="bevDarkLight" in2="SourceAlpha" operator="in" result="bevDarkClip" />
-          <feComposite in="SourceGraphic" in2="bevHighlight" operator="arithmetic" k1="0" k2="1" k3="0.72" k4="0" result="bevLit" />
-          <feBlend in="bevLit" in2="bevDarkClip" mode="normal" result="bevBase" />
+          <feColorMatrix
+            in="bevDarkLight"
+            type="matrix"
+            values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.34 0"
+            result="bevDarkTinted"
+          />
+          <feComposite in="bevDarkTinted" in2="SourceAlpha" operator="in" result="bevDarkClip" />
+          <feComposite in="SourceGraphic" in2="bevHighlight" operator="arithmetic" k1="0" k2="1" k3="0.42" k4="0" result="bevLit" />
+          <feMerge result="bevPrimary">
+            <feMergeNode in="bevLit" />
+            <feMergeNode in="bevDarkClip" />
+          </feMerge>
+          {bevel.stepRadius ? (
+            <>
+              <feMorphology in="SourceAlpha" operator="erode" radius={bevel.stepRadius} result="bevStepAlpha" />
+              <feGaussianBlur in="bevStepAlpha" stdDeviation="1.1" result="bevStepBlur" />
+              <feSpecularLighting
+                in="bevStepBlur"
+                surfaceScale={bevel.surfaceScale}
+                specularConstant={0.9}
+                specularExponent={22}
+                lightingColor="#ffffff"
+                result="bevStepSpec"
+              >
+                <feDistantLight azimuth={bevel.azimuth} elevation={bevel.elevation} />
+              </feSpecularLighting>
+              <feComposite in="bevStepSpec" in2="bevStepAlpha" operator="in" result="bevStepHi" />
+              <feSpecularLighting
+                in="bevStepBlur"
+                surfaceScale={bevel.surfaceScale}
+                specularConstant={0.75}
+                specularExponent={16}
+                lightingColor="#ffffff"
+                result="bevStepDarkRaw"
+              >
+                <feDistantLight azimuth={(bevel.azimuth + 180) % 360} elevation={Math.max(16, bevel.elevation - 8)} />
+              </feSpecularLighting>
+              <feColorMatrix
+                in="bevStepDarkRaw"
+                type="matrix"
+                values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.46 0"
+                result="bevStepDarkTinted"
+              />
+              <feComposite in="bevStepDarkTinted" in2="SourceAlpha" operator="in" result="bevStepDark" />
+              <feComposite in="bevPrimary" in2="bevStepHi" operator="arithmetic" k1="0" k2="1" k3="0.45" k4="0" result="bevStepLit" />
+              <feMerge result="bevBase">
+                <feMergeNode in="bevStepLit" />
+                <feMergeNode in="bevStepDark" />
+              </feMerge>
+            </>
+          ) : (
+            <feOffset in="bevPrimary" dx="0" dy="0" result="bevBase" />
+          )}
         </>
       ) : (
         <feOffset in="SourceGraphic" dx="0" dy="0" result="bevBase" />
@@ -225,6 +281,150 @@ function ShapeFilterElement({ id, spec }: { readonly id: string; readonly spec: 
         </>
       ) : null}
     </filter>
+  );
+}
+
+function Drawing3dCanvas({
+  width,
+  height,
+  svgPaths,
+  effects,
+  baseColorRgb,
+  outlineColorRgb,
+  outlineWidthPx,
+  opacity,
+  asset,
+}: {
+  readonly width: number;
+  readonly height: number;
+  readonly svgPaths: readonly string[];
+  readonly effects: PictureEffects;
+  readonly baseColorRgb?: string;
+  readonly outlineColorRgb?: string;
+  readonly outlineWidthPx?: number;
+  readonly opacity?: number;
+  readonly asset?: MediaAsset | undefined;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [backend, setBackend] = useState<'webgl2' | 'canvas2d'>('canvas2d');
+  const [loadedImg, setLoadedImg] = useState<HTMLImageElement | undefined>(undefined);
+  const pad = compute3dRenderPadding(width, height, resolveEffective3d(effects));
+  const pathsKey = svgPaths.join('|');
+  const fxKey = JSON.stringify(effects);
+
+  const dropShadows: string[] = [];
+  if (effects.glow && effects.glow.size > 0) {
+    dropShadows.push(`drop-shadow(0 0 ${Math.max(2, Math.round(effects.glow.size * 0.75))}px #${effects.glow.colorRgb})`);
+  }
+  if (effects.shadow && effects.shadow.startsWith('outer-')) {
+    dropShadows.push('drop-shadow(4px 4px 6px rgba(0,0,0,0.45))');
+  }
+  const canvasFilter = dropShadows.length > 0 ? dropShadows.join(' ') : undefined;
+
+  useEffect(() => {
+    if (!asset) {
+      setLoadedImg(undefined);
+      return;
+    }
+    let cancelled = false;
+    const img = new Image();
+    img.onload = () => {
+      if (!cancelled) setLoadedImg(img);
+    };
+    img.onerror = () => {
+      if (!cancelled) setLoadedImg(undefined);
+    };
+    img.src = `data:${asset.mimeType};base64,${asset.dataBase64}`;
+    return () => {
+      cancelled = true;
+    };
+  }, [asset?.id, asset?.mimeType, asset?.dataBase64]);
+
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const result = renderDrawing3dToCanvas(canvas, {
+      width,
+      height,
+      svgPaths,
+      effects,
+      ...(baseColorRgb !== undefined ? { baseColorRgb } : {}),
+      ...(outlineColorRgb !== undefined ? { outlineColorRgb } : {}),
+      ...(outlineWidthPx !== undefined ? { outlineWidthPx } : {}),
+      ...(opacity !== undefined ? { opacity } : {}),
+      ...(loadedImg ? { frontImage: loadedImg } : {}),
+    });
+    setBackend(result.backend);
+  }, [width, height, pathsKey, fxKey, baseColorRgb, outlineColorRgb, outlineWidthPx, opacity, loadedImg]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      className="drawing-3d-canvas"
+      data-drawing-3d="active"
+      data-drawing-3d-backend={backend}
+      aria-hidden="true"
+      style={{
+        position: 'absolute',
+        left: -pad,
+        top: -pad,
+        width: width + pad * 2,
+        height: height + pad * 2,
+        pointerEvents: 'none',
+        ...(canvasFilter ? { filter: canvasFilter } : {}),
+      }}
+    />
+  );
+}
+
+function ShapeWarpedTextCanvas({
+  width,
+  height,
+  presetId,
+  text,
+  textStyle,
+  textRuns,
+  scale,
+}: {
+  readonly width: number;
+  readonly height: number;
+  readonly presetId: string;
+  readonly text: string;
+  readonly textStyle: ShapeObject['textStyle'];
+  readonly textRuns: readonly DrawingTextRun[] | undefined;
+  readonly scale: number;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const styleKey = JSON.stringify(textStyle ?? null);
+  const runsKey = JSON.stringify(textRuns ?? null);
+
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    renderWarpedTextToCanvas(canvas, {
+      width,
+      height,
+      presetId,
+      text,
+      textStyle,
+      textRuns,
+      scale,
+    });
+  }, [width, height, presetId, text, styleKey, runsKey, scale]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      className="drawing-shape-text-warp-canvas"
+      data-text-transform={presetId}
+      aria-hidden="true"
+      style={{
+        width: '100%',
+        height: '100%',
+        display: 'block',
+        pointerEvents: 'none',
+      }}
+    />
   );
 }
 
@@ -2087,13 +2287,30 @@ export function DrawingOverlay({
         const activeRotation = rotationDraft?.drawingId === drawing.id
           ? rotationDraft.rotation
           : (multiRotationDraft?.get(drawing.id) ?? drawingRotationOverrides?.get(drawing.id) ?? (drawing.placement.rotation ?? 0));
+        const isTrue3d = hasTrue3dEffects(drawing.effects);
+        const flat3dRotationTransform = !isTrue3d && drawing.effects ? (() => {
+          const eff = resolveEffective3d(drawing.effects);
+          if (eff.rotX || eff.rotY || eff.rotZ || eff.fov > 0.5) {
+            const signedX = eff.rotX > 180 ? eff.rotX - 360 : eff.rotX;
+            const signedY = eff.rotY > 180 ? eff.rotY - 360 : eff.rotY;
+            const signedZ = eff.rotZ > 180 ? eff.rotZ - 360 : eff.rotZ;
+            const parts: string[] = [
+              `perspective(${Math.round(eff.fov > 0.5 ? Math.max(320, 900 - eff.fov * 6) : 700)}px)`,
+            ];
+            if (signedX) parts.push(`rotateX(${signedX}deg)`);
+            if (signedY) parts.push(`rotateY(${signedY}deg)`);
+            if (signedZ) parts.push(`rotateZ(${-signedZ}deg)`);
+            return parts.join(' ');
+          }
+          return visual?.frameStyle.transform;
+        })() : undefined;
         const flipParts = [
           ...(drawing.placement.flipH ? ['scaleX(-1)'] : []),
           ...(drawing.placement.flipV ? ['scaleY(-1)'] : []),
-          ...(visual?.frameStyle.transform ? [visual.frameStyle.transform] : []),
+          ...(flat3dRotationTransform ? [flat3dRotationTransform] : []),
         ];
         const surfaceStyle: CSSProperties = {
-          ...(isShape ? {} : (visual?.frameStyle ?? {})),
+          ...(isShape || isTrue3d ? {} : (visual?.frameStyle ?? {})),
           opacity: drawingOpacity,
           ...(flipParts.length > 0 && { transform: flipParts.join(' ') }),
         };
@@ -2146,6 +2363,19 @@ export function DrawingOverlay({
         const shapeInsets = shapeGeom?.textInsets ?? { top: 6, right: 8, bottom: 6, left: 8 };
         const shapePad = isShape && drawing.textStyle?.padding ? drawing.textStyle.padding : undefined;
         const textEffect = isShape ? buildTextEffectStyles(drawing.textStyle, scale) : { style: {} };
+        const shape3dTextTransform = isShape && isTrue3d ? (() => {
+          const eff = resolveEffective3d(drawing.effects);
+          const signedX = eff.rotX > 180 ? eff.rotX - 360 : eff.rotX;
+          const signedY = eff.rotY > 180 ? eff.rotY - 360 : eff.rotY;
+          const signedZ = eff.rotZ > 180 ? eff.rotZ - 360 : eff.rotZ;
+          const parts: string[] = [];
+          if (eff.fov > 0.5) parts.push(`perspective(${Math.round(Math.max(320, 900 - eff.fov * 6))}px)`);
+          if (signedX) parts.push(`rotateX(${signedX}deg)`);
+          if (signedY) parts.push(`rotateY(${signedY}deg)`);
+          // Negate Z so CSS clockwise rotateZ matches WebGL2 Y-up counter-clockwise rotateZ.
+          if (signedZ) parts.push(`rotateZ(${-signedZ}deg)`);
+          return parts.length > 0 ? parts.join(' ') : undefined;
+        })() : undefined;
         const textBoxPaddingStyle: CSSProperties = isShape ? {
           paddingTop: (shapePad ? shapePad.top * scale : shapeInsets.top),
           paddingRight: (shapePad ? shapePad.right * scale : shapeInsets.right),
@@ -2167,6 +2397,11 @@ export function DrawingOverlay({
               ? 'flex-end'
               : 'center',
           ...textEffect.style,
+          ...(shape3dTextTransform ? {
+            transform: textEffect.style.transform
+              ? `${shape3dTextTransform} ${textEffect.style.transform}`
+              : shape3dTextTransform,
+          } : {}),
         } : {};
 
         const startPt = isConnector ? (activeConnectorDraft?.startPoint ?? drawing.startPoint) : undefined;
@@ -2289,7 +2524,18 @@ export function DrawingOverlay({
               </>
             )}
             <div className="drawing-visual-surface" style={surfaceStyle}>
-              {isPicture && asset && visual && (
+              {isPicture && asset && visual && isTrue3d && !(singleSelected && !rangePicking && cropMode) && (
+                <Drawing3dCanvas
+                  width={bounds.width}
+                  height={bounds.height}
+                  svgPaths={[`M 0 0 L ${bounds.width} 0 L ${bounds.width} ${bounds.height} L 0 ${bounds.height} Z`]}
+                  effects={drawing.effects!}
+                  opacity={drawingOpacity}
+                  asset={asset}
+                />
+              )}
+
+              {isPicture && asset && visual && (!isTrue3d || (singleSelected && !rangePicking && cropMode)) && (
                 <>
                   <div
                     className="drawing-picture-viewport"
@@ -2358,41 +2604,81 @@ export function DrawingOverlay({
 
               {isShape && shapeGeom && (
                 <>
-                  <svg
-                    className="drawing-shape-svg"
-                    width="100%"
-                    height="100%"
-                    viewBox={`0 0 ${Math.max(1, bounds.width)} ${Math.max(1, bounds.height)}`}
-                    {...(shapeFilterSpec.active && { 'data-shape-filter': 'active' })}
-                    aria-hidden="true"
-                  >
-                    {hasCustomShapeFill && drawing.fill && (
-                      <ShapeFillDefs id={shapeFillId} fill={drawing.fill} media={shapeFillAsset} />
-                    )}
-                    {shapeFilterSpec.active && <ShapeSvgFilterDefs id={shapeFilterId} spec={shapeFilterSpec} />}
-                    <g filter={shapeFilterSpec.active ? `url(#${shapeFilterId})` : undefined}>
-                      {shapePathsToRender.map((seg, idx) => (
-                        <g key={idx}>
-                          <path
-                            d={seg.d}
-                            fill={seg.noFill ? 'none' : shapeFill}
-                            fillRule={seg.fillRule}
-                            stroke={seg.noStroke ? 'none' : shapeStrokeColor}
-                            strokeWidth={seg.noStroke ? 0 : shapeStrokeWidth}
-                            strokeDasharray={shapeStrokeDash}
-                            strokeLinejoin="round"
-                            strokeLinecap="round"
-                          />
-                          {seg.shade === 'darken' && !seg.noFill && shapeFill !== 'none' && (
-                            <path d={seg.d} fill="rgba(0, 0, 0, 0.22)" fillRule={seg.fillRule} stroke="none" />
-                          )}
-                          {seg.shade === 'lighten' && !seg.noFill && shapeFill !== 'none' && (
-                            <path d={seg.d} fill="rgba(255, 255, 255, 0.22)" fillRule={seg.fillRule} stroke="none" />
-                          )}
+                  {isTrue3d ? (
+                    <Drawing3dCanvas
+                      width={bounds.width}
+                      height={bounds.height}
+                      svgPaths={shapePathsToRender.map(seg => seg.d)}
+                      effects={drawing.effects!}
+                      {...(drawing.fill?.colorRgb !== undefined ? { baseColorRgb: drawing.fill.colorRgb } : {})}
+                      {...(drawing.outline?.colorRgb !== undefined ? { outlineColorRgb: drawing.outline.colorRgb } : {})}
+                      {...(shapeStrokeWidth > 0 ? { outlineWidthPx: shapeStrokeWidth } : {})}
+                      opacity={drawingOpacity}
+                      {...(shapeFillAsset ? { asset: shapeFillAsset } : {})}
+                    />
+                  ) : (
+                    <svg
+                      className="drawing-shape-svg"
+                      width="100%"
+                      height="100%"
+                      viewBox={`0 0 ${Math.max(1, bounds.width)} ${Math.max(1, bounds.height)}`}
+                      {...(shapeFilterSpec.active && { 'data-shape-filter': 'active' })}
+                      aria-hidden="true"
+                    >
+                      {hasCustomShapeFill && drawing.fill && (
+                        <ShapeFillDefs id={shapeFillId} fill={drawing.fill} media={shapeFillAsset} />
+                      )}
+                      {shapeFilterSpec.active && <ShapeSvgFilterDefs id={shapeFilterId} spec={shapeFilterSpec} />}
+                      <g filter={shapeFilterSpec.active ? `url(#${shapeFilterId})` : undefined}>
+                        {shapePathsToRender.map((seg, idx) => {
+                          const separateCrispStroke = Boolean(
+                            shapeFilterSpec.active &&
+                            shapeFilterSpec.bevel &&
+                            !shapeFilterSpec.sketch &&
+                            !shapeFilterSpec.softEdgeBlur &&
+                            shapeStrokeColor !== 'none' &&
+                            shapeStrokeWidth > 0,
+                          );
+                          return (
+                            <g key={idx}>
+                              <path
+                                d={seg.d}
+                                fill={seg.noFill ? 'none' : shapeFill}
+                                fillRule={seg.fillRule}
+                                stroke={separateCrispStroke || seg.noStroke ? 'none' : shapeStrokeColor}
+                                strokeWidth={separateCrispStroke || seg.noStroke ? 0 : shapeStrokeWidth}
+                                strokeDasharray={shapeStrokeDash}
+                                strokeLinejoin="round"
+                                strokeLinecap="round"
+                              />
+                              {seg.shade === 'darken' && !seg.noFill && shapeFill !== 'none' && (
+                                <path d={seg.d} fill="rgba(0, 0, 0, 0.22)" fillRule={seg.fillRule} stroke="none" />
+                              )}
+                              {seg.shade === 'lighten' && !seg.noFill && shapeFill !== 'none' && (
+                                <path d={seg.d} fill="rgba(255, 255, 255, 0.22)" fillRule={seg.fillRule} stroke="none" />
+                              )}
+                            </g>
+                          );
+                        })}
+                      </g>
+                      {shapeFilterSpec.active && shapeFilterSpec.bevel && !shapeFilterSpec.sketch && !shapeFilterSpec.softEdgeBlur && shapeStrokeColor !== 'none' && shapeStrokeWidth > 0 && (
+                        <g>
+                          {shapePathsToRender.map((seg, idx) => seg.noStroke ? null : (
+                            <path
+                              key={idx}
+                              d={seg.d}
+                              fill="none"
+                              stroke={shapeStrokeColor}
+                              strokeWidth={shapeStrokeWidth}
+                              strokeDasharray={shapeStrokeDash}
+                              strokeLinejoin="round"
+                              strokeLinecap="round"
+                            />
+                          ))}
                         </g>
-                      ))}
-                    </g>
-                  </svg>
+                      )}
+                    </svg>
+                  )}
                   {isEditingThisShape ? (
                     <div className="drawing-shape-text-wrap" style={textBoxPaddingStyle}>
                       <div
@@ -2543,11 +2829,36 @@ export function DrawingOverlay({
                             stroke={drawing.textStyle?.outlineColorRgb ? `#${drawing.textStyle.outlineColorRgb}` : 'none'}
                             strokeWidth={drawing.textStyle?.outlineColorRgb ? 0.8 : 0}
                           >
-                            <textPath href={`#shape-text-path-${drawing.id}`} startOffset="50%" textAnchor="middle">
-                              {drawing.text}
+                            <textPath href={`#shape-text-path-${drawing.id}`} startOffset={textEffect.transformPreset.startOffset ?? '50%'} textAnchor="middle">
+                              {drawing.textRuns && drawing.textRuns.length > 0
+                                ? drawing.textRuns.map((run, idx) => (
+                                  <tspan
+                                    key={idx}
+                                    fill={run.style?.colorRgb ? `#${run.style.colorRgb}` : undefined}
+                                    fontSize={run.style?.fontSize !== undefined ? `${run.style.fontSize * scale}pt` : undefined}
+                                    fontWeight={run.style?.bold !== undefined ? (run.style.bold ? 700 : 400) : undefined}
+                                    fontStyle={run.style?.italic !== undefined ? (run.style.italic ? 'italic' : 'normal') : undefined}
+                                    fontFamily={run.style?.fontFamily}
+                                  >
+                                    {run.text}
+                                  </tspan>
+                                ))
+                                : drawing.text}
                             </textPath>
                           </text>
                         </svg>
+                      </div>
+                    ) : textEffect.transformPreset?.group === 'warp' ? (
+                      <div className="drawing-shape-text" style={textBoxPaddingStyle}>
+                        <ShapeWarpedTextCanvas
+                          width={Math.max(16, bounds.width - (shapePad ? (shapePad.left + shapePad.right) * scale : shapeInsets.left + shapeInsets.right))}
+                          height={Math.max(16, bounds.height - (shapePad ? (shapePad.top + shapePad.bottom) * scale : shapeInsets.top + shapeInsets.bottom))}
+                          presetId={textEffect.transformPreset.id}
+                          text={drawing.text}
+                          textStyle={drawing.textStyle}
+                          textRuns={drawing.textRuns}
+                          scale={scale}
+                        />
                       </div>
                     ) : (
                       <div className="drawing-shape-text" style={textBoxPaddingStyle}>

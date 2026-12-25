@@ -231,6 +231,53 @@ describe('print-renderer pure helpers', () => {
       [20, 20], // T
     ]);
   });
+
+  it('matches Excel A4 Portrait narrow-margin column breaks with narrowed L/M/N widths and drawings out to AD', () => {
+    const base = makeWorkbookWithSheets();
+    const colWidthPx = (w: number) => w * 7 + 5;
+    const pivotSheet: SheetDocument = {
+      ...base.sheets[0]!,
+      name: 'Pivot',
+      pageSetup: {
+        paperSize: 'a4',
+        orientation: 'portrait',
+        margins: { top: 0.75, bottom: 0.75, left: 0.25, right: 0.25, header: 0.3, footer: 0.3 },
+      },
+      columns: [
+        { index: 1, size: colWidthPx(17.08984375), hidden: false },
+        { index: 2, size: colWidthPx(15.6328125), hidden: false },
+        { index: 3, size: colWidthPx(7.1796875), hidden: false },
+        { index: 4, size: colWidthPx(7.1796875), hidden: false },
+        { index: 5, size: colWidthPx(7.1796875), hidden: false },
+        { index: 6, size: colWidthPx(10.36328125), hidden: false },
+        { index: 12, size: colWidthPx(13.54296875), hidden: false },
+        { index: 13, size: colWidthPx(13.1796875), hidden: false },
+        { index: 14, size: colWidthPx(13.54296875), hidden: false },
+      ],
+      cells: [{ id: 'a1', row: 1, column: 1, content: { kind: 'text', value: 'Revenue' } } as CellDocument],
+    };
+    const wb: WorkbookDocument = {
+      ...base,
+      sheets: [pivotSheet],
+      drawings: [
+        {
+          kind: 'shape',
+          id: 'far-ink',
+          name: 'Ink',
+          preset: 'rect',
+          placement: { sheetId: pivotSheet.id, row: 16, column: 25, offsetX: 0, offsetY: 0, width: 320, height: 80 },
+        },
+      ],
+    };
+    const pagination = computeSheetPagination(pivotSheet, { workbook: wb });
+    const colBands = pagination.pages.map(p => [p.extent.column, p.extent.column + p.extent.columns - 1]);
+    expect(colBands).toEqual([
+      [1, 9],   // A:I
+      [10, 18], // J:R
+      [19, 29], // S:AC
+      [30, 30], // AD
+    ]);
+  });
 });
 
 describe('page break preview drag helpers and movePageBreak command', () => {

@@ -859,6 +859,9 @@ function sumRange(start: number, end: number, sizeAt: (index: number) => number)
   return total;
 }
 
+/** Excel prints 96-DPI screen columns ~5% wider than nominal screen px due to printer font/padding metrics. */
+const excelPrintColumnOverhead = 1.05;
+
 /**
  * Pure pagination engine for worksheet print preview, Page Break Preview, and printing.
  */
@@ -886,7 +889,7 @@ export function computeSheetPagination(sheet: SheetDocument, options?: Paginatio
   if (setup.scaleMode.kind === 'percent') {
     scale = Math.max(pageSetupLimits.minScale, Math.min(pageSetupLimits.maxScale, setup.scaleMode.percent)) / 100;
   } else {
-    const totalW = sumRange(printableArea.column, printableArea.column + printableArea.columns - 1, colSizeAt) + headingWidthPx;
+    const totalW = sumRange(printableArea.column, printableArea.column + printableArea.columns - 1, colSizeAt) * excelPrintColumnOverhead + headingWidthPx;
     const totalH = sumRange(printableArea.row, printableArea.row + printableArea.rows - 1, rowSizeAt) + headingHeightPx;
     let fitScale = 1;
     if (setup.scaleMode.width > 0 && totalW > 0) {
@@ -900,7 +903,7 @@ export function computeSheetPagination(sheet: SheetDocument, options?: Paginatio
     scale = Math.max(pageSetupLimits.minScale / 100, Math.min(1, fitScale));
   }
 
-  const pageContentW = Math.max(1, contentWidthPx / scale - headingWidthPx);
+  const pageContentW = Math.max(1, (contentWidthPx / scale - headingWidthPx) / excelPrintColumnOverhead);
   const pageContentH = Math.max(1, contentHeightPx / scale - headingHeightPx);
 
   const repeatRows = setup.printTitles?.repeatRows;

@@ -1,6 +1,13 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { DrawingLineDash, DrawingLineSketch, PictureEffects } from '../../core/drawing';
+import {
+  isValidDrawing3dBevelPreset,
+  normalizeDrawing3dEffects,
+  type Drawing3dEffects,
+  type DrawingLineDash,
+  type DrawingLineSketch,
+  type PictureEffects,
+} from '../../core/drawing';
 import type { ConnectorArrowHead } from '../../core/shape-geometry';
 import type { DrawingReorderAction } from '../../application/drawing-commands';
 import { positionRibbonPopup, RibbonFlyout } from '../shell/RibbonFlyout';
@@ -940,12 +947,17 @@ export function DrawingEffectsFlyout({
                     <button
                       type="button"
                       role="menuitemradio"
-                      aria-checked={!fx.bevel || fx.bevel === 'none'}
+                      aria-checked={(!fx.bevel || fx.bevel === 'none') && !fx.format3d?.topBevel}
                       aria-label="No Bevel"
                       title="No Bevel"
-                      className={'picture-effect-swatch' + (!fx.bevel || fx.bevel === 'none' ? ' selected' : '')}
+                      className={'picture-effect-swatch' + ((!fx.bevel || fx.bevel === 'none') && !fx.format3d?.topBevel ? ' selected' : '')}
                       onClick={() => {
-                        onUpdateEffects({ bevel: undefined });
+                        if (fx.format3d?.topBevel) {
+                          const { topBevel: _tb, ...rest3d } = fx.format3d;
+                          onUpdateEffects({ bevel: undefined, format3d: normalizeDrawing3dEffects(rest3d) });
+                        } else {
+                          onUpdateEffects({ bevel: undefined });
+                        }
                         setOpen(false);
                       }}
                     >
@@ -960,12 +972,20 @@ export function DrawingEffectsFlyout({
                           key={item.id}
                           type="button"
                           role="menuitemradio"
-                          aria-checked={(fx.bevel ?? 'none') === item.id}
+                          aria-checked={(fx.bevel ?? fx.format3d?.topBevel?.preset ?? 'none') === item.id}
                           aria-label={item.label}
                           title={item.label}
-                          className={'picture-effect-swatch' + ((fx.bevel ?? 'none') === item.id ? ' selected' : '')}
+                          className={'picture-effect-swatch' + ((fx.bevel ?? fx.format3d?.topBevel?.preset ?? 'none') === item.id ? ' selected' : '')}
                           onClick={() => {
-                            onUpdateEffects({ bevel: item.id });
+                            if (fx.format3d?.topBevel && isValidDrawing3dBevelPreset(item.id)) {
+                              const next3d: Drawing3dEffects = {
+                                ...fx.format3d,
+                                topBevel: { ...fx.format3d.topBevel, preset: item.id },
+                              };
+                              onUpdateEffects({ bevel: item.id, format3d: normalizeDrawing3dEffects(next3d) });
+                            } else {
+                              onUpdateEffects({ bevel: item.id });
+                            }
                             setOpen(false);
                           }}
                         >
@@ -984,12 +1004,43 @@ export function DrawingEffectsFlyout({
                     <button
                       type="button"
                       role="menuitemradio"
-                      aria-checked={!fx.rotation3d || fx.rotation3d === 'none'}
+                      aria-checked={
+                        (!fx.rotation3d || fx.rotation3d === 'none') &&
+                        !fx.format3d?.cameraPreset &&
+                        !fx.format3d?.rotX &&
+                        !fx.format3d?.rotY &&
+                        !fx.format3d?.rotZ
+                      }
                       aria-label="No Rotation"
                       title="No Rotation"
-                      className={'picture-effect-swatch' + (!fx.rotation3d || fx.rotation3d === 'none' ? ' selected' : '')}
+                      className={
+                        'picture-effect-swatch' +
+                        ((!fx.rotation3d || fx.rotation3d === 'none') &&
+                        !fx.format3d?.cameraPreset &&
+                        !fx.format3d?.rotX &&
+                        !fx.format3d?.rotY &&
+                        !fx.format3d?.rotZ
+                          ? ' selected'
+                          : '')
+                      }
                       onClick={() => {
-                        onUpdateEffects({ rotation3d: undefined });
+                        if (fx.format3d) {
+                          const {
+                            rotX: _rx,
+                            rotY: _ry,
+                            rotZ: _rz,
+                            fov: _fov,
+                            distanceFromGroundPt: _dg,
+                            cameraPreset: _cp,
+                            ...rest3d
+                          } = fx.format3d;
+                          onUpdateEffects({
+                            rotation3d: undefined,
+                            format3d: normalizeDrawing3dEffects(rest3d),
+                          });
+                        } else {
+                          onUpdateEffects({ rotation3d: undefined });
+                        }
                         setOpen(false);
                       }}
                     >
@@ -1009,12 +1060,20 @@ export function DrawingEffectsFlyout({
                               key={item.id}
                               type="button"
                               role="menuitemradio"
-                              aria-checked={(fx.rotation3d ?? 'none') === item.id}
+                              aria-checked={(fx.rotation3d ?? fx.format3d?.cameraPreset ?? 'none') === item.id}
                               aria-label={item.label}
                               title={item.label}
-                              className={'picture-effect-swatch' + ((fx.rotation3d ?? 'none') === item.id ? ' selected' : '')}
+                              className={'picture-effect-swatch' + ((fx.rotation3d ?? fx.format3d?.cameraPreset ?? 'none') === item.id ? ' selected' : '')}
                               onClick={() => {
-                                onUpdateEffects({ rotation3d: item.id });
+                                if (fx.format3d) {
+                                  const { rotX: _rx, rotY: _ry, rotZ: _rz, fov: _fov, ...rest3d } = fx.format3d;
+                                  onUpdateEffects({
+                                    rotation3d: item.id,
+                                    format3d: normalizeDrawing3dEffects({ ...rest3d, cameraPreset: item.id }),
+                                  });
+                                } else {
+                                  onUpdateEffects({ rotation3d: item.id });
+                                }
                                 setOpen(false);
                               }}
                             >

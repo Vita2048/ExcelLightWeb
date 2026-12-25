@@ -468,9 +468,8 @@ test('gallery pager More button fits, double-click selects single word for selec
   await expect(page.getByRole('menu', { name: 'Gradient Direction' })).toBeVisible();
   await page.getByRole('menuitemradio', { name: 'Dark Linear Up', exact: true }).click();
   await formatShapePane.getByRole('tab', { name: 'Effects' }).click();
-  await expect(formatShapePane.locator('select')).toHaveCount(0);
-  await expect(formatShapePane.locator('summary', { hasText: 'Bevel' })).toBeVisible();
-  await expect(formatShapePane.locator('summary', { hasText: '3-D Format' })).toHaveCount(0);
+  await expect(formatShapePane.locator('select')).toHaveCount(3);
+  await expect(formatShapePane.locator('summary', { hasText: '3-D Format' })).toBeVisible();
   await expect(formatShapePane.getByRole('button', { name: 'Shape Pane Bevel Presets', exact: true })).toBeVisible();
   await formatShapePane.getByRole('button', { name: 'Shape Pane Shadow Presets', exact: true }).click();
   await expect(page.getByRole('menu', { name: 'Shadow Presets' })).toBeVisible();

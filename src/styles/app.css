@@ -5103,9 +5103,17 @@ button:disabled { cursor: default; opacity: .5; }
 .text-effects-submenu {
   max-height: calc(100vh - 24px);
 }
-.text-effect-swatch {
+.text-effect-swatch,
+.ribbon-flyout .picture-effect-swatch.text-effect-swatch {
+  background: #f8fafc;
+  color: #111827;
+  border-color: rgba(255, 255, 255, 0.22);
+}
+.ribbon-flyout .picture-effect-swatch.text-effect-swatch:hover,
+.ribbon-flyout .picture-effect-swatch.text-effect-swatch.selected {
   background: #ffffff;
-  color: #1e293b;
+  border-color: var(--accent);
+  outline: 1.5px solid var(--accent);
 }
 .text-effect-glyph {
   font-size: 20px;

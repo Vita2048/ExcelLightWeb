@@ -1,6 +1,21 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import type { PictureEffects } from '../../core/drawing';
+import {
+  drawing3dLightDirections,
+  drawing3dLightRigs,
+  drawing3dLightRigSpecs,
+  drawing3dMaterials,
+  drawing3dMaterialSpecs,
+  isValidDrawing3dBevelPreset,
+  normalizeDrawing3dEffects,
+  rotation3dPresetParams,
+  type Drawing3dBevel,
+  type Drawing3dEffects,
+  type Drawing3dLightDirection,
+  type Drawing3dLightRig,
+  type Drawing3dMaterial,
+  type PictureEffects,
+} from '../../core/drawing';
 import { positionRibbonPopup } from '../shell/RibbonFlyout';
 import {
   bevelPresets,
@@ -118,6 +133,84 @@ export function DrawingEffectsPaneSections({
   const activeReflection = reflectionPresets.find(r => r.id === (fx.reflection ?? 'none')) ?? reflectionPresets[0]!;
   const activeBevel = bevelPresets.find(b => b.id === (fx.bevel ?? 'none')) ?? bevelPresets[0]!;
   const activeRotation3d = rotation3dPresets.find(r => r.id === (fx.rotation3d ?? 'none')) ?? rotation3dPresets[0]!;
+  const f3d = fx.format3d ?? {};
+  const topBevel = f3d.topBevel;
+  const bottomBevel = f3d.bottomBevel;
+  const activeTopBevel = bevelPresets.find(b => b.id === (topBevel?.preset ?? fx.bevel ?? 'none')) ?? bevelPresets[0]!;
+  const activeBottomBevel = bevelPresets.find(b => b.id === (bottomBevel?.preset ?? 'none')) ?? bevelPresets[0]!;
+
+  function updateFormat3d(patch: Partial<{ [K in keyof Drawing3dEffects]: Drawing3dEffects[K] | undefined }>) {
+    const merged: Record<string, unknown> = { ...f3d, ...patch };
+    for (const key of Object.keys(merged)) {
+      if (merged[key] === undefined) delete merged[key];
+    }
+    const normalized = normalizeDrawing3dEffects(merged as Drawing3dEffects);
+    onUpdateFx({ format3d: normalized });
+  }
+
+  function updateBevelSlot(
+    slot: 'topBevel' | 'bottomBevel',
+    next: Drawing3dBevel | undefined,
+  ) {
+    if (slot === 'topBevel') {
+      const merged: Record<string, unknown> = { ...f3d };
+      if (next) merged.topBevel = next;
+      else delete merged.topBevel;
+      onUpdateFx({
+        bevel: next?.preset,
+        format3d: normalizeDrawing3dEffects(merged as Drawing3dEffects),
+      });
+    } else {
+      updateFormat3d({ bottomBevel: next });
+    }
+  }
+
+  function reset3dFormat() {
+    const {
+      topBevel: _tb,
+      bottomBevel: _bb,
+      extrusionH: _eh,
+      extrusionColorRgb: _ec,
+      contourW: _cw,
+      contourColorRgb: _cc,
+      material: _mat,
+      lightRig: _lr,
+      lightDir: _ld,
+      lightAngle: _la,
+      ...keepRotation
+    } = f3d;
+    onUpdateFx({
+      bevel: undefined,
+      format3d: normalizeDrawing3dEffects(keepRotation),
+    });
+  }
+
+  function reset3dRotation() {
+    const {
+      rotX: _rx,
+      rotY: _ry,
+      rotZ: _rz,
+      fov: _fov,
+      distanceFromGroundPt: _dg,
+      cameraPreset: _cp,
+      ...keepFormat
+    } = f3d;
+    onUpdateFx({
+      rotation3d: undefined,
+      format3d: normalizeDrawing3dEffects(keepFormat),
+    });
+  }
+
+  const lightDirLabels: Readonly<Record<Drawing3dLightDirection, string>> = {
+    tl: 'Top Left',
+    t: 'Top',
+    tr: 'Top Right',
+    l: 'Left',
+    r: 'Right',
+    bl: 'Bottom Left',
+    b: 'Bottom',
+    br: 'Bottom Right',
+  };
 
   return (
     <>
@@ -400,18 +493,18 @@ export function DrawingEffectsPaneSections({
       </details>
 
       <details className="format-chart-section" open={isSectionOpen('bevel', true)}>
-        <summary>Bevel</summary>
+        <summary>3-D Format</summary>
         <div className="format-chart-group">
           <div className="format-chart-field-row">
-            <span>Presets</span>
+            <span>Top bevel</span>
             <VisualDropdownPicker
               ariaLabel={`${labelPrefix}Bevel Presets`}
-              menuLabel="Bevel Presets"
+              menuLabel="Top Bevel Presets"
               preview={(
                 <span
                   className="format-shape-effect-chip"
-                  title={activeBevel.label}
-                  style={activeBevel.cssInset ? { boxShadow: activeBevel.cssInset } : undefined}
+                  title={activeTopBevel.label}
+                  style={activeTopBevel.cssInset ? { boxShadow: activeTopBevel.cssInset } : undefined}
                 />
               )}
             >
@@ -422,12 +515,12 @@ export function DrawingEffectsPaneSections({
                     <button
                       type="button"
                       role="menuitemradio"
-                      aria-checked={!fx.bevel || fx.bevel === 'none'}
+                      aria-checked={!topBevel && (!fx.bevel || fx.bevel === 'none')}
                       aria-label="No Bevel"
                       title="No Bevel"
-                      className={'picture-effect-swatch' + (!fx.bevel || fx.bevel === 'none' ? ' selected' : '')}
+                      className={'picture-effect-swatch' + (!topBevel && (!fx.bevel || fx.bevel === 'none') ? ' selected' : '')}
                       onClick={() => {
-                        onUpdateFx({ bevel: undefined });
+                        updateBevelSlot('topBevel', undefined);
                         close();
                       }}
                     >
@@ -442,12 +535,18 @@ export function DrawingEffectsPaneSections({
                           key={item.id}
                           type="button"
                           role="menuitemradio"
-                          aria-checked={(fx.bevel ?? 'none') === item.id}
+                          aria-checked={(topBevel?.preset ?? fx.bevel ?? 'none') === item.id}
                           aria-label={item.label}
                           title={item.label}
-                          className={'picture-effect-swatch' + ((fx.bevel ?? 'none') === item.id ? ' selected' : '')}
+                          className={'picture-effect-swatch' + ((topBevel?.preset ?? fx.bevel ?? 'none') === item.id ? ' selected' : '')}
                           onClick={() => {
-                            onUpdateFx({ bevel: item.id });
+                            if (isValidDrawing3dBevelPreset(item.id)) {
+                              updateBevelSlot('topBevel', {
+                                preset: item.id,
+                                widthPt: topBevel?.widthPt ?? 6,
+                                heightPt: topBevel?.heightPt ?? 2,
+                              });
+                            }
                             close();
                           }}
                         >
@@ -460,6 +559,259 @@ export function DrawingEffectsPaneSections({
               )}
             </VisualDropdownPicker>
           </div>
+          {topBevel && (
+            <>
+              <label className="format-chart-field-row">
+                <span>Top width (pt)</span>
+                <input
+                  type="number"
+                  aria-label={`${labelPrefix}Top Bevel Width`}
+                  min={0}
+                  max={1584}
+                  step={0.5}
+                  value={topBevel.widthPt}
+                  onChange={e => {
+                    const v = Number(e.currentTarget.value);
+                    if (Number.isFinite(v) && v >= 0) {
+                      updateBevelSlot('topBevel', { ...topBevel, widthPt: v });
+                    }
+                  }}
+                />
+              </label>
+              <label className="format-chart-field-row">
+                <span>Top height (pt)</span>
+                <input
+                  type="number"
+                  aria-label={`${labelPrefix}Top Bevel Height`}
+                  min={0}
+                  max={1584}
+                  step={0.5}
+                  value={topBevel.heightPt}
+                  onChange={e => {
+                    const v = Number(e.currentTarget.value);
+                    if (Number.isFinite(v) && v >= 0) {
+                      updateBevelSlot('topBevel', { ...topBevel, heightPt: v });
+                    }
+                  }}
+                />
+              </label>
+            </>
+          )}
+
+          <div className="format-chart-field-row">
+            <span>Bottom bevel</span>
+            <VisualDropdownPicker
+              ariaLabel={`${labelPrefix}Bottom Bevel Presets`}
+              menuLabel="Bottom Bevel Presets"
+              preview={(
+                <span
+                  className="format-shape-effect-chip"
+                  title={activeBottomBevel.label}
+                  style={activeBottomBevel.cssInset ? { boxShadow: activeBottomBevel.cssInset } : undefined}
+                />
+              )}
+            >
+              {close => (
+                <>
+                  <div className="picture-gallery-heading">No Bevel</div>
+                  <div className="picture-thumb-grid cols-1-tile">
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={!bottomBevel}
+                      aria-label="No Bottom Bevel"
+                      title="No Bottom Bevel"
+                      className={'picture-effect-swatch' + (!bottomBevel ? ' selected' : '')}
+                      onClick={() => {
+                        updateBevelSlot('bottomBevel', undefined);
+                        close();
+                      }}
+                    >
+                      <span className="effect-chip" />
+                    </button>
+                  </div>
+                  <div className="effect-submenu-section">
+                    <div className="picture-gallery-heading">Bevel</div>
+                    <div className="picture-thumb-grid cols-4">
+                      {bevelPresets.filter(b => b.id !== 'none').map(item => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={(bottomBevel?.preset ?? 'none') === item.id}
+                          aria-label={item.label}
+                          title={item.label}
+                          className={'picture-effect-swatch' + ((bottomBevel?.preset ?? 'none') === item.id ? ' selected' : '')}
+                          onClick={() => {
+                            if (isValidDrawing3dBevelPreset(item.id)) {
+                              updateBevelSlot('bottomBevel', {
+                                preset: item.id,
+                                widthPt: bottomBevel?.widthPt ?? 6,
+                                heightPt: bottomBevel?.heightPt ?? 2,
+                              });
+                            }
+                            close();
+                          }}
+                        >
+                          <span className="effect-chip" style={{ boxShadow: item.cssInset || undefined }} />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
+            </VisualDropdownPicker>
+          </div>
+          {bottomBevel && (
+            <>
+              <label className="format-chart-field-row">
+                <span>Bottom width (pt)</span>
+                <input
+                  type="number"
+                  aria-label={`${labelPrefix}Bottom Bevel Width`}
+                  min={0}
+                  max={1584}
+                  step={0.5}
+                  value={bottomBevel.widthPt}
+                  onChange={e => {
+                    const v = Number(e.currentTarget.value);
+                    if (Number.isFinite(v) && v >= 0) {
+                      updateBevelSlot('bottomBevel', { ...bottomBevel, widthPt: v });
+                    }
+                  }}
+                />
+              </label>
+              <label className="format-chart-field-row">
+                <span>Bottom height (pt)</span>
+                <input
+                  type="number"
+                  aria-label={`${labelPrefix}Bottom Bevel Height`}
+                  min={0}
+                  max={1584}
+                  step={0.5}
+                  value={bottomBevel.heightPt}
+                  onChange={e => {
+                    const v = Number(e.currentTarget.value);
+                    if (Number.isFinite(v) && v >= 0) {
+                      updateBevelSlot('bottomBevel', { ...bottomBevel, heightPt: v });
+                    }
+                  }}
+                />
+              </label>
+            </>
+          )}
+
+          <label className="format-chart-field-row">
+            <span>Depth (pt)</span>
+            <input
+              type="number"
+              aria-label={`${labelPrefix}3-D Depth`}
+              min={0}
+              max={1584}
+              step={1}
+              value={f3d.extrusionH ?? 0}
+              onChange={e => {
+                const v = Number(e.currentTarget.value);
+                if (Number.isFinite(v) && v >= 0) {
+                  updateFormat3d({ extrusionH: v > 0 ? v : undefined });
+                }
+              }}
+            />
+          </label>
+          <label className="format-chart-field-row">
+            <span>Depth color</span>
+            <input
+              type="color"
+              aria-label={`${labelPrefix}3-D Depth Color`}
+              value={`#${f3d.extrusionColorRgb ?? '2F5597'}`}
+              onChange={e => updateFormat3d({ extrusionColorRgb: e.currentTarget.value.slice(1).toUpperCase() })}
+            />
+          </label>
+          <label className="format-chart-field-row">
+            <span>Contour (pt)</span>
+            <input
+              type="number"
+              aria-label={`${labelPrefix}3-D Contour`}
+              min={0}
+              max={1584}
+              step={0.5}
+              value={f3d.contourW ?? 0}
+              onChange={e => {
+                const v = Number(e.currentTarget.value);
+                if (Number.isFinite(v) && v >= 0) {
+                  updateFormat3d({ contourW: v > 0 ? v : undefined });
+                }
+              }}
+            />
+          </label>
+          <label className="format-chart-field-row">
+            <span>Contour color</span>
+            <input
+              type="color"
+              aria-label={`${labelPrefix}3-D Contour Color`}
+              value={`#${f3d.contourColorRgb ?? '1F2937'}`}
+              onChange={e => updateFormat3d({ contourColorRgb: e.currentTarget.value.slice(1).toUpperCase() })}
+            />
+          </label>
+          <label className="format-chart-field-row">
+            <span>Material</span>
+            <select
+              aria-label={`${labelPrefix}3-D Material`}
+              value={f3d.material ?? 'warmMatte'}
+              onChange={e => updateFormat3d({ material: e.currentTarget.value as Drawing3dMaterial })}
+            >
+              {drawing3dMaterials.map(id => (
+                <option key={id} value={id}>{drawing3dMaterialSpecs[id].label}</option>
+              ))}
+            </select>
+          </label>
+          <label className="format-chart-field-row">
+            <span>Lighting</span>
+            <select
+              aria-label={`${labelPrefix}3-D Lighting`}
+              value={f3d.lightRig ?? 'threePt'}
+              onChange={e => updateFormat3d({ lightRig: e.currentTarget.value as Drawing3dLightRig })}
+            >
+              {drawing3dLightRigs.map(id => (
+                <option key={id} value={id}>{drawing3dLightRigSpecs[id].label}</option>
+              ))}
+            </select>
+          </label>
+          <label className="format-chart-field-row">
+            <span>Light dir</span>
+            <select
+              aria-label={`${labelPrefix}3-D Light Direction`}
+              value={f3d.lightDir ?? 't'}
+              onChange={e => updateFormat3d({ lightDir: e.currentTarget.value as Drawing3dLightDirection })}
+            >
+              {drawing3dLightDirections.map(id => (
+                <option key={id} value={id}>{lightDirLabels[id]}</option>
+              ))}
+            </select>
+          </label>
+          <label className="format-chart-field-row">
+            <span>Light angle (°)</span>
+            <input
+              type="number"
+              aria-label={`${labelPrefix}3-D Light Angle`}
+              min={0}
+              max={360}
+              step={5}
+              value={f3d.lightAngle ?? 0}
+              onChange={e => {
+                const v = Number(e.currentTarget.value);
+                if (Number.isFinite(v)) updateFormat3d({ lightAngle: v });
+              }}
+            />
+          </label>
+          <button
+            type="button"
+            className="format-chart-delete-btn"
+            aria-label={`${labelPrefix}Reset 3-D Format`}
+            onClick={reset3dFormat}
+          >
+            Reset
+          </button>
         </div>
       </details>
 
@@ -491,7 +843,7 @@ export function DrawingEffectsPaneSections({
                       title="No Rotation"
                       className={'picture-effect-swatch' + (!fx.rotation3d || fx.rotation3d === 'none' ? ' selected' : '')}
                       onClick={() => {
-                        onUpdateFx({ rotation3d: undefined });
+                        reset3dRotation();
                         close();
                       }}
                     >
@@ -514,7 +866,16 @@ export function DrawingEffectsPaneSections({
                             title={item.label}
                             className={'picture-effect-swatch' + ((fx.rotation3d ?? 'none') === item.id ? ' selected' : '')}
                             onClick={() => {
-                              onUpdateFx({ rotation3d: item.id });
+                              const params = rotation3dPresetParams[item.id];
+                              const next3d: Drawing3dEffects = {
+                                ...f3d,
+                                ...(params ? { rotX: params.rotX, rotY: params.rotY, rotZ: params.rotZ, fov: params.fov } : {}),
+                                cameraPreset: item.id,
+                              };
+                              onUpdateFx({
+                                rotation3d: item.id,
+                                format3d: normalizeDrawing3dEffects(next3d),
+                              });
                               close();
                             }}
                           >
@@ -531,6 +892,89 @@ export function DrawingEffectsPaneSections({
               )}
             </VisualDropdownPicker>
           </div>
+          <label className="format-chart-field-row">
+            <span>X Rotation (°)</span>
+            <input
+              type="number"
+              aria-label={`${labelPrefix}X Rotation`}
+              min={0}
+              max={360}
+              step={1}
+              value={f3d.rotX ?? 0}
+              onChange={e => {
+                const v = Number(e.currentTarget.value);
+                if (Number.isFinite(v)) updateFormat3d({ rotX: v });
+              }}
+            />
+          </label>
+          <label className="format-chart-field-row">
+            <span>Y Rotation (°)</span>
+            <input
+              type="number"
+              aria-label={`${labelPrefix}Y Rotation`}
+              min={0}
+              max={360}
+              step={1}
+              value={f3d.rotY ?? 0}
+              onChange={e => {
+                const v = Number(e.currentTarget.value);
+                if (Number.isFinite(v)) updateFormat3d({ rotY: v });
+              }}
+            />
+          </label>
+          <label className="format-chart-field-row">
+            <span>Z Rotation (°)</span>
+            <input
+              type="number"
+              aria-label={`${labelPrefix}Z Rotation`}
+              min={0}
+              max={360}
+              step={1}
+              value={f3d.rotZ ?? 0}
+              onChange={e => {
+                const v = Number(e.currentTarget.value);
+                if (Number.isFinite(v)) updateFormat3d({ rotZ: v });
+              }}
+            />
+          </label>
+          <label className="format-chart-field-row">
+            <span>Perspective (°)</span>
+            <input
+              type="number"
+              aria-label={`${labelPrefix}Perspective`}
+              min={0}
+              max={120}
+              step={1}
+              value={f3d.fov ?? 0}
+              onChange={e => {
+                const v = Number(e.currentTarget.value);
+                if (Number.isFinite(v) && v >= 0) updateFormat3d({ fov: v > 0 ? Math.min(120, v) : undefined });
+              }}
+            />
+          </label>
+          <label className="format-chart-field-row">
+            <span>Distance (pt)</span>
+            <input
+              type="number"
+              aria-label={`${labelPrefix}Distance from Ground`}
+              min={-1584}
+              max={1584}
+              step={1}
+              value={f3d.distanceFromGroundPt ?? 0}
+              onChange={e => {
+                const v = Number(e.currentTarget.value);
+                if (Number.isFinite(v)) updateFormat3d({ distanceFromGroundPt: v !== 0 ? v : undefined });
+              }}
+            />
+          </label>
+          <button
+            type="button"
+            className="format-chart-delete-btn"
+            aria-label={`${labelPrefix}Reset 3-D Rotation`}
+            onClick={reset3dRotation}
+          >
+            Reset
+          </button>
         </div>
       </details>
     </>

@@ -1,4 +1,5 @@
 import { documentLimits, DocumentError, type DocumentId, type WorkbookDocument } from './workbook';
+import type { Drawing3dEffects } from './drawing-3d';
 import {
   connectorDisplayNamePrefix,
   shapeDisplayNamePrefix,
@@ -6,6 +7,8 @@ import {
   type ConnectorRouting,
   type ShapePreset,
 } from './shape-geometry';
+
+export * from './drawing-3d';
 
 export const mediaLimits = Object.freeze({
   maxBytes: 16 * 1024 * 1024,
@@ -112,6 +115,7 @@ export interface PictureEffects {
   readonly bevel?: string;
   readonly rotation3d?: string;
   readonly borderRadius?: string;
+  readonly format3d?: Drawing3dEffects;
 }
 
 export interface PictureObject {

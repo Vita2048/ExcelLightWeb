@@ -38,7 +38,8 @@ import type {
 } from '../../core/page-setup';
 import {
   decodeBase64Bytes, encodeBase64Bytes, extensionForMime, inspectMediaBytes, mediaLimits, isValidDrawingLineDash,
-  type ConnectorPoint, type DrawingBorderStyle, type DrawingFillStyle, type DrawingHyperlink, type DrawingLineDash, type DrawingLineSketch,
+  isValidDrawing3dBevelPreset, isValidDrawing3dLightDirection, isValidDrawing3dLightRig, isValidDrawing3dMaterial,
+  type ConnectorPoint, type Drawing3dBevel, type Drawing3dEffects, type DrawingBorderStyle, type DrawingFillStyle, type DrawingHyperlink, type DrawingLineDash, type DrawingLineSketch,
   type DrawingObject, type DrawingPlacement, type DrawingPlacementMode, type DrawingTextHorizontalAlign,
   type DrawingTextPadding, type DrawingTextRun, type DrawingTextStyle, type DrawingTextVerticalAlign, type MediaAsset,
   type MediaMimeType, type PictureAdjustments, type PictureCrop, type PictureEffects, type PictureGlowEffect,
@@ -1088,9 +1089,63 @@ function readDrawingCommonMetadata(obj: Record<string, unknown>) {
   };
 }
 
+function readDrawing3dBevel(raw: unknown, label: string): Drawing3dBevel {
+  const bObj = requireObject(raw, label);
+  rejectUnknown(bObj, 'preset', 'widthPt', 'heightPt');
+  const preset = requireString(requireProperty(bObj, 'preset'), `${label}.preset`);
+  if (!isValidDrawing3dBevelPreset(preset)) {
+    throw new PackageException(`Invalid ${label}.preset.`);
+  }
+  return {
+    preset,
+    widthPt: requireFinite(requireProperty(bObj, 'widthPt'), `${label}.widthPt`),
+    heightPt: requireFinite(requireProperty(bObj, 'heightPt'), `${label}.heightPt`),
+  };
+}
+
+function readDrawing3dEffects(raw: unknown): Drawing3dEffects {
+  const fObj = requireObject(raw, 'effects.format3d');
+  rejectUnknown(
+    fObj,
+    'topBevel', 'bottomBevel', 'extrusionH', 'extrusionColorRgb', 'contourW', 'contourColorRgb',
+    'material', 'lightRig', 'lightDir', 'lightAngle', 'rotX', 'rotY', 'rotZ', 'fov',
+    'distanceFromGroundPt', 'cameraPreset',
+  );
+  const material = Object.hasOwn(fObj, 'material') ? requireString(fObj.material, 'format3d.material') : undefined;
+  if (material !== undefined && !isValidDrawing3dMaterial(material)) {
+    throw new PackageException('Invalid format3d.material.');
+  }
+  const lightRig = Object.hasOwn(fObj, 'lightRig') ? requireString(fObj.lightRig, 'format3d.lightRig') : undefined;
+  if (lightRig !== undefined && !isValidDrawing3dLightRig(lightRig)) {
+    throw new PackageException('Invalid format3d.lightRig.');
+  }
+  const lightDir = Object.hasOwn(fObj, 'lightDir') ? requireString(fObj.lightDir, 'format3d.lightDir') : undefined;
+  if (lightDir !== undefined && !isValidDrawing3dLightDirection(lightDir)) {
+    throw new PackageException('Invalid format3d.lightDir.');
+  }
+  return {
+    ...(Object.hasOwn(fObj, 'topBevel') ? { topBevel: readDrawing3dBevel(fObj.topBevel, 'format3d.topBevel') } : {}),
+    ...(Object.hasOwn(fObj, 'bottomBevel') ? { bottomBevel: readDrawing3dBevel(fObj.bottomBevel, 'format3d.bottomBevel') } : {}),
+    ...(Object.hasOwn(fObj, 'extrusionH') ? { extrusionH: requireFinite(fObj.extrusionH, 'format3d.extrusionH') } : {}),
+    ...(Object.hasOwn(fObj, 'extrusionColorRgb') ? { extrusionColorRgb: requireString(fObj.extrusionColorRgb, 'format3d.extrusionColorRgb') } : {}),
+    ...(Object.hasOwn(fObj, 'contourW') ? { contourW: requireFinite(fObj.contourW, 'format3d.contourW') } : {}),
+    ...(Object.hasOwn(fObj, 'contourColorRgb') ? { contourColorRgb: requireString(fObj.contourColorRgb, 'format3d.contourColorRgb') } : {}),
+    ...(material !== undefined ? { material } : {}),
+    ...(lightRig !== undefined ? { lightRig } : {}),
+    ...(lightDir !== undefined ? { lightDir } : {}),
+    ...(Object.hasOwn(fObj, 'lightAngle') ? { lightAngle: requireFinite(fObj.lightAngle, 'format3d.lightAngle') } : {}),
+    ...(Object.hasOwn(fObj, 'rotX') ? { rotX: requireFinite(fObj.rotX, 'format3d.rotX') } : {}),
+    ...(Object.hasOwn(fObj, 'rotY') ? { rotY: requireFinite(fObj.rotY, 'format3d.rotY') } : {}),
+    ...(Object.hasOwn(fObj, 'rotZ') ? { rotZ: requireFinite(fObj.rotZ, 'format3d.rotZ') } : {}),
+    ...(Object.hasOwn(fObj, 'fov') ? { fov: requireFinite(fObj.fov, 'format3d.fov') } : {}),
+    ...(Object.hasOwn(fObj, 'distanceFromGroundPt') ? { distanceFromGroundPt: requireFinite(fObj.distanceFromGroundPt, 'format3d.distanceFromGroundPt') } : {}),
+    ...(Object.hasOwn(fObj, 'cameraPreset') ? { cameraPreset: requireString(fObj.cameraPreset, 'format3d.cameraPreset') } : {}),
+  };
+}
+
 function readDrawingEffects(rawEffects: unknown): PictureEffects {
   const eObj = requireObject(rawEffects, 'drawing.effects');
-  rejectUnknown(eObj, 'preset', 'shadow', 'reflection', 'glow', 'softEdges', 'bevel', 'rotation3d', 'borderRadius');
+  rejectUnknown(eObj, 'preset', 'shadow', 'reflection', 'glow', 'softEdges', 'bevel', 'rotation3d', 'borderRadius', 'format3d');
   let glow: PictureGlowEffect | undefined;
   if (Object.hasOwn(eObj, 'glow')) {
     const gObj = requireObject(eObj.glow, 'effects.glow');
@@ -1109,6 +1164,7 @@ function readDrawingEffects(rawEffects: unknown): PictureEffects {
     ...(Object.hasOwn(eObj, 'bevel') ? { bevel: requireString(eObj.bevel, 'effects.bevel') } : {}),
     ...(Object.hasOwn(eObj, 'rotation3d') ? { rotation3d: requireString(eObj.rotation3d, 'effects.rotation3d') } : {}),
     ...(Object.hasOwn(eObj, 'borderRadius') ? { borderRadius: requireString(eObj.borderRadius, 'effects.borderRadius') } : {}),
+    ...(Object.hasOwn(eObj, 'format3d') ? { format3d: readDrawing3dEffects(eObj.format3d) } : {}),
   };
 }
 

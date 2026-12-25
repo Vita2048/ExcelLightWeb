@@ -21,8 +21,8 @@ import { evaluateSheetSparklines, type SheetSparklineResult } from '../../calcul
 import type { PageSetupDialogTab } from './PageLayoutRibbon';
 import { PrintChartRasterizer } from './PrintChartRasterizer';
 import {
+  buildDrawingEffectImageDataUrl,
   buildPrintJobPages,
-  buildShapeEffectSvgDataUrl,
   filterAndCollatePrintPages,
   renderPrintPageToCanvas,
   renderPrintPageToDataUrl,
@@ -312,11 +312,12 @@ export function FilePrintPane({
   const [printing, setPrinting] = useState(false);
 
   useEffect(() => {
-    const shapes = (workbook.drawings ?? []).filter(
-      (d): d is Extract<typeof d, { kind: 'shape' }> => d.kind === 'shape' && !d.hidden,
+    const targets = (workbook.drawings ?? []).filter(
+      (d): d is Extract<typeof d, { kind: 'shape' | 'picture' }> =>
+        (d.kind === 'shape' || d.kind === 'picture') && !d.hidden,
     );
-    const items = shapes
-      .map(shape => ({ id: shape.id, built: buildShapeEffectSvgDataUrl(shape) }))
+    const items = targets
+      .map(d => ({ id: d.id, built: buildDrawingEffectImageDataUrl(d, mediaImages) }))
       .filter((item): item is { id: DocumentId; built: { dataUrl: string; pad: number } } => item.built !== undefined);
     if (items.length === 0) {
       setDrawingImages(prev => (prev.size === 0 ? prev : new Map()));
@@ -340,7 +341,7 @@ export function FilePrintPane({
     return () => {
       cancelled = true;
     };
-  }, [workbook.drawings]);
+  }, [workbook.drawings, mediaImages]);
 
   useEffect(() => {
     const assets = workbook.media ?? [];
