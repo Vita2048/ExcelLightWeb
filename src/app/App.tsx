@@ -424,6 +424,7 @@ const statisticsFormat = new Intl.NumberFormat('en-US', { maximumSignificantDigi
 const makeId = () => crypto.randomUUID();
 const supportSlaTemplateUrl = new URL('../../docs/showcase/Support-SLA.exlt', import.meta.url).href;
 const salesDashboardTemplateUrl = new URL('../../docs/showcase/SalesDashboard.exlt', import.meta.url).href;
+const heliosGridTemplateUrl = new URL('../../docs/showcase/HeliosGrid.exlt', import.meta.url).href;
 async function acquireRecoveryLease(lease: WorkspaceLease, workbookId: string): Promise<boolean> {
   // A reload can race the previous page's asynchronous pagehide lease release.
   // Give that transaction time to commit while still refusing a workbook held by another tab.
@@ -2029,6 +2030,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         case 'new': await createBlankWorkbook(); break;
         case 'example': await createExampleWorkbook(supportSlaTemplateUrl, 'Support SLA Dashboard'); break;
         case 'exampleSales': await createExampleWorkbook(salesDashboardTemplateUrl, 'Sales Dashboard'); break;
+        case 'exampleHelios': await createExampleWorkbook(heliosGridTemplateUrl, 'Helios Grid Command Center'); break;
         case 'open': await openExternalWorkbook(); break;
         case 'save':
           await saveCurrentWithName();

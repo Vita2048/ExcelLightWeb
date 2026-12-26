@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from 'react';
 import type { LocalWorkspaceRecord } from '../../persistence/local';
 import { FilePrintPane, type FilePrintPaneProps } from '../page-layout/FilePrintPane';
 
-export type FileAction = 'new' | 'example' | 'exampleSales' | 'open' | 'save' | 'saveAs' | 'print' | 'exportXlsx' | 'exportExlt' | 'exportCsv' | 'close' | 'options';
+export type FileAction = 'new' | 'example' | 'exampleSales' | 'exampleHelios' | 'open' | 'save' | 'saveAs' | 'print' | 'exportXlsx' | 'exportExlt' | 'exportCsv' | 'close' | 'options';
 export type FileBackstagePage = 'home' | 'print' | 'export' | 'account';
 
 export function FileBackstage({ open, initialPage = 'home', busy, recent, activeWorkspaceId, storageError,
@@ -155,6 +155,13 @@ export function FileBackstage({ open, initialPage = 'home', busy, recent, active
             <SalesDashboardPreview />
           </span>
           <span className="file-new-card-label">Example: Sales Dashboard</span>
+        </button>
+        <button type="button" className="file-new-card" aria-label="Example: Helios Grid Command Center" disabled={busy}
+          onClick={() => onAction('exampleHelios')}>
+          <span className="file-template-preview helios-grid-preview" aria-hidden="true">
+            <HeliosGridPreview />
+          </span>
+          <span className="file-new-card-label">Example: Helios Grid Command Center</span>
         </button>
       </div>
       <h2 className="recent-heading">Recent</h2>
@@ -312,5 +319,70 @@ function SalesDashboardPreview() {
     </g>
     <rect x="292" y="192" width="32" height="84" rx="2" fill="#60cdff" opacity="0.85" />
     <path d="M282 276 H526" stroke="#354659" strokeWidth="1" />
+  </svg>;
+}
+
+function HeliosGridPreview() {
+  return <svg viewBox="0 0 560 320" role="presentation" focusable="false">
+    <defs>
+      <linearGradient id="hgBg" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stopColor="#070d19" />
+        <stop offset="100%" stopColor="#0f2544" />
+      </linearGradient>
+      <linearGradient id="hgHeat" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0%" stopColor="#0f2544" />
+        <stop offset="50%" stopColor="#0ea5e9" />
+        <stop offset="100%" stopColor="#f59e0b" />
+      </linearGradient>
+    </defs>
+    <rect width="560" height="320" fill="#0b111e" />
+    <rect x="14" y="12" width="356" height="62" rx="6" fill="url(#hgBg)" stroke="#0ea5e9" strokeWidth="1.5" />
+    <g fontFamily="Arial, sans-serif">
+      <text x="28" y="42" fill="#ffffff" fontSize="22" fontWeight="700">HELIOS GRID</text>
+      <text x="28" y="60" fill="#7dd3fc" fontSize="8" fontWeight="700">RENEWABLE ENERGY &amp; CARBON COMMAND CENTER · FY 2026</text>
+    </g>
+    <rect x="380" y="12" width="166" height="62" rx="6" fill="#0e203a" stroke="#38bdf8" strokeWidth="1" />
+    <circle cx="496" cy="48" r="10" fill="#fde68a" opacity="0.9" />
+    <path d="M380 54 L546 54 L546 74 L380 74 Z" fill="#0d2c49" />
+    <line x1="422" y1="54" x2="422" y2="28" stroke="#e2e8f0" strokeWidth="2" />
+    <path d="M422 28 L412 18 M422 28 L434 32 M422 28 L416 40" stroke="#f8fafc" strokeWidth="1.6" />
+    <g>
+      <rect x="14" y="86" width="126" height="50" rx="3" fill="#111c2d" stroke="#0ea5e9" strokeWidth="0.8" />
+      <rect x="149" y="86" width="126" height="50" rx="3" fill="#111c2d" stroke="#f59e0b" strokeWidth="0.8" />
+      <rect x="284" y="86" width="126" height="50" rx="3" fill="#111c2d" stroke="#10b981" strokeWidth="0.8" />
+      <rect x="419" y="86" width="127" height="50" rx="3" fill="#111c2d" stroke="#8b5cf6" strokeWidth="0.8" />
+    </g>
+    <g fontFamily="Arial, sans-serif" fontWeight="700">
+      <text x="24" y="102" fill="#94a3b8" fontSize="7">CLEAN OUTPUT</text>
+      <text x="24" y="124" fill="#38bdf8" fontSize="16">18,468</text>
+      <text x="159" y="102" fill="#94a3b8" fontSize="7">CAPACITY FACTOR</text>
+      <text x="159" y="124" fill="#fcd34d" fontSize="16">36.3%</text>
+      <text x="294" y="102" fill="#94a3b8" fontSize="7">CO₂ AVOIDED</text>
+      <text x="294" y="124" fill="#34d399" fontSize="16">8,311 kt</text>
+      <text x="429" y="102" fill="#94a3b8" fontSize="7">RELIABILITY</text>
+      <text x="429" y="124" fill="#c4b5fd" fontSize="16">99.3%</text>
+    </g>
+    <rect x="14" y="148" width="532" height="52" rx="3" fill="#0f172a" stroke="#1e293b" />
+    <rect x="128" y="158" width="320" height="32" rx="2" fill="url(#hgHeat)" opacity="0.88" />
+    <g fontFamily="Arial, sans-serif" fontSize="8" fill="#e2e8f0" fontWeight="700">
+      <text x="24" y="177">REGIONAL HEATMAP</text>
+    </g>
+    <path d="M460 182 L476 172 L492 178 L508 164 L530 168" fill="none" stroke="#38bdf8" strokeWidth="1.8" />
+    <rect x="14" y="212" width="260" height="94" rx="3" fill="#111c2d" stroke="#1e293b" />
+    <g>
+      <rect x="36" y="256" width="24" height="36" fill="#0ea5e9" />
+      <rect x="36" y="236" width="24" height="20" fill="#f59e0b" />
+      <rect x="76" y="246" width="24" height="46" fill="#0ea5e9" />
+      <rect x="76" y="226" width="24" height="20" fill="#10b981" />
+      <rect x="116" y="252" width="24" height="40" fill="#0ea5e9" />
+      <rect x="116" y="230" width="24" height="22" fill="#f59e0b" />
+      <rect x="156" y="260" width="24" height="32" fill="#0ea5e9" />
+      <rect x="156" y="224" width="24" height="36" fill="#f59e0b" />
+      <rect x="196" y="250" width="24" height="42" fill="#0ea5e9" />
+      <rect x="196" y="234" width="24" height="16" fill="#10b981" />
+    </g>
+    <rect x="286" y="212" width="260" height="94" rx="3" fill="#111c2d" stroke="#1e293b" />
+    <path d="M306 274 L350 264 L394 244 L438 234 L482 248 L526 238" fill="none" stroke="#0ea5e9" strokeWidth="2.4" />
+    <path d="M306 258 L350 250 L394 252 L438 242 L482 238 L526 226" fill="none" stroke="#f59e0b" strokeWidth="2.2" />
   </svg>;
 }

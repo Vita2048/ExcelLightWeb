@@ -200,8 +200,9 @@ test('uses the desktop File backstage and persists the Formulas calculation choi
   await expect(backstage.getByRole('button', { name: 'Blank workbook' })).toBeVisible();
   await expect(backstage.getByRole('button', { name: 'Example: Support SLA Dashboard' })).toBeVisible();
   await expect(backstage.getByRole('button', { name: 'Example: Sales Dashboard' })).toBeVisible();
+  await expect(backstage.getByRole('button', { name: 'Example: Helios Grid Command Center' })).toBeVisible();
   await expect(backstage.locator('.file-new-gallery')).toHaveCSS('display', 'flex');
-  await expect(backstage.locator('.file-template-preview')).toHaveCount(3);
+  await expect(backstage.locator('.file-template-preview')).toHaveCount(4);
   await expect(page.getByText('No recent workbooks')).toBeVisible();
   await expect(backstage.locator('.file-backstage-nav button')).toHaveText([
     '‹ Back', 'Home', 'New', 'Open', 'Save', 'Save As', 'Print', 'Export', 'Close', 'Account', 'Options',

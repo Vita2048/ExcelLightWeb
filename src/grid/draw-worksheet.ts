@@ -139,6 +139,7 @@ interface BodyCacheKey {
 interface CachedBodyState {
   lastKey?: BodyCacheKey;
   bodyCanvas?: HTMLCanvasElement;
+  scratchCanvas?: HTMLCanvasElement;
   bodyKey?: BodyCacheKey | undefined;
 }
 
@@ -938,10 +939,15 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
     const withinViewport = dx !== 0
       ? Math.abs(dx) < width - splitX
       : Math.abs(dy) < height - splitY;
-    const bodyCtx = (isSingleAxisScroll && frame.sheet.merges.length === 0 && isAligned && withinViewport)
-      ? entry.bodyCanvas.getContext('2d')
+    const dstCanvas = (isSingleAxisScroll && frame.sheet.merges.length === 0 && isAligned && withinViewport)
+      ? (entry.scratchCanvas ?? document.createElement('canvas'))
       : null;
-    if (bodyCtx) {
+    if (dstCanvas) {
+      if (dstCanvas.width !== pixelsWide) dstCanvas.width = pixelsWide;
+      if (dstCanvas.height !== pixelsHigh) dstCanvas.height = pixelsHigh;
+    }
+    const dstCtx = dstCanvas ? dstCanvas.getContext('2d') : null;
+    if (dstCanvas && dstCtx) {
       let scrollOk = true;
       if (dx !== 0) {
         const dirtyStart = dx > 0 ? Math.max(splitX, width - dx - 2) : splitX;
@@ -973,18 +979,26 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
           const copyW = wPx - Math.abs(dxPx);
           const srcX = dxPx > 0 ? splitXPx + dxPx : splitXPx;
           const dstX = dxPx > 0 ? splitXPx : splitXPx - dxPx;
-          bodyCtx.setTransform(1, 0, 0, 1, 0, 0);
-          bodyCtx.drawImage(entry.bodyCanvas, srcX, topPx, copyW, hPx, dstX, topPx, copyW, hPx);
-          bodyCtx.setTransform(ratio, 0, 0, ratio, 0, 0);
-          bodyCtx.fillStyle = sheetColor;
-          bodyCtx.fillRect(dirtyStart, top, dirtyEnd - dirtyStart, height - top);
+          const rawDirtyStart = dx > 0 ? Math.max(splitX, width - dx - 2) : splitX;
+          const rawDirtyEnd = dx > 0 ? width : Math.min(width, splitX - dx + 2);
+          const dirtyStartPx = Math.max(splitXPx, Math.floor(rawDirtyStart * ratio));
+          const dirtyEndPx = Math.min(pixelsWide, Math.ceil(rawDirtyEnd * ratio));
+          const dirtyStart = dirtyStartPx / ratio;
+          const dirtyEnd = dirtyEndPx / ratio;
+          dstCtx.setTransform(1, 0, 0, 1, 0, 0);
+          if (splitXPx > 0) dstCtx.drawImage(entry.bodyCanvas, 0, 0, splitXPx, pixelsHigh, 0, 0, splitXPx, pixelsHigh);
+          if (topPx > 0) dstCtx.drawImage(entry.bodyCanvas, splitXPx, 0, wPx, topPx, splitXPx, 0, wPx, topPx);
+          dstCtx.drawImage(entry.bodyCanvas, srcX, topPx, copyW, hPx, dstX, topPx, copyW, hPx);
+          dstCtx.fillStyle = sheetColor;
+          dstCtx.fillRect(dirtyStartPx, topPx, dirtyEndPx - dirtyStartPx, hPx);
+          dstCtx.setTransform(ratio, 0, 0, ratio, 0, 0);
           const maxPaneCol = frame.columnAxis.last?.index ?? frame.columns.at(-1)?.index ?? 1;
           for (const rowGroup of rowGroups) for (const columnGroup of nonFrozenColGroups) {
             const dirtyCols = columnGroup.tracks.filter(c => x(c) + c.size >= dirtyStart && x(c) <= dirtyEnd);
             if (!dirtyCols.length) continue;
-            clip(bodyCtx, dirtyStart, rowGroup.start, dirtyEnd - dirtyStart, rowGroup.end - rowGroup.start);
-            drawPaneBody(bodyCtx, rowGroup.tracks, dirtyCols, false, columnGroup.start, columnGroup.end, frame.frozenColumns + 1, maxPaneCol);
-            bodyCtx.restore();
+            clip(dstCtx, dirtyStart, rowGroup.start, dirtyEnd - dirtyStart, rowGroup.end - rowGroup.start);
+            drawPaneBody(dstCtx, rowGroup.tracks, dirtyCols, false, columnGroup.start, columnGroup.end, frame.frozenColumns + 1, maxPaneCol);
+            dstCtx.restore();
           }
         }
       } else {
@@ -996,13 +1010,19 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
         const copyH = hPx - Math.abs(dyPx);
         const srcY = dyPx > 0 ? splitYPx + dyPx : splitYPx;
         const dstY = dyPx > 0 ? splitYPx : splitYPx - dyPx;
-        const dirtyStart = dy > 0 ? Math.max(splitY, height - dy - 2) : splitY;
-        const dirtyEnd = dy > 0 ? height : Math.min(height, splitY - dy + 2);
-        bodyCtx.setTransform(1, 0, 0, 1, 0, 0);
-        bodyCtx.drawImage(entry.bodyCanvas, leftPx, srcY, wPx, copyH, leftPx, dstY, wPx, copyH);
-        bodyCtx.setTransform(ratio, 0, 0, ratio, 0, 0);
-        bodyCtx.fillStyle = sheetColor;
-        bodyCtx.fillRect(left, dirtyStart, width - left, dirtyEnd - dirtyStart);
+        const rawDirtyStart = dy > 0 ? Math.max(splitY, height - dy - 2) : splitY;
+        const rawDirtyEnd = dy > 0 ? height : Math.min(height, splitY - dy + 2);
+        const dirtyStartPx = Math.max(splitYPx, Math.floor(rawDirtyStart * ratio));
+        const dirtyEndPx = Math.min(pixelsHigh, Math.ceil(rawDirtyEnd * ratio));
+        const dirtyStart = dirtyStartPx / ratio;
+        const dirtyEnd = dirtyEndPx / ratio;
+        dstCtx.setTransform(1, 0, 0, 1, 0, 0);
+        if (splitYPx > 0) dstCtx.drawImage(entry.bodyCanvas, 0, 0, pixelsWide, splitYPx, 0, 0, pixelsWide, splitYPx);
+        if (leftPx > 0) dstCtx.drawImage(entry.bodyCanvas, 0, splitYPx, leftPx, hPx, 0, splitYPx, leftPx, hPx);
+        dstCtx.drawImage(entry.bodyCanvas, leftPx, srcY, wPx, copyH, leftPx, dstY, wPx, copyH);
+        dstCtx.fillStyle = sheetColor;
+        dstCtx.fillRect(leftPx, dirtyStartPx, wPx, dirtyEndPx - dirtyStartPx);
+        dstCtx.setTransform(ratio, 0, 0, ratio, 0, 0);
         const nonFrozenRowGroups = rowGroups.filter(g => g.tracks[0]!.index > frame.frozenRows);
         for (const rowGroup of nonFrozenRowGroups) for (const columnGroup of columnGroups) {
           const dirtyRows = rowGroup.tracks.filter(r => y(r) + r.size >= dirtyStart && y(r) <= dirtyEnd);
@@ -1012,12 +1032,14 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
           const maxPaneCol = isFrozenColPane
             ? frame.frozenColumns
             : (frame.columnAxis.last?.index ?? columnGroup.tracks.at(-1)!.index);
-          clip(bodyCtx, columnGroup.start, dirtyStart, columnGroup.end - columnGroup.start, dirtyEnd - dirtyStart);
-          drawPaneBody(bodyCtx, dirtyRows, columnGroup.tracks, false, columnGroup.start, columnGroup.end, minPaneCol, maxPaneCol);
-          bodyCtx.restore();
+          clip(dstCtx, columnGroup.start, dirtyStart, columnGroup.end - columnGroup.start, dirtyEnd - dirtyStart);
+          drawPaneBody(dstCtx, dirtyRows, columnGroup.tracks, false, columnGroup.start, columnGroup.end, minPaneCol, maxPaneCol);
+          dstCtx.restore();
         }
       }
       if (scrollOk) {
+        entry.scratchCanvas = entry.bodyCanvas;
+        entry.bodyCanvas = dstCanvas;
         entry.bodyKey = currentKey;
         entry.lastKey = currentKey;
         context.setTransform(1, 0, 0, 1, 0, 0);

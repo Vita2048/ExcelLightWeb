@@ -2,9 +2,10 @@ import { readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import { BlobWriter, TextReader, ZipWriter } from '@zip.js/zip.js';
 import { WorkbookSession } from '../../src/application/workbook-session';
+import { calculateNative } from '../../src/calculation/native-calculator';
 import { runNativeGeneration } from '../../src/calculation/native-generation';
 import { newWorkbook, ownDto, type CellDocument, type CellStyle, type WorkbookDocument } from '../../src/core/workbook';
-import { equalDto } from '../../src/core/workbook-delta';
+import { equalDto, sameAuthoredWorkbook } from '../../src/core/workbook-delta';
 import {
   defaultPackageLimits,
   loadNativePackage,
@@ -576,5 +577,36 @@ describe('WorkbookSession adoption and save safety', () => {
     expect(loaded.defaultFontSize).toBe(14);
     expect(loaded.sheets).toHaveLength(2);
     expect(loaded.sheets.every(sheet => sheet.pageSetup?.viewMode === 'pageLayout')).toBe(true);
+  });
+
+  it('loads, evaluates with 0 formula errors, and round-trips docs/showcase/HeliosGrid.exlt', async () => {
+    const doc = await loadNativePackage(await readFixture('docs/showcase/HeliosGrid.exlt'));
+    expect(doc.sheets.map(s => s.name)).toEqual([
+      'Command Center',
+      'Power Plants',
+      'DataSource',
+      'MonthlyMix',
+    ]);
+    expect(doc.names.filter(n => n.isTable).map(n => n.name)).toEqual([
+      'GenerationData',
+      'PlantsTable',
+    ]);
+    expect(doc.pivots ?? []).toHaveLength(0);
+    expect(doc.charts).toHaveLength(2);
+    expect(doc.drawings).toHaveLength(9);
+    expect(doc.media).toHaveLength(1);
+    expect(doc.sheets[0]!.inkStrokes).toHaveLength(1);
+    expect(doc.sheets[0]!.conditionalFormats).toHaveLength(3);
+    expect(doc.sheets[1]!.conditionalFormats).toHaveLength(3);
+    expect(doc.sheets[0]!.sparklineGroups).toHaveLength(1);
+    expect(doc.defaultShapeStyle).toBeDefined();
+
+    const calc = calculateNative(doc);
+    const errors = calc.updates.filter(u => u.cache?.kind === 'error');
+    expect(errors).toEqual([]);
+
+    const saved = await saveNativePackage(doc);
+    const reloaded = await loadNativePackage(saved);
+    expect(sameAuthoredWorkbook(reloaded, doc)).toBe(true);
   });
 });
