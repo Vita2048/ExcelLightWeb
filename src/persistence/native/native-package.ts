@@ -340,7 +340,7 @@ function readDocument(
   }
 
   const workbookRoot = requireObject(workbook, 'workbook.json');
-  rejectUnknown(workbookRoot, 'workbookId', 'sheets', 'names', 'pivots', 'charts', 'media', 'drawings', 'protection', 'theme', 'customTableStyles', 'customCellStyles', 'defaultTableStyle', 'defaultFontFamily', 'defaultFontSize');
+  rejectUnknown(workbookRoot, 'workbookId', 'sheets', 'names', 'pivots', 'charts', 'media', 'drawings', 'protection', 'theme', 'customTableStyles', 'customCellStyles', 'defaultTableStyle', 'defaultShapeStyle', 'defaultFontFamily', 'defaultFontSize');
 
   if (requireGuid(requireProperty(workbookRoot, 'workbookId'), 'workbookId') !== workbookId) {
     throw new PackageException('Workbook id does not match the manifest.');
@@ -466,6 +466,14 @@ function readDocument(
     isValidTableStyle(workbookRoot.defaultTableStyle, customTableStyles)
     ? (workbookRoot.defaultTableStyle as TableStyleId)
     : undefined;
+  const rawDefaultShape = workbookRoot.defaultShapeStyle;
+  const defaultShapeStyle = rawDefaultShape && typeof rawDefaultShape === 'object' &&
+    (rawDefaultShape as Record<string, unknown>).fill && typeof (rawDefaultShape as Record<string, unknown>).fill === 'object' &&
+    (rawDefaultShape as Record<string, unknown>).outline && typeof (rawDefaultShape as Record<string, unknown>).outline === 'object' &&
+    typeof (rawDefaultShape as Record<string, unknown>).textColorRgb === 'string' &&
+    /^[0-9A-Fa-f]{6}$/u.test((rawDefaultShape as Record<string, unknown>).textColorRgb as string)
+    ? (rawDefaultShape as import('../../core/drawing').DefaultShapeStyle)
+    : undefined;
   const defaultFontFamily = typeof workbookRoot.defaultFontFamily === 'string' &&
     workbookRoot.defaultFontFamily.trim().length > 0 &&
     workbookRoot.defaultFontFamily.length <= 100 &&
@@ -494,6 +502,7 @@ function readDocument(
     ...(customTableStyles && customTableStyles.length > 0 ? { customTableStyles } : {}),
     ...(customCellStyles && customCellStyles.length > 0 ? { customCellStyles } : {}),
     ...(defaultTableStyle !== undefined ? { defaultTableStyle } : {}),
+    ...(defaultShapeStyle !== undefined ? { defaultShapeStyle } : {}),
     ...(defaultFontFamily !== undefined ? { defaultFontFamily } : {}),
     ...(defaultFontSize !== undefined ? { defaultFontSize } : {}),
   };
@@ -2716,6 +2725,9 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
     }
     if (owned.defaultTableStyle !== undefined) {
       workbookObj.defaultTableStyle = owned.defaultTableStyle;
+    }
+    if (owned.defaultShapeStyle !== undefined) {
+      workbookObj.defaultShapeStyle = owned.defaultShapeStyle;
     }
     if (owned.defaultFontFamily !== undefined) {
       workbookObj.defaultFontFamily = owned.defaultFontFamily;

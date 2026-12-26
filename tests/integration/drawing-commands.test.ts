@@ -14,6 +14,7 @@ import {
   replacePictureMedia,
   resetPicture,
   setAllDrawingsHidden,
+  setDefaultShapeStyle,
   setPictureInCell,
   setShapePictureFill,
   stepShapesFontSize,
@@ -39,6 +40,8 @@ import {
 import { applyStyleToTextRange, stepFontSizeInTextRange, updateTextPreservingRuns } from '../../src/core/shape-text-runs';
 import { newWorkbook, type CellDocument, type WorkbookDocument } from '../../src/core/workbook';
 import { sameAuthoredWorkbook } from '../../src/core/workbook-delta';
+import { writeXlsx } from '../../src/persistence/xlsx/xlsx-export';
+import { importXlsx } from '../../src/persistence/xlsx/xlsx-import';
 import { loadNativePackage, saveNativePackage } from '../../src/persistence/native/native-package';
 import { inspectXlsxExport } from '../../src/persistence/xlsx/xlsx-export';
 import { exchangeCodes } from '../../src/persistence/xlsx/xlsx-report';
@@ -949,5 +952,36 @@ describe('drawing commands, structural edits, native .exlt media persistence, an
       { text: 'La', style: { fontSize: 24 } },
       { text: 'rge', style: { fontSize: 22 } },
     ]);
+  });
+
+  it('persists defaultShapeStyle with Undo/Redo in .exlt v1 and OOXML xl/theme/theme1.xml', async () => {
+    const { doc, makeId } = buildWorkbook();
+    const session = new WorkbookSession(doc, { makeId });
+    const style = {
+      fill: { kind: 'solid' as const, colorRgb: 'ED7D31' },
+      outline: { colorRgb: 'AE5A21', width: 2, dash: 'dash' as const },
+      textColorRgb: 'FFFFFF',
+      textStyle: { colorRgb: 'FFFFFF', fontSize: 14, bold: true },
+      opacity: 0.85,
+    };
+
+    session.execute(setDefaultShapeStyle(session.capture(), style));
+    expect(session.active.defaultShapeStyle).toEqual(style);
+
+    session.undo();
+    expect(session.active.defaultShapeStyle).toBeUndefined();
+    session.redo();
+    expect(session.active.defaultShapeStyle).toEqual(style);
+
+    // Native .exlt round-trip
+    const exltBlob = await saveNativePackage(session.active);
+    const exltLoaded = await loadNativePackage(exltBlob);
+    expect(exltLoaded.defaultShapeStyle).toEqual(style);
+
+    // OOXML .xlsx round-trip via xl/theme/theme1.xml <a:objectDefaults><a:spDef>
+    const { blob: xlsxBlob } = await writeXlsx(session.active);
+    const { document: xlsxLoaded, report } = await importXlsx(xlsxBlob, { makeId });
+    expect(report.has('drawings')).toBe(false);
+    expect(xlsxLoaded.defaultShapeStyle).toEqual(style);
   });
 });

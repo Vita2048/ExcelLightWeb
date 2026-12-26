@@ -665,7 +665,7 @@ export async function writeXlsx(document: WorkbookDocument): Promise<XlsxExport>
     await writer.add('xl/workbook.xml', new TextReader(workbookXml(document, wbRels.pivotCacheRels)));
     await writer.add('xl/_rels/workbook.xml.rels', new TextReader(wbRels.xml));
     await writer.add('xl/styles.xml', new TextReader(styles.toXml()));
-    await writer.add('xl/theme/theme1.xml', new TextReader(writeWorkbookThemeXml(document.theme)));
+    await writer.add('xl/theme/theme1.xml', new TextReader(writeWorkbookThemeXml(document.theme, document.defaultShapeStyle)));
     if (hasSharedStrings) await writer.add('xl/sharedStrings.xml', new TextReader(strings.xml));
     if (exportState.hasDynamicArrays) await writer.add('xl/metadata.xml', new TextReader(writeDynamicArrayMetadataXml()));
     for (const tablePart of tablesExport.allTables) {

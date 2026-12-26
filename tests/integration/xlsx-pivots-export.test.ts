@@ -49,7 +49,7 @@ describe('XLSX export parity: Live PivotTables & PivotCaches', () => {
         name: 'SalesTable',
         area: { sheetId, row: 1, column: 1, rows: 4, columns: 4 },
         isTable: true,
-        design: { style: 'Blue', headerRow: true, totalRow: false, filterButton: true },
+        design: { style: 'TableStyleMedium2', headerRow: true, totalRow: false, filterButton: true },
       }],
     };
     const tableId = doc.names[0]!.id;
@@ -67,7 +67,7 @@ describe('XLSX export parity: Live PivotTables & PivotCaches', () => {
       reportLayout: 'tabular',
       subtotals: 'bottom',
       grandTotals: { rows: true, columns: false },
-      style: 'Green',
+      style: 'PivotStyleMedium7',
       styleOptions: { rowHeaders: true, columnHeaders: true, bandedRows: true, bandedColumns: false },
     }, makeId));
 

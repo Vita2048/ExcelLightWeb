@@ -1,5 +1,5 @@
 {
-  "workbookSha256": "ce64744b8a44d8118a6330db0d88247213ce36a0325231057b1414b107476dd2",
+  "workbookSha256": "c8afc0401a1e61077705d41f7abb482248c76581352e319bd88af88327f00824",
   "snapshotUtc": "2026-07-01T00:00:00Z",
   "targetCell": "Dashboard!P9",
   "dashboardCells": {
@@ -9,7 +9,7 @@
     "resolutionP90Hours": "K6"
   },
   "derivation": "Independently calculated from Tickets input cells using the Breached, Rate and P90 rules in SlaShowcaseChecks.cs. The initial dashboard values also match the saved caches.",
-  "tolerance": 1e-09,
+  "tolerance": 1e-9,
   "scenarios": [
     {
       "p2TargetHours": 4,

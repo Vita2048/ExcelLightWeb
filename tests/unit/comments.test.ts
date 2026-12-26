@@ -156,7 +156,7 @@ describe('cell comment core model', () => {
       isTable: true,
       area: { sheetId, row: 3, column: 1, rows: 4, columns: 2 },
       design: {
-        style: 'Neutral',
+        style: 'TableStyleMedium1',
         headerRow: true,
         totalRow: false,
         filterButton,

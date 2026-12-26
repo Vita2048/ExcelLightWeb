@@ -51,8 +51,8 @@ describe('Excel Table Styles parity', () => {
       expect(normalizeOoxmlTableStyle(spec.id.toLowerCase())).toBe(spec.id);
     }
     expect(isValidTableStyle('None')).toBe(true);
-    expect(isValidTableStyle('Blue')).toBe(true);
-    expect(isValidTableStyle('Neutral')).toBe(true);
+    expect(isValidTableStyle('Blue')).toBe(false);
+    expect(isValidTableStyle('Neutral')).toBe(false);
     expect(isValidTableStyle('TableStyleMedium99')).toBe(false);
     expect(normalizeOoxmlTableStyle('none')).toBe('None');
   });

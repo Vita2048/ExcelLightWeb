@@ -74,7 +74,7 @@ describe('formula range highlights', () => {
           name: 'Orders',
           isTable: true,
           area: { sheetId: sheet1.id, row: 1, column: 1, rows: 3, columns: 3 },
-          design: { headerRow: true, totalRow: false, style: 'Neutral' as const },
+          design: { headerRow: true, totalRow: false, style: 'TableStyleMedium1' as const },
         },
       ],
     };

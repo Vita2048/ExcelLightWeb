@@ -43,14 +43,7 @@ function mapTableStyleToOoxml(
   if (style.startsWith('CustomTableStyle_')) {
     return customTableStyles?.find(s => s.id === style)?.name ?? 'TableStyleMedium2';
   }
-  switch (style) {
-    case 'Neutral': return 'TableStyleMedium1';
-    case 'Blue': return 'TableStyleMedium2';
-    case 'Orange': return 'TableStyleMedium3';
-    case 'Purple': return 'TableStyleMedium6';
-    case 'Green': return 'TableStyleMedium7';
-    default: return 'TableStyleMedium2';
-  }
+  return 'TableStyleMedium2';
 }
 
 function formatExtentRef(area: CellExtent): string {

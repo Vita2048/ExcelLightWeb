@@ -47,7 +47,7 @@ function salesWorkbook(): WorkbookDocument {
       name: 'Sales',
       isTable: true,
       area: { sheetId: 's1', row: 1, column: 1, rows: 4, columns: 4 },
-      design: { style: 'Blue', headerRow: true, totalRow: true },
+      design: { style: 'TableStyleMedium2', headerRow: true, totalRow: true },
     }],
   });
 }

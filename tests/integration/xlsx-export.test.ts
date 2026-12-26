@@ -50,7 +50,7 @@ it('reports stable ids, omitted metadata, dimensions, stale caches and missing c
       {
         id: makeId(), name: 'SalesTable',
         area: { sheetId, row: 1, column: 1, rows: 2, columns: 2 },
-        isTable: true, design: { style: 'Blue', headerRow: true, totalRow: false }, headerLabels: ['A', 'B'],
+        isTable: true, design: { style: 'TableStyleMedium2', headerRow: true, totalRow: false }, headerLabels: ['A', 'B'],
       },
     ],
   };

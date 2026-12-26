@@ -1,4 +1,5 @@
 import type { CustomCellStyle } from './cell-styles';
+import type { DefaultShapeStyle } from './drawing';
 import type { CustomTableStyle, TableStyleId } from './table-style';
 
 export const documentLimits = Object.freeze({
@@ -310,6 +311,7 @@ export interface WorkbookDocument {
   readonly customTableStyles?: readonly CustomTableStyle[];
   readonly customCellStyles?: readonly CustomCellStyle[];
   readonly defaultTableStyle?: TableStyleId;
+  readonly defaultShapeStyle?: DefaultShapeStyle;
   readonly defaultFontFamily?: string;
   readonly defaultFontSize?: number;
 }

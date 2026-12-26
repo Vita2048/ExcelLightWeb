@@ -231,6 +231,15 @@ export interface ShapeObject {
   readonly hidden?: boolean;
 }
 
+export interface DefaultShapeStyle {
+  readonly fill: DrawingFillStyle;
+  readonly outline: DrawingBorderStyle;
+  readonly textColorRgb: string;
+  readonly textStyle?: DrawingTextStyle;
+  readonly opacity?: number;
+  readonly effects?: PictureEffects;
+}
+
 export interface ConnectorPoint {
   readonly x: number;
   readonly y: number;

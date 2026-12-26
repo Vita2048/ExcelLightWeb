@@ -44,45 +44,6 @@ const excelPivotStyleByLower = new Map<string, ExcelPivotStyleId>(
   excelPivotStyles.map(spec => [spec.id.toLowerCase(), spec.id]),
 );
 
-const legacyPivotPalettes: Readonly<Record<string, ResolvedPivotStylePalette>> = {
-  Blue: {
-    headerFill: '1E4471',
-    rowHeaderFill: '1A3B63',
-    subtotalFill: '1A3B63',
-    totalFill: '163150',
-    bandFill: '1A2634',
-    accentBorder: '4F81BD',
-    filterFill: '1C2836',
-  },
-  Green: {
-    headerFill: '214E36',
-    rowHeaderFill: '1C422E',
-    subtotalFill: '1C422E',
-    totalFill: '173826',
-    bandFill: '192920',
-    accentBorder: '548235',
-    filterFill: '1B2A21',
-  },
-  Orange: {
-    headerFill: '693714',
-    rowHeaderFill: '5A2F11',
-    subtotalFill: '5A2F11',
-    totalFill: '4B270E',
-    bandFill: '2D2018',
-    accentBorder: 'C65911',
-    filterFill: '2E2118',
-  },
-  Purple: {
-    headerFill: '462D66',
-    rowHeaderFill: '3C2658',
-    subtotalFill: '3C2658',
-    totalFill: '32204A',
-    bandFill: '251E30',
-    accentBorder: '8064A2',
-    filterFill: '261F31',
-  },
-};
-
 export interface ResolvedPivotStylePalette {
   readonly headerFill?: string;
   readonly headerText?: string;
@@ -151,8 +112,6 @@ export function resolvePivotStylePalette(
   theme?: WorkbookTheme,
   customStyles?: readonly CustomTableStyle[],
 ): ResolvedPivotStylePalette {
-  const legacy = legacyPivotPalettes[styleId];
-  if (legacy) return legacy;
   if (styleId === 'None') return {};
 
   const match = /^PivotStyle(Light|Medium|Dark)(\d+)$/u.exec(styleId);

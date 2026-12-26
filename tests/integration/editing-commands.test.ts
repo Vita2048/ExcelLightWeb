@@ -647,7 +647,7 @@ describe('Sprint 1.3 Paste Special', () => {
     // Copy Table header cell A5 (Blue table header style) and Paste All + All except borders outside table
     const tableHeaderClip = captureClipboard(s.capture(), range(5, 1), false);
     s.execute(pasteBlock(s.capture(), range(10, 1), tableHeaderClip, 'all', makeId));
-    expect(find(10, 1)).toMatchObject({ content: text('Header1'), style: { fillRgb: '4F81BD', textRgb: 'F5F5F5', bold: true } });
+    expect(find(10, 1)).toMatchObject({ content: text('Header1'), style: { fillRgb: '4472C4', textRgb: 'FFFFFF', bold: true } });
 
     set({
       target: at(11, 1),

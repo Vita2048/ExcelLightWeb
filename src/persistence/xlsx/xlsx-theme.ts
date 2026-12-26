@@ -1,3 +1,5 @@
+import type { Element } from '@xmldom/xmldom';
+import type { DefaultShapeStyle, DrawingBorderStyle, DrawingFillStyle, DrawingLineDash, DrawingTextStyle } from '../../core/drawing';
 import {
   builtInColorPalettes,
   builtInEffectPresets,
@@ -110,14 +112,179 @@ const clrSchemeXmlOrder = [
   'hlink', 'folHlink',
 ] as const;
 
+const emuPerPt = 12_700;
+
+const dashToOoxml: Readonly<Record<DrawingLineDash, string>> = {
+  solid: 'solid',
+  roundDot: 'sysDot',
+  squareDot: 'dot',
+  dash: 'dash',
+  dashDot: 'dashDot',
+  longDash: 'lgDash',
+  longDashDot: 'lgDashDot',
+  longDashDotDot: 'lgDashDotDot',
+};
+
+const ooxmlToDash: Readonly<Record<string, DrawingLineDash>> = {
+  solid: 'solid',
+  dash: 'dash',
+  dot: 'squareDot',
+  sysdot: 'roundDot',
+  sysdash: 'dash',
+  dashdot: 'dashDot',
+  sysdashdot: 'dashDot',
+  lgdash: 'longDash',
+  lgdashdot: 'longDashDot',
+  lgdashdotdot: 'longDashDotDot',
+};
+
+const schemeSlotIndex: Readonly<Record<string, number>> = {
+  lt1: 0, dk1: 1, lt2: 2, dk2: 3,
+  accent1: 4, accent2: 5, accent3: 6, accent4: 7, accent5: 8, accent6: 9,
+  hlink: 10, folhlink: 11, tx1: 1, bg1: 0, tx2: 3, bg2: 2,
+};
+
+function resolveThemeColorEl(el: Element | undefined, themeColors?: readonly string[]): string | undefined {
+  if (!el) return undefined;
+  const srgb = firstChild(el, 'srgbClr');
+  if (srgb) return parseRgbHex(attr(srgb, 'val'));
+  const scheme = firstChild(el, 'schemeClr');
+  if (scheme && themeColors) {
+    const val = (attr(scheme, 'val') ?? '').toLowerCase();
+    const idx = schemeSlotIndex[val];
+    if (idx !== undefined) return parseRgbHex(themeColors[idx]);
+  }
+  return undefined;
+}
+
+/**
+ * Parses `<a:objectDefaults><a:spDef>` from `xl/theme/theme1.xml` into a `DefaultShapeStyle`.
+ */
+export function readDefaultShapeStyle(
+  themeBytes: Uint8Array | undefined,
+  themeColors?: readonly string[],
+): DefaultShapeStyle | undefined {
+  if (!themeBytes) return undefined;
+  let root;
+  try {
+    root = parseXmlPart(themeBytes, 'The XLSX theme part').root;
+  } catch {
+    return undefined;
+  }
+  const objectDefaults = firstChild(root, 'objectDefaults');
+  const spDef = objectDefaults ? firstChild(objectDefaults, 'spDef') : undefined;
+  if (!spDef) return undefined;
+  const spPr = firstChild(spDef, 'spPr');
+  if (!spPr) return undefined;
+
+  let fill: DrawingFillStyle = { kind: 'none' };
+  let opacity: number | undefined;
+  const solidFill = firstChild(spPr, 'solidFill');
+  if (solidFill) {
+    const colorRgb = resolveThemeColorEl(solidFill, themeColors);
+    if (colorRgb) fill = { kind: 'solid', colorRgb };
+    const srgbOrScheme = firstChild(solidFill, 'srgbClr') ?? firstChild(solidFill, 'schemeClr');
+    const alphaEl = srgbOrScheme ? firstChild(srgbOrScheme, 'alpha') : undefined;
+    const alphaVal = Number(attr(alphaEl, 'val') ?? '');
+    if (Number.isFinite(alphaVal) && alphaVal >= 0 && alphaVal < 100_000) {
+      opacity = Math.round((alphaVal / 100_000) * 1000) / 1000;
+    }
+  } else if (firstChild(spPr, 'noFill')) {
+    fill = { kind: 'none' };
+  }
+
+  let outline: DrawingBorderStyle = {};
+  const ln = firstChild(spPr, 'ln');
+  if (ln) {
+    const wRaw = Number(attr(ln, 'w') ?? '');
+    const width = Number.isFinite(wRaw) && wRaw > 0 ? Math.round((wRaw / emuPerPt) * 100) / 100 : undefined;
+    const lnSolid = firstChild(ln, 'solidFill');
+    const colorRgb = lnSolid ? resolveThemeColorEl(lnSolid, themeColors) : undefined;
+    const dashRaw = (attr(firstChild(ln, 'prstDash'), 'val') ?? '').toLowerCase();
+    const dash = ooxmlToDash[dashRaw];
+    outline = {
+      ...(colorRgb && { colorRgb }),
+      ...(width !== undefined && { width }),
+      ...(dash && { dash }),
+    };
+  }
+
+  let textColorRgb = 'FFFFFF';
+  let textStyleDraft: Partial<DrawingTextStyle> | undefined;
+  const lstStyle = firstChild(spDef, 'lstStyle');
+  const lvl1 = lstStyle ? firstChild(lstStyle, 'lvl1pPr') : undefined;
+  const defRPr = lvl1 ? firstChild(lvl1, 'defRPr') : undefined;
+  if (defRPr) {
+    const txtColor = resolveThemeColorEl(firstChild(defRPr, 'solidFill'), themeColors);
+    if (txtColor) textColorRgb = txtColor;
+    const szRaw = Number(attr(defRPr, 'sz') ?? '');
+    const fontSize = Number.isFinite(szRaw) && szRaw > 0 ? szRaw / 100 : undefined;
+    const bold = attr(defRPr, 'b') === '1' || attr(defRPr, 'b') === 'true' ? true : undefined;
+    const italic = attr(defRPr, 'i') === '1' || attr(defRPr, 'i') === 'true' ? true : undefined;
+    const fontFamily = attr(firstChild(defRPr, 'latin'), 'typeface')?.trim() || undefined;
+    if (txtColor || fontSize !== undefined || bold || italic || fontFamily) {
+      textStyleDraft = {
+        ...(txtColor && { colorRgb: txtColor }),
+        ...(fontSize !== undefined && { fontSize }),
+        ...(bold && { bold }),
+        ...(italic && { italic }),
+        ...(fontFamily && { fontFamily }),
+      };
+    }
+  }
+
+  return {
+    fill,
+    outline,
+    textColorRgb,
+    ...(textStyleDraft && { textStyle: textStyleDraft }),
+    ...(opacity !== undefined && { opacity }),
+  };
+}
+
 /**
  * Serializes a `WorkbookTheme` to a valid ECMA-376 `xl/theme/theme1.xml` part.
  */
-export function writeWorkbookThemeXml(theme: WorkbookTheme = defaultWorkbookTheme): string {
+export function writeWorkbookThemeXml(
+  theme: WorkbookTheme = defaultWorkbookTheme,
+  defaultShapeStyle?: DefaultShapeStyle,
+): string {
   const c = theme.colors;
   const f = theme.fonts;
   const presetLabel = theme.effectsName ?? builtInEffectPresets.find(p => p.id === theme.effects)?.label ?? 'Office';
   const clrSchemeXml = clrSchemeXmlOrder.map(slot => colorSlotXml(slot, c[slot])).join('');
+  let objectDefaultsXml = '<a:objectDefaults/>';
+  if (defaultShapeStyle) {
+    const alphaXml = defaultShapeStyle.opacity !== undefined && defaultShapeStyle.opacity < 1
+      ? `<a:alpha val="${Math.round(Math.max(0, Math.min(1, defaultShapeStyle.opacity)) * 100_000)}"/>`
+      : '';
+    const fillXml = defaultShapeStyle.fill.kind === 'none'
+      ? '<a:noFill/>'
+      : `<a:solidFill><a:srgbClr val="${escapeAttribute((defaultShapeStyle.fill.colorRgb ?? '4472C4').toUpperCase())}">${alphaXml}</a:srgbClr></a:solidFill>`;
+    const widthEmu = Math.round((defaultShapeStyle.outline.width ?? 1.25) * emuPerPt);
+    const lnFillXml = defaultShapeStyle.outline.colorRgb
+      ? `<a:solidFill><a:srgbClr val="${escapeAttribute(defaultShapeStyle.outline.colorRgb.toUpperCase())}"/></a:solidFill>`
+      : '<a:noFill/>';
+    const dashXml = defaultShapeStyle.outline.dash
+      ? `<a:prstDash val="${dashToOoxml[defaultShapeStyle.outline.dash] ?? 'solid'}"/>`
+      : '';
+    const ts = defaultShapeStyle.textStyle;
+    const rPrAttrs = [
+      ...(ts?.fontSize !== undefined ? [`sz="${Math.round(ts.fontSize * 100)}"`] : []),
+      ...(ts?.bold ? ['b="1"'] : []),
+      ...(ts?.italic ? ['i="1"'] : []),
+    ];
+    const rPrAttrStr = rPrAttrs.length > 0 ? ' ' + rPrAttrs.join(' ') : '';
+    const latinXml = ts?.fontFamily ? `<a:latin typeface="${escapeAttribute(ts.fontFamily)}"/>` : '';
+    const txtHex = (ts?.colorRgb ?? defaultShapeStyle.textColorRgb).toUpperCase();
+    objectDefaultsXml =
+      '<a:objectDefaults><a:spDef>' +
+      `<a:spPr>${fillXml}<a:ln w="${widthEmu}">${lnFillXml}${dashXml}</a:ln></a:spPr>` +
+      '<a:bodyPr/>' +
+      `<a:lstStyle><a:lvl1pPr><a:defRPr${rPrAttrStr}><a:solidFill><a:srgbClr val="${escapeAttribute(txtHex)}"/></a:solidFill>${latinXml}</a:defRPr></a:lvl1pPr></a:lstStyle>` +
+      '<a:style><a:lnRef idx="0"><a:scrgbClr r="0" g="0" b="0"/></a:lnRef><a:fillRef idx="0"><a:scrgbClr r="0" g="0" b="0"/></a:fillRef><a:effectRef idx="0"><a:scrgbClr r="0" g="0" b="0"/></a:effectRef><a:fontRef idx="minor"><a:schemeClr val="tx1"/></a:fontRef></a:style>' +
+      '</a:spDef></a:objectDefaults>';
+  }
 
   return (
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
@@ -151,7 +318,7 @@ export function writeWorkbookThemeXml(theme: WorkbookTheme = defaultWorkbookThem
     '</a:bgFillStyleLst>' +
     '</a:fmtScheme>' +
     '</a:themeElements>' +
-    '<a:objectDefaults/><a:extraClrSchemeLst/>' +
+    `${objectDefaultsXml}<a:extraClrSchemeLst/>` +
     '</a:theme>'
   );
 }

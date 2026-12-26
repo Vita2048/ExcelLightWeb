@@ -3,15 +3,15 @@ import { formatCellValue } from './formats/cell-format';
 import { DocumentError, findCell, resolvedCellStyle, type CellExtent, type Coordinate, type SheetDocument, type TableDesign, type WorkbookDocument, type WorkbookName } from './workbook';
 import { ordinalNameKey } from './workbook-validation';
 
-export const tableStyles = ['Blue', 'Green', 'Orange', 'Purple'] as const;
+export const tableStyles = ['TableStyleMedium2', 'TableStyleMedium7', 'TableStyleMedium3', 'TableStyleMedium6'] as const;
 export const newTableDesign: Readonly<Required<TableDesign>> = Object.freeze({
-  style: 'Blue', headerRow: true, totalRow: false, firstColumn: false, lastColumn: false,
+  style: 'TableStyleMedium2', headerRow: true, totalRow: false, firstColumn: false, lastColumn: false,
   bandedRows: true, bandedColumns: false, filterButton: true,
 });
 
 export function tableDesign(name: WorkbookName): Required<TableDesign> {
   const design = name.design;
-  return { ...newTableDesign, style: 'Neutral', ...design,
+  return { ...newTableDesign, ...design,
     bandedRows: design?.bandedRows ?? true, bandedColumns: design?.bandedColumns ?? false,
     firstColumn: design?.firstColumn ?? false, lastColumn: design?.lastColumn ?? false,
     filterButton: design?.filterButton ?? true };

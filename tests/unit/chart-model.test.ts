@@ -240,7 +240,7 @@ describe('chart model and data resolution', () => {
         name: 'SalesTable',
         isTable: true,
         area: { sheetId, row: 1, column: 1, rows: 4, columns: 2 },
-        design: { style: 'Blue', headerRow: true, totalRow: true },
+        design: { style: 'TableStyleMedium2', headerRow: true, totalRow: true },
       }],
     };
     const chart = baseChart(makeId, sheetId, {
@@ -335,7 +335,7 @@ describe('chart model and data resolution', () => {
         reportLayout: 'compact',
         subtotals: 'top',
         grandTotals: { rows: true, columns: true },
-        style: 'Blue',
+        style: 'TableStyleMedium2',
         styleOptions: { rowHeaders: true, columnHeaders: true, bandedRows: false, bandedColumns: false },
       }],
     };

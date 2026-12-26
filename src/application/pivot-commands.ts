@@ -226,7 +226,7 @@ export function createPivotTable(
     showFieldHeaders: input.showFieldHeaders ?? true,
     ...(input.emptyCellText !== undefined && input.emptyCellText !== '' && { emptyCellText: input.emptyCellText }),
     ...(input.autoFitColumns !== undefined && { autoFitColumns: input.autoFitColumns }),
-    style: input.style ?? 'Blue',
+    style: input.style ?? 'PivotStyleMedium16',
     styleOptions: input.styleOptions ?? {
       rowHeaders: true,
       columnHeaders: true,

@@ -135,7 +135,7 @@ export const pivotShowValuesAsModes: readonly PivotShowValuesAs[] = [
 
 export const pivotReportLayouts: readonly PivotReportLayout[] = ['compact', 'outline', 'tabular'];
 export const pivotSubtotalPositions: readonly PivotSubtotalPosition[] = ['top', 'bottom', 'off'];
-export const pivotStyles: readonly PivotStyleId[] = ['Blue', 'Green', 'Orange', 'Purple'];
+export const pivotStyles: readonly PivotStyleId[] = ['PivotStyleMedium16', 'PivotStyleMedium7', 'PivotStyleMedium3', 'PivotStyleMedium6'];
 
 export function defaultPivotValueLabel(fieldName: string, aggregation: PivotAggregation): string {
   return `${aggregationLabels[aggregation]} ${fieldName}`;

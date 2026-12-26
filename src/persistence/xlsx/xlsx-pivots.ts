@@ -50,13 +50,6 @@ export interface WorkbookPivotsExport {
   readonly hasUnexportablePivots: boolean;
 }
 
-const ooxmlPivotStyleMap: Readonly<Record<string, string>> = {
-  Blue: 'PivotStyleMedium9',
-  Green: 'PivotStyleMedium7',
-  Orange: 'PivotStyleMedium3',
-  Purple: 'PivotStyleMedium6',
-};
-
 function toOoxmlPivotStyleName(
   style: PivotStyleId,
   customTableStyles?: readonly CustomTableStyle[],
@@ -64,13 +57,11 @@ function toOoxmlPivotStyleName(
   if (style === 'None') return undefined;
   if (/^PivotStyle(Light|Medium|Dark)\d+$/u.test(style)) return style;
   if (style.startsWith('CustomTableStyle_')) {
-    return customTableStyles?.find(s => s.id === style)?.name ?? 'PivotStyleMedium9';
+    return customTableStyles?.find(s => s.id === style)?.name ?? 'PivotStyleMedium16';
   }
-  const mapped = ooxmlPivotStyleMap[style];
-  if (mapped) return mapped;
   const match = /^TableStyle(Light|Medium|Dark)(\d+)$/.exec(style);
   if (match) return `PivotStyle${match[1]}${match[2]}`;
-  return 'PivotStyleMedium9';
+  return 'PivotStyleMedium16';
 }
 
 const ooxmlAggregationMap: Readonly<Record<PivotAggregation, string>> = {

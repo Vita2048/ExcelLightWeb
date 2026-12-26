@@ -46,7 +46,7 @@ import { readProtectedRanges, readSheetProtection, readWorkbookProtection } from
 import { readSheetSparklines } from './xlsx-sparklines';
 import { readOoxmlRichText, readStyles, type OoxmlRichText } from './xlsx-styles';
 import { readThemeColors } from './xlsx-colors';
-import { readWorkbookTheme } from './xlsx-theme';
+import { readDefaultShapeStyle, readWorkbookTheme } from './xlsx-theme';
 import {
   attr, childElements, firstChild, isTruthyAttribute, parseInvariantNumber, parseXmlPart,
   relationshipNamespace, textOf,
@@ -1024,10 +1024,10 @@ function mapOoxmlTableStyle(
   if (custom) return custom.id;
   const exact = normalizeOoxmlTableStyle(trimmed);
   if (exact) return exact;
-  if (/(?:light1|medium1|dark1|neutral|grey|gray)$/iu.test(styleName)) return 'Neutral';
-  if (/green|olive|accent6|(?:light|medium|dark)(?:7|14|21)$/iu.test(styleName)) return 'Green';
-  if (/orange|gold|amber|brown|accent[24]|(?:light|medium|dark)(?:3|5|10|12|17|19)$/iu.test(styleName)) return 'Orange';
-  if (/purple|violet|magenta|accent5|(?:light|medium|dark)(?:6|13|20)$/iu.test(styleName)) return 'Purple';
+  if (/(?:light1|medium1|dark1|neutral|grey|gray)$/iu.test(styleName)) return 'TableStyleMedium1';
+  if (/green|olive|accent6|(?:light|medium|dark)(?:7|14|21)$/iu.test(styleName)) return 'TableStyleMedium7';
+  if (/orange|gold|amber|brown|accent[24]|(?:light|medium|dark)(?:3|5|10|12|17|19)$/iu.test(styleName)) return 'TableStyleMedium3';
+  if (/purple|violet|magenta|accent5|(?:light|medium|dark)(?:6|13|20)$/iu.test(styleName)) return 'TableStyleMedium6';
   return 'TableStyleMedium2';
 }
 
@@ -1036,15 +1036,15 @@ function mapOoxmlPivotStyle(
   customTableStyles?: readonly CustomTableStyle[],
 ): PivotStyleId {
   const trimmed = styleName.trim();
-  if (!trimmed) return 'Blue';
+  if (!trimmed) return 'PivotStyleMedium16';
   const custom = customTableStyles?.find(s => s.name.toLowerCase() === trimmed.toLowerCase());
   if (custom) return custom.id;
   const exact = normalizeOoxmlPivotStyle(trimmed);
   if (exact) return exact;
-  if (/green|olive|accent6|(?:light|medium|dark)(?:7|14|21)$/iu.test(styleName)) return 'Green';
-  if (/orange|gold|amber|brown|accent[24]|(?:light|medium|dark)(?:3|5|10|12|17|19)$/iu.test(styleName)) return 'Orange';
-  if (/purple|violet|magenta|accent5|(?:light|medium|dark)(?:6|13|20)$/iu.test(styleName)) return 'Purple';
-  return 'Blue';
+  if (/green|olive|accent6|(?:light|medium|dark)(?:7|14|21)$/iu.test(styleName)) return 'PivotStyleMedium7';
+  if (/orange|gold|amber|brown|accent[24]|(?:light|medium|dark)(?:3|5|10|12|17|19)$/iu.test(styleName)) return 'PivotStyleMedium3';
+  if (/purple|violet|magenta|accent5|(?:light|medium|dark)(?:6|13|20)$/iu.test(styleName)) return 'PivotStyleMedium6';
+  return 'PivotStyleMedium16';
 }
 
 interface ParsedSheetMeta {
@@ -1667,6 +1667,7 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
   const themeBytes = parts.get((themeTarget ?? 'xl/theme/theme1.xml').toLowerCase());
   const themeColors = readThemeColors(themeBytes);
   const workbookTheme = readWorkbookTheme(themeBytes);
+  const defaultShapeStyle = readDefaultShapeStyle(themeBytes, themeColors);
   const styles = readStyles(parts.get('xl/styles.xml'), report, themeColors);
   const shared = readSharedStrings(parts.get('xl/sharedstrings.xml'), report, themeColors, styles.indexedPalette);
   const sheetMetas: ParsedSheetMeta[] = [];
@@ -1803,6 +1804,7 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
       ...(workbookTheme ? { theme: workbookTheme } : {}),
       ...(styles.customTableStyles?.length ? { customTableStyles: styles.customTableStyles } : {}),
       ...(styles.defaultTableStyle !== undefined ? { defaultTableStyle: styles.defaultTableStyle } : {}),
+      ...(defaultShapeStyle ? { defaultShapeStyle } : {}),
       ...(styles.customCellStyles?.length ? { customCellStyles: styles.customCellStyles } : {}),
     },
     report,

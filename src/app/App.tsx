@@ -268,6 +268,7 @@ import {
   updateShapeText,
   type CompressPictureUpdate,
   type ConnectorPatch,
+  setDefaultShapeStyle,
   type DrawingMetaPatch,
   type DrawingReorderAction,
   type DrawingTextStylePatch,
@@ -608,14 +609,6 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     readonly end: number;
   } | undefined>(undefined);
   const [pendingDrawTool, setPendingDrawTool] = useState<ShapeGalleryItem | undefined>(undefined);
-  const [defaultShapeStyle, setDefaultShapeStyle] = useState<{
-    readonly fill: import('../core/drawing').DrawingFillStyle;
-    readonly outline: import('../core/drawing').DrawingBorderStyle;
-    readonly textColorRgb: string;
-    readonly textStyle?: import('../core/drawing').DrawingTextStyle;
-    readonly opacity?: number;
-    readonly effects?: import('../core/drawing').PictureEffects;
-  } | undefined>(undefined);
   const [selectObjectsMode, setSelectObjectsMode] = useState(false);
   const [selectionPaneOpen, setSelectionPaneOpen] = useState(false);
   const [autoEditDrawingId, setAutoEditDrawingId] = useState<DocumentId | undefined>(undefined);
@@ -1553,7 +1546,6 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     setLastUngroupedRefs([]);
     setDrawingCropMode(false);
     setPendingDrawTool(undefined);
-    setDefaultShapeStyle(undefined);
     setSelectObjectsMode(false);
     setSelectionPaneOpen(false);
     setAutoEditDrawingId(undefined);
@@ -3547,6 +3539,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     setPendingDrawTool(undefined);
     if (!editing.commit()) return;
     const basis = session.capture();
+    const defaultShapeStyle = basis.document.defaultShapeStyle;
     const command = tool.kind === 'connector'
       ? insertConnector(basis, {
         routing: tool.routing ?? 'straight',
@@ -3586,14 +3579,16 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   function handleSetDefaultShapeFromDrawing(drawingId: DocumentId) {
     const target = (session.active.drawings ?? []).find(d => d.id === drawingId);
     if (!target || target.kind !== 'shape') return;
-    setDefaultShapeStyle({
+    if (!editing.commit()) return;
+    const basis = session.capture();
+    applyStructure(basis, setDefaultShapeStyle(basis, {
       fill: target.fill ?? { kind: 'none' },
       outline: target.outline ?? {},
       textColorRgb: target.textStyle?.colorRgb ?? 'FFFFFF',
       ...(target.textStyle ? { textStyle: target.textStyle } : {}),
       ...(target.opacity !== undefined ? { opacity: target.opacity } : {}),
       ...(target.effects ? { effects: target.effects } : {}),
-    });
+    }), undefined, true);
   }
 
   function handleUpdateShapeText(drawingId: DocumentId, text: string) {
@@ -8530,7 +8525,11 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         selectionPaneOpen,
         editPointsActive: Boolean(editPointsDrawingId && activeShapeForRibbon?.id === editPointsDrawingId),
         ...(pendingDrawTool && { activeShapeToolId: pendingDrawTool.id }),
-        onSetDefaultShapeStyle: setDefaultShapeStyle,
+        onSetDefaultShapeStyle: style => {
+          if (!editing.commit()) return;
+          const basis = session.capture();
+          applyStructure(basis, setDefaultShapeStyle(basis, style), undefined, true);
+        },
         ...shapeRibbonCallbacks,
       };
     }

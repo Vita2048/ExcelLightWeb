@@ -90,7 +90,7 @@ function buildSampleWorkbook(): WorkbookDocument {
         name: 'Orders',
         isTable: true,
         area: { sheetId: sheet1.id, row: 1, column: 5, rows: 2, columns: 2 },
-        design: { headerRow: true, totalRow: false, style: 'Blue' },
+        design: { headerRow: true, totalRow: false, style: 'TableStyleMedium2' },
       },
     ],
   };

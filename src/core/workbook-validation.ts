@@ -2300,6 +2300,16 @@ export function validateWorkbook(document: WorkbookDocument): void {
   if (document.defaultTableStyle !== undefined) {
     requireDocument(isValidTableStyle(document.defaultTableStyle, document.customTableStyles), 'Invalid default table style.');
   }
+  if (document.defaultShapeStyle !== undefined) {
+    const ds = document.defaultShapeStyle;
+    requireDocument(Boolean(ds && typeof ds === 'object'), 'Invalid default shape style.');
+    requireDocument(Boolean(ds.fill && typeof ds.fill === 'object'), 'Invalid default shape fill.');
+    requireDocument(Boolean(ds.outline && typeof ds.outline === 'object'), 'Invalid default shape outline.');
+    requireDocument(typeof ds.textColorRgb === 'string' && /^[0-9A-Fa-f]{6}$/u.test(ds.textColorRgb), 'Invalid default shape text color.');
+    if (ds.opacity !== undefined) {
+      requireDocument(typeof ds.opacity === 'number' && Number.isFinite(ds.opacity) && ds.opacity >= 0 && ds.opacity <= 1, 'Invalid default shape opacity.');
+    }
+  }
   if (document.defaultFontFamily !== undefined) {
     requireDocument(typeof document.defaultFontFamily === 'string' && isFontFamily(document.defaultFontFamily), 'Invalid default font family.');
   }

@@ -72,7 +72,7 @@ describe('XLSX export parity: Excel Tables & User Defined Names', () => {
           area: { sheetId, row: 6, column: 1, rows: 1, columns: 2 },
           isTable: true,
           design: {
-            style: 'Orange',
+            style: 'TableStyleMedium3',
             headerRow: false,
             totalRow: false,
             filterButton: false,
@@ -243,7 +243,7 @@ describe('XLSX export parity: Excel Tables & User Defined Names', () => {
         name: 'Orders',
         area: { sheetId, row: 1, column: 1, rows: 2, columns: 4 },
         isTable: true,
-        design: { style: 'Blue', headerRow: true, totalRow: false, filterButton: true },
+        design: { style: 'TableStyleMedium2', headerRow: true, totalRow: false, filterButton: true },
       }],
     };
 

@@ -42,13 +42,8 @@ function toFallbackTableStyleId(styleId: PivotStyleId): TableStyleId {
   return 'TableStyleMedium2';
 }
 
-function legacyMatchesExcel(pivotStyle: PivotStyleId, excelId: ExcelPivotStyleId): boolean {
+function matchesPivotStyle(pivotStyle: PivotStyleId, excelId: ExcelPivotStyleId): boolean {
   if (pivotStyle === excelId) return true;
-  if (pivotStyle === 'Neutral' && excelId === 'PivotStyleMedium1') return true;
-  if (pivotStyle === 'Blue' && excelId === 'PivotStyleMedium9') return true;
-  if (pivotStyle === 'Orange' && excelId === 'PivotStyleMedium3') return true;
-  if (pivotStyle === 'Purple' && excelId === 'PivotStyleMedium6') return true;
-  if (pivotStyle === 'Green' && excelId === 'PivotStyleMedium7') return true;
   const tbl = /^TableStyle(Light|Medium|Dark)(\d+)$/u.exec(pivotStyle);
   if (tbl && `PivotStyle${tbl[1]}${tbl[2]}` === excelId) return true;
   return false;
@@ -204,7 +199,7 @@ export function PivotDesignRibbon({
   }
 
   function renderStyleButton(spec: PivotStyleSpec, role: 'option' | 'menuitemradio' = 'option') {
-    const selected = legacyMatchesExcel(pivot.style, spec.id);
+    const selected = matchesPivotStyle(pivot.style, spec.id);
     return (
       <button
         key={spec.id}

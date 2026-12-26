@@ -160,7 +160,7 @@ describe('NativePackage round-trip', () => {
         Name: 'LegacyTable',
         Area: { SheetId: sheetId, Row: 1, Column: 1, Rows: 3, Columns: 2 },
         IsTable: true,
-        Design: { Style: 'Blue', HeaderRow: false, TotalRow: false },
+        Design: { Style: 'TableStyleMedium2', HeaderRow: false, TotalRow: false },
         HeaderLabels: [],
       }],
       sheets: [{ id: sheetId, name: 'Sheet1' }],

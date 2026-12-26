@@ -2,8 +2,6 @@ import { applyThemeTint, defaultWorkbookTheme, type WorkbookTheme } from './them
 import type { CellFill, CellStyle, Coordinate, WorkbookName } from './workbook';
 import { extentContains, tableDesign } from './workbook-names';
 
-export type LegacyTableStyleId = 'Neutral' | 'Blue' | 'Green' | 'Orange' | 'Purple';
-
 export const tableStyleElementKeys = [
   'wholeTable',
   'firstColumnStripe',
@@ -65,7 +63,7 @@ export type ExcelTableStyleId =
   | `TableStyleMedium${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 | 28}`
   | `TableStyleDark${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11}`;
 
-export type TableStyleId = ExcelTableStyleId | CustomTableStyleId | 'None' | LegacyTableStyleId;
+export type TableStyleId = ExcelTableStyleId | CustomTableStyleId | 'None';
 
 export type TableStyleCategory = 'Light' | 'Medium' | 'Dark';
 
@@ -93,36 +91,6 @@ export interface ResolvedTableStylePalette {
   readonly frameSideColumns?: boolean;
   readonly dividerColor?: string;
 }
-
-export const tablePalettes = {
-  Blue: {
-    strong: Object.freeze<CellStyle>({ fillRgb: '4F81BD', textRgb: 'F5F5F5', bold: true }),
-    band: Object.freeze<CellStyle>({ fillRgb: 'B8CCE4', textRgb: '172B4D', bold: false }),
-    plain: Object.freeze<CellStyle>({ fillRgb: 'DCE6F1', textRgb: '172B4D', bold: false }),
-  },
-  Green: {
-    strong: Object.freeze<CellStyle>({ fillRgb: '548235', textRgb: 'F5F5F5', bold: true }),
-    band: Object.freeze<CellStyle>({ fillRgb: 'C6DFB2', textRgb: '172B4D', bold: false }),
-    plain: Object.freeze<CellStyle>({ fillRgb: 'E2EFDA', textRgb: '172B4D', bold: false }),
-  },
-  Orange: {
-    strong: Object.freeze<CellStyle>({ fillRgb: 'C65911', textRgb: 'F5F5F5', bold: true }),
-    band: Object.freeze<CellStyle>({ fillRgb: 'F8CBAD', textRgb: '172B4D', bold: false }),
-    plain: Object.freeze<CellStyle>({ fillRgb: 'FCE4D6', textRgb: '172B4D', bold: false }),
-  },
-  Purple: {
-    strong: Object.freeze<CellStyle>({ fillRgb: '8064A2', textRgb: 'F5F5F5', bold: true }),
-    band: Object.freeze<CellStyle>({ fillRgb: 'CCC0DA', textRgb: '172B4D', bold: false }),
-    plain: Object.freeze<CellStyle>({ fillRgb: 'E4DFEC', textRgb: '172B4D', bold: false }),
-  },
-  Neutral: {
-    strong: Object.freeze<CellStyle>({ fillRgb: '303844', textRgb: 'F5F5F5', bold: true }),
-    strongBody: Object.freeze<CellStyle>({ fillRgb: '23262B', textRgb: 'F5F5F5', bold: true }),
-    strongBand: Object.freeze<CellStyle>({ fillRgb: '2A3037', textRgb: 'F5F5F5', bold: true }),
-    band: Object.freeze<CellStyle>({ fillRgb: '2A3037', textRgb: 'F5F5F5', bold: false }),
-    plain: Object.freeze<CellStyle>({ fillRgb: '23262B', textRgb: 'F5F5F5', bold: false }),
-  },
-} as const;
 
 const styleColorNames = ['Black', 'Accent 1', 'Accent 2', 'Accent 3', 'Accent 4', 'Accent 5', 'Accent 6'] as const;
 
@@ -153,8 +121,6 @@ const excelTableStyleByLower = new Map<string, ExcelTableStyleId>(
   excelTableStyles.map(s => [s.id.toLowerCase(), s.id]),
 );
 
-const legacyStyleIds = new Set<string>(['Neutral', 'Blue', 'Green', 'Orange', 'Purple']);
-
 const customStyleIdPattern = /^CustomTableStyle_[A-Za-z0-9_-]{1,64}$/u;
 
 export function isValidTableStyle(
@@ -162,7 +128,7 @@ export function isValidTableStyle(
   customStyles?: readonly CustomTableStyle[],
 ): value is TableStyleId {
   if (typeof value !== 'string') return false;
-  if (value === 'None' || legacyStyleIds.has(value)) return true;
+  if (value === 'None') return true;
   if (excelTableStyleByLower.get(value.toLowerCase()) === value) return true;
   if (customStyleIdPattern.test(value)) {
     return customStyles ? customStyles.some(s => s.id === value) : true;
@@ -246,56 +212,6 @@ export function resolveTableStylePalette(
       ...(borderRgb ? { borderRgb } : {}),
       hasInnerGrid: Boolean(whole?.borderInner || band?.borderInner),
       hasHeaderTopBottom: Boolean(hdr?.borderOuter),
-    };
-  }
-
-  // Legacy aliases
-  if (style === 'Neutral') {
-    return {
-      headerFill: '303844',
-      headerText: 'F5F5F5',
-      totalFill: '303844',
-      totalText: 'F5F5F5',
-      bandFill: '2A3037',
-      plainFill: '23262B',
-      bodyText: 'F5F5F5',
-      strongFill: '2A3037',
-      strongText: 'F5F5F5',
-    };
-  }
-  if (style === 'Blue' || style === 'Green' || style === 'Orange' || style === 'Purple') {
-    if (!theme) {
-      const legacy = tablePalettes[style];
-      return {
-        headerFill: legacy.strong.fillRgb!,
-        headerText: legacy.strong.textRgb ?? 'F5F5F5',
-        totalFill: legacy.strong.fillRgb!,
-        totalText: legacy.strong.textRgb ?? 'F5F5F5',
-        bandFill: legacy.band.fillRgb!,
-        plainFill: legacy.plain.fillRgb!,
-        bodyText: legacy.plain.textRgb ?? '172B4D',
-        strongFill: legacy.strong.fillRgb!,
-        strongText: legacy.strong.textRgb ?? 'F5F5F5',
-      };
-    }
-    const accent =
-      style === 'Orange' ? c.accent2
-      : style === 'Green' ? c.accent6
-      : style === 'Purple' ? c.accent5
-      : c.accent1;
-    const band = applyThemeTint(accent, 0.6);
-    const plain = applyThemeTint(accent, 0.8);
-    const hdrText = contrastTextRgb(accent);
-    return {
-      headerFill: accent,
-      headerText: hdrText,
-      totalFill: accent,
-      totalText: hdrText,
-      bandFill: band,
-      plainFill: plain,
-      bodyText: '172B4D',
-      strongFill: accent,
-      strongText: hdrText,
     };
   }
 
@@ -623,18 +539,6 @@ export function effectiveCellStyle(
   }
 
   if (!style) {
-    if (design.style === 'Neutral') {
-      const palette = tablePalettes.Neutral;
-      if (header || total) return palette.strong;
-      if (strong) return stripedRow ? palette.strongBand : palette.strongBody;
-      return stripedRow ? palette.band : palette.plain;
-    }
-    if (design.style === 'Blue' || design.style === 'Green' || design.style === 'Orange' || design.style === 'Purple') {
-      if (!theme) {
-        const palette = tablePalettes[design.style];
-        return strong ? palette.strong : striped ? palette.band : palette.plain;
-      }
-    }
     const p = resolveTableStylePalette(design.style, theme, customStyles);
     if (header) return { ...(p.headerFill ? { fillRgb: p.headerFill } : {}), textRgb: p.headerText, bold: true };
     if (total) return { ...(p.totalFill ? { fillRgb: p.totalFill } : {}), textRgb: p.totalText, bold: true };
@@ -644,13 +548,8 @@ export function effectiveCellStyle(
   }
 
   const p = resolveTableStylePalette(design.style, theme, customStyles);
-  const isNeutral = design.style === 'Neutral';
-  const fill = isNeutral
-    ? (header || total ? p.headerFill : stripedRow ? p.bandFill : p.plainFill)
-    : (header ? p.headerFill : total ? p.totalFill : strong ? p.strongFill : striped ? p.bandFill : p.plainFill);
-  const defaultText = isNeutral
-    ? p.bodyText
-    : (header ? p.headerText : total ? p.totalText : strong ? p.strongText : p.bodyText);
+  const fill = header ? p.headerFill : total ? p.totalFill : strong ? p.strongFill : striped ? p.bandFill : p.plainFill;
+  const defaultText = header ? p.headerText : total ? p.totalText : strong ? p.strongText : p.bodyText;
 
   const fillRgb = style.fillRgb ?? (style.fillDetails ? undefined : fill);
   const textRgb = style.textRgb ?? defaultText;

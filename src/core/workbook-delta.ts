@@ -44,6 +44,7 @@ export function sameAuthoredWorkbook(left: WorkbookDocument, right: WorkbookDocu
       !equalDto(left.customTableStyles ?? [], right.customTableStyles ?? []) ||
       !equalDto(left.customCellStyles ?? [], right.customCellStyles ?? []) ||
       left.defaultTableStyle !== right.defaultTableStyle ||
+      !equalDto(left.defaultShapeStyle, right.defaultShapeStyle) ||
       left.defaultFontFamily !== right.defaultFontFamily ||
       left.defaultFontSize !== right.defaultFontSize ||
       left.sheets.length !== right.sheets.length) return false;
@@ -277,6 +278,7 @@ export function diffWorkbook(before: WorkbookDocument, after: WorkbookDocument):
       !equalDto(before.customTableStyles ?? [], after.customTableStyles ?? []) ||
       !equalDto(before.customCellStyles ?? [], after.customCellStyles ?? []) ||
       before.defaultTableStyle !== after.defaultTableStyle ||
+      !equalDto(before.defaultShapeStyle, after.defaultShapeStyle) ||
       before.defaultFontFamily !== after.defaultFontFamily ||
       before.defaultFontSize !== after.defaultFontSize ||
       before.sheets.length !== after.sheets.length ||
@@ -292,6 +294,7 @@ export function diffWorkbook(before: WorkbookDocument, after: WorkbookDocument):
         equalDto(before.customTableStyles ?? [], after.customTableStyles ?? []) &&
         equalDto(before.customCellStyles ?? [], after.customCellStyles ?? []) &&
         before.defaultTableStyle === after.defaultTableStyle &&
+        equalDto(before.defaultShapeStyle, after.defaultShapeStyle) &&
         before.defaultFontFamily === after.defaultFontFamily &&
         before.defaultFontSize === after.defaultFontSize &&
         before.sheets.length === after.sheets.length) {

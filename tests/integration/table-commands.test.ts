@@ -129,7 +129,7 @@ describe('workbook names and tables', () => {
     expect(calculateNative(session.active).updates.find(update => update.target.row === 5 && update.target.column === 2)?.cache)
       .toEqual({ kind: 'number', value: 60 });
     const withTotal = session.active;
-    session.execute(changeTableDesign(session.capture(), id, { headerRow: false, style: 'Purple' }, makeId));
+    session.execute(changeTableDesign(session.capture(), id, { headerRow: false, style: 'TableStyleMedium6' }, makeId));
     expect(session.active.names[0]?.headerLabels).toEqual(['Kind', 'Amount']);
     expect(session.active.names[0]?.area.row).toBe(2);
     expect(session.active.sheets[0]?.filter).toBeUndefined();
@@ -164,8 +164,8 @@ describe('workbook names and tables', () => {
     const tables = session.active.names;
     expect(effectiveCellStyle(styled.style, { row: 1, column: 1 }, tables)?.fillRgb).toBe('FFFFFF');
     expect(effectiveCellStyle(styled.style, { row: 1, column: 1 }, tables)?.textRgb).toBe('112233');
-    expect(effectiveCellStyle(undefined, { row: 1, column: 2 }, tables)?.fillRgb).toBe('4F81BD');
-    expect(effectiveCellStyle({ bold: true }, { row: 2, column: 2 }, tables)?.fillRgb).toBe('DCE6F1');
+    expect(effectiveCellStyle(undefined, { row: 1, column: 2 }, tables)?.fillRgb).toBe('4472C4');
+    expect(effectiveCellStyle({ bold: true }, { row: 2, column: 2 }, tables)?.fillRgb).toBe('FFFFFF');
     expect(effectiveCellStyle({ fillDetails: { pattern: 'none' } }, { row: 2, column: 1 }, tables)?.fillRgb).toBeUndefined();
 
     const basis = session.capture();

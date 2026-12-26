@@ -260,7 +260,7 @@ export function deleteName(basis: WorkbookSnapshot, id: string): StructureComman
 
 export function createTable(basis: WorkbookSnapshot, entry: WorkbookName, hasHeaders: boolean, makeId: IdFactory): StructureCommand {
   let { document } = basis;
-  let table: WorkbookName = { ...entry, isTable: true, design: { ...tableDesign(entry), style: entry.design?.style ?? 'Blue',
+  let table: WorkbookName = { ...entry, isTable: true, design: { ...tableDesign(entry), style: entry.design?.style ?? 'TableStyleMedium2',
     headerRow: true, totalRow: false } };
   const { area } = table;
   const sheet = checkTableSpace(document, table);

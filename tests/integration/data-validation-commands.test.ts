@@ -170,7 +170,7 @@ describe('data validation commands, edit enforcement, rewrites & .exlt v1 persis
       name: 'Scores',
       area: { sheetId, row: 1, column: 1, rows: 3, columns: 2 },
       isTable: true,
-      design: { style: 'Blue', headerRow: true, totalRow: false },
+      design: { style: 'TableStyleMedium2', headerRow: true, totalRow: false },
       headerLabels: ['Name', 'Score'],
     }, true, makeId));
     const tableId = session.active.names[0]!.id;

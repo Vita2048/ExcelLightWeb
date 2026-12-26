@@ -30,7 +30,7 @@ function fixtureWorkbook(): WorkbookDocument {
         name: 'Orders',
         isTable: true,
         area: { sheetId: sheet.id, row: 1, column: 1, rows: 5, columns: 4 },
-        design: { headerRow: true, totalRow: false, style: 'Neutral' },
+        design: { headerRow: true, totalRow: false, style: 'TableStyleMedium1' },
       },
     ],
   };

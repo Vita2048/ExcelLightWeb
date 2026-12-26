@@ -12,6 +12,7 @@ import {
   pruneUnreferencedMedia,
   type ConnectorObject,
   type ConnectorPoint,
+  type DefaultShapeStyle,
   type DrawingBorderStyle,
   type DrawingFillStyle,
   type DrawingHyperlink,
@@ -1795,5 +1796,20 @@ export function setShapePictureFill(
     kind: 'structure',
     label: 'Shape Picture Fill',
     document: replaceDrawingsAndMedia(currentDoc, currentDoc.drawings ?? [], nextMedia),
+  };
+}
+
+export function setDefaultShapeStyle(
+  basis: WorkbookSnapshot,
+  style: DefaultShapeStyle | undefined,
+): StructureCommand {
+  const { defaultShapeStyle: _prev, ...rest } = basis.document;
+  return {
+    kind: 'structure',
+    label: 'Set Default Shape Style',
+    document: {
+      ...rest,
+      ...(style !== undefined ? { defaultShapeStyle: style } : {}),
+    },
   };
 }

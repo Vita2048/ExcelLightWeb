@@ -34,16 +34,6 @@ interface TableDesignRibbonProps {
 
 const inlinePageSize = 7;
 
-function legacyMatchesExcel(designStyle: TableStyleId, excelId: TableStyleId): boolean {
-  if (designStyle === excelId) return true;
-  if (designStyle === 'Neutral' && excelId === 'TableStyleMedium1') return true;
-  if (designStyle === 'Blue' && excelId === 'TableStyleMedium2') return true;
-  if (designStyle === 'Orange' && excelId === 'TableStyleMedium3') return true;
-  if (designStyle === 'Purple' && excelId === 'TableStyleMedium6') return true;
-  if (designStyle === 'Green' && excelId === 'TableStyleMedium7') return true;
-  return false;
-}
-
 export function NewTableStyleIcon() {
   return (
     <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
@@ -294,7 +284,7 @@ export function TableDesignRibbon({
   }
 
   function renderStyleButton(spec: TableStyleSpec, role?: 'menuitemradio') {
-    const selected = legacyMatchesExcel(design.style, spec.id);
+    const selected = design.style === spec.id;
     return (
       <button
         key={spec.id}

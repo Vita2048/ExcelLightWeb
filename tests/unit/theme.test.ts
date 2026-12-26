@@ -60,12 +60,12 @@ describe('Workbook themes and live re-theming', () => {
       name: 'Orders',
       isTable: true,
       area: { sheetId: 'sheet-1', row: 1, column: 1, rows: 4, columns: 2 },
-      design: { style: 'Blue' as const, headerRow: true, totalRow: false, bandedRows: true, bandedColumns: false, firstColumn: false, lastColumn: false, filterButton: true },
+      design: { style: 'TableStyleMedium2' as const, headerRow: true, totalRow: false, bandedRows: true, bandedColumns: false, firstColumn: false, lastColumn: false, filterButton: true },
     };
     const header = effectiveCellStyle(undefined, { row: 1, column: 1 }, [blueTable], berlin);
     expect(header?.fillRgb).toBe('F09415');
     const banded = effectiveCellStyle(undefined, { row: 3, column: 1 }, [blueTable], berlin);
-    expect(banded?.fillRgb).toBe(applyThemeTint('F09415', 0.6));
+    expect(banded?.fillRgb).toBe(applyThemeTint('F09415', 0.8));
   });
 
   it('applies positive and negative OOXML HLS tints accurately', () => {
