@@ -13,6 +13,7 @@ import type { CellDocument, CellStyle, TableDesign, WorkbookName } from '../../c
 import { ordinalNameKey } from '../../core/workbook-validation';
 import type { NumberFormatChange } from '../../application/number-format-command';
 import { positionRibbonPopup, RibbonFlyout, RibbonGlyph } from './RibbonFlyout';
+import { RibbonLargeSplitButton } from './RibbonControls';
 import { AlignmentRibbon } from '../formatting/AlignmentRibbon';
 import type { AlignmentAction, MergeMode } from '../../application/alignment-commands';
 import { BorderRibbon, type BorderRibbonProps } from '../formatting/BorderRibbon';
@@ -51,6 +52,7 @@ import { DataSortFilterRibbon, SortFilterHomeMenu, type FilterCommands } from '.
 import { OutlineRibbon, type OutlineRibbonProps } from '../data/OutlineRibbon';
 import { ReviewCommentsRibbon, type ReviewCommentsRibbonProps } from '../comments/ReviewCommentsRibbon';
 import { ReviewProtectRibbon, type ReviewProtectRibbonProps } from '../protection/ReviewProtectRibbon';
+import { ReviewInkRibbon, type ReviewInkRibbonProps } from '../draw/ReviewInkRibbon';
 import type { SheetProtection } from '../../core/protection';
 
 const families = ['File', 'Home', 'Insert', 'Draw', 'Page Layout', 'Formulas', 'Data', 'Review', 'View'] as const;
@@ -181,6 +183,7 @@ interface RibbonProps {
   };
   readonly comments?: ReviewCommentsRibbonProps;
   readonly protection?: ReviewProtectRibbonProps;
+  readonly reviewInk?: ReviewInkRibbonProps;
   readonly sheetProtection?: SheetProtection | undefined;
   readonly auditing?: FormulaAuditingRibbonProps;
 }
@@ -424,7 +427,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
   onCalculationMode, onCalculate, pythonOpen, onPython, recentFunctions, onInsertFunction, onOpenInsertFunctionDialog, cell, getCell, style = cell?.style, fontMixed, defaultFontFamily, defaultFontSize, onNumberFormat, onAppearance, onStepFontSize, onAppearanceError, onFormatDialog, painter, onPainter, borders, conditionalFormatting,
   activeTable, onTableRename, onTableResize, onTableChangeDesign, customTableStyles, customCellStyles, defaultTableStyle, onApplyAndClearStyle, onOpenNewTableStyle, onOpenNewCellStyle, onModifyCustomStyle, onDuplicateTableStyle, onDeleteCustomStyle, onSetDefaultTableStyle, onFormatAsTable, onApplyCellStyle, onModifyCellStyle, onDuplicateCellStyle, onDeleteCustomCellStyle, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onInsertPictureFile, onSelectShapeTool, activeShapeToolId, onRecommendedCharts, onAllCharts, onInsertSparkline, onInsertHyperlink, sparklineRibbon, headerFooterRibbon, chartRibbon, pictureRibbon, shapeRibbon, drawRibbon, pageLayout, onExitDrawTab, selectionPaneOpen, onToggleSelectionPane, selectObjectsMode, onToggleSelectObjects, pivotRibbon,
   definedNames, activeSheetId, onNameManagerClick, onDefineNameClick, onApplyNamesClick, onUseInFormula, onPasteNamesClick, onCreateFromSelectionClick,
-  filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter, onFlashFill, onRemoveDuplicates, onTextToColumns, outline, onFind, onReplace, dataValidation, comments, protection, sheetProtection, auditing }: RibbonProps) {
+  filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter, onFlashFill, onRemoveDuplicates, onTextToColumns, outline, onFind, onReplace, dataValidation, comments, protection, reviewInk, sheetProtection, auditing }: RibbonProps) {
   const [active, setActive] = useState<string>('Home');
   const [trackedTableId, setTrackedTableId] = useState<string | undefined>(undefined);
   const [knownTables, setKnownTables] = useState<ReadonlySet<string>>(() => new Set());
@@ -509,10 +512,14 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
     }
     return [...byKey.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
   }, [definedNames, activeSheetId]);
-  const currentId = activeTable?.id;
-  const currentPivotId = pivotRibbon?.pivot.id;
+  const hasFloatingContext = Boolean(chartRibbon || pictureRibbon || shapeRibbon);
+  const effectiveActiveTable = hasFloatingContext ? undefined : activeTable;
+  const effectivePivotRibbon = hasFloatingContext ? undefined : pivotRibbon;
+  const effectiveSparklineRibbon = hasFloatingContext ? undefined : sparklineRibbon;
+  const currentId = effectiveActiveTable?.id;
+  const currentPivotId = effectivePivotRibbon?.pivot.id;
   const currentChartId = chartRibbon?.chart.id;
-  const currentSparklineId = sparklineRibbon?.group.id;
+  const currentSparklineId = effectiveSparklineRibbon?.group.id;
   const currentHeaderFooter = headerFooterRibbon !== undefined;
   const currentPictureId = pictureRibbon?.picture.id;
   const currentShapeId = shapeRibbon?.primaryId ?? shapeRibbon?.primaryDrawing?.id ?? shapeRibbon?.activeInk?.id;
@@ -646,12 +653,12 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
 
   const tabList: readonly string[] = [
     ...families,
-    ...(activeTable ? ['Table Design'] : []),
-    ...(pivotRibbon ? ['PivotTable Analyze', 'Design'] : []),
+    ...(effectiveActiveTable ? ['Table Design'] : []),
+    ...(effectivePivotRibbon ? ['PivotTable Analyze', 'Design'] : []),
     ...(chartRibbon ? ['Chart Design', 'Format'] : []),
     ...(pictureRibbon ? ['Picture Format'] : []),
     ...(shapeRibbon ? ['Shape Format'] : []),
-    ...(sparklineRibbon ? ['Sparkline'] : []),
+    ...(effectiveSparklineRibbon ? ['Sparkline'] : []),
     ...(headerFooterRibbon ? ['Header & Footer'] : []),
   ];
 
@@ -839,7 +846,15 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
           ) : name === 'Design' && pivotRibbon ? (
             <PivotDesignRibbon
               pivot={pivotRibbon.pivot}
+              theme={pageLayout?.themes?.theme}
+              customTableStyles={customTableStyles}
+              defaultTableStyle={defaultTableStyle}
               onUpdateLayout={pivotRibbon.onUpdateLayout}
+              onModifyCustomStyle={onModifyCustomStyle}
+              onDuplicateTableStyle={onDuplicateTableStyle}
+              onDeleteCustomStyle={onDeleteCustomStyle}
+              onSetDefaultTableStyle={onSetDefaultTableStyle}
+              onFocusGrid={onFocusGrid}
             />
           ) : name === 'Chart Design' && chartRibbon ? (
             <ChartDesignRibbon
@@ -990,7 +1005,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
             </fieldset>
             <fieldset>
               <legend>Window</legend>
-              <RibbonFlyout label="Freeze Panes" icon="Freeze Panes" large items={[
+              <RibbonFlyout label="Freeze Panes" captionLines={['Freeze', 'Panes']} icon="Freeze Panes" large items={[
                 frozen ? { label: 'Unfreeze Panes', icon: 'Freeze Panes', select: () => onFreeze('none') } :
                   { label: 'Freeze Panes', icon: 'Freeze Panes', select: () => onFreeze('panes') },
                 { label: 'Freeze Top Row', icon: 'Freeze Panes', select: () => onFreeze('topRow') },
@@ -1064,7 +1079,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
               <SortFilterHomeMenu filter={filter} onSort={onSort} onToggleFilter={onToggleFilter}
                 onClearFilter={onClearFilter} onReapplyFilter={onReapplyFilter}
                 sortDisabled={!canSort} filterToggleDisabled={isSheetProtected} filterUseDisabled={!canAutoFilter} />
-              <RibbonFlyout label="Find & Select" caption={<>Find &amp;<br />Select</>} icon="Find & Select" large items={[
+              <RibbonFlyout label="Find & Select" captionLines={['Find &', 'Select']} icon="Find & Select" large items={[
                 { label: 'Find...', icon: 'Find...', select: onFind },
                 { label: 'Replace...', icon: 'Replace...', select: onReplace },
                 { label: 'Select Objects', divider: true, iconNode: <SelectObjectsMenuItemIcon />, checked: Boolean(selectObjectsMode), disabled: !canObjects, select: () => onToggleSelectObjects?.() },
@@ -1083,7 +1098,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
               <AutoSum onEdit={onEdit} />
               <RibbonFlyout
                 label="Recently Used"
-                caption={<>Recently<br />Used</>}
+                captionLines={['Recently', 'Used']}
                 icon="Recently Used"
                 large
                 items={[
@@ -1095,9 +1110,10 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
                 <RibbonFlyout
                   key={category}
                   label={category}
-                  caption={category === 'Date & Time' ? <>Date &amp;<br />Time</> :
-                    category === 'Lookup & Reference' ? <>Lookup &amp;<br />Reference</> :
-                    category === 'Math & Trig' ? <>Math &amp;<br />Trig</> : category}
+                  {...(category === 'Date & Time' ? { captionLines: ['Date &', 'Time'] as const } :
+                    category === 'Lookup & Reference' ? { captionLines: ['Lookup &', 'Reference'] as const } :
+                    category === 'Math & Trig' ? { captionLines: ['Math &', 'Trig'] as const } :
+                    { caption: category })}
                   icon={category === 'Text' ? 'function:Text' : category}
                   large
                   items={[
@@ -1108,7 +1124,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
               ))}
               <RibbonFlyout
                 label="More Functions"
-                caption={<>More<br />Functions</>}
+                captionLines={['More', 'Functions']}
                 icon="More Functions"
                 large
                 items={moreLibraryCategories.map((category: FunctionLibraryCategory) => ({
@@ -1238,7 +1254,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
             </fieldset>
             <fieldset>
               <legend>Calculation</legend>
-              <RibbonFlyout label="Calculation Options" icon="Calculation Options" large items={(['automatic', 'manual'] as const).map(mode => ({
+              <RibbonFlyout label="Calculation Options" captionLines={['Calculation', 'Options']} icon="Calculation Options" large items={(['automatic', 'manual'] as const).map(mode => ({
                 label: mode === 'manual' ? 'Manual' : 'Automatic', checked: calculationMode === mode, select: () => onCalculationMode(mode),
               }))} />
               <div className="ribbon-stack">
@@ -1266,11 +1282,13 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
               <button type="button" className="ribbon-command ribbon-large" onClick={onRemoveDuplicates}>
                 <RibbonGlyph name="Remove Duplicates" size={32} />Remove<br />Duplicates
               </button>
-              <RibbonFlyout
-                label="Data Validation"
-                caption={<>Data<br />Validation</>}
+              <RibbonLargeSplitButton
+                primaryLabel="Data Validation"
                 icon="Data Validation"
-                large
+                iconSize={28}
+                onPrimaryClick={() => dataValidation?.onOpenDialog()}
+                menuLabel="Data Validation options"
+                captionLines={['Data', 'Validation']}
                 items={[
                   { label: 'Data Validation...', icon: 'Data Validation', select: () => dataValidation?.onOpenDialog() },
                   { label: 'Circle Invalid Data', icon: 'Circle Invalid Data', select: () => dataValidation?.onCircleInvalid() },
@@ -1282,6 +1300,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
           </> : name === 'Review' ? <>
             {comments && <ReviewCommentsRibbon {...comments} />}
             {protection && <ReviewProtectRibbon {...protection} />}
+            {reviewInk && <ReviewInkRibbon {...reviewInk} />}
           </> : null}
           </div>
         );

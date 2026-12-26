@@ -573,8 +573,13 @@ export function ConditionalFormattingRibbon(props: ConditionalFormattingRibbonPr
         }}
       >
         <CfMainGlyph />
-        <span className="cf-ribbon-caption">Conditional<br />Formatting</span>
-        <span className="ribbon-chevron" aria-hidden="true" />
+        <span className="ribbon-caption-two-line">
+          <span>Conditional</span>{' '}
+          <span className="ribbon-caption-last-line">
+            Formatting
+            <span className="ribbon-chevron" aria-hidden="true" />
+          </span>
+        </span>
       </button>
       {open && createPortal(
         <>

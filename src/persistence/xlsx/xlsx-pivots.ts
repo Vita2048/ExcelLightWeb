@@ -49,12 +49,20 @@ export interface WorkbookPivotsExport {
   readonly hasUnexportablePivots: boolean;
 }
 
-const ooxmlPivotStyleMap: Readonly<Record<PivotStyleId, string>> = {
+const ooxmlPivotStyleMap: Readonly<Record<string, string>> = {
   Blue: 'PivotStyleMedium9',
   Green: 'PivotStyleMedium7',
   Orange: 'PivotStyleMedium3',
   Purple: 'PivotStyleMedium6',
 };
+
+function toOoxmlPivotStyleName(style: PivotStyleId): string {
+  const mapped = ooxmlPivotStyleMap[style];
+  if (mapped) return mapped;
+  const match = /^TableStyle(Light|Medium|Dark)(\d+)$/.exec(style);
+  if (match) return `PivotStyle${match[1]}${match[2]}`;
+  return 'PivotStyleMedium9';
+}
 
 const ooxmlAggregationMap: Readonly<Record<PivotAggregation, string>> = {
   sum: 'sum',
@@ -655,7 +663,7 @@ export function buildWorkbookPivotsExport(
       defAttrs.push(`emptyCellText="${escapeAttribute(pivot.emptyCellText)}"`);
     }
 
-    const styleName = ooxmlPivotStyleMap[pivot.style] ?? 'PivotStyleMedium9';
+    const styleName = toOoxmlPivotStyleName(pivot.style);
     const styleInfoXml =
       `<pivotTableStyleInfo name="${styleName}"` +
       ` showRowHeaders="${pivot.styleOptions.rowHeaders ? '1' : '0'}"` +

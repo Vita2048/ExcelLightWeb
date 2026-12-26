@@ -294,12 +294,14 @@ interface WorksheetProps {
   readonly onOpenDrawingHyperlink?: (drawingId: DocumentId) => void;
   readonly onActivateDrawingHyperlink?: (drawingId: DocumentId) => void;
   readonly onRemoveDrawingHyperlink?: (drawingId: DocumentId) => void;
+  readonly onSetDefaultShape?: (drawingId: DocumentId) => void;
   readonly onOpenShapeFormatPane?: (
     drawingId: DocumentId,
     category: FormatShapeCategory,
     section?: FormatShapeSection,
   ) => void;
   readonly inkStrokes?: readonly InkStroke[];
+  readonly inkHidden?: boolean;
   readonly inkActiveTool?: DrawToolMode;
   readonly inkActivePenSlot?: DrawPenSlot;
   readonly selectedInkIds?: readonly DocumentId[];
@@ -3343,13 +3345,14 @@ export function Worksheet(props: WorksheetProps) {
               onOpenDrawingHyperlink={id => props.onOpenDrawingHyperlink?.(id)}
               onActivateDrawingHyperlink={id => props.onActivateDrawingHyperlink?.(id)}
               onRemoveDrawingHyperlink={id => props.onRemoveDrawingHyperlink?.(id)}
+              onSetDefaultShape={props.onSetDefaultShape}
               onOpenFormatShapePane={(id, category, section) => props.onOpenShapeFormatPane?.(id, category, section)}
               onMixedContextMenu={props.isMixedSelection ? (x, y) => setMixedContextMenu({ x, y }) : undefined}
               onDragFloatingMove={multiFloatingSelected ? handleDragFloatingMove : undefined}
               onFocusGrid={focus}
             />
           )}
-          {((props.inkActiveTool && props.inkActiveTool !== 'select') || (props.inkStrokes && props.inkStrokes.length > 0)) && props.inkActivePenSlot && (
+          {!props.inkHidden && ((props.inkActiveTool && props.inkActiveTool !== 'select') || (props.inkStrokes && props.inkStrokes.length > 0)) && props.inkActivePenSlot && (
             <InkOverlay
               strokes={props.inkStrokes ?? []}
               activeTool={props.inkActiveTool ?? 'select'}

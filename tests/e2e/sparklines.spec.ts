@@ -389,3 +389,35 @@ test('shows Edit Data menu icons, aligns Hidden & Empty labels inline, and enabl
   await selectDown(page, 'E1', 2);
   await expect(panel.getByRole('button', { name: 'Group', exact: true })).toBeDisabled();
 });
+
+test('selecting a chart while a sparkline cell is active shows only Chart Design and Format contextual tabs', async ({ page }) => {
+  await page.goto(path);
+  await expect(page.getByRole('grid')).toBeVisible();
+
+  await enter(page, 'A1', '10');
+  await enter(page, 'B1', '20');
+  await enter(page, 'A2', '15');
+  await enter(page, 'B2', '25');
+  await selectDown(page, 'E1', 1);
+  await page.getByRole('tab', { name: 'Insert', exact: true }).click();
+  await page.getByRole('button', { name: 'Line', exact: true }).click();
+  const createDialog = page.getByRole('dialog', { name: 'Create Sparklines' });
+  await createDialog.getByRole('textbox', { name: 'Data Range:' }).fill('A1:B2');
+  await createDialog.getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(page.getByRole('tab', { name: 'Sparkline', exact: true })).toBeVisible();
+
+  await go(page, 'A1');
+  await page.getByRole('tab', { name: 'Insert', exact: true }).click();
+  await page.getByRole('button', { name: 'Insert Column or Bar Chart', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Clustered Column', exact: true }).click();
+  await expect(page.getByRole('tab', { name: 'Chart Design', exact: true })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Format', exact: true })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Sparkline', exact: true })).toHaveCount(0);
+
+  await go(page, 'E1');
+  await expect(page.getByRole('tab', { name: 'Sparkline', exact: true })).toBeVisible();
+  await page.locator('.chart-frame').first().click({ position: { x: 20, y: 20 } });
+  await expect(page.getByRole('tab', { name: 'Chart Design', exact: true })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Format', exact: true })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Sparkline', exact: true })).toHaveCount(0);
+});

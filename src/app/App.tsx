@@ -320,6 +320,8 @@ import {
 } from '../core/ink';
 import {
   addInkStroke,
+  clearSheetInk,
+  clearWorkbookInk,
   duplicateInkStrokes,
   eraseInkStrokes,
   reorderInkStrokes,
@@ -329,6 +331,7 @@ import {
 } from '../application/ink-commands';
 import { defaultDrawPenSlots, type DrawPenSlot, type DrawToolMode } from '../features/draw/draw-presets';
 import type { DrawRibbonProps } from '../features/draw/DrawRibbon';
+import type { ReviewInkRibbonProps } from '../features/draw/ReviewInkRibbon';
 import {
   FormatInkPane,
   type FormatInkCategory,
@@ -605,6 +608,14 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     readonly end: number;
   } | undefined>(undefined);
   const [pendingDrawTool, setPendingDrawTool] = useState<ShapeGalleryItem | undefined>(undefined);
+  const [defaultShapeStyle, setDefaultShapeStyle] = useState<{
+    readonly fill: import('../core/drawing').DrawingFillStyle;
+    readonly outline: import('../core/drawing').DrawingBorderStyle;
+    readonly textColorRgb: string;
+    readonly textStyle?: import('../core/drawing').DrawingTextStyle;
+    readonly opacity?: number;
+    readonly effects?: import('../core/drawing').PictureEffects;
+  } | undefined>(undefined);
   const [selectObjectsMode, setSelectObjectsMode] = useState(false);
   const [selectionPaneOpen, setSelectionPaneOpen] = useState(false);
   const [autoEditDrawingId, setAutoEditDrawingId] = useState<DocumentId | undefined>(undefined);
@@ -623,6 +634,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     readonly seq?: number;
   } | undefined>(undefined);
   const [drawTool, setDrawTool] = useState<DrawToolMode>('select');
+  const [inkHidden, setInkHidden] = useState(false);
   const [penSlots, setPenSlots] = useState<readonly DrawPenSlot[]>(defaultDrawPenSlots);
   const [activePenSlotId, setActivePenSlotId] = useState<string>('pen-primary');
   const [selectedInkIds, setSelectedInkIds] = useState<readonly DocumentId[]>([]);
@@ -1541,6 +1553,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     setLastUngroupedRefs([]);
     setDrawingCropMode(false);
     setPendingDrawTool(undefined);
+    setDefaultShapeStyle(undefined);
     setSelectObjectsMode(false);
     setSelectionPaneOpen(false);
     setAutoEditDrawingId(undefined);
@@ -1552,6 +1565,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     setFormatChartPaneNav(undefined);
     setSelectedInkIds([]);
     setDrawTool('select');
+    setInkHidden(false);
     setFloatingClipboard(undefined);
     setAuditArrows([]);
     setWatchEntries([]);
@@ -3286,6 +3300,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   }
 
   function handleCommitInkStroke(points: readonly InkPoint[]) {
+    setInkHidden(false);
     runInkMutation(() => {
       addInkStroke(session, sheet.id, {
         tool: activePenSlot.tool,
@@ -3544,6 +3559,15 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       : insertShape(basis, {
         preset: tool.preset ?? 'rect',
         placement: { sheetId: sheet.id, ...placement },
+        ...(tool.preset !== 'textBox' && defaultShapeStyle ? {
+          fill: defaultShapeStyle.fill,
+          outline: defaultShapeStyle.outline,
+          textStyle: defaultShapeStyle.textStyle
+            ? { ...defaultShapeStyle.textStyle, colorRgb: defaultShapeStyle.textStyle.colorRgb ?? defaultShapeStyle.textColorRgb }
+            : { colorRgb: defaultShapeStyle.textColorRgb },
+          ...(defaultShapeStyle.opacity !== undefined ? { opacity: defaultShapeStyle.opacity } : {}),
+          ...(defaultShapeStyle.effects ? { effects: defaultShapeStyle.effects } : {}),
+        } : {}),
       }, makeId);
     const inserted = command.document.drawings?.at(-1);
     applyStructure(basis, command, undefined, true);
@@ -3557,6 +3581,19 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         setAutoEditDrawingId(inserted.id);
       }
     }
+  }
+
+  function handleSetDefaultShapeFromDrawing(drawingId: DocumentId) {
+    const target = (session.active.drawings ?? []).find(d => d.id === drawingId);
+    if (!target || target.kind !== 'shape') return;
+    setDefaultShapeStyle({
+      fill: target.fill ?? { kind: 'none' },
+      outline: target.outline ?? {},
+      textColorRgb: target.textStyle?.colorRgb ?? 'FFFFFF',
+      ...(target.textStyle ? { textStyle: target.textStyle } : {}),
+      ...(target.opacity !== undefined ? { opacity: target.opacity } : {}),
+      ...(target.effects ? { effects: target.effects } : {}),
+    });
   }
 
   function handleUpdateShapeText(drawingId: DocumentId, text: string) {
@@ -8014,6 +8051,48 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     },
   }), [sheetProtected, workbookProtected, sheet]);
 
+  const sheetHasInk = (sheet.inkStrokes?.length ?? 0) > 0;
+  const workbookHasInk = snapshot.document.sheets.some(s => (s.inkStrokes?.length ?? 0) > 0);
+  const sheetInkDeleteDisabled = !hasSheetPermission(sheet, 'objects');
+  const workbookInkDeleteDisabled = snapshot.document.sheets.some(
+    s => (s.inkStrokes?.length ?? 0) > 0 && !hasSheetPermission(s, 'objects'),
+  );
+  const reviewInkRibbonProps = useMemo<ReviewInkRibbonProps>(() => ({
+    inkHidden,
+    sheetHasInk,
+    workbookHasInk,
+    sheetDeleteDisabled: sheetInkDeleteDisabled,
+    workbookDeleteDisabled: workbookInkDeleteDisabled,
+    onToggleHideInk: () => {
+      setInkHidden(prev => {
+        const next = !prev;
+        if (next) {
+          setSelectedInkIds([]);
+          setFormatInkPane(undefined);
+          setDrawTool('select');
+        }
+        return next;
+      });
+      scheduleFocusGrid();
+    },
+    onDeleteSheetInk: () => {
+      try {
+        runInkMutation(() => clearSheetInk(session, sheet.id));
+        setSelectedInkIds([]);
+        setFormatInkPane(undefined);
+      } catch (error) { editing.reject(error); }
+      scheduleFocusGrid();
+    },
+    onDeleteWorkbookInk: () => {
+      try {
+        runInkMutation(() => clearWorkbookInk(session));
+        setSelectedInkIds([]);
+        setFormatInkPane(undefined);
+      } catch (error) { editing.reject(error); }
+      scheduleFocusGrid();
+    },
+  }), [inkHidden, sheetHasInk, workbookHasInk, sheetInkDeleteDisabled, workbookInkDeleteDisabled, sheet.id]);
+
   const pivotRibbonProps = useMemo(() => (
     activePivot
       ? {
@@ -8451,6 +8530,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         selectionPaneOpen,
         editPointsActive: Boolean(editPointsDrawingId && activeShapeForRibbon?.id === editPointsDrawingId),
         ...(pendingDrawTool && { activeShapeToolId: pendingDrawTool.id }),
+        onSetDefaultShapeStyle: setDefaultShapeStyle,
         ...shapeRibbonCallbacks,
       };
     }
@@ -8543,6 +8623,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       setPendingDrawTool(undefined);
       setSelectObjectsMode(false);
       if (tool !== 'select') {
+        setInkHidden(false);
         setSelectedInkIds([]);
         setSelectedDrawingIds([]);
         setSelectedChartIds([]);
@@ -8554,6 +8635,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       if (!slot) return;
       setPendingDrawTool(undefined);
       setSelectObjectsMode(false);
+      setInkHidden(false);
       setSelectedInkIds([]);
       setSelectedDrawingIds([]);
       setSelectedChartIds([]);
@@ -8892,6 +8974,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         dataValidation={dataValidationRibbonProps}
         comments={commentsRibbonProps}
         protection={protectionRibbonProps}
+        reviewInk={reviewInkRibbonProps}
         sheetProtection={sheet.protection}
         auditing={auditingRibbonProps}
       />
@@ -9093,11 +9176,13 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             }}
             onActivateDrawingHyperlink={id => handleActivateDrawingHyperlink(id)}
             onRemoveDrawingHyperlink={id => handleUpdateDrawingMeta(id, { hyperlink: null })}
+            onSetDefaultShape={handleSetDefaultShapeFromDrawing}
             onOpenShapeFormatPane={(id, category, section) => {
               if (!selectedDrawingSet.has(id) || selectedDrawingIds.length !== 1) handleSelectDrawing(id, false);
               handleOpenFormatShapePane(category, section);
             }}
             inkStrokes={sheetInkStrokes}
+            inkHidden={inkHidden}
             inkActiveTool={drawTool}
             inkActivePenSlot={activePenSlot}
             selectedInkIds={selectedInkIds}
@@ -9183,6 +9268,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
               locale={locale}
               rulerUnits={preferences.rulerUnits}
               separator={separator}
+              inkHidden={inkHidden}
               onSelectCell={coord => setSelection(singleSelection(coord))}
               onContextMenuCell={(x, y, coord) => openGridMenu(x, y, undefined, undefined, coord)}
               headerFooterEdit={headerFooterEdit}
@@ -9566,6 +9652,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           locale,
           rulerUnits: preferences.rulerUnits,
           separator,
+          inkHidden,
           onOrientation: orientation => {
             try {
               const basis = session.capture();

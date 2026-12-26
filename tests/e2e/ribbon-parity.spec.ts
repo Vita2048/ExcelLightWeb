@@ -294,15 +294,28 @@ test('contextual PivotTable Analyze and Design tabs appear only inside a PivotTa
   const designPanel = page.locator('.ribbon-panel:not([hidden])');
   await expect(designPanel.locator('> fieldset > legend')).toHaveText(['Layout', 'PivotTable Style Options', 'PivotTable Styles']);
   const styleOptions = designPanel.getByRole('option');
-  await expect(styleOptions).toHaveCount(4);
-  const swatchHeaders = await designPanel.locator('.table-style-swatch-header').evaluateAll(nodes =>
+  await expect(styleOptions).toHaveCount(7);
+  const swatchSvgs = await designPanel.locator('.table-style-svg').evaluateAll(nodes =>
     nodes.map(node => ({
       width: node.getBoundingClientRect().width,
       height: node.getBoundingClientRect().height,
-      bg: getComputedStyle(node).backgroundColor,
+      accent: `${node.querySelectorAll('rect')[0]?.getAttribute('stroke') ?? ''}|${node.querySelectorAll('rect')[1]?.getAttribute('fill') ?? ''}`,
     })));
-  expect(swatchHeaders.every(item => item.width >= 40 && item.height >= 8)).toBe(true);
-  expect(new Set(swatchHeaders.map(item => item.bg)).size).toBe(4);
+  expect(swatchSvgs.every(item => item.width >= 40 && item.height >= 24)).toBe(true);
+  expect(new Set(swatchSvgs.map(item => item.accent)).size).toBeGreaterThanOrEqual(4);
+
+  // Right-click a PivotTable Style swatch -> same context menu as Table Design
+  await styleOptions.nth(1).click({ button: 'right' });
+  const pivotStyleMenu = page.getByRole('menu', { name: 'PivotTable Style options', exact: true });
+  await expect(pivotStyleMenu).toBeVisible();
+  await expect(pivotStyleMenu.getByRole('menuitem', { name: 'Apply and Clear Formatting', exact: true })).toBeEnabled();
+  await expect(pivotStyleMenu.getByRole('menuitem', { name: 'Apply (and Maintain Formatting)', exact: true })).toBeEnabled();
+  await expect(pivotStyleMenu.getByRole('menuitem', { name: 'Modify...', exact: true })).toBeDisabled();
+  await expect(pivotStyleMenu.getByRole('menuitem', { name: 'Duplicate...', exact: true })).toBeEnabled();
+  await expect(pivotStyleMenu.getByRole('menuitem', { name: 'Delete', exact: true })).toBeDisabled();
+  await expect(pivotStyleMenu.getByRole('menuitem', { name: 'Set As Default', exact: true })).toBeEnabled();
+  await pivotStyleMenu.getByRole('menuitem', { name: 'Apply (and Maintain Formatting)', exact: true }).click();
+  await expect(pivotStyleMenu).toHaveCount(0);
 
   const designViolations = await page.evaluate(async () => (await (window as Window & { axe?: typeof axe }).axe!.run({
     runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] },
@@ -334,4 +347,93 @@ test('contextual PivotTable Analyze and Design tabs appear only inside a PivotTa
   await page.getByRole('button', { name: 'Table', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'OK' }).click();
   await expect(page.getByRole('tab', { name: 'Table Design', exact: true })).toHaveCSS('color', 'rgb(110, 231, 183)');
+});
+
+test('ribbon controls across all tabs clear their group legend without overlap', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(path);
+
+  const violations: {
+    tab: string;
+    group: string;
+    label: string;
+    controlBottom: number;
+    legendTop: number;
+    overlapPx: number;
+  }[] = [];
+
+  for (const tab of Object.keys(ribbon.panels)) {
+    const panel = await openTab(page, tab);
+    const tabViolations = await panel.evaluate((panelEl, tabName) => {
+      const found: {
+        tab: string;
+        group: string;
+        label: string;
+        controlBottom: number;
+        legendTop: number;
+        overlapPx: number;
+      }[] = [];
+      for (const fieldset of panelEl.querySelectorAll(':scope > fieldset')) {
+        const legend = fieldset.querySelector(':scope > legend');
+        if (!legend) continue;
+        const legendRect = legend.getBoundingClientRect();
+        if (legendRect.width <= 0 || legendRect.height <= 0) continue;
+        const groupName = (legend.textContent ?? '').trim();
+        const checked = new Set<Element>();
+        for (const child of fieldset.querySelectorAll(':scope > :not(legend):not(.ribbon-launcher)')) {
+          const candidates = [child, ...child.querySelectorAll('button:not(.ribbon-launcher)')];
+          for (const el of candidates) {
+            if (checked.has(el)) continue;
+            checked.add(el);
+            const rect = el.getBoundingClientRect();
+            if (rect.width <= 0 || rect.height <= 0) continue;
+            if (rect.bottom > legendRect.top + 0.5) {
+              const label = (
+                el.getAttribute('aria-label') ||
+                el.getAttribute('title') ||
+                el.textContent ||
+                el.tagName
+              ).trim().replace(/\s+/g, ' ');
+              found.push({
+                tab: tabName,
+                group: groupName,
+                label: label.slice(0, 60),
+                controlBottom: Math.round(rect.bottom * 10) / 10,
+                legendTop: Math.round(legendRect.top * 10) / 10,
+                overlapPx: Math.round((rect.bottom - legendRect.top) * 10) / 10,
+              });
+            }
+          }
+        }
+        const largeControls = [...fieldset.querySelectorAll(':scope > .ribbon-large, :scope > .ribbon-split-large')]
+          .map(el => ({ el, rect: el.getBoundingClientRect() }))
+          .filter(item => item.rect.width > 0 && item.rect.height > 0);
+        if (largeControls.length > 1) {
+          const ref = largeControls[0]!;
+          for (const item of largeControls.slice(1)) {
+            if (Math.abs(item.rect.top - ref.rect.top) > 1.5 || Math.abs(item.rect.bottom - ref.rect.bottom) > 1.5) {
+              const label = (
+                item.el.getAttribute('aria-label') ||
+                item.el.getAttribute('title') ||
+                item.el.textContent ||
+                item.el.tagName
+              ).trim().replace(/\s+/g, ' ');
+              found.push({
+                tab: tabName,
+                group: groupName,
+                label: `misaligned: ${label.slice(0, 48)}`,
+                controlBottom: Math.round(item.rect.bottom * 10) / 10,
+                legendTop: Math.round(ref.rect.bottom * 10) / 10,
+                overlapPx: Math.round((item.rect.bottom - ref.rect.bottom) * 10) / 10,
+              });
+            }
+          }
+        }
+      }
+      return found;
+    }, tab);
+    violations.push(...tabViolations);
+  }
+
+  expect(violations).toEqual([]);
 });

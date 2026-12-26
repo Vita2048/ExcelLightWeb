@@ -946,6 +946,7 @@ export function DrawingOverlay({
   onOpenDrawingHyperlink,
   onActivateDrawingHyperlink,
   onRemoveDrawingHyperlink,
+  onSetDefaultShape,
   onOpenFormatShapePane,
   onMixedContextMenu,
   onDragFloatingMove,
@@ -1013,6 +1014,7 @@ export function DrawingOverlay({
   readonly onOpenDrawingHyperlink?: (drawingId: DocumentId) => void;
   readonly onActivateDrawingHyperlink?: (drawingId: DocumentId) => void;
   readonly onRemoveDrawingHyperlink?: (drawingId: DocumentId) => void;
+  readonly onSetDefaultShape?: ((drawingId: DocumentId) => void) | undefined;
   readonly onOpenFormatShapePane?: (drawingId: DocumentId, category: FormatShapeCategory, section?: FormatShapeSection) => void;
   readonly onMixedContextMenu?: ((x: number, y: number) => void) | undefined;
   readonly onDragFloatingMove?: ((dx: number, dy: number, commit: boolean) => void) | undefined;
@@ -3587,6 +3589,21 @@ export function DrawingOverlay({
                   <span className="ribbon-flyout-glyph" aria-hidden="true"><DrawingContextIcon kind="altText" /></span>
                   <span className="ribbon-flyout-label">View Alt Text...</span>
                 </button>
+                {contextMenu.drawing.kind === 'shape' && onSetDefaultShape && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onMouseEnter={closeContextSubmenuImmediate}
+                    onClick={() => {
+                      const targetId = contextMenu.drawing.id;
+                      setContextMenu(undefined);
+                      onSetDefaultShape(targetId);
+                    }}
+                  >
+                    <span className="ribbon-flyout-glyph" aria-hidden="true" />
+                    <span className="ribbon-flyout-label">Set as Default Shape</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   role="menuitem"

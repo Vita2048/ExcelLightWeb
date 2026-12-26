@@ -1,3 +1,4 @@
+import type { TableStyleId } from './table-style';
 import type {
   CellExtent, CellReference, DocumentId, WorkbookDocument, WorkbookName,
 } from './workbook';
@@ -33,7 +34,7 @@ export type PivotShowValuesAs =
 
 export type PivotReportLayout = 'compact' | 'outline' | 'tabular';
 export type PivotSubtotalPosition = 'top' | 'bottom' | 'off';
-export type PivotStyleId = 'Blue' | 'Green' | 'Orange' | 'Purple';
+export type PivotStyleId = TableStyleId;
 
 export interface PivotSortRule {
   readonly direction: 'asc' | 'desc';

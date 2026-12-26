@@ -1,10 +1,11 @@
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { ChartDocument } from '../../core/chart';
 import type { WorkbookTheme } from '../../core/theme';
 import type { ChartUpdatePatch } from '../../application/chart-commands';
 import type { ResolvedChartData } from '../../charts/chart-data';
 import { chartPalettes, getPaletteColors, getSeriesColor } from '../../charts/palettes';
+import { PagerChevronIcon } from '../drawings/DrawingRibbonShared';
 import { positionRibbonPopup, RibbonFlyout, type RibbonItem } from '../shell/RibbonFlyout';
 import {
   applyChartStylePatch,
@@ -183,6 +184,46 @@ export function ChartDesignRibbon({
   onOpenMoveChart,
   onOpenFormatPane,
 }: ChartDesignRibbonProps) {
+  const stylesPerPage = 4;
+  const totalStylePages = Math.max(1, Math.ceil(chartStylePresets.length / stylesPerPage));
+  const [stylePage, setStylePage] = useState(0);
+  const [moreStylesOpen, setMoreStylesOpen] = useState(false);
+  const styleBoxRef = useRef<HTMLDivElement>(null);
+  const moreStylesBtnRef = useRef<HTMLButtonElement>(null);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
+  const moreStylesId = useId();
+  const visibleStylePresets = chartStylePresets.slice(
+    stylePage * stylesPerPage,
+    stylePage * stylesPerPage + stylesPerPage,
+  );
+
+  useLayoutEffect(() => {
+    if (!moreStylesOpen || !styleBoxRef.current || !moreMenuRef.current) return;
+    positionRibbonPopup(styleBoxRef.current, moreMenuRef.current);
+  }, [moreStylesOpen]);
+
+  useEffect(() => {
+    if (!moreStylesOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (moreMenuRef.current?.contains(target) || moreStylesBtnRef.current?.contains(target)) return;
+      setMoreStylesOpen(false);
+    };
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setMoreStylesOpen(false);
+        moreStylesBtnRef.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [moreStylesOpen]);
+
   const supported = supportedElementsForType(chart.chartType);
 
   const addElementItems: RibbonItem[] = [];
@@ -543,47 +584,134 @@ export function ChartDesignRibbon({
           theme={theme}
           onUpdateChart={onUpdateChart}
         />
-        <div className="chart-design-styles-strip" role="listbox" aria-label="Chart Styles">
-          {chartStylePresets.map(preset => (
+        <div ref={styleBoxRef} className="shape-format-styles-box">
+          <div className="shape-styles-gallery chart-design-styles-strip" role="listbox" aria-label="Chart Styles">
+            {visibleStylePresets.map(preset => (
+              <button
+                key={preset.id}
+                type="button"
+                role="option"
+                aria-selected={chart.styleId === preset.id}
+                aria-label={preset.name}
+                title={preset.name}
+                className={'chart-design-style-thumb' + (chart.styleId === preset.id ? ' selected' : '')}
+                onClick={() => onUpdateChart(applyChartStylePatch(preset.id))}
+              >
+                <svg width="46" height="34" viewBox="0 0 46 34" aria-hidden="true">
+                  <rect
+                    x="1"
+                    y="1"
+                    width="44"
+                    height="32"
+                    rx="2"
+                    fill={preset.chartAreaBg}
+                    stroke={preset.chartAreaBorder === 'none' ? '#2c323c' : preset.chartAreaBorder}
+                  />
+                  <rect
+                    x="5"
+                    y="5"
+                    width="36"
+                    height="22"
+                    fill={preset.plotAreaBg === 'transparent' ? 'none' : preset.plotAreaBg}
+                    stroke={preset.plotAreaBorder ?? 'none'}
+                  />
+                  {preset.showGridlines && (
+                    <line x1="6" y1="14" x2="40" y2="14" stroke="#2c3340" strokeWidth="1" />
+                  )}
+                  <rect x="8" y="15" width="6" height="11" fill={getSeriesColor(chart.paletteId, 0, undefined, theme)} />
+                  <rect x="16" y="10" width="6" height="16" fill={getSeriesColor(chart.paletteId, 1, undefined, theme)} />
+                  <rect x="24" y="13" width="6" height="13" fill={getSeriesColor(chart.paletteId, 2, undefined, theme)} />
+                  <rect x="32" y="8" width="6" height="18" fill={getSeriesColor(chart.paletteId, 0, undefined, theme)} />
+                </svg>
+              </button>
+            ))}
+          </div>
+          <div className="shape-format-gallery-pager" aria-label="Chart Styles navigation">
             <button
-              key={preset.id}
               type="button"
-              role="option"
-              aria-selected={chart.styleId === preset.id}
-              aria-label={preset.name}
-              title={preset.name}
-              className={'chart-design-style-thumb' + (chart.styleId === preset.id ? ' selected' : '')}
-              onClick={() => onUpdateChart(applyChartStylePatch(preset.id))}
+              className="shape-format-pager-btn"
+              aria-label="Previous chart styles"
+              disabled={stylePage <= 0}
+              onClick={() => setStylePage(p => Math.max(0, p - 1))}
             >
-              <svg width="46" height="34" viewBox="0 0 46 34" aria-hidden="true">
-                <rect
-                  x="1"
-                  y="1"
-                  width="44"
-                  height="32"
-                  rx="2"
-                  fill={preset.chartAreaBg}
-                  stroke={preset.chartAreaBorder === 'none' ? '#2c323c' : preset.chartAreaBorder}
-                />
-                <rect
-                  x="5"
-                  y="5"
-                  width="36"
-                  height="22"
-                  fill={preset.plotAreaBg === 'transparent' ? 'none' : preset.plotAreaBg}
-                  stroke={preset.plotAreaBorder ?? 'none'}
-                />
-                {preset.showGridlines && (
-                  <line x1="6" y1="14" x2="40" y2="14" stroke="#2c3340" strokeWidth="1" />
-                )}
-                <rect x="8" y="15" width="6" height="11" fill={getSeriesColor(chart.paletteId, 0, undefined, theme)} />
-                <rect x="16" y="10" width="6" height="16" fill={getSeriesColor(chart.paletteId, 1, undefined, theme)} />
-                <rect x="24" y="13" width="6" height="13" fill={getSeriesColor(chart.paletteId, 2, undefined, theme)} />
-                <rect x="32" y="8" width="6" height="18" fill={getSeriesColor(chart.paletteId, 0, undefined, theme)} />
-              </svg>
+              <PagerChevronIcon kind="up" />
             </button>
-          ))}
+            <button
+              type="button"
+              className="shape-format-pager-btn"
+              aria-label="Next chart styles"
+              disabled={stylePage >= totalStylePages - 1}
+              onClick={() => setStylePage(p => Math.min(totalStylePages - 1, p + 1))}
+            >
+              <PagerChevronIcon kind="down" />
+            </button>
+            <button
+              ref={moreStylesBtnRef}
+              type="button"
+              className="shape-format-pager-btn"
+              aria-label="More Chart Styles"
+              aria-haspopup="menu"
+              aria-expanded={moreStylesOpen}
+              aria-controls={moreStylesOpen ? moreStylesId : undefined}
+              onClick={() => setMoreStylesOpen(prev => !prev)}
+            >
+              <PagerChevronIcon kind="more" />
+            </button>
+          </div>
         </div>
+        {moreStylesOpen && createPortal(
+          <div
+            ref={moreMenuRef}
+            id={moreStylesId}
+            role="menu"
+            aria-label="More Chart Styles"
+            className="ribbon-flyout chart-styles-more-popover"
+          >
+            {chartStylePresets.map(preset => (
+              <button
+                key={preset.id}
+                type="button"
+                role="menuitemradio"
+                aria-checked={chart.styleId === preset.id}
+                aria-label={preset.name}
+                title={preset.name}
+                className={'chart-design-style-thumb' + (chart.styleId === preset.id ? ' selected' : '')}
+                onClick={() => {
+                  setMoreStylesOpen(false);
+                  onUpdateChart(applyChartStylePatch(preset.id));
+                }}
+              >
+                <svg width="46" height="34" viewBox="0 0 46 34" aria-hidden="true">
+                  <rect
+                    x="1"
+                    y="1"
+                    width="44"
+                    height="32"
+                    rx="2"
+                    fill={preset.chartAreaBg}
+                    stroke={preset.chartAreaBorder === 'none' ? '#2c323c' : preset.chartAreaBorder}
+                  />
+                  <rect
+                    x="5"
+                    y="5"
+                    width="36"
+                    height="22"
+                    fill={preset.plotAreaBg === 'transparent' ? 'none' : preset.plotAreaBg}
+                    stroke={preset.plotAreaBorder ?? 'none'}
+                  />
+                  {preset.showGridlines && (
+                    <line x1="6" y1="14" x2="40" y2="14" stroke="#2c3340" strokeWidth="1" />
+                  )}
+                  <rect x="8" y="15" width="6" height="11" fill={getSeriesColor(chart.paletteId, 0, undefined, theme)} />
+                  <rect x="16" y="10" width="6" height="16" fill={getSeriesColor(chart.paletteId, 1, undefined, theme)} />
+                  <rect x="24" y="13" width="6" height="13" fill={getSeriesColor(chart.paletteId, 2, undefined, theme)} />
+                  <rect x="32" y="8" width="6" height="18" fill={getSeriesColor(chart.paletteId, 0, undefined, theme)} />
+                </svg>
+              </button>
+            ))}
+          </div>,
+          document.body,
+        )}
       </fieldset>
 
       <fieldset>

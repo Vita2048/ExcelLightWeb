@@ -53,6 +53,7 @@ export interface PageLayoutViewProps {
   readonly separator?: ',' | ';' | undefined;
   readonly conditionalFormatsBySheet?: ReadonlyMap<DocumentId, SheetConditionalFormatResult> | undefined;
   readonly sparklinesBySheet?: ReadonlyMap<DocumentId, SheetSparklineResult> | undefined;
+  readonly inkHidden?: boolean | undefined;
   readonly headerFooterEdit?: HeaderFooterEditState | undefined;
   readonly headerFooterInsertRequest?: HeaderFooterInsertRequest | undefined;
   readonly onHeaderFooterEditChange: (next: HeaderFooterEditState | undefined) => void;
@@ -246,6 +247,7 @@ export function PageLayoutView({
   separator,
   conditionalFormatsBySheet,
   sparklinesBySheet,
+  inkHidden,
   headerFooterEdit,
   headerFooterInsertRequest,
   onHeaderFooterEditChange,
@@ -385,12 +387,13 @@ export function PageLayoutView({
     fileName,
     separator,
     showMargins: false,
+    ...(inkHidden ? { hideInk: true } : {}),
     conditionalFormatsBySheet: evaluatedConditionalFormats,
     sparklinesBySheet: evaluatedSparklines,
     mediaImages,
     drawingImages,
     chartImages,
-  }), [workbook, fileName, separator, evaluatedConditionalFormats, evaluatedSparklines, mediaImages, drawingImages, chartImages]);
+  }), [workbook, fileName, separator, inkHidden, evaluatedConditionalFormats, evaluatedSparklines, mediaImages, drawingImages, chartImages]);
 
   const pageMatrix = useMemo(() => {
     const byKey = new Map<string, PrintPageSpec>();

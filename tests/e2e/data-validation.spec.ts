@@ -13,7 +13,7 @@ async function go(page: Page, address: string) {
 
 async function openDataValidationMenu(page: Page) {
   await page.getByRole('tab', { name: 'Data' }).click();
-  await page.getByRole('button', { name: 'Data Validation' }).click();
+  await page.getByRole('button', { name: 'Data Validation options', exact: true }).click();
 }
 
 async function sampleRedPixelsInCell(page: Page, column: number, row: number) {

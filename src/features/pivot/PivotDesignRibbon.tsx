@@ -1,20 +1,142 @@
-import { pivotStyles, type PivotStyleId, type PivotTableDocument } from '../../core/pivot';
-import { RibbonFlyout } from '../shell/RibbonFlyout';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import type { PivotTableDocument } from '../../core/pivot';
+import {
+  excelTableStyles,
+  type CustomTableStyle,
+  type CustomTableStyleId,
+  type TableStyleId,
+  type TableStyleSpec,
+} from '../../core/table-style';
+import type { WorkbookTheme } from '../../core/theme';
+import { PagerChevronIcon } from '../drawings/DrawingRibbonShared';
+import { positionRibbonPopup, RibbonFlyout } from '../shell/RibbonFlyout';
+import { CustomTableStylePreview } from '../tables/NewTableStyleDialog';
+import { TableStyleSwatch } from '../tables/TableDesignRibbon';
 
 export interface PivotDesignRibbonProps {
   readonly pivot: PivotTableDocument;
+  readonly theme?: WorkbookTheme | undefined;
+  readonly customTableStyles?: readonly CustomTableStyle[] | undefined;
+  readonly defaultTableStyle?: TableStyleId | undefined;
   readonly onUpdateLayout: (patch: Partial<Omit<PivotTableDocument, 'id' | 'extent'>>) => void;
+  readonly onModifyCustomStyle?: ((style: CustomTableStyle) => void) | undefined;
+  readonly onDuplicateTableStyle?: ((styleId: TableStyleId) => void) | undefined;
+  readonly onDeleteCustomStyle?: ((styleId: CustomTableStyleId) => void) | undefined;
+  readonly onSetDefaultTableStyle?: ((styleId: TableStyleId) => void) | undefined;
+  readonly onFocusGrid?: (() => void) | undefined;
 }
 
-const styleSwatchColors: Readonly<Record<PivotStyleId, { readonly header: string; readonly band: string; readonly total: string }>> = {
-  Blue: { header: '#4f81bd', band: '#28394f', total: '#1e4471' },
-  Green: { header: '#548235', band: '#243a2b', total: '#214e36' },
-  Orange: { header: '#c65911', band: '#3d281a', total: '#693714' },
-  Purple: { header: '#8064a2', band: '#322645', total: '#462d66' },
-};
+function legacyMatchesExcel(pivotStyle: TableStyleId, excelId: TableStyleId): boolean {
+  if (pivotStyle === excelId) return true;
+  if (pivotStyle === 'Neutral' && excelId === 'TableStyleMedium1') return true;
+  if (pivotStyle === 'Blue' && excelId === 'TableStyleMedium2') return true;
+  if (pivotStyle === 'Orange' && excelId === 'TableStyleMedium3') return true;
+  if (pivotStyle === 'Purple' && excelId === 'TableStyleMedium6') return true;
+  if (pivotStyle === 'Green' && excelId === 'TableStyleMedium7') return true;
+  return false;
+}
 
-export function PivotDesignRibbon({ pivot, onUpdateLayout }: PivotDesignRibbonProps) {
+const lightStyles = excelTableStyles.filter(s => s.category === 'Light');
+const mediumStyles = excelTableStyles.filter(s => s.category === 'Medium');
+const darkStyles = excelTableStyles.filter(s => s.category === 'Dark');
+
+export function PivotDesignRibbon({
+  pivot,
+  theme,
+  customTableStyles,
+  defaultTableStyle,
+  onUpdateLayout,
+  onModifyCustomStyle,
+  onDuplicateTableStyle,
+  onDeleteCustomStyle,
+  onSetDefaultTableStyle,
+  onFocusGrid,
+}: PivotDesignRibbonProps) {
   const { styleOptions, grandTotals } = pivot;
+  const stylesPerPage = 7;
+  const totalStylePages = Math.max(1, Math.ceil(excelTableStyles.length / stylesPerPage));
+  const [stylePage, setStylePage] = useState(0);
+  const [moreStylesOpen, setMoreStylesOpen] = useState(false);
+  const [contextMenu, setContextMenu] = useState<{
+    readonly styleId: TableStyleId;
+    readonly x: number;
+    readonly y: number;
+  } | undefined>(undefined);
+  const styleBoxRef = useRef<HTMLDivElement>(null);
+  const moreStylesBtnRef = useRef<HTMLButtonElement>(null);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
+  const contextMenuRef = useRef<HTMLDivElement>(null);
+  const moreStylesId = useId();
+  const visiblePivotStyles = excelTableStyles.slice(
+    stylePage * stylesPerPage,
+    stylePage * stylesPerPage + stylesPerPage,
+  );
+
+  useLayoutEffect(() => {
+    if (!moreStylesOpen || !styleBoxRef.current || !moreMenuRef.current) return;
+    positionRibbonPopup(styleBoxRef.current, moreMenuRef.current);
+  }, [moreStylesOpen]);
+
+  useEffect(() => {
+    if (!moreStylesOpen && !contextMenu) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (contextMenuRef.current?.contains(target)) return;
+      if (contextMenu) setContextMenu(undefined);
+      if (moreMenuRef.current?.contains(target) || moreStylesBtnRef.current?.contains(target)) return;
+      if (moreStylesOpen) setMoreStylesOpen(false);
+    };
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        if (contextMenu) {
+          setContextMenu(undefined);
+          return;
+        }
+        setMoreStylesOpen(false);
+        moreStylesBtnRef.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [moreStylesOpen, contextMenu]);
+
+  function openStyleContextMenu(event: React.MouseEvent, styleId: TableStyleId) {
+    event.preventDefault();
+    event.stopPropagation();
+    setContextMenu({
+      styleId,
+      x: Math.min(event.clientX, window.innerWidth - 220),
+      y: Math.min(event.clientY, window.innerHeight - 220),
+    });
+  }
+
+  function renderStyleButton(spec: TableStyleSpec, role: 'option' | 'menuitemradio' = 'option') {
+    const selected = legacyMatchesExcel(pivot.style, spec.id);
+    return (
+      <button
+        key={spec.id}
+        type="button"
+        role={role}
+        {...(role === 'option' ? { 'aria-selected': selected } : { 'aria-checked': selected })}
+        aria-label={spec.label}
+        title={spec.label}
+        className={'table-style-preview-btn' + (selected ? ' selected' : '')}
+        onClick={() => {
+          setMoreStylesOpen(false);
+          onUpdateLayout({ style: spec.id });
+        }}
+        onContextMenu={event => openStyleContextMenu(event, spec.id)}
+      >
+        <TableStyleSwatch styleId={spec.id} theme={theme} />
+      </button>
+    );
+  }
 
   return <>
     <fieldset>
@@ -160,32 +282,201 @@ export function PivotDesignRibbon({ pivot, onUpdateLayout }: PivotDesignRibbonPr
 
     <fieldset className="table-styles-group">
       <legend>PivotTable Styles</legend>
-      <div className="table-styles-row" role="listbox" aria-label="PivotTable Styles">
-        {pivotStyles.map(styleId => {
-          const swatch = styleSwatchColors[styleId];
-          const selected = pivot.style === styleId;
-          return (
-            <button
-              key={styleId}
-              type="button"
-              role="option"
-              aria-selected={selected}
-              aria-label={`Pivot Style ${styleId}`}
-              title={styleId}
-              className={'table-style-preview-btn' + (selected ? ' selected' : '')}
-              onClick={() => onUpdateLayout({ style: styleId })}
-            >
-              <div className="table-style-swatch">
-                <div className="table-style-swatch-header" style={{ backgroundColor: swatch.header }} />
-                <div className="table-style-swatch-row" style={{ backgroundColor: swatch.band }} />
-                <div className="table-style-swatch-row" style={{ backgroundColor: swatch.total }} />
-                <div className="table-style-swatch-row" style={{ backgroundColor: swatch.band }} />
-                <div className="table-style-swatch-row" style={{ backgroundColor: swatch.total }} />
-              </div>
-            </button>
-          );
-        })}
+      <div ref={styleBoxRef} className="shape-format-styles-box">
+        <div className="shape-styles-gallery table-styles-gallery" role="listbox" aria-label="PivotTable Styles">
+          {visiblePivotStyles.map(spec => renderStyleButton(spec, 'option'))}
+        </div>
+        <div className="shape-format-gallery-pager" aria-label="PivotTable Styles navigation">
+          <button
+            type="button"
+            className="shape-format-pager-btn"
+            aria-label="Previous PivotTable styles"
+            disabled={stylePage <= 0}
+            onClick={() => setStylePage(p => Math.max(0, p - 1))}
+          >
+            <PagerChevronIcon kind="up" />
+          </button>
+          <button
+            type="button"
+            className="shape-format-pager-btn"
+            aria-label="Next PivotTable styles"
+            disabled={stylePage >= totalStylePages - 1}
+            onClick={() => setStylePage(p => Math.min(totalStylePages - 1, p + 1))}
+          >
+            <PagerChevronIcon kind="down" />
+          </button>
+          <button
+            ref={moreStylesBtnRef}
+            type="button"
+            className="shape-format-pager-btn"
+            aria-label="More PivotTable Styles"
+            aria-haspopup="menu"
+            aria-expanded={moreStylesOpen}
+            aria-controls={moreStylesOpen ? moreStylesId : undefined}
+            onClick={() => setMoreStylesOpen(prev => !prev)}
+          >
+            <PagerChevronIcon kind="more" />
+          </button>
+        </div>
       </div>
+      {moreStylesOpen && createPortal(
+        <div
+          ref={moreMenuRef}
+          id={moreStylesId}
+          role="menu"
+          aria-label="More PivotTable Styles"
+          className="ribbon-flyout table-styles-flyout"
+        >
+          {customTableStyles && customTableStyles.length > 0 && (
+            <>
+              <div className="table-styles-section-title">Custom</div>
+              <div className="table-styles-grid">
+                {customTableStyles.map(cs => {
+                  const selected = pivot.style === cs.id;
+                  return (
+                    <button
+                      key={cs.id}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={selected}
+                      className={`table-style-preview-btn${selected ? ' selected' : ''}`}
+                      aria-label={`${cs.name} (${cs.id})`}
+                      title={cs.name}
+                      onClick={() => {
+                        setMoreStylesOpen(false);
+                        onUpdateLayout({ style: cs.id });
+                      }}
+                      onContextMenu={event => openStyleContextMenu(event, cs.id)}
+                    >
+                      <CustomTableStylePreview elements={cs.elements} width={42} height={29} />
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
+          <div className="table-styles-section-title">Light</div>
+          <div className="table-styles-grid">
+            {lightStyles.map(spec => renderStyleButton(spec, 'menuitemradio'))}
+          </div>
+          <div className="table-styles-section-title">Medium</div>
+          <div className="table-styles-grid">
+            {mediumStyles.map(spec => renderStyleButton(spec, 'menuitemradio'))}
+          </div>
+          <div className="table-styles-section-title">Dark</div>
+          <div className="table-styles-grid">
+            {darkStyles.map(spec => renderStyleButton(spec, 'menuitemradio'))}
+          </div>
+        </div>,
+        document.body,
+      )}
+      {contextMenu && createPortal(
+        <div
+          ref={contextMenuRef}
+          role="menu"
+          aria-label="PivotTable Style options"
+          className="ribbon-flyout table-style-context-menu"
+          style={{ position: 'fixed', left: contextMenu.x, top: contextMenu.y }}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className="table-style-context-item"
+            onClick={() => {
+              const target = contextMenu.styleId;
+              setContextMenu(undefined);
+              setMoreStylesOpen(false);
+              onUpdateLayout({ style: target });
+              onFocusGrid?.();
+            }}
+          >
+            Apply and Clear Formatting
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="table-style-context-item"
+            onClick={() => {
+              const target = contextMenu.styleId;
+              setContextMenu(undefined);
+              setMoreStylesOpen(false);
+              onUpdateLayout({ style: target });
+              onFocusGrid?.();
+            }}
+          >
+            Apply (and Maintain Formatting)
+          </button>
+          <div className="table-style-context-divider" role="separator" />
+          {(() => {
+            const custom = customTableStyles?.find(s => s.id === contextMenu.styleId);
+            const isCustom = Boolean(custom);
+            const isDefault = defaultTableStyle === contextMenu.styleId;
+            return (
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!isCustom}
+                  className="table-style-context-item"
+                  onClick={() => {
+                    if (!custom) return;
+                    setContextMenu(undefined);
+                    setMoreStylesOpen(false);
+                    onModifyCustomStyle?.(custom);
+                  }}
+                >
+                  Modify...
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="table-style-context-item"
+                  onClick={() => {
+                    const target = contextMenu.styleId;
+                    setContextMenu(undefined);
+                    setMoreStylesOpen(false);
+                    onDuplicateTableStyle?.(target);
+                  }}
+                >
+                  Duplicate...
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!isCustom}
+                  className="table-style-context-item"
+                  onClick={() => {
+                    if (!custom) return;
+                    setContextMenu(undefined);
+                    setMoreStylesOpen(false);
+                    onDeleteCustomStyle?.(custom.id);
+                    onFocusGrid?.();
+                  }}
+                >
+                  Delete
+                </button>
+                <div className="table-style-context-divider" role="separator" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="table-style-context-item"
+                  onClick={() => {
+                    const target = contextMenu.styleId;
+                    setContextMenu(undefined);
+                    setMoreStylesOpen(false);
+                    onSetDefaultTableStyle?.(target);
+                    onFocusGrid?.();
+                  }}
+                >
+                  <span>Set As Default</span>
+                  {isDefault && <span className="table-style-context-check" aria-hidden="true">✓</span>}
+                </button>
+              </>
+            );
+          })()}
+        </div>,
+        document.body,
+      )}
     </fieldset>
   </>;
 }

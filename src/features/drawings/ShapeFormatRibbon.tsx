@@ -87,6 +87,13 @@ export interface ShapeFormatRibbonProps {
   readonly onRegroupDrawings: () => void;
   readonly onUngroupDrawings: () => void;
   readonly onOpenAltText: () => void;
+  readonly onSetDefaultShapeStyle?: (style: {
+    readonly fill: DrawingFillStyle;
+    readonly outline: DrawingBorderStyle;
+    readonly textColorRgb: string;
+    readonly opacity?: number;
+    readonly effects?: PictureEffects;
+  }) => void;
 }
 
 interface ShapeStylePreset {
@@ -438,6 +445,7 @@ export function ShapeFormatRibbon({
   onRegroupDrawings,
   onUngroupDrawings,
   onOpenAltText,
+  onSetDefaultShapeStyle,
 }: ShapeFormatRibbonProps) {
   const [miniPage, setMiniPage] = useState(0);
   const [moreShapesOpen, setMoreShapesOpen] = useState(false);
@@ -451,6 +459,32 @@ export function ShapeFormatRibbon({
   const [outlineSub, setOutlineSub] = useState<OutlineSubKind | undefined>(undefined);
   const [customColorTarget, setCustomColorTarget] = useState<'fill' | 'outline' | 'textFill' | 'textOutline' | undefined>(undefined);
   const [recentCustomColors, setRecentCustomColors] = useState<string[]>([]);
+  const [styleContextMenu, setStyleContextMenu] = useState<{
+    readonly preset: ShapeStylePreset;
+    readonly x: number;
+    readonly y: number;
+  } | undefined>(undefined);
+  const styleContextRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!styleContextMenu) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (styleContextRef.current?.contains(event.target as Node)) return;
+      setStyleContextMenu(undefined);
+    };
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setStyleContextMenu(undefined);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [styleContextMenu]);
 
   const resolvedId = primaryId ?? primaryDrawing?.id ?? activeInk?.id ?? '';
   const resolvedWidth = primarySize?.width ?? primaryDrawing?.placement.width ?? 24;
@@ -650,6 +684,15 @@ export function ShapeFormatRibbon({
         onClick={() => {
           applyShapePresetStyle(stylePreset);
           if (inGallery) setPopup(undefined);
+        }}
+        onContextMenu={event => {
+          event.preventDefault();
+          event.stopPropagation();
+          setStyleContextMenu({
+            preset: stylePreset,
+            x: Math.min(event.clientX, window.innerWidth - 200),
+            y: Math.min(event.clientY, window.innerHeight - 90),
+          });
         }}
       >
         <span
@@ -1225,6 +1268,50 @@ export function ShapeFormatRibbon({
               </div>
             </>
           )}
+        </div>,
+        document.body,
+      )}
+
+      {styleContextMenu && createPortal(
+        <div
+          ref={styleContextRef}
+          role="menu"
+          aria-label="Shape Style options"
+          className="ribbon-flyout table-style-context-menu"
+          style={{ position: 'fixed', left: styleContextMenu.x, top: styleContextMenu.y }}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className="table-style-context-item"
+            onClick={() => {
+              const target = styleContextMenu.preset;
+              setStyleContextMenu(undefined);
+              applyShapePresetStyle(target);
+              setPopup(undefined);
+            }}
+          >
+            Apply
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="table-style-context-item"
+            onClick={() => {
+              const target = styleContextMenu.preset;
+              setStyleContextMenu(undefined);
+              onSetDefaultShapeStyle?.({
+                fill: target.fill,
+                outline: target.outline,
+                textColorRgb: target.textColorRgb,
+                ...(target.opacity !== undefined ? { opacity: target.opacity } : {}),
+                ...(target.effects ? { effects: target.effects } : {}),
+              });
+              setPopup(undefined);
+            }}
+          >
+            Set as Default Shape
+          </button>
         </div>,
         document.body,
       )}

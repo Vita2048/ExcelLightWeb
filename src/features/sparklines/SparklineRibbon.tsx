@@ -1,7 +1,8 @@
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { SparklineColorKey, SparklineColors, SparklineGroup, SparklineType } from '../../core/sparkline';
 import type { SparklineGroupPatch } from '../../application/sparkline-commands';
+import { PagerChevronIcon } from '../drawings/DrawingRibbonShared';
 import { ColorPalette, ColorPickerDialog, ribbonColors, standards } from '../formatting/ColorControl';
 import { positionRibbonPopup, RibbonFlyout, type RibbonItem } from '../shell/RibbonFlyout';
 import { ColumnSparklineGlyph, LineSparklineGlyph, WinLossSparklineGlyph } from './InsertSparklinesRibbon';
@@ -555,6 +556,46 @@ export function SparklineRibbon({
   onUngroup,
   onClear,
 }: SparklineRibbonProps) {
+  const stylesPerPage = 6;
+  const totalStylePages = Math.max(1, Math.ceil(sparklineStylePresets.length / stylesPerPage));
+  const [stylePage, setStylePage] = useState(0);
+  const [moreStylesOpen, setMoreStylesOpen] = useState(false);
+  const styleBoxRef = useRef<HTMLDivElement>(null);
+  const moreStylesBtnRef = useRef<HTMLButtonElement>(null);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
+  const moreStylesId = useId();
+  const visiblePresets = sparklineStylePresets.slice(
+    stylePage * stylesPerPage,
+    stylePage * stylesPerPage + stylesPerPage,
+  );
+
+  useLayoutEffect(() => {
+    if (!moreStylesOpen || !styleBoxRef.current || !moreMenuRef.current) return;
+    positionRibbonPopup(styleBoxRef.current, moreMenuRef.current);
+  }, [moreStylesOpen]);
+
+  useEffect(() => {
+    if (!moreStylesOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (moreMenuRef.current?.contains(target) || moreStylesBtnRef.current?.contains(target)) return;
+      setMoreStylesOpen(false);
+    };
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setMoreStylesOpen(false);
+        moreStylesBtnRef.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [moreStylesOpen]);
+
   const editDataItems: readonly RibbonItem[] = [
     { label: 'Edit Group Location & Data...', iconNode: <EditDataGlyph size={18} />, select: onOpenEditGroupData },
     { label: "Edit Single Sparkline's Data...", select: onOpenEditSingleData },
@@ -726,22 +767,84 @@ export function SparklineRibbon({
 
       <fieldset>
         <legend>Style</legend>
-        <div className="sparkline-style-gallery" role="listbox" aria-label="Sparkline Styles">
-          {sparklineStylePresets.map(preset => (
+        <div ref={styleBoxRef} className="shape-format-styles-box">
+          <div className="shape-styles-gallery sparkline-styles-gallery" role="listbox" aria-label="Sparkline Styles">
+            {visiblePresets.map(preset => (
+              <button
+                key={preset.id}
+                type="button"
+                role="option"
+                aria-selected={group.stylePreset === preset.id}
+                aria-label={preset.label}
+                title={preset.label}
+                className={'sparkline-style-swatch' + (group.stylePreset === preset.id ? ' selected' : '')}
+                onClick={() => onUpdateGroup({ stylePreset: preset.id, colors: preset.colors })}
+              >
+                <PresetPreviewSvg type={group.type} colors={preset.colors} />
+              </button>
+            ))}
+          </div>
+          <div className="shape-format-gallery-pager" aria-label="Sparkline Styles navigation">
             <button
-              key={preset.id}
               type="button"
-              role="option"
-              aria-selected={group.stylePreset === preset.id}
-              aria-label={preset.label}
-              title={preset.label}
-              className={'sparkline-style-swatch' + (group.stylePreset === preset.id ? ' selected' : '')}
-              onClick={() => onUpdateGroup({ stylePreset: preset.id, colors: preset.colors })}
+              className="shape-format-pager-btn"
+              aria-label="Previous sparkline styles"
+              disabled={stylePage <= 0}
+              onClick={() => setStylePage(p => Math.max(0, p - 1))}
             >
-              <PresetPreviewSvg type={group.type} colors={preset.colors} />
+              <PagerChevronIcon kind="up" />
             </button>
-          ))}
+            <button
+              type="button"
+              className="shape-format-pager-btn"
+              aria-label="Next sparkline styles"
+              disabled={stylePage >= totalStylePages - 1}
+              onClick={() => setStylePage(p => Math.min(totalStylePages - 1, p + 1))}
+            >
+              <PagerChevronIcon kind="down" />
+            </button>
+            <button
+              ref={moreStylesBtnRef}
+              type="button"
+              className="shape-format-pager-btn"
+              aria-label="More Sparkline Styles"
+              aria-haspopup="menu"
+              aria-expanded={moreStylesOpen}
+              aria-controls={moreStylesOpen ? moreStylesId : undefined}
+              onClick={() => setMoreStylesOpen(prev => !prev)}
+            >
+              <PagerChevronIcon kind="more" />
+            </button>
+          </div>
         </div>
+        {moreStylesOpen && createPortal(
+          <div
+            ref={moreMenuRef}
+            id={moreStylesId}
+            role="menu"
+            aria-label="More Sparkline Styles"
+            className="ribbon-flyout sparkline-styles-more-popover"
+          >
+            {sparklineStylePresets.map(preset => (
+              <button
+                key={preset.id}
+                type="button"
+                role="menuitemradio"
+                aria-checked={group.stylePreset === preset.id}
+                aria-label={preset.label}
+                title={preset.label}
+                className={'sparkline-style-swatch' + (group.stylePreset === preset.id ? ' selected' : '')}
+                onClick={() => {
+                  setMoreStylesOpen(false);
+                  onUpdateGroup({ stylePreset: preset.id, colors: preset.colors });
+                }}
+              >
+                <PresetPreviewSvg type={group.type} colors={preset.colors} />
+              </button>
+            ))}
+          </div>,
+          document.body,
+        )}
         <div className="ribbon-stack">
           <SparklineColorFlyout group={group} onUpdateGroup={onUpdateGroup} />
           <MarkerColorFlyout group={group} onUpdateGroup={onUpdateGroup} />

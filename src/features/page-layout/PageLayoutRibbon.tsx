@@ -296,7 +296,7 @@ export function PageLayoutRibbon({
         />
         <RibbonFlyout
           label="Print Area"
-          caption={<span>Print<br />Area</span>}
+          captionLines={['Print', 'Area']}
           icon="Print Area"
           large
           items={[

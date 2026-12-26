@@ -176,6 +176,21 @@ export function clearSheetInk(session: WorkbookSession, sheetId: DocumentId): bo
   return outcome.changed;
 }
 
+export function clearWorkbookInk(session: WorkbookSession): boolean {
+  const affected = session.active.sheets.filter(s => (s.inkStrokes?.length ?? 0) > 0);
+  if (affected.length === 0) return false;
+  for (const sheet of affected) {
+    assertSheetPermission(sheet, 'objects');
+  }
+  const outcome = session.execute({
+    kind: 'set-cells',
+    label: 'Delete All Ink in Workbook',
+    edits: [],
+    inkStrokes: affected.map(sheet => ({ sheetId: sheet.id, inkStrokes: [] })),
+  });
+  return outcome.changed;
+}
+
 export function updateInkStrokes(
   session: WorkbookSession,
   sheetId: DocumentId,

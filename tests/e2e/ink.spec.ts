@@ -564,3 +564,109 @@ test('Ink selection rectangle rotates like a shape with numeric Rotation (°), F
   expect(after2.x - before2.x).toBeGreaterThan(60);
   expect(after2.y - before2.y).toBeGreaterThan(40);
 });
+
+test('Review -> Ink -> Hide Ink menu toggles ink visibility and deletes ink on sheet or workbook', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(appUrl);
+  const grid = page.locator('[role="grid"]');
+  await grid.waitFor({ state: 'visible' });
+
+  // 1. Verify Ink group appears right of Protect on Review tab, uses the two-part split button, clears the legend, and delete items are disabled when empty
+  await page.getByRole('tab', { name: 'Review', exact: true }).click();
+  const reviewPanel = page.locator('.ribbon-panel:not([hidden])');
+  await expect(reviewPanel.locator('> fieldset > legend')).toHaveText(['Comments', 'Protect', 'Ink']);
+
+  const inkGroup = reviewPanel.locator('.review-ink-ribbon');
+  const splitBox = (await inkGroup.locator('.ribbon-split-large').boundingBox())!;
+  const inkLegendBox = (await inkGroup.locator('> legend').boundingBox())!;
+  expect(splitBox.y + splitBox.height).toBeLessThanOrEqual(inkLegendBox.y);
+
+  const hideInkToggle = page.getByRole('button', { name: 'Hide Ink', exact: true });
+  const hideInkTrigger = page.getByRole('button', { name: 'Hide Ink options', exact: true });
+  await expect(hideInkToggle).toHaveAttribute('aria-pressed', 'false');
+  await hideInkTrigger.click();
+  const menu = page.getByRole('menu', { name: 'Hide Ink options', exact: true });
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('menuitemcheckbox', { name: 'Hide Ink', exact: true })).toBeEnabled();
+  await expect(menu.getByRole('menuitem', { name: 'Delete All Ink on Sheet', exact: true })).toBeDisabled();
+  await expect(menu.getByRole('menuitem', { name: 'Delete All Ink in Workbook', exact: true })).toBeDisabled();
+  await page.keyboard.press('Escape');
+
+  // 2. Draw a stroke on Sheet1
+  await page.getByRole('tab', { name: 'Draw', exact: true }).click();
+  await page.getByRole('button', { name: 'Red Pen', exact: true }).click();
+  const overlay = page.locator('.ink-overlay[data-ink-tool]');
+  const box = (await overlay.boundingBox())!;
+  await page.mouse.move(box.x + 120, box.y + 100);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 220, box.y + 140, { steps: 5 });
+  await page.mouse.up();
+  await expect(page.locator('.ink-stroke-group')).toHaveCount(1);
+
+  // 3. Add Sheet2 and draw a stroke on Sheet2
+  await page.getByRole('button', { name: 'New sheet' }).click();
+  await page.getByRole('tab', { name: 'Draw', exact: true }).click();
+  await page.getByRole('button', { name: 'Red Pen', exact: true }).click();
+  const overlay2 = page.locator('.ink-overlay[data-ink-tool]');
+  const box2 = (await overlay2.boundingBox())!;
+  await page.mouse.move(box2.x + 150, box2.y + 120);
+  await page.mouse.down();
+  await page.mouse.move(box2.x + 260, box2.y + 160, { steps: 5 });
+  await page.mouse.up();
+  await expect(page.locator('.ink-stroke-group')).toHaveCount(1);
+
+  // 4. Click upper Hide Ink switch -> hides ink overlay, sets aria-pressed, preserves grid focus
+  await page.getByRole('tab', { name: 'Review', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Name box' }).fill('A1');
+  await page.getByRole('textbox', { name: 'Name box' }).press('Enter');
+  await hideInkToggle.click();
+  await expect(page.locator('.ink-stroke-group')).toHaveCount(0);
+  await expect(hideInkToggle).toHaveAttribute('aria-pressed', 'true');
+
+  // Grid focus is preserved so ArrowRight moves A1 -> B1
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByRole('textbox', { name: 'Name box' })).toHaveValue('B1');
+
+  // Open lower menu -> Hide Ink checkbox reflects active state; clicking it toggles ink back on
+  await hideInkTrigger.click();
+  await expect(menu.getByRole('menuitemcheckbox', { name: 'Hide Ink', exact: true })).toHaveAttribute('aria-checked', 'true');
+  await menu.getByRole('menuitemcheckbox', { name: 'Hide Ink', exact: true }).click();
+  await expect(hideInkToggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('.ink-stroke-group')).toHaveCount(1);
+
+  // 5. Delete All Ink on Sheet removes only Sheet2's ink; Sheet1 keeps its ink
+  await hideInkTrigger.click();
+  await expect(menu.getByRole('menuitem', { name: 'Delete All Ink on Sheet', exact: true })).toBeEnabled();
+  await expect(menu.getByRole('menuitem', { name: 'Delete All Ink in Workbook', exact: true })).toBeEnabled();
+  await menu.getByRole('menuitem', { name: 'Delete All Ink on Sheet', exact: true }).click();
+  await expect(page.locator('.ink-stroke-group')).toHaveCount(0);
+
+  await hideInkTrigger.click();
+  await expect(menu.getByRole('menuitem', { name: 'Delete All Ink on Sheet', exact: true })).toBeDisabled();
+  await expect(menu.getByRole('menuitem', { name: 'Delete All Ink in Workbook', exact: true })).toBeEnabled();
+  await page.keyboard.press('Escape');
+
+  // Undo restores Sheet2's ink
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(page.locator('.ink-stroke-group')).toHaveCount(1);
+
+  // 6. Delete All Ink in Workbook removes ink from both sheets in one undo step
+  await hideInkTrigger.click();
+  await menu.getByRole('menuitem', { name: 'Delete All Ink in Workbook', exact: true }).click();
+  await expect(page.locator('.ink-stroke-group')).toHaveCount(0);
+
+  await hideInkTrigger.click();
+  await expect(menu.getByRole('menuitem', { name: 'Delete All Ink on Sheet', exact: true })).toBeDisabled();
+  await expect(menu.getByRole('menuitem', { name: 'Delete All Ink in Workbook', exact: true })).toBeDisabled();
+  await page.keyboard.press('Escape');
+
+  // Verify Sheet1 is also cleared
+  await page.getByRole('button', { name: 'Sheet1', exact: true }).click();
+  await expect(page.locator('.ink-stroke-group')).toHaveCount(0);
+
+  // Undo restores ink on both sheets
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(page.locator('.ink-stroke-group')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Sheet2', exact: true }).click();
+  await expect(page.locator('.ink-stroke-group')).toHaveCount(1);
+});

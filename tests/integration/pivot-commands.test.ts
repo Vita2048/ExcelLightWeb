@@ -16,6 +16,7 @@ import {
 } from '../../src/application/pivot-commands';
 import { WorkbookSession } from '../../src/application/workbook-session';
 import { findCell, newWorkbook, type CellDocument, type WorkbookDocument } from '../../src/core/workbook';
+import { createCustomTableStyle } from '../../src/application/table-commands';
 import { loadNativePackage, saveNativePackage } from '../../src/persistence/native/native-package';
 
 function makeGuidFactory() {
@@ -288,5 +289,80 @@ describe('pivot session commands and native persistence', () => {
       columns: pivot.extent!.columns,
     }])).toThrow(/Cannot change part of a PivotTable/u);
     expect(session.active.pivots).toHaveLength(2);
+  });
+
+  it('applies Excel Table Style fills, text contrast colors, and borders outside PivotTable headers', () => {
+    const { doc, makeId } = buildSalesWorkbook();
+    const sheetId = doc.sheets[0]!.id;
+    const session = new WorkbookSession(doc, { makeId });
+
+    session.execute(createPivotTable(session.capture(), {
+      source: { kind: 'range', area: { sheetId, row: 1, column: 1, rows: 4, columns: 3 } },
+      target: { sheetId, row: 1, column: 5 },
+      rows: [{ fieldName: 'Product' }],
+      columns: [],
+      values: [{ id: makeId(), fieldName: 'Sales', aggregation: 'sum' }],
+      style: 'TableStyleDark1',
+      styleOptions: { rowHeaders: false, columnHeaders: true, bandedRows: true, bandedColumns: false },
+    }, makeId));
+    const pivotId = session.active.pivots![0]!.id;
+    const cellAt = (row: number, col: number) => findCell(session.active.sheets[0]!, { row, column: col });
+
+    // TableStyleDark1: header dark + white text; plain row = 3F3F3F + FFFFFF; banded row = 595959 + FFFFFF
+    const header = cellAt(1, 5)!;
+    expect(header.style?.fillRgb).toBe('000000');
+    expect(header.style?.textRgb).toBe('FFFFFF');
+    const plainBody = cellAt(2, 6)!;
+    expect(plainBody.style?.fillRgb).toBe('3F3F3F');
+    expect(plainBody.style?.textRgb).toBe('FFFFFF');
+    const bandedBody = cellAt(3, 6)!;
+    expect(bandedBody.style?.fillRgb).toBe('595959');
+    expect(bandedBody.style?.textRgb).toBe('FFFFFF');
+
+    // TableStyleMedium9: tinted plain body + darker band + dark body text
+    session.execute(updatePivotLayout(session.capture(), pivotId, { style: 'TableStyleMedium9' }, makeId));
+    const medPlain = cellAt(2, 6)!;
+    const medBand = cellAt(3, 6)!;
+    expect(medPlain.style?.fillRgb).toBeDefined();
+    expect(medPlain.style?.fillRgb).not.toBe(medBand.style?.fillRgb);
+    expect(medPlain.style?.textRgb).toBe('172B4D');
+    expect(medBand.style?.textRgb).toBe('172B4D');
+
+    // TableStyleLight9: accent header + contrast text, white plain body + 172B4D text + bottom border
+    session.execute(updatePivotLayout(session.capture(), pivotId, { style: 'TableStyleLight9' }, makeId));
+    const lightHeader = cellAt(1, 5)!;
+    expect(lightHeader.style?.fillRgb).toBeDefined();
+    expect(lightHeader.style?.textRgb).toBeDefined();
+    const lightBody = cellAt(2, 6)!;
+    expect(lightBody.style?.fillRgb).toBe('FFFFFF');
+    expect(lightBody.style?.textRgb).toBe('172B4D');
+    expect(lightBody.style?.borderDetails?.bottom?.style).toBe('thin');
+
+    // None: no fills and no forced text colors on header or body
+    session.execute(updatePivotLayout(session.capture(), pivotId, { style: 'None' }, makeId));
+    expect(cellAt(1, 5)?.style?.fillRgb).toBeUndefined();
+    expect(cellAt(1, 5)?.style?.textRgb).toBeUndefined();
+    expect(cellAt(2, 6)?.style?.fillRgb).toBeUndefined();
+    expect(cellAt(2, 6)?.style?.textRgb).toBeUndefined();
+
+    // Custom Table Style: wholeTable / stripe fills and text colors apply to body cells
+    const customId = 'CustomTableStyle_PivotTest' as `CustomTableStyle_${string}`;
+    session.execute(createCustomTableStyle(session.capture(), {
+      id: customId,
+      name: 'Pivot Custom',
+      elements: {
+        wholeTable: { fillRgb: '112233', textRgb: 'EEEEEE' },
+        headerRow: { fillRgb: '445566', textRgb: 'FFFFFF' },
+        firstRowStripe: { fillRgb: '223344', textRgb: 'DDDDDD' },
+        secondRowStripe: { fillRgb: '112233', textRgb: 'EEEEEE' },
+      },
+    }));
+    session.execute(updatePivotLayout(session.capture(), pivotId, { style: customId }, makeId));
+    expect(cellAt(1, 5)?.style?.fillRgb).toBe('445566');
+    expect(cellAt(1, 5)?.style?.textRgb).toBe('FFFFFF');
+    expect(cellAt(2, 6)?.style?.fillRgb).toBe('112233');
+    expect(cellAt(2, 6)?.style?.textRgb).toBe('EEEEEE');
+    expect(cellAt(3, 6)?.style?.fillRgb).toBe('223344');
+    expect(cellAt(3, 6)?.style?.textRgb).toBe('EEEEEE');
   });
 });

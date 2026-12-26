@@ -1,4 +1,5 @@
-import { RibbonFlyout, RibbonGlyph } from '../shell/RibbonFlyout';
+import { RibbonGroup, RibbonLargeSplitButton } from '../shell/RibbonControls';
+import { RibbonGlyph } from '../shell/RibbonFlyout';
 
 export interface OutlineRibbonProps {
   readonly subtotalDisabled?: boolean;
@@ -28,58 +29,48 @@ export function OutlineRibbon({
   disabled,
 }: OutlineRibbonProps) {
   return (
-    <fieldset className="outline-ribbon" disabled={disabled}>
-      <legend>Outline</legend>
-      <div className="ribbon-stack outline-split-stack">
-        <button
-          type="button"
-          className="ribbon-command outline-split-primary"
-          aria-label="Group"
-          title="Group (Shift+Alt+Right)"
-          onClick={onGroup}
-        >
-          <RibbonGlyph name="Group" size={28} />
-        </button>
-        <RibbonFlyout
-          label="Group options"
-          caption={<span>Group</span>}
-          items={[
-            { label: 'Group...', icon: 'Group', select: onGroup },
-            {
-              label: 'Auto Outline',
-              select: () => {
-                onAutoOutline();
-                onFocusGrid?.();
-              },
+    <RibbonGroup
+      title="Outline"
+      className="outline-ribbon"
+      {...(disabled !== undefined && { disabled })}
+      launcher={{ title: 'Outline Settings', onClick: onOpenSettings }}
+    >
+      <RibbonLargeSplitButton
+        primaryLabel="Group"
+        primaryTitle="Group (Shift+Alt+Right)"
+        icon="Group"
+        onPrimaryClick={onGroup}
+        menuLabel="Group options"
+        caption={<span>Group</span>}
+        items={[
+          { label: 'Group...', icon: 'Group', select: onGroup },
+          {
+            label: 'Auto Outline',
+            select: () => {
+              onAutoOutline();
+              onFocusGrid?.();
             },
-          ]}
-        />
-      </div>
-      <div className="ribbon-stack outline-split-stack">
-        <button
-          type="button"
-          className="ribbon-command outline-split-primary"
-          aria-label="Ungroup"
-          title="Ungroup (Shift+Alt+Left)"
-          onClick={onUngroup}
-        >
-          <RibbonGlyph name="Ungroup" size={28} />
-        </button>
-        <RibbonFlyout
-          label="Ungroup options"
-          caption={<span>Ungroup</span>}
-          items={[
-            { label: 'Ungroup...', icon: 'Ungroup', select: onUngroup },
-            {
-              label: 'Clear Outline',
-              select: () => {
-                onClearOutline();
-                onFocusGrid?.();
-              },
+          },
+        ]}
+      />
+      <RibbonLargeSplitButton
+        primaryLabel="Ungroup"
+        primaryTitle="Ungroup (Shift+Alt+Left)"
+        icon="Ungroup"
+        onPrimaryClick={onUngroup}
+        menuLabel="Ungroup options"
+        caption={<span>Ungroup</span>}
+        items={[
+          { label: 'Ungroup...', icon: 'Ungroup', select: onUngroup },
+          {
+            label: 'Clear Outline',
+            select: () => {
+              onClearOutline();
+              onFocusGrid?.();
             },
-          ]}
-        />
-      </div>
+          },
+        ]}
+      />
       <button
         type="button"
         className="ribbon-command ribbon-large"
@@ -96,15 +87,6 @@ export function OutlineRibbon({
           <RibbonGlyph name="Hide Detail" size={18} />Hide Detail
         </button>
       </div>
-      <button
-        type="button"
-        className="ribbon-launcher"
-        title="Outline Settings"
-        aria-label="Outline Settings"
-        onClick={onOpenSettings}
-      >
-        <RibbonGlyph name="launcher" size={12} />
-      </button>
-    </fieldset>
+    </RibbonGroup>
   );
 }

@@ -556,3 +556,94 @@ test('gallery pager More button fits, double-click selects single word for selec
   expect(parseFloat(runSizes[0]!)).toBeGreaterThan(14.5);
   expect(parseFloat(runSizes[1]!)).toBeGreaterThan(27);
 });
+
+test('right-clicking a Shape Style shows Apply and Set as Default Shape and applies the default to new shapes', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/ExcelLightWeb/');
+  await page.locator('[role="grid"]').waitFor({ state: 'visible' });
+
+  // Insert first shape
+  await page.getByRole('tab', { name: 'Insert', exact: true }).click();
+  await page.getByRole('button', { name: 'Shapes', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Shapes gallery' }).getByRole('button', { name: 'Rectangle', exact: true }).first().click();
+  const scrollBox = (await page.locator('.worksheet-scroll').boundingBox())!;
+  await page.mouse.move(scrollBox.x + 120, scrollBox.y + 100);
+  await page.mouse.down();
+  await page.mouse.move(scrollBox.x + 220, scrollBox.y + 160, { steps: 4 });
+  await page.mouse.up();
+
+  const shapeFormatTab = page.getByRole('tab', { name: 'Shape Format', exact: true });
+  await expect(shapeFormatTab).toBeVisible();
+
+  // Right-click Orange Accent 2 style swatch -> verify menu and set as default
+  const orangeStyle = page.getByRole('listbox', { name: 'Shape Styles' }).getByRole('option', { name: 'Colored Fill - Orange, Accent 2', exact: true });
+  await orangeStyle.click({ button: 'right' });
+  const menu = page.getByRole('menu', { name: 'Shape Style options', exact: true });
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Apply', exact: true })).toBeEnabled();
+  await expect(menu.getByRole('menuitem', { name: 'Set as Default Shape', exact: true })).toBeEnabled();
+  await menu.getByRole('menuitem', { name: 'Set as Default Shape', exact: true }).click();
+  await expect(menu).toHaveCount(0);
+
+  // Insert a second shape and verify it inherits the orange fill (#ED7D31)
+  await page.getByRole('tab', { name: 'Insert', exact: true }).click();
+  await page.getByRole('button', { name: 'Shapes', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Shapes gallery' }).getByRole('button', { name: 'Rectangle', exact: true }).first().click();
+  await page.mouse.move(scrollBox.x + 300, scrollBox.y + 100);
+  await page.mouse.down();
+  await page.mouse.move(scrollBox.x + 400, scrollBox.y + 160, { steps: 4 });
+  await page.mouse.up();
+
+  const shape2Fill = await page.locator('.drawing-object').nth(1).locator('.drawing-shape-svg path').first().getAttribute('fill');
+  expect((shape2Fill ?? '').toUpperCase()).toBe('#ED7D31');
+});
+
+test('right-clicking a shape on the canvas shows Set as Default Shape between View Alt Text and Size and Properties', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/ExcelLightWeb/');
+  await page.locator('[role="grid"]').waitFor({ state: 'visible' });
+
+  // Insert first shape
+  await page.getByRole('tab', { name: 'Insert', exact: true }).click();
+  await page.getByRole('button', { name: 'Shapes', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Shapes gallery' }).getByRole('button', { name: 'Rectangle', exact: true }).first().click();
+  const scrollBox = (await page.locator('.worksheet-scroll').boundingBox())!;
+  await page.mouse.move(scrollBox.x + 120, scrollBox.y + 100);
+  await page.mouse.down();
+  await page.mouse.move(scrollBox.x + 220, scrollBox.y + 160, { steps: 4 });
+  await page.mouse.up();
+
+  // Style first shape via Shape Styles gallery -> Colored Fill - Orange, Accent 2 (#ED7D31)
+  const orangeStyle = page.getByRole('listbox', { name: 'Shape Styles' }).getByRole('option', { name: 'Colored Fill - Orange, Accent 2', exact: true });
+  await orangeStyle.click();
+  const shape1 = page.locator('.drawing-object').nth(0);
+  await expect(shape1.locator('.drawing-shape-svg path').first()).toHaveAttribute('fill', '#ED7D31');
+
+  // Right-click the shape on the canvas
+  await shape1.click({ button: 'right' });
+  const menu = page.getByRole('menu', { name: 'Drawing context menu', exact: true });
+  await expect(menu).toBeVisible();
+  const labels = (await menu.getByRole('menuitem').allTextContents()).map(t => t.trim());
+  const altIdx = labels.indexOf('View Alt Text...');
+  const defaultIdx = labels.indexOf('Set as Default Shape');
+  const sizeIdx = labels.indexOf('Size and Properties...');
+  expect(altIdx).toBeGreaterThanOrEqual(0);
+  expect(defaultIdx).toBe(altIdx + 1);
+  expect(sizeIdx).toBe(defaultIdx + 1);
+
+  // Click Set as Default Shape
+  await menu.getByRole('menuitem', { name: 'Set as Default Shape', exact: true }).click();
+  await expect(menu).toHaveCount(0);
+
+  // Insert a second shape and verify it inherits #ED7D31
+  await page.getByRole('tab', { name: 'Insert', exact: true }).click();
+  await page.getByRole('button', { name: 'Shapes', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Shapes gallery' }).getByRole('button', { name: 'Rectangle', exact: true }).first().click();
+  await page.mouse.move(scrollBox.x + 300, scrollBox.y + 100);
+  await page.mouse.down();
+  await page.mouse.move(scrollBox.x + 400, scrollBox.y + 160, { steps: 4 });
+  await page.mouse.up();
+
+  const shape2Fill = await page.locator('.drawing-object').nth(1).locator('.drawing-shape-svg path').first().getAttribute('fill');
+  expect((shape2Fill ?? '').toUpperCase()).toBe('#ED7D31');
+});

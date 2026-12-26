@@ -309,6 +309,7 @@ export interface PrintRenderContext {
   readonly separator?: ',' | ';' | undefined;
   readonly date?: Date | undefined;
   readonly showMargins?: boolean | undefined;
+  readonly hideInk?: boolean | undefined;
   readonly conditionalFormatsBySheet?: ReadonlyMap<DocumentId, SheetConditionalFormatResult> | undefined;
   readonly sparklinesBySheet?: ReadonlyMap<DocumentId, SheetSparklineResult> | undefined;
   readonly mediaImages?: ReadonlyMap<DocumentId, HTMLImageElement> | undefined;
@@ -1401,9 +1402,11 @@ export function renderPrintPageToCanvas(
   }
 
   // Freehand Ink Annotations
-  const inkStrokes = [...(sheet.inkStrokes ?? [])]
-    .filter(s => !s.hidden)
-    .sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0));
+  const inkStrokes = renderContext.hideInk
+    ? []
+    : [...(sheet.inkStrokes ?? [])]
+      .filter(s => !s.hidden)
+      .sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0));
   for (const stroke of inkStrokes) {
     if (stroke.points.length === 0) continue;
     const localPts = stroke.points.map(p => ({ x: p.x - originColPx, y: p.y - originRowPx }));

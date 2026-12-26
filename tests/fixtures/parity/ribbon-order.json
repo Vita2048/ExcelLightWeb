@@ -54,7 +54,8 @@
     ],
     "Review": [
       "Comments",
-      "Protect"
+      "Protect",
+      "Ink"
     ],
     "View": [
       "Workbook Views",
@@ -793,7 +794,7 @@
     },
     {
       "tab": "Data",
-      "trigger": "Data Validation",
+      "trigger": "Data Validation options",
       "items": [
         "Data Validation...",
         "Circle Invalid Data",
@@ -820,6 +821,15 @@
       "items": [
         "Ungroup...",
         "Clear Outline"
+      ]
+    },
+    {
+      "tab": "Review",
+      "trigger": "Hide Ink options",
+      "items": [
+        "Hide Ink",
+        "Delete All Ink on Sheet",
+        "Delete All Ink in Workbook"
       ]
     },
     {

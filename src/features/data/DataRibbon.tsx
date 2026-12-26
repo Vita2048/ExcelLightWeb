@@ -56,7 +56,7 @@ export function SortFilterHomeMenu({
   filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter,
   sortDisabled = false, filterToggleDisabled = false, filterUseDisabled = false,
 }: DataRibbonProps) {
-  return <RibbonFlyout label="Sort & Filter" caption={<>Sort &amp;<br />Filter</>} icon="Sort & Filter" large items={[
+  return <RibbonFlyout label="Sort & Filter" captionLines={['Sort &', 'Filter']} icon="Sort & Filter" large items={[
     { label: 'Sort A to Z', icon: 'Sort A to Z', disabled: sortDisabled, select: () => onSort(true, false) },
     { label: 'Sort Z to A', icon: 'Sort Z to A', disabled: sortDisabled, select: () => onSort(false, false) },
     { label: 'Custom Sort...', icon: 'Custom Sort...', disabled: sortDisabled, select: () => onSort(true, true) },

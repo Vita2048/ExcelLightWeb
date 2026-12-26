@@ -740,6 +740,7 @@ export interface InsertShapeInput {
   readonly adjustments?: Readonly<Record<string, number>>;
   readonly text?: string;
   readonly textStyle?: DrawingTextStyle;
+  readonly effects?: PictureEffects;
   readonly lockAspectRatio?: boolean;
   readonly altText?: string;
 }
@@ -925,6 +926,7 @@ export function insertShape(
     ...(input.adjustments !== undefined && { adjustments: input.adjustments }),
     ...(input.text !== undefined && input.text.length > 0 && { text: input.text }),
     textStyle: input.textStyle ?? defaults.textStyle,
+    ...(input.effects !== undefined && { effects: input.effects }),
     ...(input.lockAspectRatio !== undefined && { lockAspectRatio: input.lockAspectRatio }),
     ...(input.altText !== undefined && input.altText.length > 0 && { altText: input.altText }),
   };

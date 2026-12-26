@@ -39,6 +39,7 @@ export interface FilePrintPaneProps {
   readonly rulerUnits?: import('../../core/page-setup').RulerUnitsPreference | undefined;
   readonly separator?: ',' | ';' | undefined;
   readonly conditionalFormatsBySheet?: ReadonlyMap<DocumentId, SheetConditionalFormatResult> | undefined;
+  readonly inkHidden?: boolean | undefined;
   readonly sparklinesBySheet?: ReadonlyMap<DocumentId, SheetSparklineResult> | undefined;
   readonly onOrientation: (orientation: PageOrientation) => void;
   readonly onPaperSize: (paperSize: PaperSizeCode) => void;
@@ -281,6 +282,7 @@ export function FilePrintPane({
   separator,
   conditionalFormatsBySheet,
   sparklinesBySheet,
+  inkHidden,
   onOrientation,
   onPaperSize,
   onMargins,
@@ -442,13 +444,14 @@ export function FilePrintPane({
       fileName,
       separator,
       showMargins,
+      ...(inkHidden ? { hideInk: true } : {}),
       conditionalFormatsBySheet: evaluatedConditionalFormats,
       sparklinesBySheet: evaluatedSparklines,
       mediaImages,
       drawingImages,
       chartImages,
     }),
-    [workbook, fileName, separator, showMargins, evaluatedConditionalFormats, evaluatedSparklines, mediaImages, drawingImages, chartImages],
+    [workbook, fileName, separator, showMargins, inkHidden, evaluatedConditionalFormats, evaluatedSparklines, mediaImages, drawingImages, chartImages],
   );
 
   const exportRenderContext = useMemo<PrintRenderContext>(
@@ -457,13 +460,14 @@ export function FilePrintPane({
       fileName,
       separator,
       showMargins: false,
+      ...(inkHidden ? { hideInk: true } : {}),
       conditionalFormatsBySheet: evaluatedConditionalFormats,
       sparklinesBySheet: evaluatedSparklines,
       mediaImages,
       drawingImages,
       chartImages,
     }),
-    [workbook, fileName, separator, evaluatedConditionalFormats, evaluatedSparklines, mediaImages, drawingImages, chartImages],
+    [workbook, fileName, separator, inkHidden, evaluatedConditionalFormats, evaluatedSparklines, mediaImages, drawingImages, chartImages],
   );
 
   useEffect(() => {

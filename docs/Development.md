@@ -169,6 +169,13 @@ It records cold worker start plus 20 warm unchanged sales-script runs under the 
 - **Range-picker buttons**: Every dialog button that triggers worksheet cell or range selection (`className="range-pick-trigger"`) MUST use `'...'` as its visible label, paired with a descriptive `aria-label` and `title` (never arrows or other glyphs).
 - **Enforcement**: All modal dialogs use `ModalDialog` + `DialogActions` (excluding non-modal floating popovers `ColorControl` and the `AppearanceTabs` gradient picker). Register every new modal dialog in `tests/unit/dialog-consistency.test.ts`, which enforces `ModalDialog`, `el-dialog-tabpane` usage for `<DialogTabs` dialogs, and `'...'` labels on `.range-pick-trigger` buttons across `src/features/**/*.tsx`.
 
+## Ribbon conventions
+
+- **Tokens**: Use `--ribbon-panel-height` (`100px`), `--ribbon-group-height` (`97px`), `--ribbon-control-height` (`74px`), `--ribbon-legend-height` (`18px`), `--ribbon-icon-large` (`28px`), `--ribbon-chevron-gap` (`4px`), and `--ribbon-radius` (`4px`) from `src/styles/tokens.css`.
+- **Shared primitives**: Compose groups and large controls using `RibbonGroup`, `RibbonLargeSplitButton`, and `RibbonLargeMenuButton` from `src/features/shell/RibbonControls.tsx` (currently adopted on `Review → Ink`, `Data → Outline`, and `Data → Data Tools → Data Validation`).
+- **Chevron placement & baseline alignment**: Two-line large menu and split buttons (`Data Validation`, `Hide Ink`) use `captionLines={[line1, line2]}` so the chevron renders inline after the second line (`Data` / `Validation ▾`, `Hide` / `Ink ▾`). One-line large menu and split buttons (`Group`, `Ungroup`) use `caption` so the chevron renders centered below line 1 (aligned with line 2 of neighboring two-line buttons). Both single and split large buttons top-align their first text line (`justify-content: flex-start`) so labels sit on one consistent horizontal baseline across every group.
+- **Unified split-button states**: `.ribbon-stack.ribbon-split-large` places the rounded border and active fill on the whole container (off: transparent border; hover: outer border + horizontal divider + hovered half highlight; active/pressed: outer border + `--raised` fill, with `Highlight` in forced-colors mode).
+
 ## Workflow
 
 Update the affected [Features](Features.md) rows with test paths in the same change. Record pass/fail/skipped/unrun counts where available, not just "tested". A missing real-runtime or interop gate is a blocker for that capability claim. Fix introduced regressions before advancing. Do not add redundant implementation-mirroring tests merely to increase counts.

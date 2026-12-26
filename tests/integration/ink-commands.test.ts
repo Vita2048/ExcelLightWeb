@@ -3,6 +3,7 @@ import { createChart, reorderChart, updateChart } from '../../src/application/ch
 import {
   addInkStroke,
   clearSheetInk,
+  clearWorkbookInk,
   duplicateInkStrokes,
   eraseInkStrokes,
   groupInkStrokes,
@@ -11,6 +12,7 @@ import {
   ungroupInkStrokes,
   updateInkStrokes,
 } from '../../src/application/ink-commands';
+import { protectSheet } from '../../src/application/protection-commands';
 import { changeSheet } from '../../src/application/structure-commands';
 import { WorkbookSession } from '../../src/application/workbook-session';
 import { newWorkbook, type WorkbookDocument } from '../../src/core/workbook';
@@ -264,5 +266,59 @@ describe('ink session commands, sheet copy/delete, .exlt round-trip, and XLSX re
     expect(reloaded.sheets[0]!.inkStrokes!.find(s => s.id === s1.id)!.rotation).toBe(75);
     expect(reloaded.charts![0]!.altText).toBe('Monthly revenue trend');
     expect(reloaded.charts![0]!.decorative).toBe(true);
+  });
+
+  it('clears ink across all sheets atomically with clearWorkbookInk and respects sheet object protection', () => {
+    const makeId = makeGuidFactory();
+    const doc = newWorkbook(makeId);
+    const sheet1Id = doc.sheets[0]!.id;
+    const session = new WorkbookSession(doc, { makeId });
+
+    // Returns false when no ink exists anywhere
+    expect(clearWorkbookInk(session)).toBe(false);
+
+    // Add a second sheet and draw ink on both sheets
+    const copyRes = changeSheet(session.capture(), sheet1Id, { kind: 'place', before: '', copy: true }, makeId);
+    session.execute(copyRes.command);
+    const sheet2Id = session.active.sheets[1]!.id;
+
+    addInkStroke(session, sheet1Id, {
+      tool: 'pen',
+      colorRgb: 'EF4444',
+      width: 3,
+      opacity: 1,
+      points: [{ x: 10, y: 10 }, { x: 50, y: 50 }],
+    }, makeId);
+    addInkStroke(session, sheet2Id, {
+      tool: 'highlighter',
+      colorRgb: '00FF00',
+      width: 12,
+      opacity: 0.4,
+      points: [{ x: 20, y: 20 }, { x: 80, y: 20 }],
+    }, makeId);
+
+    expect(session.active.sheets[0]!.inkStrokes).toHaveLength(1);
+    expect(session.active.sheets[1]!.inkStrokes).toHaveLength(1);
+
+    // Atomic clear across both sheets with single undo/redo step
+    expect(clearWorkbookInk(session)).toBe(true);
+    expect(session.active.sheets[0]!.inkStrokes).toBeUndefined();
+    expect(session.active.sheets[1]!.inkStrokes).toBeUndefined();
+
+    expect(session.undo()).toBe(true);
+    expect(session.active.sheets[0]!.inkStrokes).toHaveLength(1);
+    expect(session.active.sheets[1]!.inkStrokes).toHaveLength(1);
+
+    expect(session.redo()).toBe(true);
+    expect(session.active.sheets[0]!.inkStrokes).toBeUndefined();
+    expect(session.active.sheets[1]!.inkStrokes).toBeUndefined();
+
+    expect(session.undo()).toBe(true);
+
+    // Reject atomically if any sheet with ink blocks object editing
+    session.execute(protectSheet(session.capture(), sheet2Id, { objects: false }));
+    expect(() => clearWorkbookInk(session)).toThrow();
+    expect(session.active.sheets[0]!.inkStrokes).toHaveLength(1);
+    expect(session.active.sheets[1]!.inkStrokes).toHaveLength(1);
   });
 });

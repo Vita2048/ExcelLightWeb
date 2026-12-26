@@ -72,8 +72,8 @@ export interface RibbonItem {
   readonly children?: readonly RibbonItem[];
 }
 
-export function RibbonFlyout({ label, caption, icon, iconNode, items, large = false, disabled = false, preserveFocus = false }: {
-  label: string; caption?: ReactNode; icon?: string; iconNode?: ReactNode;
+export function RibbonFlyout({ label, caption, captionLines, icon, iconSize, iconNode, items, large = false, disabled = false, preserveFocus = false }: {
+  label: string; caption?: ReactNode; captionLines?: readonly [string, string]; icon?: string; iconSize?: number; iconNode?: ReactNode;
   items: readonly RibbonItem[] | (() => readonly RibbonItem[]);
   large?: boolean;
   disabled?: boolean; preserveFocus?: boolean;
@@ -206,8 +206,20 @@ export function RibbonFlyout({ label, caption, icon, iconNode, items, large = fa
         if (event.key === 'ArrowDown') { event.preventDefault(); setOpen(true); }
         if (event.key === 'Escape' && open) { event.preventDefault(); close(); }
       }}>
-      {iconNode ? iconNode : icon && <RibbonGlyph name={icon} size={large ? 30 : 18} />}
-      {caption ?? label}<span className="ribbon-chevron" aria-hidden="true" />
+      {iconNode ? iconNode : icon && <RibbonGlyph name={icon} size={iconSize ?? (large ? 30 : 18)} />}
+      {captionLines ? (
+        <span className="ribbon-caption-two-line">
+          <span>{captionLines[0]}</span>{' '}
+          <span className="ribbon-caption-last-line">
+            {captionLines[1]}
+            <span className="ribbon-chevron" aria-hidden="true" />
+          </span>
+        </span>
+      ) : (
+        <>
+          {caption ?? label}<span className="ribbon-chevron" aria-hidden="true" />
+        </>
+      )}
     </button>
     {open && resolvedItems && createPortal(<>
       <div ref={menu} id={id} role="menu" aria-label={label} className="ribbon-flyout" onKeyDown={event => handleMenu(event, resolvedItems)}>
