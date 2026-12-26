@@ -255,11 +255,11 @@ button:disabled { cursor: default; opacity: .5; }
   pointer-events: auto;
 }
 .drawing-rotate-stem {
-  position: absolute; left: 50%; top: -20px; width: 1px; height: 20px;
+  position: absolute; left: 50%; top: -12px; width: 1px; height: 12px;
   background: var(--accent); transform: translateX(-50%); pointer-events: none;
 }
 .drawing-rotate-handle {
-  position: absolute; left: 50%; top: -28px; width: 20px; height: 20px; min-width: 0; min-height: 0; padding: 0;
+  position: absolute; left: 50%; top: -17px; width: 18px; height: 18px; min-width: 0; min-height: 0; padding: 0;
   display: grid; place-items: center; transform: translate(-50%, -50%);
   border: 1px solid var(--accent); border-radius: 9999px; background: #14171c; color: var(--text);
   cursor: grab;
