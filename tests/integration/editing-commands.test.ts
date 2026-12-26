@@ -827,4 +827,49 @@ describe('Sprint 1.3 Paste Special', () => {
     }
     expect(formatNumber(1234.56, '#,##0.00').text).toBe('1,234.56');
   });
+
+  it('parses currency and percentage entries (US and EU formats) and infers number formats on commit', async () => {
+    const { commitValidatedCellEdit } = await import('../../src/application/data-validation-commands');
+    const mk = () => 'id-curr';
+    expect(parseEntry('$64,00', undefined, 'en-US', { makeId: mk })).toEqual(number(64));
+    expect(parseEntry('$1 036,00', undefined, 'en-US', { makeId: mk })).toEqual(number(1036));
+    expect(parseEntry('($50.25)', undefined, 'en-US', { makeId: mk })).toEqual(number(-50.25));
+    expect(parseEntry('1 234,50 Kč', undefined, 'en-US', { makeId: mk })).toEqual(number(1234.5));
+    expect(parseEntry('15%', undefined, 'en-US', { makeId: mk })).toEqual(number(0.15));
+    expect(parseEntry('0%', undefined, 'en-US', { makeId: mk })).toEqual(number(0));
+    expect(parseEntry('$64,00', { numberFormat: '@' }, 'en-US', { makeId: mk })).toEqual(text('$64,00'));
+
+    const { session: s, at } = workbook();
+    const res = commitValidatedCellEdit(s.capture(), at(1, 1), '$1 036,00', mk, { locale: 'en-US' });
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.command.edits[0]?.content).toEqual(number(1036));
+      expect(res.command.edits[0]?.style?.numberFormat).toBe('$#,##0.00');
+    }
+  });
+
+  it('evaluates SUBTOTAL with structured table references and defined names', async () => {
+    const { changeTableDesign } = await import('../../src/application/table-commands');
+    const { session: s, at, set, calculate, find, makeId } = workbook();
+    const sheetId = s.active.sheets[0]!.id;
+    set(
+      { target: at(1, 1), content: text('Item') },
+      { target: at(1, 2), content: text('Revenue') },
+      { target: at(2, 1), content: text('A') },
+      { target: at(2, 2), content: number(64) },
+      { target: at(3, 1), content: text('B') },
+      { target: at(3, 2), content: number(415.65) },
+    );
+    const tableId = makeId();
+    s.execute(createTable(s.capture(), {
+      id: tableId,
+      name: 'Orders',
+      area: { sheetId, row: 1, column: 1, rows: 3, columns: 2 },
+      isTable: true,
+    }, true, makeId));
+    s.execute(changeTableDesign(s.capture(), tableId, { totalRow: true }, makeId));
+    set({ target: at(4, 2), content: formula('=SUBTOTAL(109,Orders[Revenue])') });
+    calculate();
+    expect(find(4, 2)?.cache).toEqual(number(479.65));
+  });
 });

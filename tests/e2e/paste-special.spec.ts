@@ -462,3 +462,37 @@ test('selects and copies full and partial Dynamic Array spill ranges without err
   await expect(cell(page, 'G1', '2')).toBeAttached();
   await expect(cell(page, 'G2', '4')).toBeAttached();
 });
+
+test('pastes desktop Excel HTML clipboard with formulas, formatting, merges, and atomic undo', async ({ page }) => {
+  await page.goto(path);
+  await go(page, 'A1');
+
+  const html = `<html><head><style>
+    td { color: black; font-size: 11pt; }
+    .hdr { font-weight: 700; background: #1F4E79; color: #FFFFFF; }
+    .num { mso-number-format: "#,##0.00"; }
+  </style></head><body><!--StartFragment--><table>
+    <col width="140"><col width="140">
+    <tr><td class="hdr" colspan="2">Summary</td></tr>
+    <tr><td x:num="10">10</td><td class="num" x:fmla="=A2*3" x:num="30">30.00</td></tr>
+  </table><!--EndFragment--></body></html>`;
+
+  await page.evaluate(({ htmlPayload, plainPayload }) => {
+    const data = new DataTransfer();
+    data.setData('text/html', htmlPayload);
+    data.setData('text/plain', plainPayload);
+    const grid = document.querySelector('[role="grid"]')!;
+    grid.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  }, { htmlPayload: html, plainPayload: 'Summary\t\n10\t30.00' });
+
+  await expect(cell(page, 'A1', 'Summary')).toBeAttached();
+  await expect(cell(page, 'A2', '10')).toBeAttached();
+  await expect(cell(page, 'B2', '30.00')).toBeAttached();
+  await go(page, 'B2');
+  await expect(page.getByRole('textbox', { name: 'Formula bar' })).toHaveValue('=A2*3');
+
+  // Atomic undo removes the entire pasted HTML block
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(cell(page, 'A1', 'Summary')).toHaveCount(0);
+  await expect(cell(page, 'A2', '10')).toHaveCount(0);
+});

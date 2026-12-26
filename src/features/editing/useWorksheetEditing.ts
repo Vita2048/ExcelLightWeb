@@ -7,6 +7,7 @@ import {
 import { autoSum, captureClipboard, clear, clipboardText, commitCseArrayFormula, editorEntryText, expandMerges, fill, parseEntry, pasteBlock, pasteText,
   type Aggregate, type ClearMode, type ClipboardBlock, type EditRange, type FillDirection, type PasteMode, type PasteOperation, type PasteSpecialOptions,
 } from '../../application/editing-commands';
+import { isExcelHtmlTable, parseExcelHtmlClipboard } from '../../persistence/clipboard';
 import type { WorkbookSession } from '../../application/workbook-session';
 import type { WorkbookSnapshot } from '../../application/workbook-protocol';
 import { equalDto } from '../../core/workbook-delta';
@@ -113,7 +114,7 @@ export function useWorksheetEditing(
   const [status, setStatus] = useState('');
   const localClipboard = useRef<LocalClipboard | null>(null);
   const [clipboardSource, setClipboardSource] = useState<{ readonly sessionId: string; readonly range: EditRange } | null>(null);
-  const [externalClipboard, setExternalClipboard] = useState<'unknown' | 'text' | 'empty' | 'incompatible'>('unknown');
+  const [externalClipboard, setExternalClipboard] = useState<'unknown' | 'text' | 'html' | 'empty' | 'incompatible'>('unknown');
   const [manualPaste, setManualPaste] = useState<ManualPaste | null>(null);
   const intent = useRef(0);
 
@@ -150,7 +151,8 @@ export function useWorksheetEditing(
             return;
           }
           const textItem = items.find(item => item.types.includes('text/plain'));
-          if (!textItem) {
+          const htmlItem = items.find(item => item.types.includes('text/html'));
+          if (!textItem && !htmlItem) {
             if (rich && (!fromFocus || rich.wroteSystemClipboard)) {
               localClipboard.current = null;
               setClipboardSource(null);
@@ -158,8 +160,10 @@ export function useWorksheetEditing(
             setExternalClipboard('incompatible');
             return;
           }
-          const text = await (await textItem.getType('text/plain')).text();
-          if (text === '') {
+          const text = textItem ? await (await textItem.getType('text/plain')).text() : '';
+          const html = htmlItem ? await (await htmlItem.getType('text/html')).text() : '';
+          const hasExcelHtml = isExcelHtmlTable(html);
+          if (text === '' && !hasExcelHtml) {
             if (rich && (!fromFocus || rich.wroteSystemClipboard)) {
               localClipboard.current = null;
               setClipboardSource(null);
@@ -171,7 +175,7 @@ export function useWorksheetEditing(
             localClipboard.current = null;
             setClipboardSource(null);
           }
-          setExternalClipboard('text');
+          setExternalClipboard(hasExcelHtml && !(rich && rich.wroteSystemClipboard && text.replaceAll('\r\n', '\n') === rich.text.replaceAll('\r\n', '\n')) ? 'html' : 'text');
           return;
         }
         if (typeof navigator.clipboard?.readText === 'function') {
@@ -765,14 +769,16 @@ export function useWorksheetEditing(
 
   type ResolvedClipboard =
     | { readonly kind: 'rich'; readonly rich: LocalClipboard }
+    | { readonly kind: 'external-html'; readonly block: ClipboardBlock }
     | { readonly kind: 'text'; readonly text: string | undefined; readonly denied: boolean };
 
-  async function resolveClipboardForPaste(basis: WorkbookSnapshot, richCandidate: LocalClipboard | null): Promise<ResolvedClipboard> {
+  async function resolveClipboardForPaste(basis: WorkbookSnapshot, targetSheetId: string, richCandidate: LocalClipboard | null): Promise<ResolvedClipboard> {
     const rich = richCandidate && richCandidate.block.sessionId === basis.sessionId ? richCandidate : null;
     if (rich && !rich.wroteSystemClipboard) {
       return { kind: 'rich', rich };
     }
     let text: string | undefined;
+    let html: string | undefined;
     let denied = false;
     try {
       if (rich) {
@@ -780,16 +786,38 @@ export function useWorksheetEditing(
         const permission = await navigator.permissions.query({ name: 'clipboard-read' as PermissionName });
         if (permission.state !== 'granted') throw new Error('System clipboard permission is unavailable.');
       }
-      text = await navigator.clipboard.readText();
+      if (typeof navigator.clipboard?.read === 'function') {
+        const items = await navigator.clipboard.read();
+        const textItem = items.find(item => item.types.includes('text/plain'));
+        const htmlItem = items.find(item => item.types.includes('text/html'));
+        if (textItem) text = await (await textItem.getType('text/plain')).text();
+        if (htmlItem) html = await (await htmlItem.getType('text/html')).text();
+      } else {
+        text = await navigator.clipboard.readText();
+      }
     } catch {
       denied = true;
     }
-    if (rich && (denied || text === undefined || text.replaceAll('\r\n', '\n') === rich.text.replaceAll('\r\n', '\n'))) {
+    if (rich && (denied || (text !== undefined && text.replaceAll('\r\n', '\n') === rich.text.replaceAll('\r\n', '\n')))) {
       return { kind: 'rich', rich };
     }
     if (rich && localClipboard.current === rich) {
       localClipboard.current = null;
       setClipboardSource(null);
+    }
+    if (!denied && html) {
+      const parsed = parseExcelHtmlClipboard(html, {
+        sessionId: basis.sessionId,
+        authoredRevision: basis.authoredRevision,
+        sheetId: targetSheetId,
+        locale,
+        makeId,
+        ...(numberSeparators ? { numberSeparators } : {}),
+      });
+      if (parsed) {
+        setExternalClipboard('html');
+        return { kind: 'external-html', block: parsed };
+      }
     }
     return { kind: 'text', text, denied };
   }
@@ -801,12 +829,18 @@ export function useWorksheetEditing(
     setStatus('');
     try {
       const range = onlyRange(ranges);
-      const resolved = await resolveClipboardForPaste(basis, localClipboard.current);
+      const resolved = await resolveClipboardForPaste(basis, range.sheetId, localClipboard.current);
       if (serial !== intent.current || !session.isCurrentAuthored(basis)) {
         return { ok: false, error: 'The worksheet changed before the paste completed.' };
       }
       if (resolved.kind === 'rich') {
         paste(session.capture(), range, options, resolved.rich);
+        focusGrid();
+        return { ok: true };
+      }
+      if (resolved.kind === 'external-html') {
+        const outcome = session.execute(pasteBlock(session.capture(), range, resolved.block, options, makeId));
+        if (outcome.changed) changed(outcome.delta.kind !== 'cells' || outcome.delta.changes.length > 1);
         focusGrid();
         return { ok: true };
       }
@@ -870,28 +904,50 @@ export function useWorksheetEditing(
         const rich = localClipboard.current;
         if (event) {
           const text = event.getData('text/plain');
+          const html = event.getData('text/html');
           const token = event.getData(clipboardType);
           // Browsers may strip custom formats. An exact plain-text match preserves the in-page block.
           if (rich && (token === rich.token || !rich.block.cut && !token &&
               text.replaceAll('\r\n', '\n') === rich.text.replaceAll('\r\n', '\n'))) {
             setExternalClipboard('text');
             paste(basis, range, options, rich);
-          } else if (text || Array.from(event.types).includes('text/plain')) {
-            if (rich) {
-              localClipboard.current = null;
-              setClipboardSource(null);
-            }
-            setExternalClipboard(text ? 'text' : 'empty');
-            paste(basis, range, options, null, text);
           } else {
-            setExternalClipboard('incompatible');
-            requireDocument(false, 'The clipboard contains no worksheet text.');
+            const externalBlock = html ? parseExcelHtmlClipboard(html, {
+              sessionId: basis.sessionId,
+              authoredRevision: basis.authoredRevision,
+              sheetId: range.sheetId,
+              locale,
+              makeId,
+              ...(numberSeparators ? { numberSeparators } : {}),
+            }) : null;
+            if (externalBlock) {
+              if (rich) {
+                localClipboard.current = null;
+                setClipboardSource(null);
+              }
+              setExternalClipboard('html');
+              const outcome = session.execute(pasteBlock(basis, range, externalBlock, options, makeId));
+              if (outcome.changed) changed(outcome.delta.kind !== 'cells' || outcome.delta.changes.length > 1);
+            } else if (text || Array.from(event.types).includes('text/plain')) {
+              if (rich) {
+                localClipboard.current = null;
+                setClipboardSource(null);
+              }
+              setExternalClipboard(text ? 'text' : 'empty');
+              paste(basis, range, options, null, text);
+            } else {
+              setExternalClipboard('incompatible');
+              requireDocument(false, 'The clipboard contains no worksheet text.');
+            }
           }
         } else {
-          const resolved = await resolveClipboardForPaste(basis, rich);
+          const resolved = await resolveClipboardForPaste(basis, range.sheetId, rich);
           if (serial !== intent.current || !session.isCurrentAuthored(basis)) return;
           if (resolved.kind === 'rich') {
             paste(session.capture(), range, options, resolved.rich);
+          } else if (resolved.kind === 'external-html') {
+            const outcome = session.execute(pasteBlock(session.capture(), range, resolved.block, options, makeId));
+            if (outcome.changed) changed(outcome.delta.kind !== 'cells' || outcome.delta.changes.length > 1);
           } else if (resolved.denied || resolved.text === undefined) {
             setManualPaste({ basis, range, options });
           } else {
@@ -953,7 +1009,8 @@ export function useWorksheetEditing(
     draft, status, begin, update, editRichText, setEditorSelection, insertText, commit, commitCse, commitFormula, cancel, moveHistory, run, pasteSpecial, manualPaste, closeManualPaste, submitManualPaste,
     canFormatRuns, richPresentation, applyFontAppearance, stepRunFontSize, restoreEditor, refreshOriginal,
     clipboardRange: clipboardSource?.sessionId === session.sessionId ? clipboardSource.range : null,
-    canPaste: (clipboardSource?.sessionId === session.sessionId) || externalClipboard === 'text' || externalClipboard === 'unknown',
+    hasExternalHtmlClipboard: externalClipboard === 'html',
+    canPaste: (clipboardSource?.sessionId === session.sessionId) || externalClipboard === 'text' || externalClipboard === 'html' || externalClipboard === 'unknown',
     pickSlot, beginReferencePick, showCrossSheetDraft,
     suspendBlur: (suspended: boolean) => { blurSuspended.current = suspended; },
     blur: (surface: EditSurface) => {

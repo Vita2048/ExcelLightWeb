@@ -82,6 +82,7 @@ interface RibbonProps {
   readonly onFreeze: (mode: 'panes' | 'topRow' | 'firstColumn' | 'none') => void;
   readonly onEdit: (action: EditAction) => void;
   readonly hasRichClipboard?: boolean;
+  readonly isExternalClipboard?: boolean;
   readonly canPaste?: boolean;
   readonly onPasteSpecial?: () => void;
   readonly cell?: CellDocument | undefined;
@@ -256,8 +257,9 @@ const textPasteSections: readonly { readonly heading: string; readonly tiles: re
   },
 ];
 
-function PasteGalleryMenu({ hasRichClipboard, canPaste = true, onEdit, onPasteSpecial }: {
+function PasteGalleryMenu({ hasRichClipboard, isExternalClipboard = false, canPaste = true, onEdit, onPasteSpecial }: {
   readonly hasRichClipboard: boolean;
+  readonly isExternalClipboard?: boolean;
   readonly canPaste?: boolean;
   readonly onEdit: (action: EditAction) => void;
   readonly onPasteSpecial?: (() => void) | undefined;
@@ -362,14 +364,17 @@ function PasteGalleryMenu({ hasRichClipboard, canPaste = true, onEdit, onPasteSp
           >
             <div className="ribbon-flyout-heading paste-gallery-heading" aria-hidden="true">{section.heading}</div>
             <div className="paste-gallery-grid" role="none">
-              {section.tiles.map(tile => (
+              {section.tiles.map(tile => {
+                const tileDisabled = isExternalClipboard && tile.action.kind === 'paste' && tile.action.mode === 'link';
+                return (
                 <button
                   key={tile.label}
                   type="button"
                   role="menuitem"
                   className="paste-gallery-tile"
-                  title={tile.label}
+                  title={tileDisabled ? 'Paste Link requires an in-workbook copy' : tile.label}
                   aria-label={tile.label}
+                  disabled={tileDisabled}
                   onClick={() => {
                     close();
                     onEdit(tile.action);
@@ -380,7 +385,8 @@ function PasteGalleryMenu({ hasRichClipboard, canPaste = true, onEdit, onPasteSp
                   </span>
                   <span className="sr-only ribbon-flyout-label">{tile.label}</span>
                 </button>
-              ))}
+                );
+              })}
             </div>
           </div>
         ))}
@@ -414,7 +420,7 @@ function AutoSum({ onEdit }: { onEdit: RibbonProps['onEdit'] }) {
   </div>;
 }
 
-export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBackstage, onFocusGrid, onAlign, onMerge, merged, view, onView, onZoomToSelection, onZoomDialog, frozen, onFreeze, onEdit, hasRichClipboard = false, canPaste = true, onPasteSpecial, onStructure, calculationMode,
+export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBackstage, onFocusGrid, onAlign, onMerge, merged, view, onView, onZoomToSelection, onZoomDialog, frozen, onFreeze, onEdit, hasRichClipboard = false, isExternalClipboard = false, canPaste = true, onPasteSpecial, onStructure, calculationMode,
   onCalculationMode, onCalculate, pythonOpen, onPython, recentFunctions, onInsertFunction, onOpenInsertFunctionDialog, cell, getCell, style = cell?.style, fontMixed, defaultFontFamily, defaultFontSize, onNumberFormat, onAppearance, onStepFontSize, onAppearanceError, onFormatDialog, painter, onPainter, borders, conditionalFormatting,
   activeTable, onTableRename, onTableResize, onTableChangeDesign, customTableStyles, customCellStyles, defaultTableStyle, onApplyAndClearStyle, onOpenNewTableStyle, onOpenNewCellStyle, onModifyCustomStyle, onDuplicateTableStyle, onDeleteCustomStyle, onSetDefaultTableStyle, onFormatAsTable, onApplyCellStyle, onModifyCellStyle, onDuplicateCellStyle, onDeleteCustomCellStyle, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onInsertPictureFile, onSelectShapeTool, activeShapeToolId, onRecommendedCharts, onAllCharts, onInsertSparkline, onInsertHyperlink, sparklineRibbon, headerFooterRibbon, chartRibbon, pictureRibbon, shapeRibbon, drawRibbon, pageLayout, onExitDrawTab, selectionPaneOpen, onToggleSelectionPane, selectObjectsMode, onToggleSelectObjects, pivotRibbon,
   definedNames, activeSheetId, onNameManagerClick, onDefineNameClick, onApplyNamesClick, onUseInFormula, onPasteNamesClick, onCreateFromSelectionClick,
@@ -998,7 +1004,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
                 <button type="button" className="ribbon-command ribbon-large" disabled={!canPaste} onClick={() => onEdit({ kind: 'paste', mode: 'all' })}>
                   <RibbonGlyph name="paste" size={28} />Paste
                 </button>
-                <PasteGalleryMenu hasRichClipboard={hasRichClipboard} canPaste={canPaste} onEdit={onEdit} onPasteSpecial={onPasteSpecial} />
+                <PasteGalleryMenu hasRichClipboard={hasRichClipboard} isExternalClipboard={isExternalClipboard} canPaste={canPaste} onEdit={onEdit} onPasteSpecial={onPasteSpecial} />
               </div>
               <div className="ribbon-stack">
                 <button type="button" className="ribbon-command" onClick={() => onEdit({ kind: 'cut' })}><RibbonGlyph name="cut" />Cut</button>

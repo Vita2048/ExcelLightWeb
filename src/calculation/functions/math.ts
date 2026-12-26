@@ -121,10 +121,9 @@ function subtotal(args: readonly FormulaExpression[], ctx: FunctionContext): Sca
   if (operation < 1 || operation > 11) return error('#VALUE!');
   const ranges: Range[] = [];
   for (const arg of args.slice(1)) {
-    if (arg.kind !== 'reference') return error('#VALUE!');
     const target = ctx.evaluate(arg);
-    if (!isRange(target) || target.length !== 1) return error('#VALUE!');
-    ranges.push(target[0]!);
+    if (!isRange(target) || target.length === 0) return error('#VALUE!');
+    for (const r of target) ranges.push(r);
   }
   function* eligible() {
     for (const range of ranges) yield* ctx.values(range, { skipHidden: code > 100 });

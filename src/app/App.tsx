@@ -8699,7 +8699,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         onNumberFormat={ribbonHandlers.onNumberFormat} onAppearance={ribbonHandlers.onAppearance}
         onStepFontSize={ribbonHandlers.onStepFontSize} onAppearanceError={ribbonHandlers.onAppearanceError} onFormatDialog={ribbonHandlers.onFormatDialog}
         painter={painterMode} onPainter={ribbonHandlers.onPainter} view={view} onView={ribbonHandlers.onView}
-        onEdit={ribbonHandlers.onEdit} hasRichClipboard={editing.clipboardRange !== null} canPaste={editing.canPaste} onPasteSpecial={ribbonHandlers.onPasteSpecial} onStructure={ribbonHandlers.onStructure}
+        onEdit={ribbonHandlers.onEdit} hasRichClipboard={editing.clipboardRange !== null || editing.hasExternalHtmlClipboard} isExternalClipboard={editing.clipboardRange === null && editing.hasExternalHtmlClipboard} canPaste={editing.canPaste} onPasteSpecial={ribbonHandlers.onPasteSpecial} onStructure={ribbonHandlers.onStructure}
         calculationMode={calculation.mode} onCalculationMode={ribbonHandlers.onCalculationMode} pythonOpen={pythonOpen}
         onPython={ribbonHandlers.onPython} onCalculate={ribbonHandlers.onCalculate}
         recentFunctions={recentFunctions} onInsertFunction={ribbonHandlers.onInsertFunction}
@@ -9662,7 +9662,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         </section>
       </div>}
       {pasteSpecialDialog && <PasteSpecialDialog
-        hasRichClipboard={editing.clipboardRange !== null}
+        hasRichClipboard={editing.clipboardRange !== null || editing.hasExternalHtmlClipboard}
+        isExternalClipboard={editing.clipboardRange === null && editing.hasExternalHtmlClipboard}
         error={pasteSpecialError}
         onSubmit={options => { void submitPasteSpecial(options); }}
         onCancel={() => {
@@ -9691,7 +9692,9 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           if (menu.target.id !== sheet.id || !menu.target.ranges.length) return undefined;
           if (menu.actions.some(a => a.endsWith('-row') || a.endsWith('-column') || a.endsWith('-sheet'))) return undefined;
           const targetRanges = menu.target.ranges;
-          if (editing.clipboardRange === null) {
+          const hasInternal = editing.clipboardRange !== null;
+          const hasHtml = editing.hasExternalHtmlClipboard;
+          if (!hasInternal && !hasHtml) {
             return [
               { label: 'Paste', icon: 'paste', onSelect: () => run({ kind: 'paste', mode: 'all' }, undefined, targetRanges) },
               { label: 'Paste Values', icon: 'pasteValues', onSelect: () => run({ kind: 'paste', mode: 'values' }, undefined, targetRanges) },
@@ -9709,7 +9712,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             { label: 'Formulas & Number Formatting', icon: 'pasteFormulasNumberFormats', onSelect: () => run({ kind: 'paste', mode: 'formulasAndNumberFormats' }, undefined, targetRanges) },
             { label: 'Keep Source Column Widths', icon: 'pasteColumnWidths', onSelect: () => run({ kind: 'paste', mode: 'columnWidths' }, undefined, targetRanges) },
             { label: 'No Borders', icon: 'pasteNoBorders', onSelect: () => run({ kind: 'paste', mode: 'allExceptBorders' }, undefined, targetRanges) },
-            { label: 'Paste Link', icon: 'pasteLink', onSelect: () => run({ kind: 'paste', mode: 'link' }, undefined, targetRanges) },
+            ...(hasInternal ? [{ label: 'Paste Link', icon: 'pasteLink', onSelect: () => run({ kind: 'paste', mode: 'link' }, undefined, targetRanges) }] : []),
             { label: 'Paste Special...', icon: 'pasteSpecial', divider: true, onSelect: () => openPasteSpecialDialog(targetRanges) },
           ];
         })()}

@@ -33,12 +33,13 @@ const operations: readonly { readonly value: PasteOperation; readonly label: str
 
 export interface PasteSpecialDialogProps {
   readonly hasRichClipboard?: boolean;
+  readonly isExternalClipboard?: boolean;
   readonly error?: string;
   readonly onSubmit: (options: PasteSpecialOptions) => void;
   readonly onCancel: () => void;
 }
 
-export function PasteSpecialDialog({ hasRichClipboard = true, error, onSubmit, onCancel }: PasteSpecialDialogProps) {
+export function PasteSpecialDialog({ hasRichClipboard = true, isExternalClipboard = false, error, onSubmit, onCancel }: PasteSpecialDialogProps) {
   const titleId = useId();
   const [mode, setMode] = useState<PasteMode>('all');
   const [textFormat, setTextFormat] = useState<'unicode' | 'text'>('unicode');
@@ -53,9 +54,12 @@ export function PasteSpecialDialog({ hasRichClipboard = true, error, onSubmit, o
 
   const isRichOnlyMode = (value: PasteMode) =>
     value === 'formats' || value === 'comments' || value === 'validation' || value === 'columnWidths';
+  const isInternalOnlyMode = (value: PasteMode) => value === 'comments' || value === 'validation';
+  const isModeDisabled = (value: PasteMode) =>
+    (!hasRichClipboard && isRichOnlyMode(value)) || (isExternalClipboard && isInternalOnlyMode(value));
   const operationDisabled = isRichOnlyMode(mode);
   const transposeDisabled = mode === 'columnWidths';
-  const pasteLinkDisabled = !hasRichClipboard || (operation !== 'none' && !operationDisabled) || mode === 'columnWidths';
+  const pasteLinkDisabled = !hasRichClipboard || isExternalClipboard || (operation !== 'none' && !operationDisabled) || mode === 'columnWidths';
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -155,9 +159,9 @@ export function PasteSpecialDialog({ hasRichClipboard = true, error, onSubmit, o
           <div className="paste-special-columns">
             <div className="paste-special-radio-col">
               {pasteLeftColumn.map((item, idx) => {
-                const disabled = !hasRichClipboard && isRichOnlyMode(item.value);
+                const disabled = isModeDisabled(item.value);
                 return (
-                  <label key={item.value} className="paste-special-radio">
+                  <label key={item.value} className="paste-special-radio" title={isExternalClipboard && isInternalOnlyMode(item.value) ? 'Not available from external clipboard data' : undefined}>
                     <input
                       ref={idx === 0 ? initialRadioRef : undefined}
                       type="radio"
@@ -174,7 +178,7 @@ export function PasteSpecialDialog({ hasRichClipboard = true, error, onSubmit, o
             </div>
             <div className="paste-special-radio-col">
               {pasteRightColumn.map(item => {
-                const disabled = !hasRichClipboard && isRichOnlyMode(item.value);
+                const disabled = isModeDisabled(item.value);
                 return (
                   <label key={item.value} className="paste-special-radio">
                     <input

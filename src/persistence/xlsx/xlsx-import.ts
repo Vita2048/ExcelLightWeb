@@ -197,10 +197,9 @@ function relationshipId(element: Element): string | undefined {
 }
 
 function resolveTarget(target: string): string {
-  const text = target.replaceAll('\\', '/');
-  if (text.includes('..')) throw new PackageException('XLSX sheet target is not allowed.');
-  if (text.startsWith('/')) return text.slice(1);
-  return 'xl/' + text.replace(/^\/+/u, '');
+  const resolved = resolveRelativeTarget('xl/workbook.xml', target);
+  if (!resolved) throw new PackageException('XLSX sheet target is not allowed.');
+  return resolved;
 }
 
 function relsPathFor(partPath: string): string {

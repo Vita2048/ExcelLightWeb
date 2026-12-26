@@ -144,9 +144,27 @@ function monthNameCandidates(tag: string): readonly { readonly month: number; re
   return entries;
 }
 
+const romanMonths: Readonly<Record<string, number>> = {
+  I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6,
+  VII: 7, VIII: 8, IX: 9, X: 10, XI: 11, XII: 12,
+};
+
+/** Parses European/Czech Roman-numeral dates such as `08.IX.25`, `01.V.25`, or `18.XII.2025`. */
+export function parseRomanDate(text: string): [number, number, number] | undefined {
+  const match = /^(\d{1,2})[.\s/-]+([IVX]{1,4})[.\s/-]+(\d{2,4})$/iu.exec(text.trim());
+  if (!match) return undefined;
+  const month = romanMonths[match[2]!.toUpperCase()];
+  if (!month) return undefined;
+  const day = Number(match[1]);
+  if (day < 1 || day > 31) return undefined;
+  return [entryYear(match[3]!), month, day];
+}
+
 function parseDate(text: string, pattern: string, tag: string): [number, number, number] | undefined {
   const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})$/u.exec(text);
   if (iso) return [Number(iso[1]), Number(iso[2]), Number(iso[3])];
+  const roman = parseRomanDate(text);
+  if (roman) return roman;
   const order = [...pattern.replace(/"[^"]*"/gu, '').matchAll(/y+|M+|d+/gu)].map(match => match[0]![0]);
   const split = (input: string) => input.split(/[\s.,/-]+/u).filter(Boolean);
   const numericText = [...pattern.matchAll(/"([^"]*)"/gu)].reduce((value, match) => value.replace(match[1]!, ''), text);
@@ -180,9 +198,10 @@ function entryYear(text: string): number {
 
 export function parseTemporalEntry(input: string, code?: string, locale?: string): number | undefined {
   const parts = temporalParts(code);
-  if (!parts.date && !parts.time) return;
+  const romanFallback = !parts.date && !parts.time ? parseRomanDate(input.trim()) : undefined;
+  if (!parts.date && !parts.time && !romanFallback) return;
   const clock = parseClock(input);
-  if (clock !== undefined) return clock;
+  if (clock !== undefined && !romanFallback) return clock;
   const match = /^(.+?)(?:[ T](\d{1,2}:\d{2}.*))?$/u.exec(input);
   if (!match) return;
   const culture = explicitFormatLocale(code) ?? formatLocale(locale);
@@ -190,7 +209,7 @@ export function parseTemporalEntry(input: string, code?: string, locale?: string
   if (time === undefined) return;
   const dateText = match[1]!.replace(/\p{Cf}/gu, '');
   if (/^(?:29[./-]0?2[./-]1900|0?2\/29\/1900)$/u.test(dateText)) return 60 + time;
-  const date = parseDate(dateText, culture.shortDate, culture.tag);
+  const date = romanFallback ?? parseDate(dateText, culture.shortDate, culture.tag);
   if (!date) return;
   const [year, month, day] = date;
   if (year < 1900 || year > 9999 || month < 1 || month > 12 || day < 1 || day > 31) return;

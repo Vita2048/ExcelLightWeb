@@ -42,7 +42,7 @@ import { cellKey, defaultPythonSource, documentLimits as limits, findCell, findC
   type AxisDimension, type CellContent, type CellDocument, type CellExtent, type CellReference, type CellStyle, type Coordinate, type PythonBlock, type SheetDocument,
 } from '../core/workbook';
 import { equalDto } from '../core/workbook-delta';
-import { parseTemporalEntry, temporalEntry } from '../core/formats/temporal';
+import { parseRomanDate, parseTemporalEntry, temporalEntry } from '../core/formats/temporal';
 import type { NumberSeparators } from '../core/formats/cell-format';
 import { requireDocument } from '../core/workbook-validation';
 import {
@@ -90,6 +90,7 @@ export interface ClipboardBlock {
   readonly comments?: readonly CellComment[];
   readonly hyperlinks?: readonly CellHyperlink[];
   readonly cut: boolean;
+  readonly external?: boolean;
 }
 export const clipboardTextLimit = 4 * 1024 * 1024;
 const blank = Object.freeze({ kind: 'blank' } as const);
@@ -153,6 +154,152 @@ export function parseLocalizedNumber(trimmed: string, separators: NumberSeparato
   return Number.isFinite(value) ? value : undefined;
 }
 
+function parseNumericBodyFlexible(
+  body: string,
+  numberSeparators?: NumberSeparators,
+): { readonly value: number; readonly hasDecimals: boolean } | undefined {
+  const cleaned = body.trim();
+  if (!cleaned) return undefined;
+
+  if (numberSeparators) {
+    const localized = parseLocalizedNumber(cleaned, numberSeparators);
+    if (localized !== undefined) {
+      return {
+        value: localized,
+        hasDecimals: Boolean(numberSeparators.decimal && cleaned.includes(numberSeparators.decimal)),
+      };
+    }
+  }
+
+  // Space/NBSP thousands grouping with comma decimal (e.g. "1 036,00")
+  if (/[ \u00a0\u202f]/u.test(cleaned)) {
+    const normalized = cleaned.replace(/[ \u00a0\u202f]/gu, ' ');
+    if (normalized.includes(',')) {
+      const val = parseLocalizedNumber(normalized, { decimal: ',', group: ' ' });
+      if (val !== undefined) return { value: val, hasDecimals: true };
+    }
+    if (normalized.includes('.')) {
+      const val = parseLocalizedNumber(normalized, { decimal: '.', group: ' ' });
+      if (val !== undefined) return { value: val, hasDecimals: true };
+    }
+    const val = parseLocalizedNumber(normalized, { decimal: '', group: ' ' });
+    if (val !== undefined) return { value: val, hasDecimals: false };
+  }
+
+  const lastDot = cleaned.lastIndexOf('.');
+  const lastComma = cleaned.lastIndexOf(',');
+  if (lastDot >= 0 && lastComma >= 0) {
+    if (lastComma > lastDot) {
+      const val = parseLocalizedNumber(cleaned, { decimal: ',', group: '.' });
+      if (val !== undefined) return { value: val, hasDecimals: true };
+    } else {
+      const val = parseLocalizedNumber(cleaned, { decimal: '.', group: ',' });
+      if (val !== undefined) return { value: val, hasDecimals: true };
+    }
+  } else if (lastComma >= 0) {
+    const after = cleaned.slice(lastComma + 1);
+    const commaCount = cleaned.split(',').length - 1;
+    if (commaCount === 1 && /^\d{1,2}$/u.test(after)) {
+      const val = parseLocalizedNumber(cleaned, { decimal: ',', group: '' });
+      if (val !== undefined) return { value: val, hasDecimals: true };
+    }
+    const grouped = parseLocalizedNumber(cleaned, { decimal: '.', group: ',' });
+    if (grouped !== undefined) return { value: grouped, hasDecimals: false };
+  }
+
+  if (numberPattern.test(cleaned) && Number.isFinite(Number(cleaned))) {
+    return { value: Number(cleaned), hasDecimals: cleaned.includes('.') };
+  }
+  return undefined;
+}
+
+const leadingCurrencyRe = /^([+\-]?)\s*([$€£])\s*([+\-]?)\s*(.+)$/u;
+const trailingCurrencyRe = /^([+\-]?)\s*(.+?)\s*(Kč|zł|[$€£])$/iu;
+
+function currencyFormatFor(symbol: string, hasDecimals: boolean): string {
+  switch (symbol.toLowerCase()) {
+    case '$': return hasDecimals ? '$#,##0.00' : '$#,##0';
+    case '€': return hasDecimals ? '#,##0.00 "€"' : '#,##0 "€"';
+    case '£': return hasDecimals ? '"£"#,##0.00' : '"£"#,##0';
+    case 'kč': return hasDecimals ? '#,##0.00 "Kč"' : '#,##0 "Kč"';
+    case 'zł': return hasDecimals ? '#,##0.00 "zł"' : '#,##0 "zł"';
+    default: return hasDecimals ? '#,##0.00' : '#,##0';
+  }
+}
+
+export function parseFormattedNumericEntry(
+  rawTrimmed: string,
+  numberSeparators?: NumberSeparators,
+): { readonly value: number; readonly inferredFormat: string } | undefined {
+  if (!rawTrimmed || rawTrimmed.startsWith('=')) return undefined;
+
+  let negative = false;
+  let core = rawTrimmed;
+  if (core.startsWith('(') && core.endsWith(')') && core.length > 2) {
+    negative = true;
+    core = core.slice(1, -1).trim();
+  }
+
+  // Percentage: e.g. "15%", "0%", "12,5%", "-1 234,5%"
+  if (core.endsWith('%')) {
+    let body = core.slice(0, -1).trim();
+    if (body.startsWith('-')) { negative = !negative; body = body.slice(1).trim(); }
+    else if (body.startsWith('+')) { body = body.slice(1).trim(); }
+    const parsed = parseNumericBodyFlexible(body, numberSeparators);
+    if (!parsed) return undefined;
+    const value = (negative ? -parsed.value : parsed.value) / 100;
+    if (!Number.isFinite(value)) return undefined;
+    return { value, inferredFormat: parsed.hasDecimals ? '0.00%' : '0%' };
+  }
+
+  // Leading currency symbol: "$64,00", "-$1,036.00", "$-64.00", "£50", "€12,50"
+  const lead = leadingCurrencyRe.exec(core);
+  if (lead) {
+    if (lead[1] === '-') negative = !negative;
+    if (lead[3] === '-') negative = !negative;
+    const symbol = lead[2]!;
+    const parsed = parseNumericBodyFlexible(lead[4]!, numberSeparators);
+    if (parsed) {
+      const value = negative ? -parsed.value : parsed.value;
+      if (Number.isFinite(value)) {
+        return { value, inferredFormat: currencyFormatFor(symbol, parsed.hasDecimals) };
+      }
+    }
+  }
+
+  // Trailing currency symbol: "1 234,50 Kč", "64,00 €", "-50 zł"
+  const trail = trailingCurrencyRe.exec(core);
+  if (trail) {
+    if (trail[1] === '-') negative = !negative;
+    let numText = trail[2]!.trim();
+    if (numText.startsWith('-')) { negative = !negative; numText = numText.slice(1).trim(); }
+    else if (numText.startsWith('+')) { numText = numText.slice(1).trim(); }
+    const symbol = trail[3]!;
+    const parsed = parseNumericBodyFlexible(numText, numberSeparators);
+    if (parsed) {
+      const value = negative ? -parsed.value : parsed.value;
+      if (Number.isFinite(value)) {
+        return { value, inferredFormat: currencyFormatFor(symbol, parsed.hasDecimals) };
+      }
+    }
+  }
+
+  return undefined;
+}
+
+export function inferEntryNumberFormat(
+  text: string,
+  style?: CellStyle,
+  numberSeparators?: NumberSeparators,
+): string | undefined {
+  if (style?.numberFormat && !/^general$/iu.test(style.numberFormat)) return undefined;
+  const trimmed = text.trim();
+  const formatted = parseFormattedNumericEntry(trimmed, numberSeparators);
+  if (formatted) return formatted.inferredFormat;
+  if (parseRomanDate(trimmed)) return 'd-mmm-yy';
+  return undefined;
+}
+
 /** Parse typed text. Python entry needs identity creation; an existing anchor keeps its block. */
 export function parseEntry(text: string, style?: CellStyle, locale?: string,
   options?: {
@@ -187,6 +334,8 @@ export function parseEntry(text: string, style?: CellStyle, locale?: string,
   if ((!seps || seps.decimal === '.' || (options?.allowCanonicalDot && seps.group !== '.')) && numberPattern.test(trimmed) && Number.isFinite(Number(trimmed))) {
     return { kind: 'number', value: Number(trimmed) };
   }
+  const formattedNumeric = parseFormattedNumericEntry(trimmed, seps);
+  if (formattedNumeric) return { kind: 'number', value: formattedNumeric.value };
   const serial = parseTemporalEntry(trimmed, style?.numberFormat, locale);
   if (serial !== undefined) return { kind: 'number', value: serial };
   if (/^(?:true|false)$/iu.test(trimmed)) return { kind: 'boolean', value: trimmed.toLowerCase() === 'true' };
@@ -509,18 +658,26 @@ export function pasteText(basis: WorkbookSnapshot, target: EditRange, text: stri
         const at = point(range.sheetId, destRow, destCol);
         const existing = findCell(sheet, at);
         requireDocument(!existing?.spillOwner, 'Cannot paste over a generated spill cell.');
+        const resolvedDestStyle = preserveStyle && !pasteNumberFormats ? undefined : resolvedCellStyle(sheet, at, existing);
         const parsedContent: CellContent = field.quoted || (valuesOnly && isFormula)
           ? { kind: 'text', value: field.text }
-          : parseEntry(field.text, preserveStyle && !pasteNumberFormats ? undefined : resolvedCellStyle(sheet, at, existing), locale, { makeId });
+          : parseEntry(field.text, resolvedDestStyle, locale, { makeId });
         const finalContent = operation === 'none'
           ? parsedContent
           : applyPasteOperation(existing?.content ?? blank, parsedContent, operation);
         if (finalContent === undefined) return;
-        const stylePatch = pasteNumberFormats ? mergeNumberFormatStyle(existing?.style, undefined) : undefined;
+        const inferredFmt = !field.quoted && !(valuesOnly && isFormula) && parsedContent.kind === 'number' && !valuesOnly
+          ? inferEntryNumberFormat(field.text, resolvedDestStyle)
+          : undefined;
+        const stylePatch = pasteNumberFormats
+          ? mergeNumberFormatStyle(existing?.style, inferredFmt)
+          : inferredFmt
+            ? { ...existing?.style, numberFormat: inferredFmt }
+            : undefined;
         edits.push({
           target: at,
           content: finalContent,
-          ...(pasteNumberFormats && { preserveStyle: false, ...(stylePatch !== undefined && { style: stylePatch }) }),
+          ...((pasteNumberFormats || inferredFmt !== undefined) && { preserveStyle: false, ...(stylePatch !== undefined && { style: stylePatch }) }),
           resetCache: true,
         });
       }));
@@ -701,12 +858,18 @@ export function pasteBlock(basis: WorkbookSnapshot, target: EditRange, block: Cl
     return pasteColumnWidths(basis, target, block);
   }
 
+  if (block.external) {
+    requireDocument(mode !== 'link', 'Paste Link is only available for in-workbook copies.');
+    requireDocument(mode !== 'comments', 'Comments are not included in external clipboard data.');
+    requireDocument(mode !== 'validation', 'Data Validation is not included in external clipboard data.');
+  }
+
   const effRows = transpose ? block.range.columns : block.range.rows;
   const effColumns = transpose ? block.range.rows : block.range.columns;
   const { sheet, range, scalarInMerge, tileRows, tileColumns } = destination(
     basis, target, effRows, effColumns, block.cut,
   );
-  const sourceSheet = checkedSheet(basis, block.range);
+  const sourceSheet = block.external ? sheet : checkedSheet(basis, block.range);
   if (mode === 'formats') {
     assertSheetPermission(sheet, 'formatCells');
   } else if (mode === 'comments') {
@@ -731,12 +894,13 @@ export function pasteBlock(basis: WorkbookSnapshot, target: EditRange, block: Cl
     assertNoPartialCseOverlap(sourceSheet, [block.range]);
   }
 
-  const sourceTables = tablesOnSheet(basis.document, sourceSheet.id);
+  const sourceTables = block.external ? [] : tablesOnSheet(basis.document, sourceSheet.id);
   const destTables = tablesOnSheet(basis.document, sheet.id);
   const move: ReferenceMove = { sourceSheet: sourceSheet.name, destinationSheet: sheet.name, from, dr, dc };
   const transferFor = (cellDr: number, cellDc: number, qualifyTableName?: string): Transfer => ({
     cut: block.cut,
     rewrite: source => {
+      if (block.external) return source;
       const shifted = block.cut ? moveReferences(source, sourceSheet.name, sheet.name, move) : copyReferences(source, cellDr, cellDc);
       return qualifyTableName ? qualifyStructuredReferences(shifted, qualifyTableName) : shifted;
     },
@@ -778,8 +942,8 @@ export function pasteBlock(basis: WorkbookSnapshot, target: EditRange, block: Cl
         if (mutatesContent) {
           requireDocument(!existing?.spillOwner, 'Cannot paste over a generated spill cell.');
         }
-        const cellDr = destRow - (block.range.row + srcR);
-        const cellDc = destCol - (block.range.column + srcC);
+        const cellDr = block.external ? 0 : destRow - (block.range.row + srcR);
+        const cellDc = block.external ? 0 : destCol - (block.range.column + srcC);
         const srcTable = tableAt(sourceTables, { row: block.range.row + srcR, column: block.range.column + srcC });
         const destTable = tableAt(destTables, { row: destRow, column: destCol });
         const qualifyTableName = srcTable && destTable?.id !== srcTable.id ? srcTable.name : undefined;

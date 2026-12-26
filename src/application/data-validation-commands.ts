@@ -28,7 +28,7 @@ import {
 import { inferFormulaNumberFormat } from '../core/formats/formula-auto-format';
 import { normalizeCellTextRuns, type CellTextRun } from '../core/rich-text';
 import { requireDocument, validateExtent } from '../core/workbook-validation';
-import { parseEntry } from './editing-commands';
+import { inferEntryNumberFormat, parseEntry } from './editing-commands';
 import { unlockedRangesForSheet, type WorkbookSnapshot } from './workbook-protocol';
 import type { SetCellsCommand, StructureCommand } from './workbook-session';
 
@@ -259,8 +259,12 @@ export function commitValidatedCellEdit(
     content = { kind: 'text', value: rawText };
   }
   const isGeneral = !style?.numberFormat || /^general$/iu.test(style.numberFormat);
-  const inferredFormat = content.kind === 'formula' && isGeneral
-    ? inferFormulaNumberFormat(basis.document, target.sheetId, content.source, options?.locale)
+  const inferredFormat = isGeneral
+    ? content.kind === 'formula'
+      ? inferFormulaNumberFormat(basis.document, target.sheetId, content.source, options?.locale)
+      : content.kind === 'number'
+        ? inferEntryNumberFormat(rawText, style, options?.numberSeparators)
+        : undefined
     : undefined;
   return {
     ok: true,
