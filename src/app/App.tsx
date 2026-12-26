@@ -1072,6 +1072,11 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         ]);
         if (!live) return;
         setPreferences(loadedPreferences);
+        setView(current => ({
+          ...loadedPreferences.view,
+          zoom: sheetZoomScalesRef.current.has(activeSheetIdRef.current) ? current.zoom : loadedPreferences.view.zoom,
+          workbookView: sheetWorkbookViewsRef.current.has(activeSheetIdRef.current) ? current.workbookView : 'normal',
+        }));
         setSearchHistory(loadedPreferences.searchHistory);
         setSearchLook(loadedPreferences.searchLook);
         setRecentWorkbooks(recent);
@@ -1098,9 +1103,11 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           }
           const initialSheet = freshDoc.sheets.find(item => !item.hidden) ?? freshDoc.sheets[0];
           const initialViewMode = initialSheet?.pageSetup?.viewMode ?? 'normal';
-          setView({ ...loadedPreferences.view, workbookView: initialViewMode });
-        } else {
-          setView({ ...loadedPreferences.view, workbookView: 'normal' });
+          setView(current => (
+            sheetWorkbookViewsRef.current.has(activeSheetIdRef.current) || current.workbookView === initialViewMode
+              ? current
+              : { ...current, workbookView: initialViewMode }
+          ));
         }
         if (recovery) {
           if (!await acquireRecoveryLease(lease, recovery.workbookId)) {
@@ -2021,6 +2028,15 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       sheetZoomScalesRef.current.set(activeSheetIdRef.current, Math.max(10, Math.min(400, Math.round(patch.zoom))));
     }
     setView(current => ({ ...current, ...patch }));
+  }
+
+  function stepZoom(delta: number) {
+    if (!editing.commit()) return;
+    setView(current => {
+      const next = clamp(current.zoom + delta, 10, 400);
+      sheetZoomScalesRef.current.set(activeSheetIdRef.current, next);
+      return next === current.zoom ? current : { ...current, zoom: next };
+    });
   }
 
   function setCalculationMode(mode: CalculationMode) {
@@ -9365,11 +9381,11 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         </div>
         <div className="zoom-controls" role="group" aria-label="Sheet zoom">
           <button type="button" className="icon-button" aria-label="Zoom out" disabled={view.zoom <= 10}
-            onClick={() => onView({ zoom: clamp(view.zoom - 10, 10, 400) })}>−</button>
+            onClick={() => stepZoom(-10)}>−</button>
           <input type="range" min="10" max="400" value={view.zoom} aria-label="Zoom"
             aria-valuetext={view.zoom + '%'} onChange={event => onView({ zoom: event.currentTarget.valueAsNumber })} />
           <button type="button" className="icon-button" aria-label="Zoom in" disabled={view.zoom >= 400}
-            onClick={() => onView({ zoom: clamp(view.zoom + 10, 10, 400) })}>+</button>
+            onClick={() => stepZoom(10)}>+</button>
           <button type="button" className="zoom-value" aria-label={'Zoom percentage, ' + view.zoom + '%'} title="Zoom"
             onClick={() => { if (editing.commit()) setZoomDialog(true); }}>{view.zoom}%</button>
         </div>
