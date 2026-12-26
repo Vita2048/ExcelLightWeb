@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import type { LocalWorkspaceRecord } from '../../persistence/local';
 import { FilePrintPane, type FilePrintPaneProps } from '../page-layout/FilePrintPane';
 
@@ -6,7 +6,7 @@ export type FileAction = 'new' | 'example' | 'exampleSales' | 'exampleHelios' | 
 export type FileBackstagePage = 'home' | 'print' | 'export' | 'account';
 
 export function FileBackstage({ open, initialPage = 'home', busy, recent, activeWorkspaceId, storageError,
-  userName, onUserNameChange, onAction, onBack, onRecent, onRemoveRecent, printProps }: {
+  userName, onUserNameChange, onAction, onBack, onRecent, onRemoveRecent, printProps, offlineSlot }: {
   readonly open: boolean;
   readonly initialPage?: FileBackstagePage;
   readonly busy: boolean;
@@ -20,6 +20,7 @@ export function FileBackstage({ open, initialPage = 'home', busy, recent, active
   readonly onRecent: (record: LocalWorkspaceRecord) => void;
   readonly onRemoveRecent: (record: LocalWorkspaceRecord) => void;
   readonly printProps?: FilePrintPaneProps;
+  readonly offlineSlot?: ReactNode;
 }) {
   const [page, setPage] = useState<FileBackstagePage>(initialPage);
   const userNameId = useId();
@@ -69,6 +70,7 @@ export function FileBackstage({ open, initialPage = 'home', busy, recent, active
         {...(page === 'account' && { 'aria-current': 'page' as const })}
         disabled={busy} onClick={() => setPage('account')}>Account</button>
       <button type="button" className="file-options" disabled={busy} onClick={() => onAction('options')}>Options</button>
+      {offlineSlot}
     </nav>
     {page === 'print' && printProps ? (
       <FilePrintPane {...printProps} />

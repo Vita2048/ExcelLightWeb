@@ -69,7 +69,9 @@ for (const path of ['/', appPath]) {
   await page.context().setOffline(true);
   await page.reload();
   await expect(page.getByRole('grid')).toBeVisible();
+  await page.getByRole('tab', { name: 'File' }).click();
   await expect(page.getByRole('button', { name: 'Offline' })).toBeVisible();
+  await page.getByRole('button', { name: 'Back' }).click();
 
   await enter(page, 'B1', '<img src=x onerror=alert(1)>');
   await expect(page.locator('img[src="x"], img[onerror]')).toHaveCount(0);
@@ -102,6 +104,7 @@ test('a checksum-complete runtime executes real Pyodide after reload with the br
   await page.evaluate(async () => { await navigator.serviceWorker.ready; });
   await page.reload();
   await expect(page.getByRole('grid')).toBeVisible();
+  await page.getByRole('tab', { name: 'File' }).click();
   await expect(page.getByRole('button', { name: 'Offline setup' })).toBeVisible();
   await page.getByRole('button', { name: 'Offline setup' }).click();
   await page.getByRole('button', { name: 'Prepare Python for offline use' }).click();
@@ -111,10 +114,12 @@ test('a checksum-complete runtime executes real Pyodide after reload with the br
   await page.reload();
   await expect(page.getByRole('grid')).toBeVisible();
   await waitForPythonRuntime(page);
+  await page.getByRole('tab', { name: 'File' }).click();
   const offlineButton = page.getByRole('button', { name: 'Offline' });
   await expect(offlineButton).toBeVisible();
   await offlineButton.click();
   await expect(page.getByText('The app shell is cached. Offline Python is ready.')).toBeVisible();
+  await page.getByRole('button', { name: 'Back' }).click();
   await enter(page, 'A1', '=PY');
   const name = page.getByRole('textbox', { name: 'Name box' });
   await name.fill('A1');

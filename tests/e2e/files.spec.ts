@@ -306,7 +306,8 @@ test('Options General settings persist and apply to new workbooks and sheets', a
 test('Options Advanced settings apply editing, display, and per-worksheet options', async ({ page }) => {
   await page.goto(appPath);
   await expect(page.getByRole('grid')).toBeVisible();
-  await page.getByRole('button', { name: 'New sheet' }).click();
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
+  await page.getByRole('button', { name: 'New sheet', exact: true }).click();
   await expect(page.locator('[data-sheet-tab]')).toHaveText(['Sheet1', 'Sheet2']);
   await page.locator('[data-sheet-tab]', { hasText: 'Sheet1' }).click();
 

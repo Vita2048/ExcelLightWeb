@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { createPortal } from 'react-dom';
 import type { EditRange, PasteSpecialOptions } from '../application/editing-commands';
 import { applyNumberFormat, type NumberFormatChange } from '../application/number-format-command';
 import { changeAlignment, mergeState, proposeMerge, type AlignmentAction, type AlignmentPatch, type MergeMode } from '../application/alignment-commands';
@@ -400,7 +401,8 @@ import { FunctionArgumentsDialog } from '../features/formulas/FunctionArgumentsD
 import { formulaHighlightPalette, formulaReferenceHighlights, type FormulaReferenceHighlight } from '../features/formulas/formula-highlights';
 import { formatArgumentReference, initialFunctionArguments, recordRecentFunction, sanitizeRecentFunctions, type InsertFunctionFilter } from '../features/formulas/function-library';
 import { useWorksheetEditing, type AfterEditKey, type EditAction, type EditSurface, type ValidationViolationHandlers } from '../features/editing/useWorksheetEditing';
-import { Worksheet, type WorksheetHandle } from '../grid/Worksheet';
+import { Worksheet, type HorizontalScrollMetrics, type WorksheetHandle } from '../grid/Worksheet';
+import { HorizontalScrollbar } from '../features/shell/HorizontalScrollbar';
 import type { WorksheetFigure } from '../grid/Worksheet';
 import { PythonPanel } from '../features/python/PythonPanel';
 import { pythonAnchorAt, type PythonAnchorTarget } from '../features/python/python-editor-model';
@@ -720,6 +722,35 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const worksheet = useRef<WorksheetHandle>(null);
   const root = useRef<HTMLDivElement>(null);
   const requestedFocus = useRef(false);
+  const [hScrollMetrics, setHScrollMetrics] = useState<HorizontalScrollMetrics>({
+    scrollLeft: 0, maxScrollLeft: 0, clientWidth: 1, scrollWidth: 1,
+  });
+  const [tabPaneRatio, setTabPaneRatio] = useState<number | null>(null);
+  const [sheetTabsOverflow, setSheetTabsOverflow] = useState(false);
+  const [splitterMenu, setSplitterMenu] = useState<{ readonly x: number; readonly y: number } | null>(null);
+  const sheetStripRef = useRef<HTMLElement>(null);
+  const sheetTabsRef = useRef<HTMLDivElement>(null);
+  const sheetSplitterDragRef = useRef<{ readonly pointerId: number } | null>(null);
+  useEffect(() => {
+    if (!splitterMenu) return;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setSplitterMenu(null);
+      }
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('.sheet-splitter-menu')) return;
+      setSplitterMenu(null);
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, [splitterMenu]);
   const [menu, setMenu] = useState<{ x: number; y: number; target: StructureTarget; actions: readonly StructureAction[] }>();
   const [pasteSpecialDialog, setPasteSpecialDialog] = useState<{ readonly ranges: readonly EditRange[] }>();
   const [pasteSpecialError, setPasteSpecialError] = useState('');
@@ -918,6 +949,27 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const hiddenSheetCount = sheets.length - visibleSheets.length;
   const activeSheetIdRef = useRef<DocumentId>(sheet.id);
   useEffect(() => { activeSheetIdRef.current = sheet.id; }, [sheet.id]);
+  useEffect(() => {
+    const el = sheetTabsRef.current;
+    if (!el) return;
+    const measure = () => setSheetTabsOverflow(el.scrollWidth > el.clientWidth + 1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    if (el.parentElement) observer.observe(el.parentElement);
+    if (sheetStripRef.current) observer.observe(sheetStripRef.current);
+    return () => observer.disconnect();
+  }, [visibleSheets.length, tabPaneRatio]);
+  useEffect(() => {
+    const el = sheetTabsRef.current;
+    if (!el) return;
+    const activeTab = el.querySelector<HTMLElement>('[aria-current="true"]');
+    if (!activeTab) return;
+    const leftEdge = activeTab.offsetLeft;
+    const rightEdge = leftEdge + activeTab.offsetWidth;
+    if (leftEdge < el.scrollLeft) el.scrollLeft = leftEdge;
+    else if (rightEdge > el.scrollLeft + el.clientWidth) el.scrollLeft = rightEdge - el.clientWidth;
+  }, [sheet.id, tabPaneRatio, visibleSheets.length]);
   const sheetIndex = visibleSheets.indexOf(sheet);
   const borderTool = tool?.sessionId === snapshot.sessionId && tool.sheetId === sheet.id ? tool : undefined;
   const borderEditor = useMemo(() => formatDraft?.ranges.length === 1 ?
@@ -8756,7 +8808,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         editing.clearStatus();
       }
     }}>
-      <OfflineStatus dirty={session.isDirty} onSaveRecovery={saveRecoveryBeforeUpdate} />
+      <OfflineStatus dirty={session.isDirty} onSaveRecovery={saveRecoveryBeforeUpdate} showMenu={false} />
       <header className="title-bar" inert={backstageOpen || !!workspaceConflict}>
         <span className="brand-mark" aria-hidden="true"><svg viewBox="0 0 20 20" width="16" height="16" fill="none"
           stroke="currentColor" strokeWidth="1.4"><rect x="3" y="3" width="14" height="14" rx="1" /><path d="M3 8h14M3 12h14M8 3v14" /></svg></span>
@@ -8995,6 +9047,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
               requestedFocus.current = false;
             }
           }} sheet={sheet} selection={selection} onSelection={setSelection} onAdjacentSheet={chooseAdjacent}
+            onHorizontalScrollChange={setHScrollMetrics}
             workbookView={view.workbookView}
             workbookTheme={session.active.theme}
             customTableStyles={session.active.customTableStyles}
@@ -9451,14 +9504,15 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             onClose={() => { setWatchWindowOpen(false); scheduleFocusGrid(); }}
           />
         )}
-        <nav className="sheet-strip" aria-label="Worksheets">
-          <div className="sheet-navigation">
-            <button type="button" className="icon-button" aria-label="Previous sheet" disabled={sheetIndex === 0}
-              onMouseDown={keepEditorOnSheetClick} onClick={() => chooseAdjacent(-1)}><ShellIcon icon="previous" /></button>
-            <button type="button" className="icon-button" aria-label="Next sheet" disabled={sheetIndex === visibleSheets.length - 1}
-              onMouseDown={keepEditorOnSheetClick} onClick={() => chooseAdjacent(1)}><ShellIcon icon="next" /></button>
-          </div>
-          <div className="sheet-tabs">
+        <nav ref={sheetStripRef} className="sheet-strip" aria-label="Worksheets">
+          <div className="sheet-tabs-pane" style={tabPaneRatio !== null ? { width: `${(tabPaneRatio * 100).toFixed(2)}%` } : undefined}>
+            <div className="sheet-navigation">
+              <button type="button" className="icon-button" aria-label="Previous sheet" disabled={sheetIndex === 0}
+                onMouseDown={keepEditorOnSheetClick} onClick={() => chooseAdjacent(-1)}><ShellIcon icon="previous" /></button>
+              <button type="button" className="icon-button" aria-label="Next sheet" disabled={sheetIndex === visibleSheets.length - 1}
+                onMouseDown={keepEditorOnSheetClick} onClick={() => chooseAdjacent(1)}><ShellIcon icon="next" /></button>
+            </div>
+            <div ref={sheetTabsRef} className="sheet-tabs">
             {(() => {
               const dragFromIndex = sheetDrag ? visibleSheets.findIndex(s => s.id === sheetDrag.draggingId) : -1;
               const showIndicator = sheetDrag !== undefined && dragFromIndex >= 0 &&
@@ -9559,7 +9613,25 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
                     }
                   }}>{item.name}</button>);
             })()}
-            <button type="button" aria-label="New sheet" disabled={sheets.length >= 10 || workbookProtected} onClick={() => {
+            </div>
+            {sheetTabsOverflow && (
+              <button
+                type="button"
+                className="sheet-tabs-overflow"
+                aria-label="More sheets"
+                title="Show more sheets"
+                onMouseDown={keepEditorOnSheetClick}
+                onClick={() => {
+                  const el = sheetTabsRef.current;
+                  if (!el) return;
+                  const maxLeft = Math.max(0, el.scrollWidth - el.clientWidth);
+                  el.scrollLeft = el.scrollLeft >= maxLeft - 2 ? 0 : Math.min(maxLeft, el.scrollLeft + 140);
+                }}
+              >…</button>
+            )}
+            <button type="button" className="sheet-add-button" aria-label="New sheet" title="New sheet" disabled={sheets.length >= 10 || workbookProtected}
+              onMouseDown={keepEditorOnSheetClick}
+              onClick={() => {
               if (!editing.commit()) return;
               const basis = session.capture();
               if (basis.document.sheets.length >= 10) return;
@@ -9570,8 +9642,105 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
                 const next = changeSheet(basis, currentSheetId, { kind: 'add', after: true, ...(preferences.defaultSheetView ? { viewMode: preferences.defaultSheetView } : {}) }, makeId);
                 applyStructure(basis, next.command, next.active);
               } catch (error) { editing.reject(error); }
-            }}>+</button>
+            }}>
+              <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
+                <path d="M6 2v8M2 6h8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              </svg>
+            </button>
+            <div className="sheet-tabs-tail" aria-hidden="true" />
           </div>
+          <div
+            className="sheet-strip-splitter"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize sheet tabs and horizontal scrollbar"
+            data-manual={tabPaneRatio !== null ? 'true' : undefined}
+            title={tabPaneRatio !== null
+              ? 'Manual size — drag near tabs end, right-click, or double-click to auto-size'
+              : 'Drag to resize; double-click or right-click to auto-size'}
+            onMouseDown={event => event.preventDefault()}
+            onDoubleClick={() => setTabPaneRatio(null)}
+            onContextMenu={event => {
+              event.preventDefault();
+              setSplitterMenu({ x: event.clientX, y: event.clientY });
+            }}
+            onPointerDown={event => {
+              if (event.button !== 0 || !event.isPrimary) return;
+              event.preventDefault();
+              event.currentTarget.setPointerCapture(event.pointerId);
+              sheetSplitterDragRef.current = { pointerId: event.pointerId };
+            }}
+            onPointerMove={event => {
+              const drag = sheetSplitterDragRef.current;
+              if (!drag || drag.pointerId !== event.pointerId) return;
+              const strip = sheetStripRef.current;
+              if (!strip) return;
+              const rect = strip.getBoundingClientRect();
+              if (rect.width <= 0) return;
+              const pointerX = event.clientX - rect.left;
+              const tabsEl = sheetTabsRef.current;
+              const navEl = strip.querySelector<HTMLElement>('.sheet-navigation');
+              const addEl = strip.querySelector<HTMLElement>('.sheet-add-button');
+              const naturalRaw = (navEl?.offsetWidth ?? 0) + (tabsEl?.scrollWidth ?? 0) + (addEl?.offsetWidth ?? 0) + 6;
+              const naturalWidth = Math.max(110, Math.min(rect.width - 140, naturalRaw));
+              if (Math.abs(pointerX - naturalWidth) <= 12) {
+                setTabPaneRatio(null);
+                return;
+              }
+              const nextRatio = Math.max(0.12, Math.min(0.85, pointerX / rect.width));
+              setTabPaneRatio(nextRatio);
+            }}
+            onPointerUp={event => {
+              const drag = sheetSplitterDragRef.current;
+              if (!drag || drag.pointerId !== event.pointerId) return;
+              sheetSplitterDragRef.current = null;
+              if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                event.currentTarget.releasePointerCapture(event.pointerId);
+              }
+            }}
+            onPointerCancel={event => {
+              const drag = sheetSplitterDragRef.current;
+              if (!drag || drag.pointerId !== event.pointerId) return;
+              sheetSplitterDragRef.current = null;
+              if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                event.currentTarget.releasePointerCapture(event.pointerId);
+              }
+            }}
+          >⋮</div>
+          <HorizontalScrollbar
+            metrics={hScrollMetrics}
+            onScrollTo={x => worksheet.current?.scrollHorizontalTo(x)}
+            onScrollBy={dx => worksheet.current?.scrollHorizontalBy(dx)}
+            onDragChange={dragging => worksheet.current?.setHorizontalScrollDragging(dragging)}
+          />
+          {splitterMenu && createPortal(
+            <div
+              className="ribbon-flyout chart-context-menu sheet-splitter-menu"
+              role="menu"
+              aria-label="Tab strip options"
+              style={{
+                position: 'fixed',
+                left: Math.max(8, Math.min(splitterMenu.x, window.innerWidth - 220)),
+                bottom: Math.max(8, window.innerHeight - splitterMenu.y),
+                zIndex: 1000,
+              }}
+            >
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={tabPaneRatio === null}
+                disabled={tabPaneRatio === null}
+                onClick={() => {
+                  setTabPaneRatio(null);
+                  setSplitterMenu(null);
+                  scheduleFocusGrid();
+                }}
+              >
+                {tabPaneRatio === null ? '✓ ' : ''}Auto-size tabs & scrollbar
+              </button>
+            </div>,
+            document.body,
+          )}
         </nav>
       </main>
 
@@ -9632,6 +9801,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       </footer>
       <FileBackstage open={backstageOpen} initialPage={backstageInitialPage} busy={fileBusy || !preferencesReady || !!workspaceConflict}
         recent={recentWorkbooks} activeWorkspaceId={session.active.id}
+        offlineSlot={<OfflineStatus dirty={session.isDirty} onSaveRecovery={saveRecoveryBeforeUpdate} showUpdateBanner={false} />}
         userName={preferences.userName ?? ''}
         onUserNameChange={handleUserNameChange}
         onBack={() => {

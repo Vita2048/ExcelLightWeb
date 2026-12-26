@@ -212,3 +212,73 @@ test('reorders sheet tabs by drag and drop and supports atomic Undo/Redo', async
   await page.getByRole('button', { name: 'Redo', exact: true }).click();
   await expect.poll(tabNames).toEqual(['Sheet3', 'Sheet1', 'Sheet2']);
 });
+
+test('resizes sheet tab strip and horizontal scrollbar with splitter and syncs horizontal scrolling', async ({ page }) => {
+  await page.goto('/ExcelLightWeb/');
+  for (let i = 0; i < 4; i++) {
+    await page.getByRole('button', { name: 'New sheet', exact: true }).click();
+  }
+  await expect(page.locator('[data-sheet-tab]')).toHaveCount(5);
+
+  const pane = page.locator('.sheet-tabs-pane');
+  const splitter = page.locator('.sheet-strip-splitter');
+  const initialWidth = (await pane.boundingBox())!.width;
+  const splitterBox = (await splitter.boundingBox())!;
+
+  // Drag splitter left so tabs overflow and show the "…" button.
+  await page.mouse.move(splitterBox.x + splitterBox.width / 2, splitterBox.y + splitterBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(splitterBox.x - 420, splitterBox.y + splitterBox.height / 2, { steps: 10 });
+  await page.mouse.up();
+
+  await expect.poll(async () => (await pane.boundingBox())!.width).toBeLessThan(initialWidth - 150);
+  await expect(splitter).toHaveAttribute('data-manual', 'true');
+  await expect(page.getByRole('button', { name: 'More sheets', exact: true })).toBeVisible();
+
+  // Right-click splitter menu resets to automatic width.
+  await splitter.click({ button: 'right' });
+  const autoItem = page.getByRole('menuitemcheckbox', { name: 'Auto-size tabs & scrollbar' });
+  await expect(autoItem).toBeEnabled();
+  await autoItem.click();
+  await expect(splitter).not.toHaveAttribute('data-manual', 'true');
+  await expect.poll(async () => (await pane.boundingBox())!.width).toBeCloseTo(initialWidth, 0);
+
+  // Drag splitter away, then drag back near natural end to magnetically snap to automatic.
+  const splitterBox2 = (await splitter.boundingBox())!;
+  await page.mouse.move(splitterBox2.x + splitterBox2.width / 2, splitterBox2.y + splitterBox2.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(splitterBox2.x + 120, splitterBox2.y + splitterBox2.height / 2, { steps: 6 });
+  await expect(splitter).toHaveAttribute('data-manual', 'true');
+  await page.mouse.move(splitterBox2.x + 4, splitterBox2.y + splitterBox2.height / 2, { steps: 6 });
+  await page.mouse.up();
+  await expect(splitter).not.toHaveAttribute('data-manual', 'true');
+
+  // Double-click splitter keeps/resets automatic width.
+  await splitter.dblclick();
+  await expect.poll(async () => (await pane.boundingBox())!.width).toBeCloseTo(initialWidth, 0);
+
+  // Dragging the horizontal scrollbar thumb to the right end must NOT resize the thumb mid-drag.
+  const grid = page.getByRole('grid');
+  await grid.focus();
+  const thumb = page.locator('.h-scrollbar-thumb');
+  const track = page.locator('.h-scrollbar-track');
+  const thumbBoxBefore = (await thumb.boundingBox())!;
+  const trackBox = (await track.boundingBox())!;
+  const scrollWidthBeforeDrag = await grid.evaluate(node => node.scrollWidth);
+  await page.mouse.move(thumbBoxBefore.x + thumbBoxBefore.width / 2, thumbBoxBefore.y + thumbBoxBefore.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(trackBox.x + trackBox.width, thumbBoxBefore.y + thumbBoxBefore.height / 2, { steps: 6 });
+  const thumbBoxAtEnd = (await thumb.boundingBox())!;
+  expect(Math.abs(thumbBoxAtEnd.width - thumbBoxBefore.width)).toBeLessThanOrEqual(1);
+  expect(await grid.evaluate(node => node.scrollWidth)).toBe(scrollWidthBeforeDrag);
+  await page.mouse.up();
+  await expect(grid).toBeFocused();
+
+  // Clicking the right arrow at the end expands further past content and scrolls right.
+  const scrollLeftAtEnd = await grid.evaluate(node => node.scrollLeft);
+  await page.getByRole('button', { name: 'Scroll right', exact: true }).dispatchEvent('mousedown');
+  await page.getByRole('button', { name: 'Scroll right', exact: true }).dispatchEvent('pointerup');
+  await expect.poll(() => grid.evaluate(node => node.scrollWidth)).toBeGreaterThan(scrollWidthBeforeDrag);
+  await expect.poll(() => grid.evaluate(node => node.scrollLeft)).toBeGreaterThan(scrollLeftAtEnd);
+  await expect(grid).toBeFocused();
+});

@@ -55,9 +55,16 @@ const initialState = (): OfflineState => ({
   total: 0,
 });
 
-export function OfflineStatus({ dirty, onSaveRecovery }: {
+export function OfflineStatus({
+  dirty,
+  onSaveRecovery,
+  showMenu = true,
+  showUpdateBanner = true,
+}: {
   readonly dirty: boolean;
   readonly onSaveRecovery: () => Promise<boolean>;
+  readonly showMenu?: boolean;
+  readonly showUpdateBanner?: boolean;
 }) {
   const [state, setState] = useState(initialState);
   const [panelOpen, setPanelOpen] = useState(false);
@@ -192,14 +199,14 @@ export function OfflineStatus({ dirty, onSaveRecovery }: {
       : state.runtimeReady ? 'Offline ready' : 'Offline setup';
 
   return <>
-    {update && !updateHidden && <aside className="offline-update" role="status" aria-live="polite">
+    {showUpdateBanner && update && !updateHidden && <aside className="offline-update" role="status" aria-live="polite">
       <span>{dirty ? 'An update is ready. Your unsaved workbook will be recovered before you reload.' : 'An update is ready.'}</span>
       <button type="button" disabled={updateBusy} onClick={() => { void installUpdate(); }}>
         {updateBusy ? 'Updating…' : dirty ? 'Save recovery and update' : 'Reload to update'}
       </button>
       <button type="button" className="offline-dismiss" aria-label="Remind me later" onClick={() => setUpdateHidden(true)}>Later</button>
     </aside>}
-    <div className="offline-menu">
+    {showMenu && <div className="offline-menu">
       <button type="button" className="offline-status-button" aria-expanded={panelOpen}
         aria-controls="offline-readiness-panel" onClick={() => setPanelOpen(value => !value)}>
         {state.online ? summary : 'Offline'}
@@ -222,6 +229,6 @@ export function OfflineStatus({ dirty, onSaveRecovery }: {
         {state.error && <button type="button" className="offline-retry" disabled={!state.online}
           onClick={() => { void preparePython(); }}>Retry Python cache</button>}
       </section>}
-    </div>
+    </div>}
   </>;
 }
