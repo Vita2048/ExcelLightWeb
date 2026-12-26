@@ -986,8 +986,10 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
           const dirtyStart = dirtyStartPx / ratio;
           const dirtyEnd = dirtyEndPx / ratio;
           dstCtx.setTransform(1, 0, 0, 1, 0, 0);
-          if (splitXPx > 0) dstCtx.drawImage(entry.bodyCanvas, 0, 0, splitXPx, pixelsHigh, 0, 0, splitXPx, pixelsHigh);
-          if (topPx > 0) dstCtx.drawImage(entry.bodyCanvas, splitXPx, 0, wPx, topPx, splitXPx, 0, wPx, topPx);
+          const leftPx = Math.round(left * ratio);
+          if (frame.frozenColumns > 0 && splitXPx > leftPx) {
+            dstCtx.drawImage(entry.bodyCanvas, leftPx, topPx, splitXPx - leftPx, hPx, leftPx, topPx, splitXPx - leftPx, hPx);
+          }
           dstCtx.drawImage(entry.bodyCanvas, srcX, topPx, copyW, hPx, dstX, topPx, copyW, hPx);
           dstCtx.fillStyle = sheetColor;
           dstCtx.fillRect(dirtyStartPx, topPx, dirtyEndPx - dirtyStartPx, hPx);
@@ -1017,8 +1019,10 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
         const dirtyStart = dirtyStartPx / ratio;
         const dirtyEnd = dirtyEndPx / ratio;
         dstCtx.setTransform(1, 0, 0, 1, 0, 0);
-        if (splitYPx > 0) dstCtx.drawImage(entry.bodyCanvas, 0, 0, pixelsWide, splitYPx, 0, 0, pixelsWide, splitYPx);
-        if (leftPx > 0) dstCtx.drawImage(entry.bodyCanvas, 0, splitYPx, leftPx, hPx, 0, splitYPx, leftPx, hPx);
+        const topPx = Math.round(top * ratio);
+        if (frame.frozenRows > 0 && splitYPx > topPx) {
+          dstCtx.drawImage(entry.bodyCanvas, leftPx, topPx, wPx, splitYPx - topPx, leftPx, topPx, wPx, splitYPx - topPx);
+        }
         dstCtx.drawImage(entry.bodyCanvas, leftPx, srcY, wPx, copyH, leftPx, dstY, wPx, copyH);
         dstCtx.fillStyle = sheetColor;
         dstCtx.fillRect(leftPx, dirtyStartPx, wPx, dirtyEndPx - dirtyStartPx);
