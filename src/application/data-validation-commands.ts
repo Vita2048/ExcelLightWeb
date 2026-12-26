@@ -174,6 +174,9 @@ export interface ValidatePendingEditOptions {
   readonly locale?: string;
   readonly clock?: () => Date;
   readonly random?: () => number;
+  readonly autoDecimalPlaces?: number | undefined;
+  readonly numberSeparators?: import('../core/formats/cell-format').NumberSeparators | undefined;
+  readonly allowCanonicalDot?: boolean | undefined;
 }
 
 /** Validates raw user entry text against the active cell's data validation rule prior to commit. */
@@ -193,6 +196,9 @@ export function validatePendingCellEdit(
   const content = parseEntry(rawText, style, options?.locale, {
     makeId: () => '__dv_pending__',
     existing: existing?.content,
+    ...(options?.autoDecimalPlaces !== undefined ? { autoDecimalPlaces: options.autoDecimalPlaces } : {}),
+    ...(options?.numberSeparators !== undefined ? { numberSeparators: options.numberSeparators } : {}),
+    ...(options?.allowCanonicalDot !== undefined ? { allowCanonicalDot: options.allowCanonicalDot } : {}),
   });
   const evalResult: DataValidationEvalResult = evaluateDataValidationCell(
     document,
@@ -245,6 +251,9 @@ export function commitValidatedCellEdit(
   let content = parseEntry(rawText, style, options?.locale, {
     makeId,
     existing: existing?.content,
+    ...(options?.autoDecimalPlaces !== undefined ? { autoDecimalPlaces: options.autoDecimalPlaces } : {}),
+    ...(options?.numberSeparators !== undefined ? { numberSeparators: options.numberSeparators } : {}),
+    ...(options?.allowCanonicalDot !== undefined ? { allowCanonicalDot: options.allowCanonicalDot } : {}),
   });
   if (styledRuns && content.kind !== 'text' && rawText !== '') {
     content = { kind: 'text', value: rawText };

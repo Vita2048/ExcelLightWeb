@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { detectMeasurementUnit } from './measurement-unit';
+import { resolveMeasurementUnit } from './measurement-unit';
 import { ThemesRibbonGroup, type ThemesRibbonGroupProps } from './ThemesRibbonGroup';
 import {
   formatMarginPresetDetail,
@@ -24,6 +24,7 @@ export type PageSetupDialogTab = 'Page' | 'Margins' | 'Header/Footer' | 'Sheet';
 export interface PageLayoutRibbonProps {
   readonly pageSetup?: SheetPageSetup | undefined;
   readonly locale?: string | undefined;
+  readonly rulerUnits?: import('../../core/page-setup').RulerUnitsPreference | undefined;
   readonly view: SheetView;
   readonly onView: (patch: Partial<SheetView>) => void;
   readonly onOrientation: (orientation: PageOrientation) => void;
@@ -158,6 +159,7 @@ function ScaleFitDropdown({
 export function PageLayoutRibbon({
   pageSetup,
   locale,
+  rulerUnits,
   view,
   onView,
   onOrientation,
@@ -176,7 +178,7 @@ export function PageLayoutRibbon({
   themes,
 }: PageLayoutRibbonProps) {
   const resolved = resolvePageSetup(pageSetup);
-  const unit = detectMeasurementUnit(locale);
+  const unit = resolveMeasurementUnit(rulerUnits, locale);
   const activeMarginPreset = matchingMarginPreset(resolved.margins);
   const isFitTo = resolved.scaleMode.kind === 'fitTo';
   const fitWidth = isFitTo ? resolved.scaleMode.width : 0;

@@ -69,6 +69,7 @@ import {
   resolvePageSetup,
   type HeaderFooterSection,
   type PageHeaderFooter,
+  type SheetPageSetup,
 } from '../core/page-setup';
 import {
   clearPrintArea, insertPageBreak, movePageBreak, removePageBreak, resetAllPageBreaks,
@@ -92,7 +93,7 @@ import {
 import type { WorkbookSnapshot } from '../application/workbook-protocol';
 import { loadNativePackage, saveNativePackage } from '../persistence/native';
 import {
-  defaultWorkspacePreferences, LocalWorkspaceError, LocalWorkspaceStore, WorkspaceConflictError, WorkspaceLease,
+  defaultRecentWorkbooksLimit, defaultWorkspacePreferences, LocalWorkspaceError, LocalWorkspaceStore, WorkspaceConflictError, WorkspaceLease,
   type LocalWorkspacePreferences, type LocalWorkspaceRecord, type RecoveryRecord, type WorkspaceFileHandle,
 } from '../persistence/local';
 import { downloadCsvFile, downloadNativePackage, downloadXlsxFile, fileVersion, hasCsvSavePicker, hasNativeSavePicker, hasXlsxSavePicker,
@@ -107,7 +108,7 @@ import { CsvExportDialog } from '../features/files/CsvExportDialog';
 import { CsvImportDialog } from '../features/files/CsvImportDialog';
 import { FileBackstage, type FileAction } from '../features/files/FileBackstage';
 import { FileMessageDialog, OptionsDialog, RecoveryDialog, RemoveWorkspaceDialog, SaveAsDialog, UnsavedChangesDialog,
-  XlsxReportDialog, type OptionsApplyPayload, type OptionsCategory, type ReplacementChoice, type ReportChoice } from '../features/files/FileDialogs';
+  XlsxReportDialog, type OptionsApplyPayload, type OptionsCategory, type ReplacementChoice, type ReportChoice, type SheetDisplayOptionDraft } from '../features/files/FileDialogs';
 import {
   applyNames, applyTableStyleAndClearFormatting, changeTableDesign, createCustomTableStyle, createNamesFromSelection, createTable, defineName, deleteCustomTableStyle, deleteNames, deleteTableSelection, setDefaultTableStyle,
   nextTableName, parseNameExtent, pasteNameList, refersTo, renameTable, resizeTable, selectionHasHeaders,
@@ -388,6 +389,7 @@ import { restoreEditorSelectionOffsets } from '../features/shared/contenteditabl
 import { cellRunStyleKeys } from '../core/rich-text';
 import { PasteTextDialog } from '../features/editing/PasteTextDialog';
 import { PasteSpecialDialog } from '../features/editing/PasteSpecialDialog';
+import { setNumberSeparatorOverride, type NumberSeparators } from '../core/formats/cell-format';
 import { localeArgumentSeparator } from '../features/formulas/formula-presentation';
 import { InsertFunctionDialog } from '../features/formulas/InsertFunctionDialog';
 import { FunctionArgumentsDialog } from '../features/formulas/FunctionArgumentsDialog';
@@ -666,7 +668,34 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     calculating: new Set(), stale: new Set() }));
   const scheduler = useRef<NativeScheduler>(null);
   const [locale] = useState(() => navigator.language);
-  const separator = useMemo(() => localeArgumentSeparator(locale), [locale]);
+  const systemSeparators = useMemo<NumberSeparators>(() => {
+    try {
+      const parts = new Intl.NumberFormat(undefined).formatToParts(1234.5);
+      const rawDecimal = parts.find(p => p.type === 'decimal')?.value ?? '.';
+      const rawGroup = parts.find(p => p.type === 'group')?.value ?? ',';
+      return {
+        decimal: rawDecimal,
+        group: rawGroup === '\u00a0' || rawGroup === '\u202f' ? ' ' : rawGroup,
+      };
+    } catch {
+      return { decimal: '.', group: ',' };
+    }
+  }, []);
+  const customSeparators = useMemo<NumberSeparators | undefined>(() => {
+    if (preferences.useSystemSeparators !== false) return undefined;
+    const dec = preferences.decimalSeparator ?? systemSeparators.decimal;
+    const grp = preferences.thousandsSeparator ?? systemSeparators.group;
+    return dec ? { decimal: dec, group: grp } : undefined;
+  }, [preferences.useSystemSeparators, preferences.decimalSeparator, preferences.thousandsSeparator, systemSeparators]);
+  const editingSeparators = useMemo<NumberSeparators | undefined>(() => (
+    customSeparators ?? (systemSeparators.decimal !== '.' || systemSeparators.group !== ',' ? systemSeparators : undefined)
+  ), [customSeparators, systemSeparators]);
+  setNumberSeparatorOverride(customSeparators);
+  const numberSeparatorsKey = customSeparators ? `${customSeparators.decimal}|${customSeparators.group}` : '';
+  const separator = useMemo<',' | ';'>(
+    () => (customSeparators ? (customSeparators.decimal === ',' ? ';' : ',') : localeArgumentSeparator(locale)),
+    [customSeparators, locale],
+  );
   useEffect(() => {
     if (!preferencesReady) return;
     const native = new NativeScheduler(session, (snapshot, status) => {
@@ -734,6 +763,71 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const headerFooterInsertSeq = useRef(0);
   const sheetWorkbookViewsRef = useRef<Map<DocumentId, 'normal' | 'pageBreakPreview' | 'pageLayout'>>(new Map());
   const sheetZoomScalesRef = useRef<Map<DocumentId, number>>(new Map());
+  const sheetDisplayRef = useRef<Map<DocumentId, Partial<{ headings: boolean; gridlines: boolean; showFormulas: boolean; gridlineColor: string | null }>>>(new Map());
+  function resolveSheetDisplay(targetSheet: SheetDocument | undefined): SheetDisplayOptionDraft {
+    const override = targetSheet ? sheetDisplayRef.current.get(targetSheet.id) : undefined;
+    const setup = targetSheet?.pageSetup;
+    return {
+      headings: override?.headings ?? (setup?.showRowColHeaders !== false),
+      gridlines: override?.gridlines ?? (setup?.showGridlines !== false),
+      showFormulas: override?.showFormulas ?? (setup?.showFormulas === true),
+      gridlineColor: override && 'gridlineColor' in override
+        ? (override.gridlineColor ?? undefined)
+        : setup?.gridlineColor,
+    };
+  }
+  function recordSheetDisplayPatch(sheetId: DocumentId, patch: Partial<SheetView>) {
+    if (
+      patch.headings === undefined &&
+      patch.gridlines === undefined &&
+      patch.showFormulas === undefined &&
+      !('gridlineColor' in patch)
+    ) {
+      return;
+    }
+    const prev = sheetDisplayRef.current.get(sheetId) ?? {};
+    sheetDisplayRef.current.set(sheetId, {
+      ...prev,
+      ...(patch.headings !== undefined ? { headings: patch.headings } : {}),
+      ...(patch.gridlines !== undefined ? { gridlines: patch.gridlines } : {}),
+      ...(patch.showFormulas !== undefined ? { showFormulas: patch.showFormulas } : {}),
+      ...('gridlineColor' in patch ? { gridlineColor: patch.gridlineColor ?? null } : {}),
+    });
+  }
+  function documentWithViewOverrides(doc: WorkbookDocument): WorkbookDocument {
+    if (sheetZoomScalesRef.current.size === 0 && sheetWorkbookViewsRef.current.size === 0 && sheetDisplayRef.current.size === 0) {
+      return doc;
+    }
+    return {
+      ...doc,
+      sheets: doc.sheets.map(s => {
+        const overrideMode = sheetWorkbookViewsRef.current.get(s.id);
+        const overrideZoom = sheetZoomScalesRef.current.get(s.id);
+        const overrideDisplay = sheetDisplayRef.current.get(s.id);
+        if (overrideMode === undefined && overrideZoom === undefined && overrideDisplay === undefined) return s;
+        const base = s.pageSetup ?? {};
+        const nextSetup = {
+          ...base,
+          ...(overrideMode !== undefined ? { viewMode: overrideMode } : {}),
+          ...(overrideZoom !== undefined ? { zoomScale: overrideZoom } : {}),
+          ...(overrideDisplay?.headings !== undefined ? { showRowColHeaders: overrideDisplay.headings ? undefined : false } : {}),
+          ...(overrideDisplay?.gridlines !== undefined ? { showGridlines: overrideDisplay.gridlines ? undefined : false } : {}),
+          ...(overrideDisplay?.showFormulas !== undefined ? { showFormulas: overrideDisplay.showFormulas ? true : undefined } : {}),
+          ...(overrideDisplay && 'gridlineColor' in overrideDisplay
+            ? { gridlineColor: overrideDisplay.gridlineColor ?? undefined }
+            : {}),
+        };
+        const cleaned = Object.fromEntries(
+          Object.entries(nextSetup).filter(([, value]) => value !== undefined),
+        ) as SheetPageSetup;
+        if (Object.keys(cleaned).length === 0) {
+          const { pageSetup: _removed, ...rest } = s;
+          return rest;
+        }
+        return { ...s, pageSetup: cleaned };
+      }),
+    };
+  }
   useEffect(() => {
     setHeaderFooterEdit(undefined);
   }, [view.workbookView, activeSheetId]);
@@ -741,10 +835,24 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     const active = snapshot.document.sheets.find(item => item.id === activeSheetId);
     const targetMode = sheetWorkbookViewsRef.current.get(activeSheetId) ?? active?.pageSetup?.viewMode ?? 'normal';
     const targetZoom = sheetZoomScalesRef.current.get(activeSheetId) ?? active?.pageSetup?.zoomScale ?? 100;
+    const targetDisplay = resolveSheetDisplay(active);
     setView(current => (
-      current.workbookView === targetMode && current.zoom === targetZoom
+      current.workbookView === targetMode &&
+      current.zoom === targetZoom &&
+      current.headings === targetDisplay.headings &&
+      current.gridlines === targetDisplay.gridlines &&
+      current.showFormulas === targetDisplay.showFormulas &&
+      current.gridlineColor === targetDisplay.gridlineColor
         ? current
-        : { ...current, workbookView: targetMode, zoom: targetZoom }
+        : {
+            ...current,
+            workbookView: targetMode,
+            zoom: targetZoom,
+            headings: targetDisplay.headings,
+            gridlines: targetDisplay.gridlines,
+            showFormulas: targetDisplay.showFormulas,
+            gridlineColor: targetDisplay.gridlineColor,
+          }
     ));
   }, [activeSheetId]);
   const [pageSetupDialog, setPageSetupDialog] = useState<{
@@ -911,7 +1019,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     else restoreEditorSelectionOffsets(el, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER);
   }, handlers => setValidationViolation(handlers), (sheetId, range, resume) => {
     setUnlockRangeDialog({ sheetId, range, resume });
-  });
+  }, preferences.autoDecimalEnabled ? (preferences.autoDecimalPlaces ?? 2) : undefined, editingSeparators, preferences.useSystemSeparators !== false);
 
   const tables = useMemo(() => tablesOnSheet(snapshot.document, sheet.id), [snapshot.document, sheet.id]);
   const activeTable = useMemo(() => tables.find(t => extentContains(t.area, selection.anchor)), [tables, selection.anchor]);
@@ -1067,8 +1175,10 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     const lease = workspaceLease.current!;
     void (async () => {
       try {
-        const [loadedPreferences, recent, recoveries] = await Promise.all([
-          localStore.loadPreferences(), localStore.listRecent(), localStore.listRecoveries(),
+        const loadedPreferences = await localStore.loadPreferences();
+        const [recent, recoveries] = await Promise.all([
+          localStore.listRecent(loadedPreferences.recentWorkbooksLimit ?? defaultRecentWorkbooksLimit),
+          localStore.listRecoveries(),
         ]);
         if (!live) return;
         setPreferences(loadedPreferences);
@@ -1280,6 +1390,48 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     });
   }
 
+  function applyOptionsPayload(options: OptionsApplyPayload) {
+    scheduler.current?.setMode(options.nativeCalculation);
+    pythonExecution.setAutomatic(options.pythonCalculation === 'automatic');
+    const prevRecentLimit = preferences.recentWorkbooksLimit ?? defaultRecentWorkbooksLimit;
+    const {
+      showFormulaBar: nextFormulaBar,
+      sheetDisplayOptions: nextSheetDisplays,
+      ...prefOptions
+    } = options;
+    for (const [sheetId, display] of Object.entries(nextSheetDisplays)) {
+      recordSheetDisplayPatch(sheetId, {
+        headings: display.headings,
+        gridlines: display.gridlines,
+        showFormulas: display.showFormulas,
+        gridlineColor: display.gridlineColor,
+      });
+    }
+    const activeDisplay = nextSheetDisplays[activeSheetIdRef.current];
+    setView(current => ({
+      ...current,
+      formulaBar: nextFormulaBar,
+      ...(activeDisplay ? {
+        headings: activeDisplay.headings,
+        gridlines: activeDisplay.gridlines,
+        showFormulas: activeDisplay.showFormulas,
+        gridlineColor: activeDisplay.gridlineColor,
+      } : {}),
+    }));
+    setPreferences(current => ({
+      ...current,
+      ...prefOptions,
+      view: {
+        ...current.view,
+        formulaBar: nextFormulaBar,
+      },
+    }));
+    if (options.recentWorkbooksLimit !== prevRecentLimit) {
+      void refreshRecent(options.recentWorkbooksLimit);
+    }
+    setFileStatus('Preferences saved.');
+  }
+
   function finishOptions(options: OptionsApplyPayload | null) {
     const resolve = optionsResolver.current;
     optionsResolver.current = undefined;
@@ -1331,8 +1483,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     resolve?.(options);
   }
 
-  async function refreshRecent() {
-    try { setRecentWorkbooks(await localStore.listRecent()); }
+  async function refreshRecent(limit = preferences.recentWorkbooksLimit ?? defaultRecentWorkbooksLimit) {
+    try { setRecentWorkbooks(await localStore.listRecent(limit)); }
     catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       setStorageError('Recent workbooks could not be loaded. ' + message);
@@ -1354,13 +1506,28 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     setActiveSheetId(activeSheetIdRef.current);
     sheetWorkbookViewsRef.current.clear();
     sheetZoomScalesRef.current.clear();
+    sheetDisplayRef.current.clear();
     const initialSheet = document.sheets.find(item => item.id === activeSheetIdRef.current);
     const initialViewMode = initialSheet?.pageSetup?.viewMode ?? 'normal';
     const initialZoom = initialSheet?.pageSetup?.zoomScale ?? 100;
+    const initialDisplay = resolveSheetDisplay(initialSheet);
     setView(current => (
-      current.workbookView === initialViewMode && current.zoom === initialZoom
+      current.workbookView === initialViewMode &&
+      current.zoom === initialZoom &&
+      current.headings === initialDisplay.headings &&
+      current.gridlines === initialDisplay.gridlines &&
+      current.showFormulas === initialDisplay.showFormulas &&
+      current.gridlineColor === initialDisplay.gridlineColor
         ? current
-        : { ...current, workbookView: initialViewMode, zoom: initialZoom }
+        : {
+            ...current,
+            workbookView: initialViewMode,
+            zoom: initialZoom,
+            headings: initialDisplay.headings,
+            gridlines: initialDisplay.gridlines,
+            showFormulas: initialDisplay.showFormulas,
+            gridlineColor: initialDisplay.gridlineColor,
+          }
     ));
     setSelections(new Map());
     setMenu(undefined);
@@ -1418,7 +1585,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     recoveryEpoch.current++;
     const captured = session.capture();
     await verifyActiveWorkspace(captured.document.id);
-    const packageBlob = await saveNativePackage(captured.document);
+    const packageBlob = await saveNativePackage(documentWithViewOverrides(captured.document));
     const now = Date.now();
     const handle = activeFile.source === 'native' ? activeFile.fileHandle : undefined;
     let fileWasWritten = false;
@@ -1490,7 +1657,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     recoveryEpoch.current++;
     const captured = session.capture();
     await verifyActiveWorkspace(captured.document.id);
-    const packageBlob = await saveNativePackage(captured.document);
+    const packageBlob = await saveNativePackage(documentWithViewOverrides(captured.document));
     const version = await writeNativeFile(handle, packageBlob);
     const name = handle.name.replace(/\.exlt$/iu, '') || handle.name;
     const context: ActiveFileContext = {
@@ -1526,7 +1693,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   async function saveAsLocally(name: string): Promise<boolean> {
     recoveryEpoch.current++;
     const captured = session.capture();
-    const packageBlob = await saveNativePackage(captured.document);
+    const packageBlob = await saveNativePackage(documentWithViewOverrides(captured.document));
     const now = Date.now();
     const context: ActiveFileContext = { name, source: activeFile.source === 'xlsx' ? 'xlsx' : activeFile.source === 'csv' ? 'csv' : 'native',
       ...(activeFile.importedXlsx && { importedXlsx: true }),
@@ -1735,7 +1902,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
 
   async function exportExltWorkbook() {
     const captured = session.capture();
-    const packageBlob = await saveNativePackage(captured.document);
+    const packageBlob = await saveNativePackage(documentWithViewOverrides(captured.document));
     const suggestedName = (activeFile.name || 'Book1') + '.exlt';
     if (hasNativeSavePicker()) {
       const handle = await pickNativeSaveFile(suggestedName);
@@ -1757,22 +1924,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       setFileStatus('Export cancelled. Your workbook is unchanged.');
       return;
     }
-    const exportDoc = (sheetZoomScalesRef.current.size > 0 || sheetWorkbookViewsRef.current.size > 0)
-      ? {
-          ...captured.document,
-          sheets: captured.document.sheets.map(s => {
-            const overrideMode = sheetWorkbookViewsRef.current.get(s.id);
-            const overrideZoom = sheetZoomScalesRef.current.get(s.id);
-            if (overrideMode === undefined && overrideZoom === undefined) return s;
-            const nextSetup = {
-              ...s.pageSetup,
-              ...(overrideMode !== undefined ? { viewMode: overrideMode } : {}),
-              ...(overrideZoom !== undefined ? { zoomScale: overrideZoom } : {}),
-            };
-            return { ...s, pageSetup: nextSetup };
-          }),
-        }
-      : captured.document;
+    const exportDoc = documentWithViewOverrides(captured.document);
     const { blob } = await writeXlsx(exportDoc);
     const suggestedName = (activeFile.name || 'Book1') + '.xlsx';
     if (hasXlsxSavePicker()) {
@@ -1862,10 +2014,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       if (root.current?.querySelector('dialog[open]')) return;
       const options = await askOptions('general');
       if (options) {
-        scheduler.current?.setMode(options.nativeCalculation);
-        pythonExecution.setAutomatic(options.pythonCalculation === 'automatic');
-        setPreferences(current => ({ ...current, ...options }));
-        setFileStatus('Preferences saved.');
+        applyOptionsPayload(options);
       }
       return;
     }
@@ -2027,6 +2176,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     if (patch.zoom !== undefined && Number.isFinite(patch.zoom)) {
       sheetZoomScalesRef.current.set(activeSheetIdRef.current, Math.max(10, Math.min(400, Math.round(patch.zoom))));
     }
+    recordSheetDisplayPatch(activeSheetIdRef.current, patch);
     setView(current => ({ ...current, ...patch }));
   }
 
@@ -7341,6 +7491,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       if (patch.zoom !== undefined && Number.isFinite(patch.zoom)) {
         sheetZoomScalesRef.current.set(activeSheetIdRef.current, Math.max(10, Math.min(400, Math.round(patch.zoom))));
       }
+      recordSheetDisplayPatch(activeSheetIdRef.current, patch);
       setView(prev => ({ ...prev, ...patch }));
     },
     onOrientation: orientation => {
@@ -7468,6 +7619,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const pageLayoutRibbonProps: PageLayoutRibbonProps = useMemo(() => ({
     pageSetup: sheet.pageSetup,
     locale,
+    rulerUnits: preferences.rulerUnits,
     view,
     themes: themesRibbonProps,
     onView: patch => pageLayoutCallbacksRef.current.onView(patch),
@@ -7484,7 +7636,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onTogglePrintHeadings: checked => pageLayoutCallbacksRef.current.onTogglePrintHeadings(checked),
     onOpenPageSetup: tab => pageLayoutCallbacksRef.current.onOpenPageSetup(tab),
     onFocusGrid: () => pageLayoutCallbacksRef.current.onFocusGrid(),
-  }), [sheet.pageSetup, locale, view, themesRibbonProps]);
+  }), [sheet.pageSetup, locale, preferences.rulerUnits, view, themesRibbonProps]);
 
   const inActiveTable = activeTable !== undefined;
   const inActivePivot = Boolean(activePivot?.extent);
@@ -7642,10 +7794,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       if (root.current?.querySelector('dialog[open]')) return;
       void askOptions('formulas').then(options => {
         if (options) {
-          scheduler.current?.setMode(options.nativeCalculation);
-          pythonExecution.setAutomatic(options.pythonCalculation === 'automatic');
-          setPreferences(current => ({ ...current, ...options }));
-          setFileStatus('Preferences saved.');
+          applyOptionsPayload(options);
         }
       });
     });
@@ -8982,7 +9131,10 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
               };
             }}
             editor={editing.draft?.surface === 'inline' ? { at: editing.draft.target, input: <CellEditor {...editorProps('inline')} /> } : undefined}
-            zoom={view.zoom} headings={view.headings} gridlines={view.gridlines} showFormulas={view.showFormulas}
+            zoom={view.zoom} headings={view.headings} gridlines={view.gridlines} gridlineColor={view.gridlineColor} showFormulas={view.showFormulas}
+            numberSeparatorsKey={numberSeparatorsKey}
+            moveAfterEnter={preferences.moveAfterEnter ?? true}
+            enterDirection={preferences.enterDirection ?? 'down'}
             staleCells={calculation.stale} calculatingCells={calculatingCells} separator={separator}
             tables={tables}
             rangePicking={rangePicker !== undefined}
@@ -9029,6 +9181,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
               view={{ zoom: view.zoom, headings: view.headings, gridlines: view.gridlines }}
               fileName={activeFile.name}
               locale={locale}
+              rulerUnits={preferences.rulerUnits}
               separator={separator}
               onSelectCell={coord => setSelection(singleSelection(coord))}
               onContextMenuCell={(x, y, coord) => openGridMenu(x, y, undefined, undefined, coord)}
@@ -9343,8 +9496,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         </span>
         {!editing.status && !fileStatus && !recoveryStatus && !calculationMessage && <span className="grid-keyboard-hint" aria-hidden="true">F2 to edit · Esc, then Tab to leave</span>}
         <output className="selection-stats" aria-label="Selection statistics" aria-live="off">
-          <span>Sum: {statisticsFormat.format(stats.sum)}</span>
-          <span>Average: {stats.average === undefined ? '—' : statisticsFormat.format(stats.average)}</span>
+          <span>Sum: {customSeparators && customSeparators.decimal !== '.' ? statisticsFormat.format(stats.sum).replace('.', customSeparators.decimal) : statisticsFormat.format(stats.sum)}</span>
+          <span>Average: {stats.average === undefined ? '—' : customSeparators && customSeparators.decimal !== '.' ? statisticsFormat.format(stats.average).replace('.', customSeparators.decimal) : statisticsFormat.format(stats.average)}</span>
           <span>Count: {stats.count}</span>
         </output>
         <div className="status-view-controls" role="group" aria-label="Workbook views">
@@ -9411,6 +9564,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           selection: ranges()[0],
           fileName: activeFile.name,
           locale,
+          rulerUnits: preferences.rulerUnits,
           separator,
           onOrientation: orientation => {
             try {
@@ -9449,6 +9603,22 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         preferences={preferences}
         initialCategory={optionsInitialCategory}
         ignoredErrorCount={ignoredErrors.size}
+        workbookName={activeFile.name}
+        sheets={snapshot.document.sheets.filter(item => !item.hidden).map(item => ({
+          id: item.id,
+          name: item.name,
+          display: item.id === activeSheetId
+            ? {
+                headings: view.headings,
+                gridlines: view.gridlines,
+                showFormulas: view.showFormulas,
+                gridlineColor: view.gridlineColor,
+              }
+            : resolveSheetDisplay(item),
+        }))}
+        activeSheetId={activeSheetId}
+        showFormulaBar={view.formulaBar}
+        systemSeparators={systemSeparators}
         onResetIgnoredErrors={handleResetIgnoredErrors}
         onApply={finishOptions}
         onCancel={() => finishOptions(null)}
@@ -10467,6 +10637,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           pageSetup={sheet.pageSetup}
           initialTab={pageSetupDialog.tab}
           locale={locale}
+          rulerUnits={preferences.rulerUnits}
           rangePicking={Boolean(rangePicker)}
           onPrintPreview={setup => {
             try {

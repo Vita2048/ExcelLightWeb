@@ -7,7 +7,7 @@ import {
   parseRepeatColumns,
   parseRepeatRows,
 } from '../../application/page-setup-commands';
-import { detectMeasurementUnit } from './measurement-unit';
+import { resolveMeasurementUnit } from './measurement-unit';
 import {
   buildHeaderFooterPresets,
   expandHeaderFooterText,
@@ -226,6 +226,7 @@ export interface PageSetupDialogProps {
   readonly pageSetup?: SheetPageSetup | undefined;
   readonly initialTab: PageSetupDialogTab;
   readonly locale?: string | undefined;
+  readonly rulerUnits?: import('../../core/page-setup').RulerUnitsPreference | undefined;
   readonly rangePicking?: boolean;
   readonly printAreaDraft?: string | undefined;
   readonly repeatRowsDraft?: string | undefined;
@@ -245,6 +246,7 @@ export function PageSetupDialog({
   pageSetup,
   initialTab,
   locale,
+  rulerUnits,
   rangePicking = false,
   printAreaDraft,
   repeatRowsDraft,
@@ -258,11 +260,13 @@ export function PageSetupDialog({
 }: PageSetupDialogProps) {
   const resolved = resolvePageSetup(pageSetup);
   const headerPresets = buildHeaderFooterPresets({ sheetName, fileName, userName });
-  const unit = detectMeasurementUnit(locale);
-  const maxMarginDisplay = unit === 'cm'
-    ? Math.round(pageSetupLimits.maxMarginInches * 2.54 * 100) / 100
-    : pageSetupLimits.maxMarginInches;
-  const marginStep = unit === 'cm' ? 0.1 : 0.05;
+  const unit = resolveMeasurementUnit(rulerUnits, locale);
+  const maxMarginDisplay = unit === 'mm'
+    ? Math.round(pageSetupLimits.maxMarginInches * 25.4 * 10) / 10
+    : unit === 'cm'
+      ? Math.round(pageSetupLimits.maxMarginInches * 2.54 * 100) / 100
+      : pageSetupLimits.maxMarginInches;
+  const marginStep = unit === 'mm' ? 1 : unit === 'cm' ? 0.1 : 0.05;
   const idPrefix = useId();
   const [tab, setTab] = useState<PageSetupDialogTab>(initialTab);
   const [error, setError] = useState('');

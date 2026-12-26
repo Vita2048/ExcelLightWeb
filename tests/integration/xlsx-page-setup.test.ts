@@ -313,4 +313,37 @@ describe('XLSX page setup OOXML import and export', () => {
     const pbpNative = await loadNativePackage(await saveNativePackage(pbpImport.document));
     expect(pbpNative.sheets[0]!.pageSetup?.zoomScale).toBe(60);
   });
+
+  it('round-trips per-worksheet display options through XLSX and native .exlt v1', async () => {
+    const { loadNativePackage, saveNativePackage } = await import('../../src/persistence/native');
+    const makeId = makeGuidFactory();
+    const base = newWorkbook(makeId);
+    const session = new WorkbookSession(base, { makeId });
+    session.execute(setPageSetup(session.capture(), base.sheets[0]!.id, {
+      showRowColHeaders: false,
+      showFormulas: true,
+      showGridlines: false,
+      gridlineColor: '3366CC',
+    })!);
+
+    const exported = await writeXlsx(session.active);
+    const parts = await readProbeParts(exported.blob);
+    const sheetXml = new TextDecoder().decode(parts.get('xl/worksheets/sheet1.xml')!);
+    expect(sheetXml).toContain('showGridLines="0"');
+    expect(sheetXml).toContain('showRowColHeaders="0"');
+    expect(sheetXml).toContain('showFormulas="1"');
+
+    const imported = await importXlsx(exported.blob, { makeId: makeGuidFactory() });
+    expect(imported.document.sheets[0]!.pageSetup?.showRowColHeaders).toBe(false);
+    expect(imported.document.sheets[0]!.pageSetup?.showFormulas).toBe(true);
+    expect(imported.document.sheets[0]!.pageSetup?.showGridlines).toBe(false);
+
+    const nativeLoaded = await loadNativePackage(await saveNativePackage(session.active));
+    expect(nativeLoaded.sheets[0]!.pageSetup).toEqual({
+      showRowColHeaders: false,
+      showFormulas: true,
+      showGridlines: false,
+      gridlineColor: '3366CC',
+    });
+  });
 });

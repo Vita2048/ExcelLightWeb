@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { detectMeasurementUnit } from './measurement-unit';
+import { resolveMeasurementUnit } from './measurement-unit';
 import {
   formatMeasure,
   formatPaperDimensions,
@@ -36,6 +36,7 @@ export interface FilePrintPaneProps {
   readonly selection?: CellExtent | undefined;
   readonly fileName?: string | undefined;
   readonly locale?: string | undefined;
+  readonly rulerUnits?: import('../../core/page-setup').RulerUnitsPreference | undefined;
   readonly separator?: ',' | ';' | undefined;
   readonly conditionalFormatsBySheet?: ReadonlyMap<DocumentId, SheetConditionalFormatResult> | undefined;
   readonly sparklinesBySheet?: ReadonlyMap<DocumentId, SheetSparklineResult> | undefined;
@@ -276,6 +277,7 @@ export function FilePrintPane({
   selection,
   fileName,
   locale,
+  rulerUnits,
   separator,
   conditionalFormatsBySheet,
   sparklinesBySheet,
@@ -293,7 +295,7 @@ export function FilePrintPane({
     [workbook.sheets, activeSheetId],
   );
   const resolved = useMemo(() => resolvePageSetup(activeSheet.pageSetup), [activeSheet.pageSetup]);
-  const unit = detectMeasurementUnit(locale);
+  const unit = resolveMeasurementUnit(rulerUnits, locale);
   const fmtMeasure = (inches: number) => formatMeasure(inches, unit, locale);
 
   const [scope, setScope] = useState<PrintScope>('activeSheet');

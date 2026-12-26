@@ -811,7 +811,8 @@ function validatePageSetup(setup: SheetPageSetup | undefined): void {
   if (setup === undefined) return;
   requireDocument(typeof setup === 'object' && setup !== null && !Array.isArray(setup), 'Invalid page setup.');
   const allowed = new Set([
-    'orientation', 'viewMode', 'zoomScale', 'paperSize', 'margins', 'scaleMode', 'printQualityDpi', 'firstPageNumber',
+    'orientation', 'viewMode', 'zoomScale', 'showRowColHeaders', 'showFormulas', 'showGridlines', 'gridlineColor',
+    'paperSize', 'margins', 'scaleMode', 'printQualityDpi', 'firstPageNumber',
     'printArea', 'printTitles', 'rowBreaks', 'colBreaks', 'headerFooter', 'sheetOptions',
   ]);
   requireDocument(Object.keys(setup).every(k => allowed.has(k)), 'Invalid page setup property.');
@@ -837,6 +838,19 @@ function validatePageSetup(setup: SheetPageSetup | undefined): void {
       Number.isInteger(setup.zoomScale) && inRange(setup.zoomScale, 10, 400),
       'Sheet zoom scale must be an integer between 10 and 400.',
     );
+  }
+  if (setup.showRowColHeaders !== undefined) {
+    requireDocument(typeof setup.showRowColHeaders === 'boolean', 'Invalid showRowColHeaders value.');
+  }
+  if (setup.showFormulas !== undefined) {
+    requireDocument(typeof setup.showFormulas === 'boolean', 'Invalid showFormulas value.');
+  }
+  if (setup.showGridlines !== undefined) {
+    requireDocument(typeof setup.showGridlines === 'boolean', 'Invalid showGridlines value.');
+  }
+  if (setup.gridlineColor !== undefined) {
+    requireDocument(typeof setup.gridlineColor === 'string' && /^[0-9A-Fa-f]{6}$/u.test(setup.gridlineColor),
+      'Invalid gridlineColor value.');
   }
   if (setup.paperSize !== undefined) {
     requireDocument(paperSizeCodes.has(setup.paperSize as PaperSizeCode), 'Invalid paper size.');

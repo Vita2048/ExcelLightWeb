@@ -231,9 +231,31 @@ function jumpOnLine(sheet: SheetDocument, axis: GridAxis, vertical: boolean, fix
   return at >= 0 ? occupied[at]! : edge;
 }
 
+export interface EnterNavigationOption {
+  readonly move: boolean;
+  readonly direction: 'down' | 'right' | 'up' | 'left';
+}
+
+export function enterDirectionDelta(
+  option: EnterNavigationOption | undefined,
+  shift: boolean,
+): { readonly dRow: number; readonly dCol: number } {
+  if (option && !option.move) return { dRow: 0, dCol: 0 };
+  const dir = option?.direction ?? 'down';
+  const sign = shift ? -1 : 1;
+  switch (dir) {
+    case 'up': return { dRow: -sign, dCol: 0 };
+    case 'right': return { dRow: 0, dCol: sign };
+    case 'left': return { dRow: 0, dCol: -sign };
+    case 'down':
+    default: return { dRow: sign, dCol: 0 };
+  }
+}
+
 export function navigate(
   sheet: SheetDocument, rows: GridAxis, columns: GridAxis, point: Coordinate,
   key: string, control: boolean, shift: boolean, pageRows: number,
+  enterOption?: EnterNavigationOption,
 ): Coordinate | undefined {
   const { row, column } = point;
   const merge = mergeAt(sheet, row, column);
@@ -256,7 +278,12 @@ export function navigate(
     }
     case 'PageUp': return { row: rows.step(row, -pageRows), column };
     case 'PageDown': return { row: rows.step(lastRow, pageRows), column };
-    case 'Enter': return { row: rows.step(shift ? merge?.row ?? row : lastRow, shift ? -1 : 1), column };
+    case 'Enter': {
+      const { dRow, dCol } = enterDirectionDelta(enterOption, shift);
+      if (dRow === 0 && dCol === 0) return point;
+      if (dRow !== 0) return { row: rows.step(dRow < 0 ? merge?.row ?? row : lastRow, dRow), column };
+      return { row, column: columns.step(dCol < 0 ? merge?.column ?? column : lastColumn, dCol) };
+    }
     case 'Tab': return { row, column: columns.step(shift ? merge?.column ?? column : lastColumn, shift ? -1 : 1) };
     case 'ArrowLeft':
     case 'ArrowRight':

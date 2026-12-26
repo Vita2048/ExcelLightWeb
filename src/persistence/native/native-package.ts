@@ -1692,7 +1692,8 @@ function readPageSetup(root: Record<string, unknown>): SheetPageSetup | undefine
   const obj = requireObject(root.pageSetup, 'pageSetup');
   rejectUnknown(
     obj,
-    'orientation', 'viewMode', 'zoomScale', 'paperSize', 'margins', 'scaleMode', 'printQualityDpi', 'firstPageNumber',
+    'orientation', 'viewMode', 'zoomScale', 'showRowColHeaders', 'showFormulas', 'showGridlines', 'gridlineColor',
+    'paperSize', 'margins', 'scaleMode', 'printQualityDpi', 'firstPageNumber',
     'printArea', 'printTitles', 'rowBreaks', 'colBreaks', 'headerFooter', 'sheetOptions',
   );
   let orientation: PageOrientation | undefined;
@@ -1711,6 +1712,18 @@ function readPageSetup(root: Record<string, unknown>): SheetPageSetup | undefine
   }
   const zoomScale = Object.hasOwn(obj, 'zoomScale')
     ? requireInt(obj.zoomScale, 'pageSetup.zoomScale')
+    : undefined;
+  const showRowColHeaders = Object.hasOwn(obj, 'showRowColHeaders')
+    ? requireBool(obj.showRowColHeaders, 'pageSetup.showRowColHeaders')
+    : undefined;
+  const showFormulas = Object.hasOwn(obj, 'showFormulas')
+    ? requireBool(obj.showFormulas, 'pageSetup.showFormulas')
+    : undefined;
+  const showGridlines = Object.hasOwn(obj, 'showGridlines')
+    ? requireBool(obj.showGridlines, 'pageSetup.showGridlines')
+    : undefined;
+  const gridlineColor = Object.hasOwn(obj, 'gridlineColor')
+    ? requireString(obj.gridlineColor, 'pageSetup.gridlineColor')
     : undefined;
   const paperSize = Object.hasOwn(obj, 'paperSize')
     ? requireString(obj.paperSize, 'pageSetup.paperSize') as PaperSizeCode
@@ -1867,6 +1880,10 @@ function readPageSetup(root: Record<string, unknown>): SheetPageSetup | undefine
     ...(orientation ? { orientation } : {}),
     ...(viewMode ? { viewMode } : {}),
     ...(zoomScale !== undefined ? { zoomScale } : {}),
+    ...(showRowColHeaders !== undefined ? { showRowColHeaders } : {}),
+    ...(showFormulas !== undefined ? { showFormulas } : {}),
+    ...(showGridlines !== undefined ? { showGridlines } : {}),
+    ...(gridlineColor !== undefined ? { gridlineColor } : {}),
     ...(paperSize ? { paperSize } : {}),
     ...(margins ? { margins } : {}),
     ...(scaleMode ? { scaleMode } : {}),

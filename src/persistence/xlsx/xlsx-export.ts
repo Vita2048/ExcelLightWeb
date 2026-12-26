@@ -303,9 +303,13 @@ function paneXml(sheet: SheetDocument): string {
   const zoomAttr = rawZoom !== undefined && Number.isInteger(rawZoom) && rawZoom >= 10 && rawZoom <= 400 && rawZoom !== 100
     ? ` zoomScale="${rawZoom}"`
     : '';
-  if (rows === 0 && columns === 0) return `<sheetView${viewAttr}${zoomAttr} workbookViewId="0"/>`;
+  const gridAttr = sheet.pageSetup?.showGridlines === false ? ' showGridLines="0"' : '';
+  const headersAttr = sheet.pageSetup?.showRowColHeaders === false ? ' showRowColHeaders="0"' : '';
+  const formulasAttr = sheet.pageSetup?.showFormulas === true ? ' showFormulas="1"' : '';
+  const attrs = `${viewAttr}${zoomAttr}${gridAttr}${headersAttr}${formulasAttr}`;
+  if (rows === 0 && columns === 0) return `<sheetView${attrs} workbookViewId="0"/>`;
   const activePane = rows > 0 && columns > 0 ? 'bottomRight' : rows > 0 ? 'bottomLeft' : 'topRight';
-  return `<sheetView${viewAttr}${zoomAttr} workbookViewId="0"><pane${columns > 0 ? ` xSplit="${columns}"` : ''}` +
+  return `<sheetView${attrs} workbookViewId="0"><pane${columns > 0 ? ` xSplit="${columns}"` : ''}` +
     `${rows > 0 ? ` ySplit="${rows}"` : ''} topLeftCell="${address(rows + 1, columns + 1)}"` +
     ` activePane="${activePane}" state="frozen"/></sheetView>`;
 }

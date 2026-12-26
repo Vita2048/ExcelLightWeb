@@ -785,4 +785,46 @@ describe('Sprint 1.3 Paste Special', () => {
     expect(pasted?.content).toEqual(formula('=Orders[@Units]*Orders[@[Unit Price]]*(1-Orders[@Discount])'));
     expect(pasted?.cache).toEqual(number(90));
   });
+
+  it('applies autoDecimalPlaces only to plain integers and leaves decimals, formulas, and @ text unchanged', () => {
+    const mk = () => 'id-auto';
+    expect(parseEntry('123', undefined, 'en-US', { makeId: mk, autoDecimalPlaces: 2 })).toEqual(number(1.23));
+    expect(parseEntry('-45', undefined, 'en-US', { makeId: mk, autoDecimalPlaces: 2 })).toEqual(number(-0.45));
+    expect(parseEntry('123', undefined, 'en-US', { makeId: mk, autoDecimalPlaces: -2 })).toEqual(number(12300));
+    expect(parseEntry('123', undefined, 'en-US', { makeId: mk, autoDecimalPlaces: 0 })).toEqual(number(123));
+    expect(parseEntry('12.3', undefined, 'en-US', { makeId: mk, autoDecimalPlaces: 2 })).toEqual(number(12.3));
+    expect(parseEntry('12.', undefined, 'en-US', { makeId: mk, autoDecimalPlaces: 2 })).toEqual(number(12));
+    expect(parseEntry('1e2', undefined, 'en-US', { makeId: mk, autoDecimalPlaces: 2 })).toEqual(number(100));
+    expect(parseEntry('=123', undefined, 'en-US', { makeId: mk, autoDecimalPlaces: 2 })).toEqual(formula('=123'));
+    expect(parseEntry('123', { numberFormat: '@' }, 'en-US', { makeId: mk, autoDecimalPlaces: 2 })).toEqual(text('123'));
+  });
+
+  it('parses and formats numbers using custom decimal and thousands separators', async () => {
+    const { formatNumber, setNumberSeparatorOverride } = await import('../../src/core/formats/cell-format');
+    const { editorEntryText } = await import('../../src/application/editing-commands');
+    const mk = () => 'id-sep';
+    const euSeps = { decimal: ',', group: '.' };
+
+    expect(parseEntry('1.234,56', undefined, 'en-US', { makeId: mk, numberSeparators: euSeps })).toEqual(number(1234.56));
+    expect(parseEntry('1.234', undefined, 'en-US', { makeId: mk, numberSeparators: euSeps })).toEqual(number(1234));
+    expect(parseEntry('12,3', undefined, 'en-US', { makeId: mk, autoDecimalPlaces: 2, numberSeparators: euSeps })).toEqual(number(12.3));
+    expect(parseEntry('123', undefined, 'en-US', { makeId: mk, autoDecimalPlaces: 2, numberSeparators: euSeps })).toEqual(number(1.23));
+    expect(parseEntry('1 234,5', undefined, 'en-US', { makeId: mk, numberSeparators: { decimal: ',', group: ' ' } })).toEqual(number(1234.5));
+    expect(parseEntry('1 234,5', undefined, 'cs-CZ', { makeId: mk, numberSeparators: { decimal: ',', group: '\u00a0' } })).toEqual(number(1234.5));
+    expect(parseEntry('1\u00a0234,5', undefined, 'cs-CZ', { makeId: mk, numberSeparators: { decimal: ',', group: ' ' } })).toEqual(number(1234.5));
+    expect(parseEntry('1234.5', undefined, 'cs-CZ', { makeId: mk, numberSeparators: { decimal: ',', group: ' ' }, allowCanonicalDot: true })).toEqual(number(1234.5));
+    expect(parseEntry('1.234', undefined, 'de-DE', { makeId: mk, numberSeparators: euSeps, allowCanonicalDot: true })).toEqual(number(1234));
+    expect(editorEntryText({ id: 'c1', row: 1, column: 1, content: number(1234.5) }, 'en-US', undefined, euSeps)).toBe('1234,5');
+
+    try {
+      setNumberSeparatorOverride(euSeps);
+      expect(formatNumber(1234.56).text).toBe('1234,56');
+      expect(formatNumber(1234.56, '#,##0.00').text).toBe('1.234,56');
+      // Explicit locale tag [$-409] still overrides the global separator setting
+      expect(formatNumber(1234.56, '[$-409]#,##0.00').text).toBe('1,234.56');
+    } finally {
+      setNumberSeparatorOverride(undefined);
+    }
+    expect(formatNumber(1234.56, '#,##0.00').text).toBe('1,234.56');
+  });
 });

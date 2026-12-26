@@ -32,10 +32,11 @@ export function ColorPalette({ value, colors = [...themeColors, ...standards], o
   </div>;
 }
 
-export function ColorControl({ label, value, automatic, ribbon = false, display = 'label', recentColors, dropdown = false, icon, disabled = false, onChange }: {
+export function ColorControl({ label, value, automatic, automaticColor, ribbon = false, display = 'label', recentColors, dropdown = false, icon, disabled = false, onChange }: {
   label: string;
   value: string | undefined;
   automatic?: boolean;
+  automaticColor?: string;
   ribbon?: boolean;
   display?: 'label' | 'value' | 'bar' | 'text';
   recentColors?: readonly string[];
@@ -67,7 +68,7 @@ export function ColorControl({ label, value, automatic, ribbon = false, display 
       aria-description={combo ? value ? 'Selected color #' + value : automatic ? 'Automatic' : 'No Color' : undefined}
       aria-haspopup="dialog" aria-expanded={open} onClick={() => { if (!disabled) setOpen(true); }}>
       {display !== 'text' && <span aria-hidden="true" className={'color-swatch' + (bar ? ' color-swatch-bar' : '')}
-        style={{ background: value ? '#' + value : display === 'value' ? '#fff' : undefined }} />}
+        style={{ background: value ? '#' + value : display === 'bar' && automaticColor ? '#' + automaticColor : display === 'value' ? '#fff' : undefined }} />}
       {!combo ? label : !bar && (automatic ? 'Automatic' : 'No Color')}
     </button>}
     {asFlyout && <div ref={popup} popover="auto" id={id} className="ribbon-palette" role="group" aria-label={label}>

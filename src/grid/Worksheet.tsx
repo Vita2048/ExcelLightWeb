@@ -92,8 +92,8 @@ import type { OutlineGroup } from '../core/outline';
 import { address, capFromScrollport, clamp, contentOffset, GridAxis, gridMetrics, placeScroll, rowHeaderWidth, scrollCap, scrollSpacer, scrollTopFor, sheetUsedBounds, smartAxisExtent, smartScrollDefaults, type UsedBox } from './grid-geometry';
 import { OutlineColumnGutter, OutlineCorner, OutlineRowGutter, useOutlineAxisMeta } from './OutlineGutter';
 import {
-  cellDisplay, formulaSpillArea, includes, mergeSelection, navigate, primaryArea, select, selectionAreas, singleSelection,
-  type Area, type AreaKind, type GridSelection,
+  cellDisplay, enterDirectionDelta, formulaSpillArea, includes, mergeSelection, navigate, primaryArea, select, selectionAreas, singleSelection,
+  type Area, type AreaKind, type EnterNavigationOption, type GridSelection,
 } from './grid-selection';
 
 export interface WorksheetHandle {
@@ -158,7 +158,11 @@ interface WorksheetProps {
   readonly zoom: number;
   readonly headings: boolean;
   readonly gridlines: boolean;
+  readonly gridlineColor?: string | undefined;
   readonly showFormulas: boolean;
+  readonly numberSeparatorsKey?: string | undefined;
+  readonly moveAfterEnter?: boolean;
+  readonly enterDirection?: 'down' | 'right' | 'up' | 'left';
   readonly staleCells: ReadonlySet<string>;
   readonly calculatingCells: ReadonlySet<string>;
   readonly separator: ',' | ';';
@@ -460,8 +464,12 @@ const ProjectedRow = memo(function ProjectedRow({
 });
 
 export function Worksheet(props: WorksheetProps) {
-  const { sheet, selection, onSelection, onAdjacentSheet, zoom, headings, gridlines, showFormulas,
+  const { sheet, selection, onSelection, onAdjacentSheet, zoom, headings, gridlines, gridlineColor, showFormulas,
     staleCells, calculatingCells, separator } = props;
+  const enterOption: EnterNavigationOption = {
+    move: props.moveAfterEnter ?? true,
+    direction: props.enterDirection ?? 'down',
+  };
   const objectsLocked = !hasSheetPermission(sheet, 'objects');
   const scroll = useRef<HTMLDivElement>(null);
   const spacerRef = useRef<HTMLDivElement>(null);
@@ -1115,11 +1123,12 @@ export function Worksheet(props: WorksheetProps) {
       if (keepFocus) focus();
     },
     moveAfterEdit(point, key, reverse) {
-      let next = navigate(sheet, rows, columns, point, key, false, reverse, 1) ?? point;
+      let next = navigate(sheet, rows, columns, point, key, false, reverse, 1, enterOption) ?? point;
       if (isSheetProtected(sheet) && !canSelectCell(sheet, next)) {
-        const dRow = key === 'ArrowDown' || (key === 'Enter' && !reverse) ? 1 : key === 'ArrowUp' || (key === 'Enter' && reverse) ? -1 : 0;
-        const dCol = key === 'ArrowRight' || (key === 'Tab' && !reverse) ? 1 : key === 'ArrowLeft' || (key === 'Tab' && reverse) ? -1 : 0;
-        next = findNextSelectableCell(sheet, point, dRow, dCol) ?? point;
+        const enterDelta = key === 'Enter' ? enterDirectionDelta(enterOption, reverse) : undefined;
+        const dRow = enterDelta ? enterDelta.dRow : key === 'ArrowDown' ? 1 : key === 'ArrowUp' ? -1 : 0;
+        const dCol = enterDelta ? enterDelta.dCol : key === 'ArrowRight' || (key === 'Tab' && !reverse) ? 1 : key === 'ArrowLeft' || (key === 'Tab' && reverse) ? -1 : 0;
+        next = (dRow === 0 && dCol === 0 ? point : findNextSelectableCell(sheet, point, dRow, dCol)) ?? point;
       }
       if (onSelection(singleSelection(next))) reveal(next);
     },
@@ -1743,8 +1752,8 @@ export function Worksheet(props: WorksheetProps) {
   }
 
   const paintSceneArgs = useMemo<PaintSceneArgs>(() => ({
-    sheet, rowAxis: rows, columnAxis: columns, scale, headings, gridlines,
-    showFormulas, staleCells, calculatingCells, separator, referenceArea: props.referenceArea, copyArea: props.copyArea,
+    sheet, rowAxis: rows, columnAxis: columns, scale, headings, gridlines, gridlineColor,
+    showFormulas, numberSeparatorsKey: props.numberSeparatorsKey, staleCells, calculatingCells, separator, referenceArea: props.referenceArea, copyArea: props.copyArea,
     formulaHighlights: props.formulaHighlights, tables: props.tables, conditionalFormats, sparklines, invalidValidationCells,
     errorIndicatorCells, errorIndicatorColor: props.errorIndicatorColor,
     auditArrows: props.auditArrows,
@@ -1755,7 +1764,7 @@ export function Worksheet(props: WorksheetProps) {
     } : { segments: borderPreview.segments, pen: props.borderPen ?? { style: 'dashed' } }),
     frozenRows: rows.frozen, frozenColumns: columns.frozen, frozenHeight: rows.frozenSize, frozenWidth: columns.frozenSize,
     resizePreview, rowHeaderWidth: rowHeader, themeVersion: palette, workbookTheme: props.workbookTheme, customTableStyles: props.customTableStyles, defaultFont: props.defaultFont,
-  }), [sheet, rows, columns, scale, headings, gridlines, showFormulas, staleCells, calculatingCells,
+  }), [sheet, rows, columns, scale, headings, gridlines, gridlineColor, showFormulas, props.numberSeparatorsKey, staleCells, calculatingCells,
     separator, props.referenceArea, props.copyArea, props.formulaHighlights, props.tables, props.workbookTheme, props.customTableStyles, props.defaultFont, conditionalFormats, sparklines, invalidValidationCells,
     errorIndicatorCells, props.errorIndicatorColor, props.auditArrows, pageBreakPreviewState, props.borderTool, props.borderPen, borderPreview, resizePreview, rowHeader, palette]);
   paintSceneRef.current = paintSceneArgs;
@@ -2559,11 +2568,12 @@ export function Worksheet(props: WorksheetProps) {
     const extend = shiftKey && key !== 'Enter' && key !== 'Tab';
     const origin = extend ? selection.end : anchor;
     let point = navigate(sheet, rows, columns, origin, key, control, shiftKey,
-      Math.max(1, rowTracks.length - 1));
+      Math.max(1, rowTracks.length - 1), enterOption);
     if (point && isSheetProtected(sheet) && !canSelectCell(sheet, point)) {
-      const dRow = key === 'ArrowDown' || (key === 'Enter' && !shiftKey) ? 1 : key === 'ArrowUp' || (key === 'Enter' && shiftKey) ? -1 : 0;
-      const dCol = key === 'ArrowRight' || (key === 'Tab' && !shiftKey) ? 1 : key === 'ArrowLeft' || (key === 'Tab' && shiftKey) ? -1 : 0;
-      point = findNextSelectableCell(sheet, origin, dRow, dCol);
+      const enterDelta = key === 'Enter' ? enterDirectionDelta(enterOption, shiftKey) : undefined;
+      const dRow = enterDelta ? enterDelta.dRow : key === 'ArrowDown' ? 1 : key === 'ArrowUp' ? -1 : 0;
+      const dCol = enterDelta ? enterDelta.dCol : key === 'ArrowRight' || (key === 'Tab' && !shiftKey) ? 1 : key === 'ArrowLeft' || (key === 'Tab' && shiftKey) ? -1 : 0;
+      point = dRow === 0 && dCol === 0 ? origin : findNextSelectableCell(sheet, origin, dRow, dCol);
     }
     if (!point) {
       if (props.rangePicking || isSheetProtected(sheet)) event.preventDefault();

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { defaultWorkspacePreferences, LocalWorkspaceError, LocalWorkspaceStore, migrateLegacyPreferences, WorkspaceLease } from '../../src/persistence/local';
+import { defaultRecentWorkbooksLimit, defaultWorkspacePreferences, LocalWorkspaceError, LocalWorkspaceStore, migrateLegacyPreferences, WorkspaceLease } from '../../src/persistence/local';
 
 describe('local workspace preference migration', () => {
   it('starts native and Python calculation in Automatic mode', () => {
@@ -52,6 +52,49 @@ describe('local workspace preference migration', () => {
     expect(() => migrateLegacyPreferences({ ...defaultWorkspacePreferences, userName: 42 })).toThrow(LocalWorkspaceError);
     expect(() => migrateLegacyPreferences({ ...defaultWorkspacePreferences, userName: 'bad\0name' })).toThrow(LocalWorkspaceError);
     expect(() => migrateLegacyPreferences({ ...defaultWorkspacePreferences, userName: 'x'.repeat(201) })).toThrow(LocalWorkspaceError);
+  });
+
+  it('preserves and validates Advanced Options preferences', () => {
+    expect(defaultRecentWorkbooksLimit).toBe(15);
+    const valid = migrateLegacyPreferences({
+      ...defaultWorkspacePreferences,
+      moveAfterEnter: false,
+      enterDirection: 'right',
+      autoDecimalEnabled: true,
+      autoDecimalPlaces: -2,
+      recentWorkbooksLimit: 0,
+      rulerUnits: 'mm',
+    });
+    expect(valid.moveAfterEnter).toBe(false);
+    expect(valid.enterDirection).toBe('right');
+    expect(valid.autoDecimalEnabled).toBe(true);
+    expect(valid.autoDecimalPlaces).toBe(-2);
+    expect(valid.recentWorkbooksLimit).toBe(0);
+    expect(valid.rulerUnits).toBe('mm');
+
+    expect(() => migrateLegacyPreferences({ ...defaultWorkspacePreferences, moveAfterEnter: 'yes' })).toThrow(LocalWorkspaceError);
+    expect(() => migrateLegacyPreferences({ ...defaultWorkspacePreferences, enterDirection: 'diagonal' })).toThrow(LocalWorkspaceError);
+    expect(() => migrateLegacyPreferences({ ...defaultWorkspacePreferences, autoDecimalEnabled: 1 })).toThrow(LocalWorkspaceError);
+    expect(() => migrateLegacyPreferences({ ...defaultWorkspacePreferences, autoDecimalPlaces: 301 })).toThrow(LocalWorkspaceError);
+    expect(() => migrateLegacyPreferences({ ...defaultWorkspacePreferences, autoDecimalPlaces: -301 })).toThrow(LocalWorkspaceError);
+    expect(() => migrateLegacyPreferences({ ...defaultWorkspacePreferences, autoDecimalPlaces: 1.5 })).toThrow(LocalWorkspaceError);
+    expect(() => migrateLegacyPreferences({ ...defaultWorkspacePreferences, recentWorkbooksLimit: -1 })).toThrow(LocalWorkspaceError);
+    expect(() => migrateLegacyPreferences({ ...defaultWorkspacePreferences, recentWorkbooksLimit: 51 })).toThrow(LocalWorkspaceError);
+    expect(() => migrateLegacyPreferences({ ...defaultWorkspacePreferences, rulerUnits: 'pt' })).toThrow(LocalWorkspaceError);
+    const customSep = migrateLegacyPreferences({
+      ...defaultWorkspacePreferences,
+      useSystemSeparators: false,
+      decimalSeparator: ',',
+      thousandsSeparator: ' ',
+    });
+    expect(customSep.useSystemSeparators).toBe(false);
+    expect(customSep.decimalSeparator).toBe(',');
+    expect(customSep.thousandsSeparator).toBe(' ');
+    expect(() => migrateLegacyPreferences({ ...defaultWorkspacePreferences, useSystemSeparators: 'no' })).toThrow(LocalWorkspaceError);
+    expect(() => migrateLegacyPreferences({ ...defaultWorkspacePreferences, decimalSeparator: '1' })).toThrow(LocalWorkspaceError);
+    expect(() => migrateLegacyPreferences({ ...defaultWorkspacePreferences, decimalSeparator: ',,' })).toThrow(LocalWorkspaceError);
+    expect(() => migrateLegacyPreferences({ ...defaultWorkspacePreferences, decimalSeparator: ',', thousandsSeparator: ',' })).toThrow(LocalWorkspaceError);
+    expect(() => migrateLegacyPreferences({ ...defaultWorkspacePreferences, thousandsSeparator: '9' })).toThrow(LocalWorkspaceError);
   });
 });
 

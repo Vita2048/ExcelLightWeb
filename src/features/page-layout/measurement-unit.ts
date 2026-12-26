@@ -1,4 +1,4 @@
-import { measurementUnitForLocale, type PageMeasurementUnit } from '../../core/page-setup';
+import { measurementUnitForLocale, type PageMeasurementUnit, type RulerUnitsPreference } from '../../core/page-setup';
 
 /**
  * Detects the active measurement unit (`'cm'` or `'in'`) using the explicit locale,
@@ -16,4 +16,16 @@ export function detectMeasurementUnit(locale?: string): PageMeasurementUnit {
     ? navigator.languages
     : undefined;
   return measurementUnitForLocale(locale, { timeZone, languages });
+}
+
+/**
+ * Resolves the effective measurement unit honoring an explicit Advanced Options preference
+ * (`'in' | 'cm' | 'mm'`) or falling back to locale/timezone detection when `'default'`.
+ */
+export function resolveMeasurementUnit(
+  rulerUnits?: RulerUnitsPreference,
+  locale?: string,
+): PageMeasurementUnit {
+  if (rulerUnits === 'in' || rulerUnits === 'cm' || rulerUnits === 'mm') return rulerUnits;
+  return detectMeasurementUnit(locale);
 }

@@ -48,7 +48,9 @@ interface GridFrame {
   readonly scale: number;
   readonly headings: boolean;
   readonly gridlines: boolean;
+  readonly gridlineColor?: string | undefined;
   readonly showFormulas: boolean;
+  readonly numberSeparatorsKey?: string | undefined;
   readonly staleCells: ReadonlySet<string>;
   readonly calculatingCells: ReadonlySet<string>;
   readonly separator: ',' | ';';
@@ -110,7 +112,9 @@ interface BodyCacheKey {
   readonly scale: number;
   readonly headings: boolean;
   readonly gridlines: boolean;
+  readonly gridlineColor: string | undefined;
   readonly showFormulas: boolean;
+  readonly numberSeparatorsKey: string | undefined;
   readonly separator: ',' | ';';
   readonly staleCells: ReadonlySet<string>;
   readonly calculatingCells: ReadonlySet<string>;
@@ -152,7 +156,9 @@ function bodySceneEqual(a: BodyCacheKey, b: BodyCacheKey): boolean {
     && a.scale === b.scale
     && a.headings === b.headings
     && a.gridlines === b.gridlines
+    && a.gridlineColor === b.gridlineColor
     && a.showFormulas === b.showFormulas
+    && a.numberSeparatorsKey === b.numberSeparatorsKey
     && a.separator === b.separator
     && a.staleCells === b.staleCells
     && a.calculatingCells === b.calculatingCells
@@ -294,7 +300,9 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
     scale,
     headings,
     gridlines: frame.gridlines,
+    gridlineColor: frame.gridlineColor,
     showFormulas: frame.showFormulas,
+    numberSeparatorsKey: frame.numberSeparatorsKey,
     separator: frame.separator,
     staleCells: frame.staleCells,
     calculatingCells: frame.calculatingCells,
@@ -545,7 +553,7 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
       }
     }
     if (frame.gridlines) {
-      target.fillStyle = gridColor;
+      target.fillStyle = forced ? 'GrayText' : (frame.gridlineColor ? '#' + frame.gridlineColor : gridColor);
       if (!frame.sheet.merges.length) {
         for (const row of rows) target.fillRect(left, line(y(row) + row.size), width - left, 1 / ratio);
         for (const column of columns) target.fillRect(line(x(column) + column.size), top, 1 / ratio, height - top);

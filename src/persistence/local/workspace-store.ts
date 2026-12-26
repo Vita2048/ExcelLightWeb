@@ -1,12 +1,14 @@
 import type { SearchLook } from '../../application/search-commands';
 import { isFontFamily } from '../../core/formats/appearance';
-import type { SheetViewMode } from '../../core/page-setup';
+import type { RulerUnitsPreference, SheetViewMode } from '../../core/page-setup';
 
 const databaseName = 'excellight-workspace';
 const databaseVersion = 2;
 const preferencesKey = 'user';
 const recoveryKeyPrefix = 'recovery:';
 export const workspaceRecentLimit = 10;
+export const defaultRecentWorkbooksLimit = 15;
+export type EnterDirection = 'down' | 'right' | 'up' | 'left';
 const recoveryLimit = 32;
 const leaseDurationMs = 20_000;
 const leaseOwnerKey = 'excellight-workspace-lease-owner';
@@ -38,6 +40,15 @@ export interface LocalWorkspacePreferences {
   readonly defaultFontSize?: number;
   readonly defaultSheetView?: SheetViewMode;
   readonly defaultSheetCount?: number;
+  readonly moveAfterEnter?: boolean;
+  readonly enterDirection?: EnterDirection;
+  readonly autoDecimalEnabled?: boolean;
+  readonly autoDecimalPlaces?: number;
+  readonly recentWorkbooksLimit?: number;
+  readonly rulerUnits?: RulerUnitsPreference;
+  readonly useSystemSeparators?: boolean;
+  readonly decimalSeparator?: string;
+  readonly thousandsSeparator?: string;
 }
 
 export interface WorkspaceFileHandle {
@@ -184,7 +195,28 @@ export function migrateLegacyPreferences(value: unknown): LocalWorkspacePreferen
     ...(value.defaultFontSize !== undefined && { defaultFontSize: value.defaultFontSize }),
     ...(value.defaultSheetView !== undefined && { defaultSheetView: value.defaultSheetView }),
     ...(value.defaultSheetCount !== undefined && { defaultSheetCount: value.defaultSheetCount }),
+    ...(value.moveAfterEnter !== undefined && { moveAfterEnter: value.moveAfterEnter }),
+    ...(value.enterDirection !== undefined && { enterDirection: value.enterDirection }),
+    ...(value.autoDecimalEnabled !== undefined && { autoDecimalEnabled: value.autoDecimalEnabled }),
+    ...(value.autoDecimalPlaces !== undefined && { autoDecimalPlaces: value.autoDecimalPlaces }),
+    ...(value.recentWorkbooksLimit !== undefined && { recentWorkbooksLimit: value.recentWorkbooksLimit }),
+    ...(value.rulerUnits !== undefined && { rulerUnits: value.rulerUnits }),
+    ...(value.useSystemSeparators !== undefined && { useSystemSeparators: value.useSystemSeparators }),
+    ...(value.decimalSeparator !== undefined && { decimalSeparator: value.decimalSeparator }),
+    ...(value.thousandsSeparator !== undefined && { thousandsSeparator: value.thousandsSeparator }),
   });
+}
+
+function validDecimalSeparator(value: unknown): value is string | undefined {
+  return value === undefined || (
+    typeof value === 'string' && value.length === 1 && !/[\d=+\-\0]/u.test(value)
+  );
+}
+
+function validThousandsSeparator(value: unknown): value is string | undefined {
+  return value === undefined || (
+    typeof value === 'string' && (value.length === 0 || (value.length === 1 && !/[\d=+\-\0]/u.test(value)))
+  );
 }
 
 function validErrorIndicatorColor(value: unknown): value is string | undefined {
@@ -207,7 +239,17 @@ function validatePreferences(value: unknown): LocalWorkspacePreferences {
       (value.defaultFontFamily !== undefined && (typeof value.defaultFontFamily !== 'string' || !isFontFamily(value.defaultFontFamily))) ||
       (value.defaultFontSize !== undefined && (typeof value.defaultFontSize !== 'number' || !Number.isFinite(value.defaultFontSize) || value.defaultFontSize < 6 || value.defaultFontSize > 72)) ||
       (value.defaultSheetView !== undefined && value.defaultSheetView !== 'normal' && value.defaultSheetView !== 'pageBreakPreview' && value.defaultSheetView !== 'pageLayout') ||
-      (value.defaultSheetCount !== undefined && (typeof value.defaultSheetCount !== 'number' || !Number.isInteger(value.defaultSheetCount) || value.defaultSheetCount < 1 || value.defaultSheetCount > 255))) {
+      (value.defaultSheetCount !== undefined && (typeof value.defaultSheetCount !== 'number' || !Number.isInteger(value.defaultSheetCount) || value.defaultSheetCount < 1 || value.defaultSheetCount > 255)) ||
+      (value.moveAfterEnter !== undefined && typeof value.moveAfterEnter !== 'boolean') ||
+      (value.enterDirection !== undefined && value.enterDirection !== 'down' && value.enterDirection !== 'right' && value.enterDirection !== 'up' && value.enterDirection !== 'left') ||
+      (value.autoDecimalEnabled !== undefined && typeof value.autoDecimalEnabled !== 'boolean') ||
+      (value.autoDecimalPlaces !== undefined && (typeof value.autoDecimalPlaces !== 'number' || !Number.isInteger(value.autoDecimalPlaces) || value.autoDecimalPlaces < -300 || value.autoDecimalPlaces > 300)) ||
+      (value.recentWorkbooksLimit !== undefined && (typeof value.recentWorkbooksLimit !== 'number' || !Number.isInteger(value.recentWorkbooksLimit) || value.recentWorkbooksLimit < 0 || value.recentWorkbooksLimit > 50)) ||
+      (value.rulerUnits !== undefined && value.rulerUnits !== 'default' && value.rulerUnits !== 'in' && value.rulerUnits !== 'cm' && value.rulerUnits !== 'mm') ||
+      (value.useSystemSeparators !== undefined && typeof value.useSystemSeparators !== 'boolean') ||
+      !validDecimalSeparator(value.decimalSeparator) ||
+      !validThousandsSeparator(value.thousandsSeparator) ||
+      (value.decimalSeparator !== undefined && value.thousandsSeparator !== undefined && value.thousandsSeparator !== '' && value.decimalSeparator === value.thousandsSeparator)) {
     throw new LocalWorkspaceError('Local settings are invalid; existing workspace data was kept.');
   }
   return value as unknown as LocalWorkspacePreferences;
@@ -325,14 +367,16 @@ export class LocalWorkspaceStore {
     await done;
   }
 
-  async listRecent(): Promise<readonly LocalWorkspaceRecord[]> {
+  async listRecent(limit = workspaceRecentLimit): Promise<readonly LocalWorkspaceRecord[]> {
     const db = await this.#open();
     const transaction = db.transaction('workspaces', 'readonly');
     const done = transactionDone(transaction);
     const values = await requestResult(transaction.objectStore('workspaces').getAll());
     await done;
+    const bounded = Math.max(0, Math.min(50, Math.trunc(limit)));
+    if (bounded === 0) return [];
     return values.map(restoreWorkspace).sort((left, right) => right.lastUsedAt - left.lastUsedAt)
-      .slice(0, workspaceRecentLimit);
+      .slice(0, bounded);
   }
 
   async getWorkspace(id: string): Promise<LocalWorkspaceRecord | undefined> {

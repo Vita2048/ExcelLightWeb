@@ -212,7 +212,7 @@ test('uses the desktop File backstage and persists the Formulas calculation choi
   await expect(options).toBeVisible();
   expect((await options.boundingBox())?.width).toBe(680);
   await expect(options.locator('.options-categories')).toHaveCount(0);
-  await expect(options.getByRole('listbox', { name: 'Options categories' }).getByRole('option')).toHaveText(['General', 'Formulas']);
+  await expect(options.getByRole('listbox', { name: 'Options categories' }).getByRole('option')).toHaveText(['General', 'Formulas', 'Advanced']);
   await expect(options.getByRole('tab', { name: 'General' })).toHaveCount(0);
   await expect(options.getByLabel('Office Theme')).toHaveCount(0);
   await expect(options.getByRole('option', { name: 'General', exact: true })).toHaveAttribute('aria-selected', 'true');
@@ -300,6 +300,112 @@ test('Options General settings persist and apply to new workbooks and sheets', a
   await page.getByRole('button', { name: 'New sheet' }).click();
   await expect(page.locator('[data-sheet-tab]')).toHaveText(['Sheet1', 'Sheet4', 'Sheet2', 'Sheet3']);
   await expect(page.getByRole('button', { name: 'Page Layout' })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('Options Advanced settings apply editing, display, and per-worksheet options', async ({ page }) => {
+  await page.goto(appPath);
+  await expect(page.getByRole('grid')).toBeVisible();
+  await page.getByRole('button', { name: 'New sheet' }).click();
+  await expect(page.locator('[data-sheet-tab]')).toHaveText(['Sheet1', 'Sheet2']);
+  await page.locator('[data-sheet-tab]', { hasText: 'Sheet1' }).click();
+
+  await openFileBackstage(page);
+  await page.getByRole('button', { name: 'Options', exact: true }).click();
+  const options = page.getByRole('dialog', { name: 'Excel-Lite Options' });
+  await expect(options).toBeVisible();
+  const generalHeight = (await options.boundingBox())?.height;
+  await options.getByRole('option', { name: 'Advanced', exact: true }).click();
+  expect((await options.boundingBox())?.width).toBe(680);
+  expect((await options.boundingBox())?.height).toBe(generalHeight);
+  await expect(options.locator('.options-pane-banner svg')).toBeVisible();
+  await expect(options.getByText('Advanced options for working with Excel-Lite.')).toBeVisible();
+  await expect(options.getByRole('heading', { name: 'Editing options' })).toBeVisible();
+  await expect(options.getByRole('heading', { name: 'Display', exact: true })).toBeVisible();
+
+  // Configure Editing options: move Right, auto decimal 2 places
+  await options.getByLabel('Direction:').selectOption('right');
+  await options.getByLabel('Automatically insert a decimal point').check();
+  await options.getByLabel('Places:').fill('2');
+
+  // Configure Display: ruler units Millimeters, hide formula bar, recent workbooks 0
+  await options.getByLabel('Ruler units').selectOption('mm');
+  await options.getByLabel('Show formula bar').uncheck();
+  await options.getByLabel('Show this number of Recent Workbooks:').fill('0');
+
+  // Verify Use system separators and Gridline color match Error Checking combo UI
+  await expect(options.getByLabel('Use system separators')).toBeChecked();
+  await expect(options.getByLabel('Decimal separator:')).toBeDisabled();
+  await expect(options.getByLabel('Thousands separator:')).toBeDisabled();
+  await expect(options.locator('.options-error-row .appearance-combo')).toBeVisible();
+  await expect(options.locator('.options-error-row .color-swatch-bar')).toHaveCSS('background-color', 'rgb(56, 56, 56)');
+  await options.getByLabel('Use system separators').uncheck();
+  await options.getByLabel('Decimal separator:').fill(',');
+  await options.getByLabel('Thousands separator:').fill('.');
+
+  // Configure Display options for Sheet1: Show formulas ON, headers OFF
+  await options.getByLabel('Show row and column headers').uncheck();
+  await options.getByLabel('Show formulas in cells instead of their calculated results').check();
+
+  // Switch dropdown to Sheet2 and verify Sheet2 still has defaults
+  await options.locator('.options-sheet-trigger').click();
+  const menu = options.getByRole('listbox', { name: 'Choose worksheet' });
+  await expect(menu.locator('.options-sheet-menu-workbook')).toContainText('Book1');
+  await menu.getByRole('option', { name: 'Sheet2' }).click();
+  await expect(options.getByLabel('Show row and column headers')).toBeChecked();
+  await expect(options.getByLabel('Show formulas in cells instead of their calculated results')).not.toBeChecked();
+
+  await options.getByRole('button', { name: 'OK' }).click();
+  await expect(options).not.toBeVisible();
+  await page.getByRole('button', { name: /Back/u }).click();
+
+  // Formula bar is hidden
+  await expect(page.locator('.formula-bar')).toHaveCount(0);
+
+  // Typing 123 inserts 1.23 and Enter moves selection Right (A1 -> B1)
+  const grid = page.getByRole('grid');
+  await grid.click({ position: { x: 20, y: 12 } });
+  await page.keyboard.type('123');
+  await page.keyboard.press('Enter');
+  await expect(grid).toHaveAttribute('aria-activedescendant', /-B1$/u);
+  await expect(page.locator('[role="gridcell"][id$="-A1"]')).toHaveAttribute('aria-label', /1,23/u);
+
+  // Switch to Sheet2: Sheet2 has its own defaults (Show formulas OFF, Headings ON)
+  await page.locator('[data-sheet-tab]', { hasText: 'Sheet2' }).click();
+  await page.getByRole('tab', { name: 'View', exact: true }).click();
+  await expect(page.getByRole('checkbox', { name: 'Headings' })).toBeChecked();
+  await expect(page.getByRole('checkbox', { name: 'Show Formulas' })).not.toBeChecked();
+  await page.locator('[role="tabpanel"]').getByRole('button', { name: 'Page Layout' }).click();
+  await expect(page.locator('.page-layout-view')).toHaveAttribute('data-unit', 'mm');
+
+  // Switch back to Sheet1: headings remain OFF and Show Formulas stays ON
+  await page.locator('[data-sheet-tab]', { hasText: 'Sheet1' }).click();
+  await expect(page.getByRole('checkbox', { name: 'Headings' })).not.toBeChecked();
+  await expect(page.getByRole('checkbox', { name: 'Show Formulas' })).toBeChecked();
+
+  // Verify persistence across reload
+  await page.reload();
+  await expect(page.getByRole('grid')).toBeVisible();
+  const recovery = page.getByRole('dialog', { name: 'Recover your workbook?' });
+  try {
+    await recovery.waitFor({ state: 'visible', timeout: 5000 });
+    await recovery.getByRole('button', { name: 'Discard' }).click();
+    await expect(recovery).not.toBeVisible();
+  } catch {
+    // Recovery snapshot may not have flushed before reload.
+  }
+  await expect(page.locator('.formula-bar')).toHaveCount(0);
+  await openFileBackstage(page);
+  await page.getByRole('button', { name: 'Options', exact: true }).click();
+  await page.getByRole('option', { name: 'Advanced', exact: true }).click();
+  await expect(page.getByLabel('Direction:')).toHaveValue('right');
+  await expect(page.getByLabel('Automatically insert a decimal point')).toBeChecked();
+  await expect(page.getByLabel('Places:')).toHaveValue('2');
+  await expect(page.getByLabel('Show this number of Recent Workbooks:')).toHaveValue('0');
+  await expect(page.getByLabel('Ruler units')).toHaveValue('mm');
+  await expect(page.getByLabel('Show formula bar')).not.toBeChecked();
+  await expect(page.getByLabel('Use system separators')).not.toBeChecked();
+  await expect(page.getByLabel('Decimal separator:')).toHaveValue(',');
+  await expect(page.getByLabel('Thousands separator:')).toHaveValue('.');
 });
 
 test('Quick Access Save names the browser copy and Recent can remove it without touching disk', async ({ page }) => {

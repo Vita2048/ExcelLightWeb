@@ -43,6 +43,7 @@ import { cellKey, defaultPythonSource, documentLimits as limits, findCell, findC
 } from '../core/workbook';
 import { equalDto } from '../core/workbook-delta';
 import { parseTemporalEntry, temporalEntry } from '../core/formats/temporal';
+import type { NumberSeparators } from '../core/formats/cell-format';
 import { requireDocument } from '../core/workbook-validation';
 import {
   copyReferences, formulaAddress, intersection, moveReferences, qualifyStructuredReferences, quoteSheet,
@@ -105,9 +106,62 @@ function pythonContent(makeId: () => string): CellContent {
   return { kind: 'python', blockId: block.id, source: block.source, block };
 }
 
+export function parseLocalizedNumber(trimmed: string, separators: NumberSeparators): number | undefined {
+  if (!trimmed) return undefined;
+  let body = trimmed;
+  let sign = '';
+  if (body[0] === '+' || body[0] === '-') {
+    sign = body[0]!;
+    body = body.slice(1);
+  }
+  if (!body) return undefined;
+  let exp = '';
+  const expMatch = /[eE]([+-]?\d+)$/u.exec(body);
+  if (expMatch) {
+    exp = 'e' + expMatch[1]!;
+    body = body.slice(0, expMatch.index);
+  }
+  const dec = separators.decimal;
+  const grp = separators.group;
+  let intPart = body;
+  let fracPart = '';
+  let hasDecimal = false;
+  if (dec) {
+    const decIdx = body.indexOf(dec);
+    if (decIdx >= 0) {
+      if (body.indexOf(dec, decIdx + dec.length) >= 0) return undefined;
+      intPart = body.slice(0, decIdx);
+      fracPart = body.slice(decIdx + dec.length);
+      hasDecimal = true;
+    }
+  }
+  if (grp) {
+    const spaceLikeGroup = grp === ' ' || grp === '\u00a0' || grp === '\u202f';
+    const normalizedInt = spaceLikeGroup ? intPart.replace(/[ \u00a0\u202f]/gu, grp) : intPart;
+    if (normalizedInt.includes(grp)) {
+      const escapedGrp = grp.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+      const groupedPattern = new RegExp(`^\\d{1,3}(?:${escapedGrp}\\d{3})+$`, 'u');
+      if (!groupedPattern.test(normalizedInt)) return undefined;
+      intPart = normalizedInt.split(grp).join('');
+    }
+  }
+  if (intPart && !/^\d+$/u.test(intPart)) return undefined;
+  if (fracPart && !/^\d+$/u.test(fracPart)) return undefined;
+  if (!intPart && !fracPart) return undefined;
+  const canonical = `${sign}${intPart || '0'}${hasDecimal && fracPart ? '.' + fracPart : ''}${exp}`;
+  const value = Number(canonical);
+  return Number.isFinite(value) ? value : undefined;
+}
+
 /** Parse typed text. Python entry needs identity creation; an existing anchor keeps its block. */
 export function parseEntry(text: string, style?: CellStyle, locale?: string,
-  options?: { readonly makeId: () => string; readonly existing?: CellContent | undefined }): CellContent {
+  options?: {
+    readonly makeId: () => string;
+    readonly existing?: CellContent | undefined;
+    readonly autoDecimalPlaces?: number | undefined;
+    readonly numberSeparators?: NumberSeparators | undefined;
+    readonly allowCanonicalDot?: boolean | undefined;
+  }): CellContent {
   if (text === '') return blank;
   if (style?.numberFormat === '@') return { kind: 'text', value: text };
   if (isPythonEntry(text)) {
@@ -117,7 +171,22 @@ export function parseEntry(text: string, style?: CellStyle, locale?: string,
   }
   if (text.startsWith('=')) return { kind: 'formula', source: text };
   const trimmed = text.trim();
-  if (numberPattern.test(trimmed) && Number.isFinite(Number(trimmed))) return { kind: 'number', value: Number(trimmed) };
+  const autoPlaces = options?.autoDecimalPlaces;
+  if (
+    autoPlaces !== undefined && Number.isInteger(autoPlaces) && autoPlaces !== 0 &&
+    autoPlaces >= -300 && autoPlaces <= 300 && /^[+-]?\d+$/u.test(trimmed)
+  ) {
+    const scaled = Number(`${trimmed}e${-autoPlaces}`);
+    if (Number.isFinite(scaled)) return { kind: 'number', value: scaled };
+  }
+  const seps = options?.numberSeparators;
+  if (seps) {
+    const localized = parseLocalizedNumber(trimmed, seps);
+    if (localized !== undefined) return { kind: 'number', value: localized };
+  }
+  if ((!seps || seps.decimal === '.' || (options?.allowCanonicalDot && seps.group !== '.')) && numberPattern.test(trimmed) && Number.isFinite(Number(trimmed))) {
+    return { kind: 'number', value: Number(trimmed) };
+  }
   const serial = parseTemporalEntry(trimmed, style?.numberFormat, locale);
   if (serial !== undefined) return { kind: 'number', value: serial };
   if (/^(?:true|false)$/iu.test(trimmed)) return { kind: 'boolean', value: trimmed.toLowerCase() === 'true' };
@@ -132,9 +201,21 @@ export function rangeSpanKind(range: CellExtent): SelectionSpanKind {
   return allRows && allColumns ? 'sheet' : allRows ? 'columns' : allColumns ? 'rows' : 'cells';
 }
 
-export function editorEntryText(cell: CellDocument | undefined, locale?: string, style: CellStyle | undefined = cell?.style): string {
-  return cell?.content.kind === 'number' ?
-    temporalEntry(cell.content.value, style?.numberFormat, locale) ?? entryText(cell) : entryText(cell);
+export function editorEntryText(
+  cell: CellDocument | undefined,
+  locale?: string,
+  style: CellStyle | undefined = cell?.style,
+  numberSeparators?: NumberSeparators,
+): string {
+  if (cell?.content.kind === 'number') {
+    const temporal = temporalEntry(cell.content.value, style?.numberFormat, locale);
+    if (temporal !== undefined) return temporal;
+    const raw = entryText(cell);
+    return numberSeparators && numberSeparators.decimal !== '.'
+      ? raw.replace('.', numberSeparators.decimal)
+      : raw;
+  }
+  return entryText(cell);
 }
 
 export function entryText(cell: CellDocument | undefined): string {

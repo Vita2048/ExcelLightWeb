@@ -77,7 +77,8 @@ export interface PageHeaderFooter {
 export type PageOrder = 'downThenOver' | 'overThenDown';
 export type PrintCommentsMode = 'none' | 'atEnd' | 'asDisplayed';
 export type PrintCellErrorsMode = 'displayed' | 'blank' | 'dash' | 'na';
-export type PageMeasurementUnit = 'in' | 'cm';
+export type PageMeasurementUnit = 'in' | 'cm' | 'mm';
+export type RulerUnitsPreference = 'default' | PageMeasurementUnit;
 
 export interface PageSheetOptions {
   readonly printGridlines?: boolean;
@@ -95,6 +96,10 @@ export interface SheetPageSetup {
   readonly orientation?: PageOrientation;
   readonly viewMode?: SheetViewMode;
   readonly zoomScale?: number;
+  readonly showRowColHeaders?: boolean;
+  readonly showFormulas?: boolean;
+  readonly showGridlines?: boolean;
+  readonly gridlineColor?: string;
   readonly paperSize?: PaperSizeCode;
   readonly margins?: PageMargins;
   readonly scaleMode?: PageScaleMode;
@@ -124,6 +129,7 @@ export interface ResolvedSheetPageSetup {
 }
 
 export const INCHES_TO_CM = 2.54;
+export const INCHES_TO_MM = 25.4;
 export const printQualityOptions: readonly number[] = Object.freeze([150, 300, 600, 1200]);
 
 const imperialRegions = new Set(['US', 'LR', 'MM']);
@@ -178,11 +184,13 @@ export function measurementUnitForLocale(locale?: string, hints?: MeasurementLoc
 }
 
 export function inchesToUnit(inches: number, unit: PageMeasurementUnit): number {
-  const val = unit === 'cm' ? inches * INCHES_TO_CM : inches;
-  return Math.round(val * 100) / 100;
+  const factor = unit === 'mm' ? INCHES_TO_MM : unit === 'cm' ? INCHES_TO_CM : 1;
+  const val = inches * factor;
+  return unit === 'mm' ? Math.round(val * 10) / 10 : Math.round(val * 100) / 100;
 }
 
 export function unitToInches(value: number, unit: PageMeasurementUnit): number {
+  if (unit === 'mm') return value / INCHES_TO_MM;
   return unit === 'cm' ? value / INCHES_TO_CM : value;
 }
 
@@ -190,18 +198,19 @@ export function formatMeasure(inches: number, unit: PageMeasurementUnit, locale?
   const val = inchesToUnit(inches, unit);
   const formatted = new Intl.NumberFormat(locale || undefined, {
     minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
+    maximumFractionDigits: unit === 'mm' ? 1 : 2,
   }).format(val);
-  return unit === 'cm' ? `${formatted} cm` : `${formatted}"`;
+  return unit === 'mm' ? `${formatted} mm` : unit === 'cm' ? `${formatted} cm` : `${formatted}"`;
 }
 
 export function formatPaperDimensions(spec: PaperSizeSpec, unit: PageMeasurementUnit, locale?: string): string {
   if (unit === 'in') return spec.dimensionsLabel;
-  const w = new Intl.NumberFormat(locale || undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })
-    .format(inchesToUnit(spec.widthInches, 'cm'));
-  const h = new Intl.NumberFormat(locale || undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })
-    .format(inchesToUnit(spec.heightInches, 'cm'));
-  return `${w} cm × ${h} cm`;
+  const digits = unit === 'mm' ? 1 : 2;
+  const w = new Intl.NumberFormat(locale || undefined, { minimumFractionDigits: 0, maximumFractionDigits: digits })
+    .format(inchesToUnit(spec.widthInches, unit));
+  const h = new Intl.NumberFormat(locale || undefined, { minimumFractionDigits: 0, maximumFractionDigits: digits })
+    .format(inchesToUnit(spec.heightInches, unit));
+  return `${w} ${unit} × ${h} ${unit}`;
 }
 
 export function formatMarginPresetDetail(margins: PageMargins, unit: PageMeasurementUnit, locale?: string): string {
@@ -471,6 +480,12 @@ export function normalizePageSetup(setup?: SheetPageSetup): SheetPageSetup | und
     setup.zoomScale !== undefined && Number.isFinite(setup.zoomScale) && Math.round(setup.zoomScale) !== 100
       ? Math.max(10, Math.min(400, Math.round(setup.zoomScale)))
       : undefined;
+  const showRowColHeaders = setup.showRowColHeaders === false ? false : undefined;
+  const showFormulas = setup.showFormulas === true ? true : undefined;
+  const showGridlines = setup.showGridlines === false ? false : undefined;
+  const gridlineColor = typeof setup.gridlineColor === 'string' && /^[0-9A-Fa-f]{6}$/u.test(setup.gridlineColor)
+    ? setup.gridlineColor.toUpperCase()
+    : undefined;
   const paperSize = setup.paperSize && setup.paperSize !== 'letter' ? setup.paperSize : undefined;
   const margins = setup.margins && !sameMargins(setup.margins, defaultPageMargins)
     ? {
@@ -538,7 +553,9 @@ export function normalizePageSetup(setup?: SheetPageSetup): SheetPageSetup | und
     : undefined;
 
   if (
-    !orientation && !viewMode && zoomScale === undefined && !paperSize && !margins && !scaleMode &&
+    !orientation && !viewMode && zoomScale === undefined &&
+    showRowColHeaders === undefined && showFormulas === undefined && showGridlines === undefined && !gridlineColor &&
+    !paperSize && !margins && !scaleMode &&
     printQualityDpi === undefined && firstPageNumber === undefined &&
     !printArea && !printTitles && !rowBreaks && !colBreaks && !headerFooter && !sheetOptions
   ) {
@@ -549,6 +566,10 @@ export function normalizePageSetup(setup?: SheetPageSetup): SheetPageSetup | und
     ...(orientation ? { orientation } : {}),
     ...(viewMode ? { viewMode } : {}),
     ...(zoomScale !== undefined ? { zoomScale } : {}),
+    ...(showRowColHeaders !== undefined ? { showRowColHeaders } : {}),
+    ...(showFormulas !== undefined ? { showFormulas } : {}),
+    ...(showGridlines !== undefined ? { showGridlines } : {}),
+    ...(gridlineColor ? { gridlineColor } : {}),
     ...(paperSize ? { paperSize } : {}),
     ...(margins ? { margins } : {}),
     ...(scaleMode ? { scaleMode } : {}),

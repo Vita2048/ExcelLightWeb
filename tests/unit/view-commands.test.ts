@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { freezeFromCaret, setFreeze } from '../../src/application/view-commands';
 import { WorkbookSession } from '../../src/application/workbook-session';
-import { documentLimits, newWorkbook } from '../../src/core/workbook';
+import { documentLimits, emptySheet, newWorkbook } from '../../src/core/workbook';
+import { GridAxis, gridMetrics } from '../../src/grid/grid-geometry';
+import { navigate } from '../../src/grid/grid-selection';
 
 function session() {
   let n = 0;
@@ -52,5 +54,25 @@ describe('per-sheet frozen panes', () => {
     expect(workbook.active.sheets[0]!.frozenPanes).toEqual({ rows: 1, columns: 0 });
     workbook.execute(setFreeze(workbook.capture(), first, { rows: 0, columns: 1 }));
     expect(workbook.active.sheets[0]!.frozenPanes).toEqual({ rows: 0, columns: 1 });
+  });
+});
+
+describe('Enter navigation options', () => {
+  it('moves in all four directions, reverses on Shift+Enter, and stays put when disabled', () => {
+    const sheet = emptySheet('s1', 'Sheet1');
+    const rows = new GridAxis(100, gridMetrics.row, sheet.rows, 1);
+    const cols = new GridAxis(100, gridMetrics.column, sheet.columns, 1);
+    const origin = { row: 3, column: 3 };
+
+    expect(navigate(sheet, rows, cols, origin, 'Enter', false, false, 1, { move: true, direction: 'down' })).toEqual({ row: 4, column: 3 });
+    expect(navigate(sheet, rows, cols, origin, 'Enter', false, true, 1, { move: true, direction: 'down' })).toEqual({ row: 2, column: 3 });
+    expect(navigate(sheet, rows, cols, origin, 'Enter', false, false, 1, { move: true, direction: 'right' })).toEqual({ row: 3, column: 4 });
+    expect(navigate(sheet, rows, cols, origin, 'Enter', false, true, 1, { move: true, direction: 'right' })).toEqual({ row: 3, column: 2 });
+    expect(navigate(sheet, rows, cols, origin, 'Enter', false, false, 1, { move: true, direction: 'up' })).toEqual({ row: 2, column: 3 });
+    expect(navigate(sheet, rows, cols, origin, 'Enter', false, true, 1, { move: true, direction: 'up' })).toEqual({ row: 4, column: 3 });
+    expect(navigate(sheet, rows, cols, origin, 'Enter', false, false, 1, { move: true, direction: 'left' })).toEqual({ row: 3, column: 2 });
+    expect(navigate(sheet, rows, cols, origin, 'Enter', false, true, 1, { move: true, direction: 'left' })).toEqual({ row: 3, column: 4 });
+    expect(navigate(sheet, rows, cols, origin, 'Enter', false, false, 1, { move: false, direction: 'right' })).toEqual(origin);
+    expect(navigate(sheet, rows, cols, origin, 'Enter', false, true, 1, { move: false, direction: 'right' })).toEqual(origin);
   });
 });

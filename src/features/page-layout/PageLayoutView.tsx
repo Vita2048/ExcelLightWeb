@@ -14,7 +14,7 @@ import { evaluateSheetConditionalFormats, type SheetConditionalFormatResult } fr
 import { evaluateSheetSparklines, type SheetSparklineResult } from '../../calculation/sparkline';
 import { columnName } from '../../grid/grid-geometry';
 import { includes, selectionAreas, type GridSelection } from '../../grid/grid-selection';
-import { detectMeasurementUnit } from './measurement-unit';
+import { resolveMeasurementUnit } from './measurement-unit';
 import { PrintChartRasterizer } from './PrintChartRasterizer';
 import {
   buildDrawingEffectImageDataUrl,
@@ -49,6 +49,7 @@ export interface PageLayoutViewProps {
   readonly view: PageLayoutViewOptions;
   readonly fileName?: string | undefined;
   readonly locale?: string | undefined;
+  readonly rulerUnits?: import('../../core/page-setup').RulerUnitsPreference | undefined;
   readonly separator?: ',' | ';' | undefined;
   readonly conditionalFormatsBySheet?: ReadonlyMap<DocumentId, SheetConditionalFormatResult> | undefined;
   readonly sparklinesBySheet?: ReadonlyMap<DocumentId, SheetSparklineResult> | undefined;
@@ -184,13 +185,13 @@ interface RulerTick {
   readonly label?: string;
 }
 
-function buildRulerTicks(lengthPx: number, unit: 'in' | 'cm', zoomScale: number): readonly RulerTick[] {
+function buildRulerTicks(lengthPx: number, unit: 'in' | 'cm' | 'mm', zoomScale: number): readonly RulerTick[] {
   const ppi = pageSetupLimits.pixelsPerInch;
-  const pxPerUnit = (unit === 'cm' ? ppi / 2.54 : ppi) * zoomScale;
+  const pxPerUnit = (unit === 'mm' ? ppi / 25.4 : unit === 'cm' ? ppi / 2.54 : ppi) * zoomScale;
   if (pxPerUnit <= 0) return [];
-  const stepUnit = unit === 'cm' ? 0.5 : 0.25;
-  const majorEvery = unit === 'cm' ? 2 : 1;
-  const midEvery = unit === 'cm' ? 1 : 0.5;
+  const stepUnit = unit === 'mm' ? 5 : unit === 'cm' ? 0.5 : 0.25;
+  const majorEvery = unit === 'mm' ? (pxPerUnit * 10 >= 28 ? 10 : 20) : unit === 'cm' ? 2 : 1;
+  const midEvery = unit === 'mm' ? 10 : unit === 'cm' ? 1 : 0.5;
   const maxUnit = lengthPx / pxPerUnit;
   const ticks: RulerTick[] = [];
   const totalSteps = Math.floor(maxUnit / stepUnit + 1e-6);
@@ -241,6 +242,7 @@ export function PageLayoutView({
   view,
   fileName,
   locale,
+  rulerUnits,
   separator,
   conditionalFormatsBySheet,
   sparklinesBySheet,
@@ -338,7 +340,7 @@ export function PageLayoutView({
     return map;
   }, [sparklinesBySheet, workbook]);
 
-  const unit = useMemo(() => detectMeasurementUnit(locale), [locale]);
+  const unit = useMemo(() => resolveMeasurementUnit(rulerUnits, locale), [rulerUnits, locale]);
   const pagination = useMemo(() => computeSheetPagination(sheet, { workbook, ignorePrintArea: true }), [sheet, workbook]);
   const resolvedSetup = useMemo(() => resolvePageSetup(sheet.pageSetup), [sheet.pageSetup]);
   const { hiddenRows, hiddenCols } = useMemo(() => buildHiddenSets(sheet), [sheet]);

@@ -1,19 +1,33 @@
-import { useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { CalculationMode } from '../../calculation/native-scheduler';
 import { fontFamilies, fontSizes } from '../../core/formats/appearance';
-import type { SheetViewMode } from '../../core/page-setup';
+import type { RulerUnitsPreference, SheetViewMode } from '../../core/page-setup';
 import { defaultWorkbookFontFamily, defaultWorkbookFontSize, defaultWorkbookSheetCount } from '../../core/workbook';
-import type { LocalWorkspacePreferences, RecoveryRecord } from '../../persistence/local';
+import { defaultRecentWorkbooksLimit, type EnterDirection, type LocalWorkspacePreferences, type RecoveryRecord } from '../../persistence/local';
 import type { ExchangeIssue } from '../../persistence/xlsx';
 import { DialogActions, ModalDialog } from '../dialogs';
 import { ColorControl } from '../formatting/ColorControl';
 import { RibbonGlyph } from '../shell/RibbonFlyout';
 
-export type OptionsCategory = 'general' | 'formulas';
+export type OptionsCategory = 'general' | 'formulas' | 'advanced';
 const optionsCategories: readonly { readonly id: OptionsCategory; readonly label: string }[] = [
   { id: 'general', label: 'General' },
   { id: 'formulas', label: 'Formulas' },
+  { id: 'advanced', label: 'Advanced' },
 ];
+
+export interface SheetDisplayOptionDraft {
+  readonly headings: boolean;
+  readonly showFormulas: boolean;
+  readonly gridlines: boolean;
+  readonly gridlineColor: string | undefined;
+}
+
+export interface OptionsSheetEntry {
+  readonly id: string;
+  readonly name: string;
+  readonly display: SheetDisplayOptionDraft;
+}
 
 export interface OptionsApplyPayload {
   readonly nativeCalculation: CalculationMode;
@@ -24,6 +38,38 @@ export interface OptionsApplyPayload {
   readonly defaultFontSize: number;
   readonly defaultSheetView: SheetViewMode;
   readonly defaultSheetCount: number;
+  readonly moveAfterEnter: boolean;
+  readonly enterDirection: EnterDirection;
+  readonly autoDecimalEnabled: boolean;
+  readonly autoDecimalPlaces: number;
+  readonly recentWorkbooksLimit: number;
+  readonly rulerUnits: RulerUnitsPreference;
+  readonly showFormulaBar: boolean;
+  readonly useSystemSeparators: boolean;
+  readonly decimalSeparator: string;
+  readonly thousandsSeparator: string;
+  readonly sheetDisplayOptions: Readonly<Record<string, SheetDisplayOptionDraft>>;
+}
+
+function WorkbookOptionIcon() {
+  return (
+    <svg className="options-item-icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+      <rect x="2" y="2" width="12" height="12" rx="1.5" fill="#185c37" />
+      <rect x="5" y="4" width="8" height="8" rx="0.5" fill="#21a366" />
+      <path d="M2.8 5.2 L5.2 10.8 M5.2 5.2 L2.8 10.8" stroke="#ffffff" strokeWidth="1.25" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function WorksheetOptionIcon() {
+  return (
+    <svg className="options-item-icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+      <rect x="1.5" y="2.5" width="13" height="11" fill="none" stroke="currentColor" strokeWidth="1" opacity="0.85" />
+      <path d="M1.5 5.5 H14.5 M5.5 2.5 V13.5 M10 2.5 V13.5 M1.5 9.5 H14.5" stroke="currentColor" strokeWidth="0.75" opacity="0.55" />
+      <rect x="7" y="7" width="6.5" height="6.5" rx="0.8" fill="#185c37" />
+      <path d="M8.8 8.7 L11.7 11.8 M11.7 8.7 L8.8 11.8" stroke="#ffffff" strokeWidth="1.1" strokeLinecap="round" />
+    </svg>
+  );
 }
 
 export type ReplacementChoice = 'save' | 'discard' | 'cancel';
@@ -82,6 +128,11 @@ export function OptionsDialog({
   preferences,
   initialCategory = 'general',
   ignoredErrorCount = 0,
+  workbookName = 'Book1',
+  sheets = [],
+  activeSheetId,
+  showFormulaBar = true,
+  systemSeparators = { decimal: '.', group: ',' },
   onResetIgnoredErrors,
   onApply,
   onCancel,
@@ -89,6 +140,11 @@ export function OptionsDialog({
   readonly preferences: LocalWorkspacePreferences;
   readonly initialCategory?: OptionsCategory;
   readonly ignoredErrorCount?: number;
+  readonly workbookName?: string;
+  readonly sheets?: readonly OptionsSheetEntry[];
+  readonly activeSheetId?: string;
+  readonly showFormulaBar?: boolean;
+  readonly systemSeparators?: { readonly decimal: string; readonly group: string };
   readonly onResetIgnoredErrors?: () => void;
   readonly onApply: (options: OptionsApplyPayload) => void;
   readonly onCancel: () => void;
@@ -102,7 +158,96 @@ export function OptionsDialog({
   const [defaultFontSize, setDefaultFontSize] = useState<number>(preferences.defaultFontSize ?? defaultWorkbookFontSize);
   const [defaultSheetView, setDefaultSheetView] = useState<SheetViewMode>(preferences.defaultSheetView ?? 'normal');
   const [defaultSheetCountText, setDefaultSheetCountText] = useState<string>(String(preferences.defaultSheetCount ?? defaultWorkbookSheetCount));
+
+  // Advanced: Editing options
+  const [moveAfterEnter, setMoveAfterEnter] = useState<boolean>(preferences.moveAfterEnter ?? true);
+  const [enterDirection, setEnterDirection] = useState<EnterDirection>(preferences.enterDirection ?? 'down');
+  const [autoDecimalEnabled, setAutoDecimalEnabled] = useState<boolean>(preferences.autoDecimalEnabled ?? false);
+  const [autoDecimalPlacesText, setAutoDecimalPlacesText] = useState<string>(String(preferences.autoDecimalPlaces ?? 2));
+  const [useSystemSeparators, setUseSystemSeparators] = useState<boolean>(preferences.useSystemSeparators ?? true);
+  const [decimalSeparator, setDecimalSeparator] = useState<string>(preferences.decimalSeparator ?? systemSeparators.decimal);
+  const [thousandsSeparator, setThousandsSeparator] = useState<string>(preferences.thousandsSeparator ?? systemSeparators.group);
+
+  // Advanced: Display
+  const [recentWorkbooksLimitText, setRecentWorkbooksLimitText] = useState<string>(
+    String(preferences.recentWorkbooksLimit ?? defaultRecentWorkbooksLimit),
+  );
+  const [rulerUnits, setRulerUnits] = useState<RulerUnitsPreference>(preferences.rulerUnits ?? 'default');
+  const [formulaBarVisible, setFormulaBarVisible] = useState<boolean>(showFormulaBar);
+
+  // Advanced: Display options for this worksheet
+  const initialSelectedSheetId = (activeSheetId && sheets.some(s => s.id === activeSheetId))
+    ? activeSheetId
+    : sheets[0]?.id ?? '';
+  const [selectedSheetId, setSelectedSheetId] = useState<string>(initialSelectedSheetId);
+  const [sheetMenuOpen, setSheetMenuOpen] = useState<boolean>(false);
+  const [sheetMenuPos, setSheetMenuPos] = useState<{ readonly top: number; readonly left: number; readonly width: number } | null>(null);
+  const sheetTriggerRef = useRef<HTMLButtonElement>(null);
+  const sheetPickerRef = useRef<HTMLDivElement>(null);
+  const [sheetDisplayDrafts, setSheetDisplayDrafts] = useState<Record<string, SheetDisplayOptionDraft>>(() => {
+    const map: Record<string, SheetDisplayOptionDraft> = {};
+    for (const s of sheets) {
+      map[s.id] = { ...s.display };
+    }
+    return map;
+  });
+
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!sheetMenuOpen) return;
+    function handleOutsideClick(event: MouseEvent) {
+      if (sheetPickerRef.current && !sheetPickerRef.current.contains(event.target as Node)) {
+        setSheetMenuOpen(false);
+      }
+    }
+    function handleKey(event: globalThis.KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        setSheetMenuOpen(false);
+        sheetTriggerRef.current?.focus();
+      }
+    }
+    document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleKey, true);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleKey, true);
+    };
+  }, [sheetMenuOpen]);
+
+  const activeSheetEntry = sheets.find(s => s.id === selectedSheetId) ?? sheets[0];
+  const currentSheetDisplay: SheetDisplayOptionDraft =
+    (activeSheetEntry && sheetDisplayDrafts[activeSheetEntry.id]) ?? {
+      headings: true,
+      showFormulas: false,
+      gridlines: true,
+      gridlineColor: undefined,
+    };
+
+  function updateCurrentSheetDisplay(patch: Partial<SheetDisplayOptionDraft>) {
+    if (!activeSheetEntry) return;
+    setSheetDisplayDrafts(prev => ({
+      ...prev,
+      [activeSheetEntry.id]: {
+        ...(prev[activeSheetEntry.id] ?? currentSheetDisplay),
+        ...patch,
+      },
+    }));
+  }
+
+  function toggleSheetMenu() {
+    if (sheetMenuOpen) {
+      setSheetMenuOpen(false);
+      return;
+    }
+    const rect = sheetTriggerRef.current?.getBoundingClientRect();
+    if (rect) {
+      setSheetMenuPos({ top: rect.bottom + 2, left: rect.left, width: Math.max(rect.width, 190) });
+    }
+    setSheetMenuOpen(true);
+  }
 
   const availableFonts = fontFamilies.includes(defaultFontFamily as typeof fontFamilies[number])
     ? fontFamilies
@@ -122,6 +267,7 @@ export function OptionsDialog({
     event.preventDefault();
     const next = optionsCategories[nextIndex]!;
     setCategory(next.id);
+    setSheetMenuOpen(false);
     const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]');
     buttons[nextIndex]?.focus();
   }
@@ -134,12 +280,43 @@ export function OptionsDialog({
       bodyClassName="options-body"
       onSubmit={event => {
         event.preventDefault();
-        const trimmed = defaultSheetCountText.trim();
-        const parsedCount = /^\d+$/u.test(trimmed) ? Number(trimmed) : NaN;
+        const trimmedCount = defaultSheetCountText.trim();
+        const parsedCount = /^\d+$/u.test(trimmedCount) ? Number(trimmedCount) : NaN;
         if (!Number.isInteger(parsedCount) || parsedCount < 1 || parsedCount > 255) {
           setCategory('general');
           setError('Enter a whole number of sheets between 1 and 255.');
           return;
+        }
+        const trimmedPlaces = autoDecimalPlacesText.trim();
+        const parsedPlaces = /^[+-]?\d+$/u.test(trimmedPlaces) ? Number(trimmedPlaces) : NaN;
+        if (!Number.isInteger(parsedPlaces) || parsedPlaces < -300 || parsedPlaces > 300) {
+          setCategory('advanced');
+          setError('Enter a whole number of decimal places between -300 and 300.');
+          return;
+        }
+        const trimmedRecent = recentWorkbooksLimitText.trim();
+        const parsedRecent = /^\d+$/u.test(trimmedRecent) ? Number(trimmedRecent) : NaN;
+        if (!Number.isInteger(parsedRecent) || parsedRecent < 0 || parsedRecent > 50) {
+          setCategory('advanced');
+          setError('Enter a whole number of Recent Workbooks between 0 and 50.');
+          return;
+        }
+        if (!useSystemSeparators) {
+          if (decimalSeparator.length !== 1 || /[\d=+\-\0]/u.test(decimalSeparator)) {
+            setCategory('advanced');
+            setError('Decimal separator must be a single non-digit character.');
+            return;
+          }
+          if (thousandsSeparator.length > 1 || (thousandsSeparator.length === 1 && /[\d=+\-\0]/u.test(thousandsSeparator))) {
+            setCategory('advanced');
+            setError('Thousands separator must be empty or a single non-digit character.');
+            return;
+          }
+          if (thousandsSeparator && thousandsSeparator === decimalSeparator) {
+            setCategory('advanced');
+            setError('Decimal and thousands separators must be different.');
+            return;
+          }
         }
         onApply({
           nativeCalculation: mode,
@@ -150,6 +327,17 @@ export function OptionsDialog({
           defaultFontSize,
           defaultSheetView,
           defaultSheetCount: parsedCount,
+          moveAfterEnter,
+          enterDirection,
+          autoDecimalEnabled,
+          autoDecimalPlaces: parsedPlaces,
+          recentWorkbooksLimit: parsedRecent,
+          rulerUnits,
+          showFormulaBar: formulaBarVisible,
+          useSystemSeparators,
+          decimalSeparator: useSystemSeparators ? systemSeparators.decimal : decimalSeparator,
+          thousandsSeparator: useSystemSeparators ? systemSeparators.group : thousandsSeparator,
+          sheetDisplayOptions: sheetDisplayDrafts,
         });
       }}
       onCancel={onCancel}
@@ -169,7 +357,10 @@ export function OptionsDialog({
               role="option"
               aria-selected={category === item.id}
               className={'options-sidebar-item' + (category === item.id ? ' active' : '')}
-              onClick={() => setCategory(item.id)}
+              onClick={() => {
+                setCategory(item.id);
+                setSheetMenuOpen(false);
+              }}
             >
               {item.label}
             </button>
@@ -236,7 +427,7 @@ export function OptionsDialog({
                 {error && <p className="dialog-error" role="alert">{error}</p>}
               </section>
             </>
-          ) : (
+          ) : category === 'formulas' ? (
             <>
               <div className="options-pane-banner">
                 <RibbonGlyph name="Formulas Options" size={26} />
@@ -291,6 +482,250 @@ export function OptionsDialog({
                   </button>
                 </div>
               </section>
+            </>
+          ) : (
+            <>
+              <div className="options-pane-banner">
+                <RibbonGlyph name="Advanced Options" size={26} />
+                <span>Advanced options for working with Excel-Lite.</span>
+              </div>
+              <section className="options-pane" aria-label="Editing options">
+                <h3 className="options-section-heading">Editing options</h3>
+                <div className="options-stack">
+                  <label className="options-check">
+                    <input
+                      type="checkbox"
+                      checked={moveAfterEnter}
+                      onChange={event => setMoveAfterEnter(event.currentTarget.checked)}
+                    />
+                    <span>After pressing Enter, move selection</span>
+                  </label>
+                  <div className="options-indent-row">
+                    <label htmlFor="options-enter-direction" className={!moveAfterEnter ? 'is-disabled' : undefined}>
+                      Direction:
+                    </label>
+                    <select
+                      id="options-enter-direction"
+                      className="options-select options-select-compact"
+                      style={{ width: '96px' }}
+                      disabled={!moveAfterEnter}
+                      value={enterDirection}
+                      onChange={event => setEnterDirection(event.currentTarget.value as EnterDirection)}
+                    >
+                      <option value="down">Down</option>
+                      <option value="right">Right</option>
+                      <option value="up">Up</option>
+                      <option value="left">Left</option>
+                    </select>
+                  </div>
+                  <label className="options-check">
+                    <input
+                      type="checkbox"
+                      checked={autoDecimalEnabled}
+                      onChange={event => setAutoDecimalEnabled(event.currentTarget.checked)}
+                    />
+                    <span>Automatically insert a decimal point</span>
+                  </label>
+                  <div className="options-indent-row">
+                    <label htmlFor="options-decimal-places" className={!autoDecimalEnabled ? 'is-disabled' : undefined}>
+                      Places:
+                    </label>
+                    <input
+                      id="options-decimal-places"
+                      type="number"
+                      className="options-number-input"
+                      min={-300}
+                      max={300}
+                      step={1}
+                      disabled={!autoDecimalEnabled}
+                      value={autoDecimalPlacesText}
+                      onChange={event => {
+                        setAutoDecimalPlacesText(event.currentTarget.value);
+                        setError('');
+                      }}
+                    />
+                  </div>
+                  <label className="options-check">
+                    <input
+                      type="checkbox"
+                      checked={useSystemSeparators}
+                      onChange={event => {
+                        setUseSystemSeparators(event.currentTarget.checked);
+                        setError('');
+                      }}
+                    />
+                    <span>Use system separators</span>
+                  </label>
+                  <div className="options-sep-grid">
+                    <label htmlFor="options-decimal-sep" className={useSystemSeparators ? 'is-disabled' : undefined}>
+                      Decimal separator:
+                    </label>
+                    <input
+                      id="options-decimal-sep"
+                      type="text"
+                      className="options-sep-input"
+                      maxLength={1}
+                      disabled={useSystemSeparators}
+                      value={useSystemSeparators ? systemSeparators.decimal : decimalSeparator}
+                      onChange={event => {
+                        setDecimalSeparator(event.currentTarget.value);
+                        setError('');
+                      }}
+                    />
+                    <label htmlFor="options-thousands-sep" className={useSystemSeparators ? 'is-disabled' : undefined}>
+                      Thousands separator:
+                    </label>
+                    <input
+                      id="options-thousands-sep"
+                      type="text"
+                      className="options-sep-input"
+                      maxLength={1}
+                      disabled={useSystemSeparators}
+                      value={useSystemSeparators ? systemSeparators.group : thousandsSeparator}
+                      onChange={event => {
+                        setThousandsSeparator(event.currentTarget.value);
+                        setError('');
+                      }}
+                    />
+                  </div>
+                </div>
+              </section>
+              <section className="options-pane" aria-label="Display">
+                <h3 className="options-section-heading">Display</h3>
+                <div className="options-stack">
+                  <div className="options-inline-row">
+                    <label htmlFor="options-recent-count">Show this number of Recent Workbooks:</label>
+                    <input
+                      id="options-recent-count"
+                      type="number"
+                      className="options-number-input"
+                      min={0}
+                      max={50}
+                      step={1}
+                      value={recentWorkbooksLimitText}
+                      onChange={event => {
+                        setRecentWorkbooksLimitText(event.currentTarget.value);
+                        setError('');
+                      }}
+                    />
+                  </div>
+                  <div className="options-inline-row">
+                    <label htmlFor="options-ruler-units">Ruler units</label>
+                    <select
+                      id="options-ruler-units"
+                      className="options-select"
+                      style={{ width: '148px' }}
+                      value={rulerUnits}
+                      onChange={event => setRulerUnits(event.currentTarget.value as RulerUnitsPreference)}
+                    >
+                      <option value="default">Default Units</option>
+                      <option value="in">Inches</option>
+                      <option value="cm">Centimeters</option>
+                      <option value="mm">Millimeters</option>
+                    </select>
+                  </div>
+                  <label className="options-check">
+                    <input
+                      type="checkbox"
+                      checked={formulaBarVisible}
+                      onChange={event => setFormulaBarVisible(event.currentTarget.checked)}
+                    />
+                    <span>Show formula bar</span>
+                  </label>
+                </div>
+              </section>
+              <section className="options-pane" aria-label="Display options for this worksheet">
+                <div className="options-section-heading-row">
+                  <h3 className="options-section-heading" id="options-worksheet-display-label">
+                    Display options for this worksheet:
+                  </h3>
+                  <div className="options-sheet-picker" ref={sheetPickerRef}>
+                    <button
+                      ref={sheetTriggerRef}
+                      type="button"
+                      className="options-sheet-trigger"
+                      aria-labelledby="options-worksheet-display-label options-worksheet-display-value"
+                      aria-haspopup="listbox"
+                      aria-expanded={sheetMenuOpen}
+                      onClick={toggleSheetMenu}
+                    >
+                      <WorksheetOptionIcon />
+                      <span id="options-worksheet-display-value" className="options-sheet-trigger-label">
+                        {activeSheetEntry?.name ?? 'Sheet1'}
+                      </span>
+                      <span className="options-sheet-chevron" aria-hidden="true">▾</span>
+                    </button>
+                    {sheetMenuOpen && sheetMenuPos && (
+                      <div
+                        className="options-sheet-menu"
+                        role="listbox"
+                        aria-label="Choose worksheet"
+                        style={{ top: sheetMenuPos.top, left: sheetMenuPos.left, width: sheetMenuPos.width }}
+                      >
+                        <div className="options-sheet-menu-workbook" role="presentation">
+                          <WorkbookOptionIcon />
+                          <span>{workbookName}</span>
+                        </div>
+                        {sheets.map(entry => (
+                          <button
+                            key={entry.id}
+                            type="button"
+                            role="option"
+                            aria-selected={entry.id === activeSheetEntry?.id}
+                            className={'options-sheet-menu-item' + (entry.id === activeSheetEntry?.id ? ' active' : '')}
+                            onClick={() => {
+                              setSelectedSheetId(entry.id);
+                              setSheetMenuOpen(false);
+                              sheetTriggerRef.current?.focus();
+                            }}
+                          >
+                            <WorksheetOptionIcon />
+                            <span>{entry.name}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <div className="options-stack">
+                  <label className="options-check">
+                    <input
+                      type="checkbox"
+                      checked={currentSheetDisplay.headings}
+                      onChange={event => updateCurrentSheetDisplay({ headings: event.currentTarget.checked })}
+                    />
+                    <span>Show row and column headers</span>
+                  </label>
+                  <label className="options-check">
+                    <input
+                      type="checkbox"
+                      checked={currentSheetDisplay.showFormulas}
+                      onChange={event => updateCurrentSheetDisplay({ showFormulas: event.currentTarget.checked })}
+                    />
+                    <span>Show formulas in cells instead of their calculated results</span>
+                  </label>
+                  <label className="options-check">
+                    <input
+                      type="checkbox"
+                      checked={currentSheetDisplay.gridlines}
+                      onChange={event => updateCurrentSheetDisplay({ gridlines: event.currentTarget.checked })}
+                    />
+                    <span>Show gridlines</span>
+                  </label>
+                  <div className="options-error-row">
+                    <span className="options-error-color-label">Gridline color:</span>
+                    <ColorControl
+                      label="Gridline color"
+                      value={currentSheetDisplay.gridlineColor}
+                      automatic
+                      automaticColor="383838"
+                      display="bar"
+                      onChange={next => updateCurrentSheetDisplay({ gridlineColor: next })}
+                    />
+                  </div>
+                </div>
+              </section>
+              {error && <p className="dialog-error" role="alert">{error}</p>}
             </>
           )}
         </div>

@@ -59,6 +59,7 @@ type Family = typeof families[number];
 export interface SheetView {
   readonly headings: boolean;
   readonly gridlines: boolean;
+  readonly gridlineColor?: string | undefined;
   readonly formulaBar: boolean;
   readonly showFormulas: boolean;
   readonly zoom: number;

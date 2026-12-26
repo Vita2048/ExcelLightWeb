@@ -344,4 +344,40 @@ describe('validateWorkbook pageSetup checks', () => {
     const blockedRes = computeSheetPagination(blocked);
     expect(blockedRes.printableArea.column + blockedRes.printableArea.columns - 1).toBe(14);
   });
+
+  it('supports millimeters and per-worksheet display options in normalizePageSetup and validateWorkbook', () => {
+    expect(inchesToUnit(1, 'mm')).toBe(25.4);
+    expect(unitToInches(25.4, 'mm')).toBeCloseTo(1, 6);
+    const a4 = getPaperSizeSpec('a4');
+    expect(formatPaperDimensions(a4, 'mm', 'en-US')).toContain('mm');
+
+    expect(normalizePageSetup({
+      showRowColHeaders: true,
+      showFormulas: false,
+      showGridlines: true,
+    })).toBeUndefined();
+
+    const custom = normalizePageSetup({
+      showRowColHeaders: false,
+      showFormulas: true,
+      showGridlines: false,
+      gridlineColor: 'ff3366',
+    });
+    expect(custom).toEqual({
+      showRowColHeaders: false,
+      showFormulas: true,
+      showGridlines: false,
+      gridlineColor: 'FF3366',
+    });
+
+    const wb = newWorkbook(makeId);
+    expect(() => validateWorkbook({
+      ...wb,
+      sheets: [{ ...wb.sheets[0]!, pageSetup: custom! }],
+    })).not.toThrow();
+    expect(() => validateWorkbook({
+      ...wb,
+      sheets: [{ ...wb.sheets[0]!, pageSetup: { gridlineColor: 'nothex' } }],
+    })).toThrow();
+  });
 });

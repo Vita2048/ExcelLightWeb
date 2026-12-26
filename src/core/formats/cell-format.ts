@@ -6,11 +6,35 @@ import { temporalDisplay } from './temporal';
 type Culture = ReturnType<typeof formatLocale>;
 export interface FormattedCell { readonly text: string; readonly color?: string }
 
-export function generalNumber(value: number): string {
+export interface NumberSeparators {
+  readonly decimal: string;
+  readonly group: string;
+}
+
+let activeSeparators: NumberSeparators | undefined;
+
+export function getNumberSeparatorOverride(): NumberSeparators | undefined {
+  return activeSeparators;
+}
+
+export function setNumberSeparatorOverride(next: NumberSeparators | undefined): void {
+  if (
+    activeSeparators?.decimal === next?.decimal &&
+    activeSeparators?.group === next?.group
+  ) {
+    return;
+  }
+  activeSeparators = next ? { decimal: next.decimal, group: next.group } : undefined;
+  formattedCache = new WeakMap<CellDocument, FormattedCell>();
+}
+
+export function generalNumber(value: number, decimal = activeSeparators?.decimal ?? '.'): string {
   const rounded = Number(value.toPrecision(15));
-  if (rounded === 0 || Math.abs(rounded) >= 1e-4 && Math.abs(rounded) < 1e15) return String(rounded);
-  return rounded.toExponential().replace(/e([+-])(\d+)$/u, (_, sign: string, exponent: string) =>
-    'E' + sign + exponent.padStart(2, '0'));
+  const raw = rounded === 0 || Math.abs(rounded) >= 1e-4 && Math.abs(rounded) < 1e15
+    ? String(rounded)
+    : rounded.toExponential().replace(/e([+-])(\d+)$/u, (_, sign: string, exponent: string) =>
+      'E' + sign + exponent.padStart(2, '0'));
+  return decimal !== '.' ? raw.replace('.', decimal) : raw;
 }
 
 function symbol(token: FormatToken, text: string) { return token.kind === 'symbol' && token.text === text; }
@@ -204,7 +228,11 @@ export function formatNumber(value: number, code?: string, locale?: string): For
     value < 0 && sections.length > 1 ? 1 : value === 0 && sections.length > 2 ? 2 : 0;
   const section = sections[index];
   if (!section) return { text: generalNumber(value) };
-  const culture = explicitFormatLocale(code) ?? formatLocale(locale);
+  const explicit = explicitFormatLocale(code);
+  const baseCulture = explicit ?? formatLocale(locale);
+  const culture = !explicit && activeSeparators
+    ? { ...baseCulture, decimal: activeSeparators.decimal, group: activeSeparators.group }
+    : baseCulture;
   const unsigned = index === 1 || index === 0 && !!section.condition;
   const formatted = numberSection(unsigned ? Math.abs(value) : value, section, culture);
   return { text: formatted, ...(section.color && { color: section.color }) };
@@ -235,7 +263,7 @@ export function displayCellValue(cell: CellDocument | undefined, source = false)
   return cell.content.kind === 'formula' ? cell.cache ?? cell.content : cell.content;
 }
 
-const formattedCache = new WeakMap<CellDocument, FormattedCell>();
+let formattedCache = new WeakMap<CellDocument, FormattedCell>();
 const emptyFormatted: FormattedCell = Object.freeze({ text: '' });
 
 export function formatCellValue(cell: CellDocument | undefined, code?: string): FormattedCell {

@@ -101,6 +101,9 @@ export function useWorksheetEditing(
   makeId: () => string, focusGrid: () => void, focusEditor: (surface: EditSurface, reset?: boolean) => void,
   onValidationViolation?: (handlers: ValidationViolationHandlers) => void,
   onRequestUnlockRange?: (sheetId: string, range: ProtectedRange, resume: () => void) => void,
+  autoDecimalPlaces?: number,
+  numberSeparators?: import('../../core/formats/cell-format').NumberSeparators,
+  allowCanonicalDot?: boolean,
 ) {
   const liveDraft = useRef<Draft | null>(null);
   const composing = useRef(false);
@@ -230,7 +233,7 @@ export function useWorksheetEditing(
   }
 
   function editorText(cell: CellDocument | undefined, style: CellStyle | undefined = cell?.style) {
-    const source = editorEntryText(cell, locale, style);
+    const source = editorEntryText(cell, locale, style, numberSeparators);
     return cell?.content.kind === 'formula' ? presentFormula(source, ',', separator) : source;
   }
 
@@ -540,6 +543,9 @@ export function useWorksheetEditing(
           locale,
           replaceRichText: true,
           ...(nextRuns ? { richText: nextRuns } : {}),
+          ...(autoDecimalPlaces !== undefined ? { autoDecimalPlaces } : {}),
+          ...(numberSeparators !== undefined ? { numberSeparators } : {}),
+          ...(allowCanonicalDot !== undefined ? { allowCanonicalDot } : {}),
         });
         if (!validated.ok) {
           if (onValidationViolation) {
@@ -561,6 +567,9 @@ export function useWorksheetEditing(
                     confirmWarning: true,
                     replaceRichText: true,
                     ...(nextRuns ? { richText: nextRuns } : {}),
+                    ...(autoDecimalPlaces !== undefined ? { autoDecimalPlaces } : {}),
+                    ...(numberSeparators !== undefined ? { numberSeparators } : {}),
+                    ...(allowCanonicalDot !== undefined ? { allowCanonicalDot } : {}),
                   });
                   if (forced.ok) {
                     const outcome = session.execute(forced.command);

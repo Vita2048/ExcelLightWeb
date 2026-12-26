@@ -585,11 +585,20 @@ export function readSheetPageSetup(
     Number.isFinite(parsedZoom) && parsedZoom >= 10 && parsedZoom <= 400 && Math.round(parsedZoom) !== 100
       ? Math.round(parsedZoom)
       : undefined;
+  const rawShowHeaders = attr(sheetViewEl, 'showRowColHeaders');
+  const showRowColHeaders = rawShowHeaders === '0' || rawShowHeaders === 'false' ? false : undefined;
+  const rawShowFormulas = attr(sheetViewEl, 'showFormulas');
+  const showFormulas = rawShowFormulas === '1' || rawShowFormulas === 'true' ? true : undefined;
+  const rawShowGridLines = attr(sheetViewEl, 'showGridLines');
+  const showGridlines = rawShowGridLines === '0' || rawShowGridLines === 'false' ? false : undefined;
 
   const setup: SheetPageSetup = {
     ...(orientation !== undefined ? { orientation } : {}),
     ...(viewMode !== undefined ? { viewMode } : {}),
     ...(zoomScale !== undefined ? { zoomScale } : {}),
+    ...(showRowColHeaders !== undefined ? { showRowColHeaders } : {}),
+    ...(showFormulas !== undefined ? { showFormulas } : {}),
+    ...(showGridlines !== undefined ? { showGridlines } : {}),
     ...(paperSize !== undefined ? { paperSize } : {}),
     ...(margins !== undefined ? { margins } : {}),
     ...(scaleMode !== undefined ? { scaleMode } : {}),
