@@ -1,5 +1,6 @@
 import { displayCellValue } from '../../core/formats/cell-format';
 import { columnLetters } from '../../core/formula-references';
+import type { CustomTableStyle } from '../../core/table-style';
 import {
   defaultPivotValueLabel,
   type PivotAggregation,
@@ -56,7 +57,15 @@ const ooxmlPivotStyleMap: Readonly<Record<string, string>> = {
   Purple: 'PivotStyleMedium6',
 };
 
-function toOoxmlPivotStyleName(style: PivotStyleId): string {
+function toOoxmlPivotStyleName(
+  style: PivotStyleId,
+  customTableStyles?: readonly CustomTableStyle[],
+): string | undefined {
+  if (style === 'None') return undefined;
+  if (/^PivotStyle(Light|Medium|Dark)\d+$/u.test(style)) return style;
+  if (style.startsWith('CustomTableStyle_')) {
+    return customTableStyles?.find(s => s.id === style)?.name ?? 'PivotStyleMedium9';
+  }
   const mapped = ooxmlPivotStyleMap[style];
   if (mapped) return mapped;
   const match = /^TableStyle(Light|Medium|Dark)(\d+)$/.exec(style);
@@ -663,9 +672,10 @@ export function buildWorkbookPivotsExport(
       defAttrs.push(`emptyCellText="${escapeAttribute(pivot.emptyCellText)}"`);
     }
 
-    const styleName = toOoxmlPivotStyleName(pivot.style);
+    const styleName = toOoxmlPivotStyleName(pivot.style, document.customTableStyles);
     const styleInfoXml =
-      `<pivotTableStyleInfo name="${styleName}"` +
+      '<pivotTableStyleInfo' +
+      (styleName ? ` name="${escapeAttribute(styleName)}"` : '') +
       ` showRowHeaders="${pivot.styleOptions.rowHeaders ? '1' : '0'}"` +
       ` showColHeaders="${pivot.styleOptions.columnHeaders ? '1' : '0'}"` +
       ` showRowStripes="${pivot.styleOptions.bandedRows ? '1' : '0'}"` +

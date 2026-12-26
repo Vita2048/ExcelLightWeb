@@ -102,7 +102,7 @@ describe('XLSX export parity: Live PivotTables & PivotCaches', () => {
     expect(got.reportLayout).toBe('tabular');
     expect(got.subtotals).toBe('bottom');
     expect(got.grandTotals).toEqual({ rows: true, columns: false });
-    expect(got.style).toBe('Green');
+    expect(got.style).toBe('PivotStyleMedium7');
     expect(got.styleOptions).toMatchObject({ bandedRows: true, bandedColumns: false });
     expect(got.rows[0]).toMatchObject({ fieldName: 'Category', sort: { direction: 'desc' }, subtotal: 'none' });
     expect(got.columns[0]).toMatchObject({ fieldName: 'Region', sort: { direction: 'asc' } });

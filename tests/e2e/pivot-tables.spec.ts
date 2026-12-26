@@ -450,7 +450,7 @@ test('supports PivotTable Analyze and Design ribbon actions, options, change sou
   await page.getByRole('menuitemcheckbox', { name: 'Show all Subtotals at Bottom of Group' }).click();
   await page.getByRole('button', { name: 'Report Layout', exact: true }).click();
   await page.getByRole('menuitemcheckbox', { name: 'Show in Tabular Form' }).click();
-  await page.getByRole('option', { name: 'Pivot Style Green' }).click();
+  await page.getByRole('listbox', { name: 'PivotTable Styles' }).getByRole('option', { name: 'Pivot Style Light 7', exact: true }).click();
   await page.getByLabel('Banded Rows').check();
   await expect(page.getByRole('gridcell', { name: 'E4, North Total' })).toBeAttached();
 

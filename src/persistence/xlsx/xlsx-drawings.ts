@@ -1584,6 +1584,13 @@ export function importDrawings(
       }
     }
 
+    const markPairedImgLayerAccounted = () => {
+      if (imgLayerRid && !originalAsset) {
+        const imgLayerRel = relMap.get(imgLayerRid);
+        if (imgLayerRel && !imgLayerRel.external) importedMediaParts.add(imgLayerRel.target.toLowerCase());
+      }
+    };
+
     if (svgRid) {
       const svgAsset = resolveMediaAsset(svgRid, relMap);
       if (svgAsset) {
@@ -1592,6 +1599,7 @@ export function importDrawings(
           const fbRel = relMap.get(fallbackRid);
           if (fbRel && !fbRel.external) importedMediaParts.add(fbRel.target.toLowerCase());
         }
+        markPairedImgLayerAccounted();
         return {
           asset: svgAsset,
           ...(originalAsset && { originalAsset }),
@@ -1603,6 +1611,7 @@ export function importDrawings(
     }
     if (fallbackRid) {
       const asset = resolveMediaAsset(fallbackRid, relMap);
+      if (asset) markPairedImgLayerAccounted();
       return {
         ...(asset && { asset }),
         ...(originalAsset && { originalAsset }),

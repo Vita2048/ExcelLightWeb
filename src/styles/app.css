@@ -4896,7 +4896,7 @@ button.cell-style-tile {
   min-height: 0;
   height: 100%;
   padding: 3px 6px 2px;
-  gap: 3px;
+  gap: var(--ribbon-chevron-gap);
   line-height: 1.15;
   border-top: 1px solid transparent;
 }

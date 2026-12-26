@@ -1,6 +1,7 @@
 import type { Element } from '@xmldom/xmldom';
 import { BlobReader, ZipReader } from '@zip.js/zip.js';
 import { parseFormula, copyReferences } from '../../core/formula-references';
+import { normalizeOoxmlPivotStyle } from '../../core/pivot-style';
 import { normalizeOoxmlTableStyle, type CustomTableStyle } from '../../core/table-style';
 import {
   defaultPivotValueLabel,
@@ -69,6 +70,7 @@ const inkPart = /^xl\/ink\/[^/]+\.xml$/iu;
 const chartPart = /^xl\/charts\/chart[^/]*\.xml$/iu;
 const metadataPart = /^xl\/metadata[^/]*\.xml$/iu;
 const themePart = /^xl\/theme\/[^/]+\.xml$/iu;
+const themeRelsPart = /^xl\/theme\/_rels\/[^/]+\.rels$/iu;
 const themeRelType = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme';
 const maxReportedNames = 12;
 
@@ -86,7 +88,7 @@ function isWantedPart(name: string): boolean {
   const lower = name.toLowerCase();
   return lower === '[content_types].xml' || lower === 'xl/workbook.xml' ||
     lower === 'xl/_rels/workbook.xml.rels' || lower === 'xl/sharedstrings.xml' ||
-    lower === 'xl/styles.xml' || themePart.test(name) || metadataPart.test(name) || worksheetPart.test(name) ||
+    lower === 'xl/styles.xml' || themePart.test(name) || themeRelsPart.test(name) || metadataPart.test(name) || worksheetPart.test(name) ||
     tablePart.test(name) || pivotTablePart.test(name) || pivotRelsPart.test(name) || pivotCacheDefPart.test(name) ||
     drawingPart.test(name) || vmlDrawingPart.test(name) || commentsPart.test(name) || drawingRelsPart.test(name) || inkPart.test(name) || chartPart.test(name) ||
     lower.startsWith('xl/media/') ||
@@ -1029,7 +1031,16 @@ function mapOoxmlTableStyle(
   return 'TableStyleMedium2';
 }
 
-function mapOoxmlPivotStyle(styleName: string): PivotStyleId {
+function mapOoxmlPivotStyle(
+  styleName: string,
+  customTableStyles?: readonly CustomTableStyle[],
+): PivotStyleId {
+  const trimmed = styleName.trim();
+  if (!trimmed) return 'Blue';
+  const custom = customTableStyles?.find(s => s.name.toLowerCase() === trimmed.toLowerCase());
+  if (custom) return custom.id;
+  const exact = normalizeOoxmlPivotStyle(trimmed);
+  if (exact) return exact;
   if (/green|olive|accent6|(?:light|medium|dark)(?:7|14|21)$/iu.test(styleName)) return 'Green';
   if (/orange|gold|amber|brown|accent[24]|(?:light|medium|dark)(?:3|5|10|12|17|19)$/iu.test(styleName)) return 'Orange';
   if (/purple|violet|magenta|accent5|(?:light|medium|dark)(?:6|13|20)$/iu.test(styleName)) return 'Purple';
@@ -1377,7 +1388,7 @@ function importPivotTables(
           return fieldIdx >= 0 && parsedFields[fieldIdx]?.subtotalBottom;
         }) ? 'bottom' : 'top';
         const styleInfo = firstChild(root, 'pivotTableStyleInfo');
-        const style = mapOoxmlPivotStyle(attr(styleInfo, 'name') ?? '');
+        const style = mapOoxmlPivotStyle(attr(styleInfo, 'name') ?? '', styles.customTableStyles);
         const rawPivotName = attr(root, 'name')?.trim();
         const usedPivotNames = new Set((document.pivots ?? []).map(p => ordinalNameKey(p.name)));
         const pivotName = rawPivotName && !usedPivotNames.has(ordinalNameKey(rawPivotName))
@@ -1708,6 +1719,8 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
     dateSystem: '1900',
     sheets,
     names: allNames,
+    ...(workbookTheme ? { theme: workbookTheme } : {}),
+    ...(styles.customTableStyles?.length ? { customTableStyles: styles.customTableStyles } : {}),
     ...(workbookProtection ? { protection: workbookProtection } : {}),
   };
 
@@ -1759,8 +1772,18 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
     report.add(exchangeCodes.charts, 'Charts or chart sheets that could not be mapped cleanly to 2D charts were omitted.');
   }
   const hasUnimportedDrawing = entries.some(name => drawingPart.test(name) && !importedDrawingParts.has(name.toLowerCase()));
-  const hasUnimportedMedia = entries.some(name =>
-    name.toLowerCase().startsWith('xl/media/') && !importedMediaParts.has(name.toLowerCase()));
+  const themeMediaParts = new Set<string>();
+  for (const name of entries) {
+    if (!themePart.test(name)) continue;
+    for (const rel of readRelationships(parts, name)) {
+      const target = rel.target.toLowerCase();
+      if (target.startsWith('xl/media/')) themeMediaParts.add(target);
+    }
+  }
+  const hasUnimportedMedia = entries.some(name => {
+    const lower = name.toLowerCase();
+    return lower.startsWith('xl/media/') && !importedMediaParts.has(lower) && !themeMediaParts.has(lower);
+  });
   if (hasUnsupportedDrawings || hasUnimportedDrawing || hasUnimportedMedia) {
     report.add(exchangeCodes.drawings,
       'Unsupported drawing constructs (SmartArt, ActiveX, 3D/WordArt effects, or unsupported media formats) were omitted.');

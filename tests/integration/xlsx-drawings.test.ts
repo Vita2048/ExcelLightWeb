@@ -866,4 +866,90 @@ describe('OOXML XLSX drawings & media interchange (xl/drawings/ + xl/media/*)', 
     // height = 2 rows + clamped rowOff (expectedRowH) = 3 * expectedRowH
     expect(shape.placement.height).toBeCloseTo(3 * expectedRowH, 1);
   });
+
+  it('ignores theme-only xl/media parts and paired undecoded imgLayer originals while still warning on orphan media', async () => {
+    const wbRelsWithTheme = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+      '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+      '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/>' +
+      '</Relationships>';
+
+    const themeXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Office">' +
+      '<a:themeElements><a:clrScheme name="Office">' +
+      '<a:dk1><a:srgbClr val="000000"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1>' +
+      '<a:dk2><a:srgbClr val="44546A"/></a:dk2><a:lt2><a:srgbClr val="E7E6E6"/></a:lt2>' +
+      '<a:accent1><a:srgbClr val="4472C4"/></a:accent1><a:accent2><a:srgbClr val="ED7D31"/></a:accent2>' +
+      '<a:accent3><a:srgbClr val="A5A5A5"/></a:accent3><a:accent4><a:srgbClr val="FFC000"/></a:accent4>' +
+      '<a:accent5><a:srgbClr val="5B9BD5"/></a:accent5><a:accent6><a:srgbClr val="70AD47"/></a:accent6>' +
+      '<a:hlink><a:srgbClr val="0563C1"/></a:hlink><a:folHlink><a:srgbClr val="954F72"/></a:folHlink>' +
+      '</a:clrScheme><a:fontScheme name="Office"/><a:fmtScheme name="Office"/></a:themeElements></a:theme>';
+
+    const themeRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/themeTex.jpeg"/>' +
+      '</Relationships>';
+
+    const picWithImgLayerXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" ' +
+      'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ' +
+      'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ' +
+      'xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main">' +
+      '<xdr:twoCellAnchor>' +
+      '<xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>' +
+      '<xdr:to><xdr:col>2</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>4</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>' +
+      '<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="2" name="Picture 1"/><xdr:cNvPicPr/></xdr:nvPicPr>' +
+      '<xdr:blipFill><a:blip r:embed="rId1"><a:extLst><a:ext uri="{BEBA8EAE-BF5A-486C-A8C5-ECC9F3942E4B}">' +
+      '<a14:imgProps><a14:imgLayer r:embed="rId2"/></a14:imgProps></a:ext></a:extLst></a:blip>' +
+      '<a:stretch><a:fillRect/></a:stretch></xdr:blipFill>' +
+      '<xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="100000" cy="100000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr>' +
+      '</xdr:pic><xdr:clientData/></xdr:twoCellAnchor></xdr:wsDr>';
+
+    const drawingRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.png"/>' +
+      '<Relationship Id="rId2" Type="http://schemas.microsoft.com/office/2007/relationships/hdphoto" Target="../media/hdphoto1.wdp"/>' +
+      '</Relationships>';
+
+    const cleanBlob = await buildCustomXlsx({
+      '[Content_Types].xml': baseContentTypes,
+      'xl/workbook.xml': baseWorkbook,
+      'xl/_rels/workbook.xml.rels': wbRelsWithTheme,
+      'xl/styles.xml': baseStyles,
+      'xl/theme/theme1.xml': themeXml,
+      'xl/theme/_rels/theme1.xml.rels': themeRels,
+      'xl/worksheets/sheet1.xml': baseSheet,
+      'xl/worksheets/_rels/sheet1.xml.rels': baseSheetRels,
+      'xl/drawings/drawing1.xml': picWithImgLayerXml,
+      'xl/drawings/_rels/drawing1.xml.rels': drawingRels,
+      'xl/media/themeTex.jpeg': new Uint8Array([0xFF, 0xD8, 0xFF, 0xE0]),
+      'xl/media/image1.png': makeTestPngBytes(10, 10),
+      'xl/media/hdphoto1.wdp': new Uint8Array([0x49, 0x49, 0xBC, 0x01]),
+    });
+
+    const { document: cleanDoc, report: cleanReport } = await importXlsx(cleanBlob);
+    expect(cleanReport.has(exchangeCodes.drawings)).toBe(false);
+    expect(cleanDoc.drawings).toHaveLength(1);
+
+    const orphanBlob = await buildCustomXlsx({
+      '[Content_Types].xml': baseContentTypes,
+      'xl/workbook.xml': baseWorkbook,
+      'xl/_rels/workbook.xml.rels': wbRelsWithTheme,
+      'xl/styles.xml': baseStyles,
+      'xl/theme/theme1.xml': themeXml,
+      'xl/theme/_rels/theme1.xml.rels': themeRels,
+      'xl/worksheets/sheet1.xml': baseSheet,
+      'xl/worksheets/_rels/sheet1.xml.rels': baseSheetRels,
+      'xl/drawings/drawing1.xml': picWithImgLayerXml,
+      'xl/drawings/_rels/drawing1.xml.rels': drawingRels,
+      'xl/media/themeTex.jpeg': new Uint8Array([0xFF, 0xD8, 0xFF, 0xE0]),
+      'xl/media/image1.png': makeTestPngBytes(10, 10),
+      'xl/media/hdphoto1.wdp': new Uint8Array([0x49, 0x49, 0xBC, 0x01]),
+      'xl/media/orphan.bin': new Uint8Array([1, 2, 3, 4]),
+    });
+
+    const { report: orphanReport } = await importXlsx(orphanBlob);
+    expect(orphanReport.has(exchangeCodes.drawings)).toBe(true);
+  });
 });

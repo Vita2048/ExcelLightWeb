@@ -1,4 +1,5 @@
 import { isValidChartType, type ChartSeries } from './chart';
+import { isValidPivotStyle } from './pivot-style';
 import { isValidTableStyle, tableStyleElementKeys } from './table-style';
 import {
   isThemeColorSlot,
@@ -1548,7 +1549,7 @@ function validatePivots(document: WorkbookDocument, addId: (id: DocumentId) => v
 
     requireDocument(pivotReportLayouts.includes(pivot.reportLayout), 'Invalid PivotTable report layout.');
     requireDocument(pivotSubtotalPositions.includes(pivot.subtotals), 'Invalid PivotTable subtotals position.');
-    requireDocument(isValidTableStyle(pivot.style, document.customTableStyles), 'Invalid PivotTable style.');
+    requireDocument(isValidPivotStyle(pivot.style, document.customTableStyles), 'Invalid PivotTable style.');
     for (const af of [...pivot.rows, ...pivot.columns]) {
       requireDocument(
         af.numberFormat === undefined ||

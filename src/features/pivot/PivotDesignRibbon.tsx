@@ -2,17 +2,22 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { PivotTableDocument } from '../../core/pivot';
 import {
-  excelTableStyles,
+  excelPivotStyles,
+  resolvePivotStylePalette,
+  type ExcelPivotStyleId,
+  type PivotStyleId,
+  type PivotStyleSpec,
+} from '../../core/pivot-style';
+import {
+  isValidTableStyle,
   type CustomTableStyle,
   type CustomTableStyleId,
   type TableStyleId,
-  type TableStyleSpec,
 } from '../../core/table-style';
 import type { WorkbookTheme } from '../../core/theme';
 import { PagerChevronIcon } from '../drawings/DrawingRibbonShared';
 import { positionRibbonPopup, RibbonFlyout } from '../shell/RibbonFlyout';
 import { CustomTableStylePreview } from '../tables/NewTableStyleDialog';
-import { TableStyleSwatch } from '../tables/TableDesignRibbon';
 
 export interface PivotDesignRibbonProps {
   readonly pivot: PivotTableDocument;
@@ -27,19 +32,101 @@ export interface PivotDesignRibbonProps {
   readonly onFocusGrid?: (() => void) | undefined;
 }
 
-function legacyMatchesExcel(pivotStyle: TableStyleId, excelId: TableStyleId): boolean {
+function toFallbackTableStyleId(styleId: PivotStyleId): TableStyleId {
+  if (isValidTableStyle(styleId)) return styleId;
+  const match = /^PivotStyle(Light|Medium|Dark)(\d+)$/u.exec(styleId);
+  if (match) {
+    const candidate = `TableStyle${match[1]}${match[2]}`;
+    if (isValidTableStyle(candidate)) return candidate;
+  }
+  return 'TableStyleMedium2';
+}
+
+function legacyMatchesExcel(pivotStyle: PivotStyleId, excelId: ExcelPivotStyleId): boolean {
   if (pivotStyle === excelId) return true;
-  if (pivotStyle === 'Neutral' && excelId === 'TableStyleMedium1') return true;
-  if (pivotStyle === 'Blue' && excelId === 'TableStyleMedium2') return true;
-  if (pivotStyle === 'Orange' && excelId === 'TableStyleMedium3') return true;
-  if (pivotStyle === 'Purple' && excelId === 'TableStyleMedium6') return true;
-  if (pivotStyle === 'Green' && excelId === 'TableStyleMedium7') return true;
+  if (pivotStyle === 'Neutral' && excelId === 'PivotStyleMedium1') return true;
+  if (pivotStyle === 'Blue' && excelId === 'PivotStyleMedium9') return true;
+  if (pivotStyle === 'Orange' && excelId === 'PivotStyleMedium3') return true;
+  if (pivotStyle === 'Purple' && excelId === 'PivotStyleMedium6') return true;
+  if (pivotStyle === 'Green' && excelId === 'PivotStyleMedium7') return true;
+  const tbl = /^TableStyle(Light|Medium|Dark)(\d+)$/u.exec(pivotStyle);
+  if (tbl && `PivotStyle${tbl[1]}${tbl[2]}` === excelId) return true;
   return false;
 }
 
-const lightStyles = excelTableStyles.filter(s => s.category === 'Light');
-const mediumStyles = excelTableStyles.filter(s => s.category === 'Medium');
-const darkStyles = excelTableStyles.filter(s => s.category === 'Dark');
+function PivotStyleSwatch({
+  styleId,
+  theme,
+}: {
+  readonly styleId: PivotStyleId;
+  readonly theme?: WorkbookTheme | undefined;
+}) {
+  const p = resolvePivotStylePalette(styleId, theme);
+  const borderColor = p.accentBorder ? `#${p.accentBorder}` : '#6b7280';
+  const hdrBg = p.headerFill ? `#${p.headerFill}` : '#ffffff';
+  const hdrLine = `#${p.headerText ?? '172B4D'}`;
+  const subBg = p.subtotalFill ? `#${p.subtotalFill}` : (p.bandFill ? `#${p.bandFill}` : '#ffffff');
+  const subLine = `#${p.subtotalText ?? '172B4D'}`;
+  const bandBg = p.bandFill ? `#${p.bandFill}` : '#ffffff';
+  const plainBg = p.plainFill ? `#${p.plainFill}` : '#ffffff';
+  const bodyLine = `#${p.bodyText ?? '172B4D'}`;
+  const totBg = p.totalFill ? `#${p.totalFill}` : hdrBg;
+  const totLine = `#${p.totalText ?? p.headerText ?? '172B4D'}`;
+  const gridStroke = p.dividerColor ? `#${p.dividerColor}` : borderColor;
+
+  return (
+    <svg viewBox="0 0 46 32" width={42} height={29} aria-hidden="true" className="table-style-svg">
+      <rect x="0.5" y="0.5" width="45" height="31" fill="#ffffff" stroke={borderColor} strokeWidth="1" />
+      <rect x="1" y="1" width="44" height="6" fill={hdrBg} />
+      <g stroke={hdrLine} strokeWidth="1" strokeOpacity="0.85">
+        <line x1="3" y1="4" x2="8" y2="4" />
+        <line x1="12" y1="4" x2="17" y2="4" />
+        <line x1="21" y1="4" x2="26" y2="4" />
+        <line x1="30" y1="4" x2="35" y2="4" />
+        <line x1="39" y1="4" x2="43" y2="4" />
+      </g>
+      <rect x="1" y="7" width="44" height="6" fill={subBg} />
+      <g stroke={subLine} strokeWidth="0.9" strokeOpacity="0.75">
+        <line x1="3" y1="10" x2="8" y2="10" />
+        <line x1="12" y1="10" x2="17" y2="10" />
+        <line x1="21" y1="10" x2="26" y2="10" />
+        <line x1="30" y1="10" x2="35" y2="10" />
+        <line x1="39" y1="10" x2="43" y2="10" />
+      </g>
+      {[0, 1].map(rowIdx => {
+        const y = 13 + rowIdx * 6;
+        const fill = rowIdx % 2 === 0 ? bandBg : plainBg;
+        return (
+          <g key={rowIdx}>
+            <rect x="1" y={y} width="44" height="6" fill={fill} />
+            <g stroke={bodyLine} strokeWidth="0.9" strokeOpacity="0.65">
+              <line x1="3" y1={y + 3} x2="8" y2={y + 3} />
+              <line x1="12" y1={y + 3} x2="17" y2={y + 3} />
+              <line x1="21" y1={y + 3} x2="26" y2={y + 3} />
+              <line x1="30" y1={y + 3} x2="35" y2={y + 3} />
+              <line x1="39" y1={y + 3} x2="43" y2={y + 3} />
+            </g>
+            {(p.hasInnerGrid || p.hasHorizontalLines) && (
+              <line x1="1" y1={y} x2="45" y2={y} stroke={gridStroke} strokeWidth="0.6" strokeOpacity="0.65" />
+            )}
+          </g>
+        );
+      })}
+      <rect x="1" y="25" width="44" height="6" fill={totBg} />
+      <g stroke={totLine} strokeWidth="1" strokeOpacity="0.85">
+        <line x1="3" y1="28" x2="8" y2="28" />
+        <line x1="12" y1="28" x2="17" y2="28" />
+        <line x1="21" y1="28" x2="26" y2="28" />
+        <line x1="30" y1="28" x2="35" y2="28" />
+        <line x1="39" y1="28" x2="43" y2="28" />
+      </g>
+    </svg>
+  );
+}
+
+const lightStyles = excelPivotStyles.filter(s => s.category === 'Light');
+const mediumStyles = excelPivotStyles.filter(s => s.category === 'Medium');
+const darkStyles = excelPivotStyles.filter(s => s.category === 'Dark');
 
 export function PivotDesignRibbon({
   pivot,
@@ -55,11 +142,11 @@ export function PivotDesignRibbon({
 }: PivotDesignRibbonProps) {
   const { styleOptions, grandTotals } = pivot;
   const stylesPerPage = 7;
-  const totalStylePages = Math.max(1, Math.ceil(excelTableStyles.length / stylesPerPage));
+  const totalStylePages = Math.max(1, Math.ceil(excelPivotStyles.length / stylesPerPage));
   const [stylePage, setStylePage] = useState(0);
   const [moreStylesOpen, setMoreStylesOpen] = useState(false);
   const [contextMenu, setContextMenu] = useState<{
-    readonly styleId: TableStyleId;
+    readonly styleId: PivotStyleId;
     readonly x: number;
     readonly y: number;
   } | undefined>(undefined);
@@ -68,7 +155,7 @@ export function PivotDesignRibbon({
   const moreMenuRef = useRef<HTMLDivElement>(null);
   const contextMenuRef = useRef<HTMLDivElement>(null);
   const moreStylesId = useId();
-  const visiblePivotStyles = excelTableStyles.slice(
+  const visiblePivotStyles = excelPivotStyles.slice(
     stylePage * stylesPerPage,
     stylePage * stylesPerPage + stylesPerPage,
   );
@@ -106,7 +193,7 @@ export function PivotDesignRibbon({
     };
   }, [moreStylesOpen, contextMenu]);
 
-  function openStyleContextMenu(event: React.MouseEvent, styleId: TableStyleId) {
+  function openStyleContextMenu(event: React.MouseEvent, styleId: PivotStyleId) {
     event.preventDefault();
     event.stopPropagation();
     setContextMenu({
@@ -116,7 +203,7 @@ export function PivotDesignRibbon({
     });
   }
 
-  function renderStyleButton(spec: TableStyleSpec, role: 'option' | 'menuitemradio' = 'option') {
+  function renderStyleButton(spec: PivotStyleSpec, role: 'option' | 'menuitemradio' = 'option') {
     const selected = legacyMatchesExcel(pivot.style, spec.id);
     return (
       <button
@@ -133,7 +220,7 @@ export function PivotDesignRibbon({
         }}
         onContextMenu={event => openStyleContextMenu(event, spec.id)}
       >
-        <TableStyleSwatch styleId={spec.id} theme={theme} />
+        <PivotStyleSwatch styleId={spec.id} theme={theme} />
       </button>
     );
   }
@@ -435,7 +522,7 @@ export function PivotDesignRibbon({
                     const target = contextMenu.styleId;
                     setContextMenu(undefined);
                     setMoreStylesOpen(false);
-                    onDuplicateTableStyle?.(target);
+                    onDuplicateTableStyle?.(toFallbackTableStyleId(target));
                   }}
                 >
                   Duplicate...
@@ -464,7 +551,7 @@ export function PivotDesignRibbon({
                     const target = contextMenu.styleId;
                     setContextMenu(undefined);
                     setMoreStylesOpen(false);
-                    onSetDefaultTableStyle?.(target);
+                    onSetDefaultTableStyle?.(toFallbackTableStyleId(target));
                     onFocusGrid?.();
                   }}
                 >

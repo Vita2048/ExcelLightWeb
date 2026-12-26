@@ -1,6 +1,5 @@
 import { formatNumber } from '../core/formats/cell-format';
-import { resolveTableStylePalette, type CustomTableStyle, type TableStyleId } from '../core/table-style';
-import type { WorkbookTheme } from '../core/theme';
+import { resolvePivotStylePalette } from '../core/pivot-style';
 import {
   defaultPivotValueLabel,
   type PivotAggregation,
@@ -592,59 +591,6 @@ function contentAndCache(raw: RawValue): { content: CellContent; cache?: CellCac
   return { content: { kind: 'number', value: raw.value } };
 }
 
-interface PivotPalette {
-  readonly headerFill?: string;
-  readonly headerText?: string;
-  readonly rowHeaderFill?: string;
-  readonly rowHeaderText?: string;
-  readonly totalFill?: string;
-  readonly totalText?: string;
-  readonly bandFill?: string;
-  readonly plainFill?: string;
-  readonly bodyText?: string;
-  readonly accentBorder?: string;
-  readonly filterFill?: string;
-  readonly filterText?: string;
-  readonly hasInnerGrid?: boolean;
-  readonly hasHorizontalLines?: boolean;
-  readonly dividerColor?: string;
-}
-
-const pivotPalettes: Readonly<Record<string, PivotPalette>> = {
-  Blue: { headerFill: '1E4471', rowHeaderFill: '1A3B63', totalFill: '163150', bandFill: '1A2634', accentBorder: '4F81BD', filterFill: '1C2836' },
-  Green: { headerFill: '214E36', rowHeaderFill: '1C422E', totalFill: '173826', bandFill: '192920', accentBorder: '548235', filterFill: '1B2A21' },
-  Orange: { headerFill: '693714', rowHeaderFill: '5A2F11', totalFill: '4B270E', bandFill: '2D2018', accentBorder: 'C65911', filterFill: '2E2118' },
-  Purple: { headerFill: '462D66', rowHeaderFill: '3C2658', totalFill: '32204A', bandFill: '251E30', accentBorder: '8064A2', filterFill: '261F31' },
-};
-
-function resolvePivotPalette(
-  styleId: PivotTableDocument['style'],
-  theme?: WorkbookTheme,
-  customTableStyles?: readonly CustomTableStyle[],
-): PivotPalette {
-  const legacy = pivotPalettes[styleId];
-  if (legacy) return legacy;
-  if (styleId === 'None') return {};
-  const p = resolveTableStylePalette(styleId as TableStyleId, theme, customTableStyles);
-  return {
-    ...(p.headerFill && { headerFill: p.headerFill }),
-    ...(p.headerText && { headerText: p.headerText }),
-    ...((p.strongFill ?? p.headerFill) ? { rowHeaderFill: p.strongFill ?? p.headerFill } : {}),
-    ...((p.strongText ?? p.headerText) ? { rowHeaderText: p.strongText ?? p.headerText } : {}),
-    ...((p.totalFill ?? p.headerFill) ? { totalFill: p.totalFill ?? p.headerFill } : {}),
-    ...((p.totalText ?? p.headerText) ? { totalText: p.totalText ?? p.headerText } : {}),
-    ...(p.bandFill && { bandFill: p.bandFill }),
-    ...(p.plainFill && { plainFill: p.plainFill }),
-    ...(p.bodyText && { bodyText: p.bodyText }),
-    ...((p.borderRgb ?? p.dividerColor) ? { accentBorder: p.borderRgb ?? p.dividerColor } : {}),
-    ...((p.plainFill ?? p.bandFill) ? { filterFill: p.plainFill ?? p.bandFill } : {}),
-    ...(p.bodyText && { filterText: p.bodyText }),
-    ...(p.hasInnerGrid && { hasInnerGrid: true }),
-    ...(p.hasHorizontalLines && { hasHorizontalLines: true }),
-    ...(p.dividerColor && { dividerColor: p.dividerColor }),
-  };
-}
-
 interface InternalPivotResult {
   readonly evaluation: PivotEvaluationResult;
   readonly rowHeaderRowOffset: number;
@@ -672,7 +618,7 @@ function evaluatePivotInternal(document: WorkbookDocument, pivot: PivotTableDocu
   const valuesInRows = Boolean(pivot.valuesInRows);
   const hasMultipleValues = pivot.values.length > 1;
   const repeatLabels = Boolean(pivot.repeatLabels);
-  const palette = resolvePivotPalette(pivot.style, document.theme, document.customTableStyles);
+  const palette = resolvePivotStylePalette(pivot.style, document.theme, document.customTableStyles);
   const styleOptions = pivot.styleOptions;
   const showButtons = pivot.showButtons !== false;
   const showFieldHeaders = pivot.showFieldHeaders !== false;
@@ -709,18 +655,24 @@ function evaluatePivotInternal(document: WorkbookDocument, pivot: PivotTableDocu
         ? { bottom: { style: 'thin', rgb: bodyBorderColor } }
         : undefined)
     : undefined;
-  const resolveBodyVisual = (isTotal: boolean, isRowHeader: boolean, isBanded: boolean): CellStyle | undefined => {
-    if (isTotal) {
+  const resolveBodyVisual = (
+    role: 'grandTotal' | 'subtotal' | 'rowHeader' | 'band' | 'plain',
+  ): CellStyle | undefined => {
+    if (role === 'grandTotal') {
       return totalStyleBase;
     }
-    const fillRgb = isRowHeader
-      ? palette.rowHeaderFill
-      : isBanded
-        ? palette.bandFill
-        : palette.plainFill;
-    const textRgb = isRowHeader
-      ? palette.rowHeaderText
-      : palette.bodyText;
+    const fillRgb = role === 'subtotal'
+      ? palette.subtotalFill
+      : role === 'rowHeader'
+        ? palette.rowHeaderFill
+        : role === 'band'
+          ? palette.bandFill
+          : palette.plainFill;
+    const textRgb = role === 'subtotal'
+      ? palette.subtotalText
+      : role === 'rowHeader'
+        ? palette.rowHeaderText
+        : palette.bodyText;
     if (!fillRgb && !textRgb && !bodyBorders) return undefined;
     return {
       ...(fillRgb && { fillRgb }),
@@ -997,10 +949,21 @@ function evaluatePivotInternal(document: WorkbookDocument, pivot: PivotTableDocu
 
   for (let r = 0; r < rowLines.length; r++) {
     const rLine = rowLines[r]!;
-    const isTotalRow = rLine.kind === 'subtotal' || rLine.kind === 'grandTotal';
+    const isGrandTotalRow = rLine.kind === 'grandTotal';
+    const isSubtotalRow = rLine.kind === 'subtotal';
+    const isTotalRow = isSubtotalRow || isGrandTotalRow;
     const isRowHeaderRow = !isTotalRow && styleOptions.rowHeaders && (rLine.hasChildren || (rLine.level === 0 && pivot.rows.length > 1));
     const isSingleLevelRowHeader = !isTotalRow && styleOptions.rowHeaders && pivot.rows.length === 1;
     const rowBand = !isTotalRow && styleOptions.bandedRows && r % 2 === 1;
+    const rowRole: 'grandTotal' | 'subtotal' | 'rowHeader' | 'band' | 'plain' = isGrandTotalRow
+      ? 'grandTotal'
+      : isSubtotalRow
+        ? 'subtotal'
+        : isRowHeaderRow
+          ? 'rowHeader'
+          : rowBand
+            ? 'band'
+            : 'plain';
     const valueSuffix = valuesInRows && hasMultipleValues && pivot.values[rLine.valueIndex]
       ? ` (${pivot.values[rLine.valueIndex]!.customName ?? pivot.values[rLine.valueIndex]!.fieldName})`
       : '';
@@ -1009,7 +972,17 @@ function evaluatePivotInternal(document: WorkbookDocument, pivot: PivotTableDocu
         const hasHierarchyButtons = showButtons && pivot.rows.length > 1;
         const indent = rLine.kind === 'grandTotal' ? 0 : rLine.level + (hasHierarchyButtons ? 1 : 0);
         const rowBold = isTotalRow || (styleOptions.rowHeaders && (rLine.level === 0 && pivot.rows.length > 1 || rLine.hasChildren));
-        const visual = resolveBodyVisual(isTotalRow, isRowHeaderRow || isSingleLevelRowHeader, rowBand);
+        const visual = resolveBodyVisual(
+          isGrandTotalRow
+            ? 'grandTotal'
+            : isSubtotalRow
+              ? 'subtotal'
+              : (isRowHeaderRow || isSingleLevelRowHeader)
+                ? 'rowHeader'
+                : rowBand
+                  ? 'band'
+                  : 'plain',
+        );
         const cellStyle: CellStyle | undefined = (rowBold || visual || indent > 0)
           ? {
             ...visual,
@@ -1067,7 +1040,17 @@ function evaluatePivotInternal(document: WorkbookDocument, pivot: PivotTableDocu
           if (atLevel !== '' || lvl === 0 || isTotalRow || isRowHeaderRow || palette.plainFill !== undefined || rowBand) {
             const rowBold = isTotalRow || (styleOptions.rowHeaders && lvl === 0 && atLevel !== '');
             const indent = showButtons && attachCollapse ? 1 : 0;
-            const visual = resolveBodyVisual(isTotalRow, isRowHeaderRow || (isSingleLevelRowHeader && lvl === 0), rowBand);
+            const visual = resolveBodyVisual(
+              isGrandTotalRow
+                ? 'grandTotal'
+                : isSubtotalRow
+                  ? 'subtotal'
+                  : (isRowHeaderRow || (isSingleLevelRowHeader && lvl === 0))
+                    ? 'rowHeader'
+                    : rowBand
+                      ? 'band'
+                      : 'plain',
+            );
             const cellStyle: CellStyle | undefined = (rowBold || visual || indent > 0)
               ? {
                 ...visual,
@@ -1088,7 +1071,7 @@ function evaluatePivotInternal(document: WorkbookDocument, pivot: PivotTableDocu
         }
         if (valuesInRows && hasMultipleValues) {
           const vf = pivot.values[rLine.valueIndex]!;
-          const visual = resolveBodyVisual(isTotalRow, isRowHeaderRow, rowBand);
+          const visual = resolveBodyVisual(rowRole);
           cells.push({
             rowOffset: dataRowCursor, colOffset: labelColCount - 1,
             content: { kind: 'text', value: vf.customName ?? defaultPivotValueLabel(vf.fieldName, vf.aggregation) },
@@ -1106,10 +1089,21 @@ function evaluatePivotInternal(document: WorkbookDocument, pivot: PivotTableDocu
       const vf = pivot.values[valueIndex];
       const cellVal = displayMatrix[r]![c]!;
       const isTotal = !isParentHeaderOnly && (isTotalRow || cLine.kind === 'grandTotal' || cLine.kind === 'subtotal');
-      const colBand = !isTotal && !isParentHeaderOnly && styleOptions.bandedColumns && c % 2 === 1;
-      const visual = isParentHeaderOnly
-        ? resolveBodyVisual(false, isRowHeaderRow, rowBand || colBand)
-        : resolveBodyVisual(isTotal, isRowHeaderRow, rowBand || colBand);
+      const isColTotal = !isParentHeaderOnly && (cLine.kind === 'grandTotal' || cLine.kind === 'subtotal');
+      const colBand = !isTotal && !isColTotal && !isParentHeaderOnly && styleOptions.bandedColumns && c % 2 === 1;
+      const cellRole: 'grandTotal' | 'subtotal' | 'rowHeader' | 'band' | 'plain' = isParentHeaderOnly
+        ? (isRowHeaderRow ? 'rowHeader' : (rowBand || colBand ? 'band' : 'plain'))
+        : isGrandTotalRow
+          ? 'grandTotal'
+          : isSubtotalRow
+            ? 'subtotal'
+            : isRowHeaderRow
+              ? 'rowHeader'
+              : (rowBand || colBand)
+                ? 'band'
+                : 'plain';
+      const visual = resolveBodyVisual(cellRole);
+      const cellBold = !isParentHeaderOnly && (isGrandTotalRow || isSubtotalRow || isColTotal);
       const countOrRank = vf?.showValuesAs === 'rankAscending' || vf?.showValuesAs === 'rankDescending' ||
         vf?.showValuesAs === 'index' || vf?.aggregation === 'count' || vf?.aggregation === 'countNumbers';
       const explicitFmt = vf?.numberFormat;
@@ -1118,9 +1112,10 @@ function evaluatePivotInternal(document: WorkbookDocument, pivot: PivotTableDocu
         : explicitFmt !== undefined
           ? (/^general$/iu.test(explicitFmt) ? undefined : explicitFmt)
           : (vf?.showValuesAs?.startsWith('percent') ? '0.00%' : countOrRank ? undefined : (vf ? fieldFormats[vf.fieldName] : undefined));
-      const style: CellStyle | undefined = visual || numFmt
+      const style: CellStyle | undefined = visual || numFmt || cellBold
         ? {
           ...visual,
+          ...(cellBold && { bold: true }),
           ...(numFmt && { numberFormat: numFmt }),
         }
         : undefined;

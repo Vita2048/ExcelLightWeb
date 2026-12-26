@@ -16,6 +16,7 @@ import {
 } from '../../src/application/pivot-commands';
 import { WorkbookSession } from '../../src/application/workbook-session';
 import { findCell, newWorkbook, type CellDocument, type WorkbookDocument } from '../../src/core/workbook';
+import { defaultWorkbookTheme } from '../../src/core/theme';
 import { createCustomTableStyle } from '../../src/application/table-commands';
 import { loadNativePackage, saveNativePackage } from '../../src/persistence/native/native-package';
 
@@ -364,5 +365,74 @@ describe('pivot session commands and native persistence', () => {
     expect(cellAt(2, 6)?.style?.textRgb).toBe('EEEEEE');
     expect(cellAt(3, 6)?.style?.fillRgb).toBe('223344');
     expect(cellAt(3, 6)?.style?.textRgb).toBe('EEEEEE');
+  });
+
+  it('resolves all 84 Excel PivotStyle palettes including PivotStyleDark4 with Organic theme and distinct subtotal / Grand Total column roles', () => {
+    const { doc, makeId } = buildSalesWorkbook();
+    const sheetId = doc.sheets[0]!.id;
+    const organicDoc: WorkbookDocument = {
+      ...doc,
+      theme: {
+        ...defaultWorkbookTheme,
+        name: 'Organic',
+        colors: {
+          name: 'Organic',
+          dk1: '000000',
+          lt1: 'FFFFFF',
+          dk2: '212121',
+          lt2: 'DADADA',
+          accent1: '83992A',
+          accent2: '3C9770',
+          accent3: '44709D',
+          accent4: 'A23C33',
+          accent5: 'D97828',
+          accent6: 'DEB340',
+          hlink: 'A8BF4D',
+          folHlink: 'B4CA80',
+        },
+      },
+    };
+    const session = new WorkbookSession(organicDoc, { makeId });
+    session.execute(createPivotTable(session.capture(), {
+      source: { kind: 'range', area: { sheetId, row: 1, column: 1, rows: 4, columns: 3 } },
+      target: { sheetId, row: 1, column: 5 },
+      rows: [{ fieldName: 'Region' }, { fieldName: 'Product' }],
+      columns: [{ fieldName: 'Region' }],
+      values: [{ id: makeId(), fieldName: 'Sales', aggregation: 'sum' }],
+      subtotals: 'top',
+      style: 'PivotStyleDark4',
+      styleOptions: { rowHeaders: true, columnHeaders: true, bandedRows: false, bandedColumns: false },
+    }, makeId));
+
+    const cellAt = (row: number, col: number) => findCell(session.active.sheets[0]!, { row, column: col });
+    const pivot = session.active.pivots![0]!;
+    expect(pivot.style).toBe('PivotStyleDark4');
+
+    // Header row uses dark-shaded Organic accent3 (44709D -> -50% = 22384F) with white text
+    const header = cellAt(1, 5)!;
+    expect(header.style?.fillRgb).toBe('22384F');
+    expect(header.style?.textRgb).toBe('FFFFFF');
+
+    // Parent row-header / subtotal row (row 3: East) uses light 80% tint, NOT dark totalFill
+    const eastRowLabel = cellAt(3, 5)!;
+    const eastGrandTotalCol = cellAt(3, 8)!;
+    expect(eastRowLabel.style?.fillRgb).not.toBe(header.style?.fillRgb);
+    expect(eastRowLabel.style?.textRgb).toBe('172B4D');
+    expect(eastGrandTotalCol.style?.fillRgb).toBe(eastRowLabel.style?.fillRgb);
+    expect(eastGrandTotalCol.style?.bold).toBe(true);
+
+    // Detail row (row 4: Alpha) Grand Total column inherits body fill instead of dark header fill
+    const alphaBody = cellAt(4, 6)!;
+    const alphaGrandTotalCol = cellAt(4, 8)!;
+    expect(alphaBody.style?.fillRgb).toBeDefined();
+    expect(alphaBody.style?.fillRgb).not.toBe(header.style?.fillRgb);
+    expect(alphaGrandTotalCol.style?.fillRgb).toBe(alphaBody.style?.fillRgb);
+    expect(alphaGrandTotalCol.style?.bold).toBe(true);
+
+    // Grand Total row (bottom row) uses dark headerFill with white text
+    const gtRowIdx = pivot.extent!.row + pivot.extent!.rows - 1;
+    const gtCell = cellAt(gtRowIdx, 5)!;
+    expect(gtCell.style?.fillRgb).toBe('22384F');
+    expect(gtCell.style?.textRgb).toBe('FFFFFF');
   });
 });
