@@ -482,7 +482,9 @@ test('pastes desktop Excel HTML clipboard with formulas, formatting, merges, and
     data.setData('text/html', htmlPayload);
     data.setData('text/plain', plainPayload);
     const grid = document.querySelector('[role="grid"]')!;
-    grid.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    const event = new ClipboardEvent('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'clipboardData', { value: data });
+    grid.dispatchEvent(event);
   }, { htmlPayload: html, plainPayload: 'Summary\t\n10\t30.00' });
 
   await expect(cell(page, 'A1', 'Summary')).toBeAttached();
