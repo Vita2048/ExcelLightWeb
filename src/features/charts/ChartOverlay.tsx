@@ -507,6 +507,12 @@ export function ChartOverlay({
     : undefined;
 
   const viewportW = typeof window !== 'undefined' ? window.innerWidth : 1280;
+  let quickAnchor: {
+    readonly chart: ChartDocument;
+    readonly data: ResolvedChartData;
+    readonly bounds: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+    readonly flipLeft: boolean;
+  } | undefined;
 
   return (
     <div className="worksheet-chart-layer" role="group" aria-label="Worksheet charts">
@@ -533,6 +539,9 @@ export function ChartOverlay({
         const singleSelected = selected && selectedChartIds.length === 1 && !suppressSelectionChrome;
         const flipLeft = bounds.x + bounds.width + 260 > viewportW;
         const isEditingTitle = editingTitleChartId === chart.id;
+        if (singleSelected && !rangePicking && !isDraft && onUpdateChart) {
+          quickAnchor = { chart, data, bounds, flipLeft };
+        }
 
         return (
           <div
@@ -645,20 +654,35 @@ export function ChartOverlay({
               />
             ))}
 
-            {singleSelected && !rangePicking && !isDraft && onUpdateChart && (
-              <ChartQuickButtons
-                chart={chart}
-                data={data}
-                theme={workbook?.theme}
-                flipLeft={flipLeft}
-                onUpdateChart={onUpdateChart}
-                onOpenSelectData={id => onOpenSelectData?.(id)}
-                onOpenFormatPane={(id, el) => onOpenFormatPane?.(id, el)}
-              />
-            )}
           </div>
         );
       })}
+
+      {quickAnchor && onUpdateChart && (
+        <div
+          className="chart-quick-buttons-anchor"
+          style={{
+            position: 'absolute',
+            top: 0,
+            left: 0,
+            transform: `translate3d(${quickAnchor.bounds.x}px, ${quickAnchor.bounds.y}px, 0)`,
+            width: quickAnchor.bounds.width,
+            height: quickAnchor.bounds.height,
+            pointerEvents: 'none',
+            zIndex: 1000,
+          }}
+        >
+          <ChartQuickButtons
+            chart={quickAnchor.chart}
+            data={quickAnchor.data}
+            theme={workbook?.theme}
+            flipLeft={quickAnchor.flipLeft}
+            onUpdateChart={onUpdateChart}
+            onOpenSelectData={id => onOpenSelectData?.(id)}
+            onOpenFormatPane={(id, el) => onOpenFormatPane?.(id, el)}
+          />
+        </div>
+      )}
 
       {rangeCorner && chartRangeHandle && (
         <>

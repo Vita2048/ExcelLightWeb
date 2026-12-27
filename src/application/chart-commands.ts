@@ -165,6 +165,16 @@ export function updateChart(
     );
   }
   const merged = { ...current, ...patch, id: current.id, name: nextName } as Record<string, unknown>;
+  if (
+    patch.paletteId !== undefined &&
+    patch.series === undefined &&
+    current.series.some(series => series.fillRgb !== undefined || series.borderRgb !== undefined)
+  ) {
+    merged.series = current.series.map(series => {
+      const { fillRgb: _fillRgb, borderRgb: _borderRgb, ...rest } = series;
+      return rest;
+    });
+  }
   if (patch.altText === null || patch.altText === '') delete merged.altText;
   if (patch.decorative === null || patch.decorative === false) delete merged.decorative;
   for (const key of Object.keys(merged)) {

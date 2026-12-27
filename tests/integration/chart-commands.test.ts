@@ -209,4 +209,66 @@ describe('chart commands, structural rewrites, and native .exlt persistence', ()
     expect(loaded.charts![0]!.series[0]!.trendlines).toHaveLength(1);
     expect(loaded.charts![0]!.series[0]!.errorBars).toEqual({ direction: 'both', type: 'percentage', value: 5, cap: true });
   });
+
+  it('clears per-series fillRgb and borderRgb overrides when changing paletteId', () => {
+    const { doc, makeId } = buildSalesWorkbook();
+    const sheet1 = doc.sheets[0]!.id;
+    const session = new WorkbookSession(doc, { makeId });
+
+    session.execute(createChart(session.capture(), {
+      chartType: 'line',
+      source: { kind: 'range', formula: '=Sheet1!$A$1:$C$4' },
+      placement: { sheetId: sheet1, row: 2, column: 5, offsetX: 0, offsetY: 0, width: 480, height: 280 },
+      paletteId: 'colorful-1',
+      series: [
+        {
+          id: makeId(),
+          nameRef: '=Sheet1!$B$1',
+          categoriesRef: '=Sheet1!$A$2:$A$4',
+          valuesRef: '=Sheet1!$B$2:$B$4',
+          fillRgb: '#0EA5E9',
+          borderRgb: '#0EA5E9',
+          lineWidth: 2.5,
+          smooth: true,
+          markers: true,
+        },
+        {
+          id: makeId(),
+          nameRef: '=Sheet1!$C$1',
+          categoriesRef: '=Sheet1!$A$2:$A$4',
+          valuesRef: '=Sheet1!$C$2:$C$4',
+          fillRgb: '#F59E0B',
+          borderRgb: '#F59E0B',
+        },
+      ],
+    }, makeId));
+
+    const chartId = session.active.charts![0]!.id;
+
+    // Unrelated updates preserve explicit series color overrides
+    session.execute(updateChart(session.capture(), chartId, { styleId: 6 }));
+    expect(session.active.charts![0]!.series[0]!.fillRgb).toBe('#0EA5E9');
+    expect(session.active.charts![0]!.series[0]!.borderRgb).toBe('#0EA5E9');
+    expect(session.active.charts![0]!.series[1]!.fillRgb).toBe('#F59E0B');
+
+    // Changing paletteId clears overrides so the selected palette applies, while keeping other series props
+    session.execute(updateChart(session.capture(), chartId, { paletteId: 'colorful-2' }));
+    const updated = session.active.charts![0]!;
+    expect(updated.paletteId).toBe('colorful-2');
+    expect(updated.series[0]!.fillRgb).toBeUndefined();
+    expect(updated.series[0]!.borderRgb).toBeUndefined();
+    expect(updated.series[0]!.lineWidth).toBe(2.5);
+    expect(updated.series[0]!.smooth).toBe(true);
+    expect(updated.series[0]!.markers).toBe(true);
+    expect(updated.series[1]!.fillRgb).toBeUndefined();
+    expect(updated.series[1]!.borderRgb).toBeUndefined();
+
+    // Undo restores the original overrides
+    session.undo();
+    const reverted = session.active.charts![0]!;
+    expect(reverted.paletteId).toBe('colorful-1');
+    expect(reverted.series[0]!.fillRgb).toBe('#0EA5E9');
+    expect(reverted.series[0]!.borderRgb).toBe('#0EA5E9');
+    expect(reverted.series[1]!.fillRgb).toBe('#F59E0B');
+  });
 });
