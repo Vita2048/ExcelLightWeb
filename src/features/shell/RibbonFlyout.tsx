@@ -193,8 +193,8 @@ export function RibbonFlyout({ label, caption, captionLines, icon, iconSize, ico
   }
 
   // The accessible name keeps the visible caption, so a changing value like the Number
-  // Format sample still satisfies label-in-name while the command stays identifiable.
-  const accessibleName = typeof caption === 'string' && caption !== '' && caption !== label ? label + ' ' + caption : label;
+  // Format sample still satisfies label-in-name while avoiding redundant names like "Crop options Crop".
+  const accessibleName = typeof caption === 'string' && caption !== '' && !label.toLowerCase().includes(caption.toLowerCase()) ? label + ' ' + caption : label;
   const resolvedItems = open ? (typeof items === 'function' ? items() : items) : undefined;
   return <>
     <button type="button" ref={trigger} className={'ribbon-command' + (large ? ' ribbon-large' : '')} aria-label={accessibleName}

@@ -82,6 +82,22 @@ describe('lazy ribbon flyout items', () => {
     expect(html).toContain('Number Format');
     expect(getCell).not.toHaveBeenCalled();
   });
+
+  it('avoids redundant accessible names when label already includes caption', () => {
+    const cropHtml = renderToStaticMarkup(createElement(RibbonFlyout, {
+      label: 'Crop options',
+      caption: 'Crop',
+      items: [],
+    }));
+    expect(cropHtml).toContain('aria-label="Crop options"');
+
+    const formatHtml = renderToStaticMarkup(createElement(RibbonFlyout, {
+      label: 'Number Format',
+      caption: 'General',
+      items: [],
+    }));
+    expect(formatHtml).toContain('aria-label="Number Format General"');
+  });
 });
 
 describe('drawWorksheet static body cache', () => {
