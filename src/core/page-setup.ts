@@ -1,4 +1,4 @@
-import type { CellExtent, SheetDocument, WorkbookDocument } from './workbook';
+import type { CellExtent, CellStyle, SheetDocument, WorkbookDocument } from './workbook';
 
 export type PageOrientation = 'portrait' | 'landscape';
 export type SheetViewMode = 'normal' | 'pageBreakPreview' | 'pageLayout';
@@ -659,6 +659,17 @@ function estimateCellTextWidthPx(text: string, fontSizePt: number, bold: boolean
   return units * fontSizePt * (bold ? 1.06 : 1) + 8;
 }
 
+function hasVisibleBlankStyle(style: CellStyle | undefined): boolean {
+  if (!style) return false;
+  if (style.fillRgb !== undefined || style.fillDetails !== undefined) return true;
+  if (style.borders !== undefined && style.borders.trim().length > 0) return true;
+  if (style.borderDetails) {
+    const d = style.borderDetails;
+    if (d.top || d.right || d.bottom || d.left || d.diagonalDown || d.diagonalUp) return true;
+  }
+  return false;
+}
+
 function sheetUsedExtent(
   sheet: SheetDocument,
   workbook: WorkbookDocument | undefined,
@@ -692,9 +703,10 @@ function sheetUsedExtent(
   }
 
   for (const cell of sheet.cells) {
+    if (rowSizeAt(cell.row) <= 0 || colSizeAt(cell.column) <= 0) continue;
     const hasContent = cell.content.kind !== 'blank';
-    const hasStyle = cell.style !== undefined;
-    if (!hasContent && !hasStyle) continue;
+    const isSpillOrCached = cell.spillOwner !== undefined || cell.cache !== undefined;
+    if (!hasContent && !isSpillOrCached && !hasVisibleBlankStyle(cell.style)) continue;
     include(cell.row, cell.column, cell.row, cell.column);
     if (hasContent || cell.spillOwner) {
       let list = rowBlockerCols.get(cell.row);
@@ -706,8 +718,16 @@ function sheetUsedExtent(
     }
   }
 
+  for (const group of sheet.sparklineGroups ?? []) {
+    for (const sp of group.sparklines) {
+      if (rowSizeAt(sp.location.row) <= 0 || colSizeAt(sp.location.column) <= 0) continue;
+      include(sp.location.row, sp.location.column, sp.location.row, sp.location.column);
+    }
+  }
+
   // Include horizontal overflow of unmerged, non-wrapped left/center text cells up to the nearest blocker
   for (const cell of sheet.cells) {
+    if (rowSizeAt(cell.row) <= 0 || colSizeAt(cell.column) <= 0) continue;
     const text = cell.content.kind === 'text'
       ? cell.content.value
       : cell.cache?.kind === 'text'

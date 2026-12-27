@@ -7,6 +7,7 @@ import { WorkbookSession } from '../../src/application/workbook-session';
 import { runNativeGeneration } from '../../src/calculation/native-generation';
 import { documentLimits, newWorkbook, type CellDocument, type SheetDocument, type WorkbookDocument } from '../../src/core/workbook';
 import { readProbeParts } from '../../src/persistence/bounded-zip';
+import { loadNativePackage } from '../../src/persistence/native';
 import { importXlsx, inspectXlsxExport, writeXlsx } from '../../src/persistence/xlsx';
 
 let sequence = 0;
@@ -379,4 +380,39 @@ it('omits xl/metadata.xml when exporting a workbook with no dynamic array formul
   expect(parts.has('xl/metadata.xml')).toBe(false);
   expect(parts.get('[Content_Types].xml')).not.toContain('sheetMetadata');
   expect(parts.get('xl/_rels/workbook.xml.rels')).not.toContain('sheetMetadata');
+});
+
+it('exports HeliosGrid PlantsTable totalsRowLabel and totalsRowFormula cleanly and re-imports', async () => {
+  const bytes = await readFile(new URL('../../docs/showcase/HeliosGrid.exlt', import.meta.url));
+  const document = await loadNativePackage(new Blob([bytes]));
+  const { blob } = await writeXlsx(document);
+  const parts = await partsOf(blob);
+
+  const table2Xml = parts.get('xl/tables/table2.xml')!;
+  expect(table2Xml).toBeDefined();
+  expect(table2Xml).toContain('totalsRowCount="1"');
+  expect(table2Xml).toContain('<tableColumn id="1" name="Site Name" totalsRowLabel="Total"/>');
+  expect(table2Xml).toContain(
+    '<tableColumn id="4" name="Capacity (MW)" totalsRowFunction="custom"><totalsRowFormula>SUBTOTAL(109,D2:D17)</totalsRowFormula></tableColumn>',
+  );
+  expect(table2Xml).toContain(
+    '<tableColumn id="5" name="Annual Output (GWh)" totalsRowFunction="custom"><totalsRowFormula>SUBTOTAL(109,E2:E17)</totalsRowFormula></tableColumn>',
+  );
+
+  const drawing1Xml = parts.get('xl/drawings/drawing1.xml')!;
+  expect(drawing1Xml).toBeDefined();
+  const solarSp = drawing1Xml.match(/<xdr:sp>(?:(?!<\/xdr:sp>)[\s\S])*?<a:t>SOLAR<\/a:t>[\s\S]*?<\/xdr:sp>/)?.[0];
+  expect(solarSp).toContain('lIns="19050" tIns="9525" rIns="19050" bIns="9525"');
+  const hydroSp = drawing1Xml.match(/<xdr:sp>(?:(?!<\/xdr:sp>)[\s\S])*?<a:t>HYDRO<\/a:t>[\s\S]*?<\/xdr:sp>/)?.[0];
+  expect(hydroSp).toContain('lIns="19050" tIns="9525" rIns="19050" bIns="9525"');
+  expect(drawing1Xml).toMatch(/<xdr:pic>[\s\S]*?<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val \d+"\/><\/a:avLst><\/a:prstGeom>[\s\S]*?<\/xdr:pic>/);
+
+  const reimported = await importXlsx(blob);
+  expect(reimported.report.has('tables')).toBe(false);
+  const plantsTable = reimported.document.names.find(n => n.name === 'PlantsTable');
+  expect(plantsTable?.isTable).toBe(true);
+  expect(plantsTable?.design?.totalRow).toBe(true);
+  const reimportedPic = reimported.document.drawings?.find(d => d.kind === 'picture');
+  expect(reimportedPic?.kind).toBe('picture');
+  expect(reimportedPic?.effects?.borderRadius).toBe('8px');
 });

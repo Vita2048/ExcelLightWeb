@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import {
   buildHeaderFooterPresets,
@@ -18,6 +19,7 @@ import {
 } from '../../src/core/page-setup';
 import { emptySheet, newWorkbook, type SheetDocument } from '../../src/core/workbook';
 import { validateWorkbook } from '../../src/core/workbook-validation';
+import { loadNativePackage } from '../../src/persistence/native';
 import { GridAxis, gridMetrics } from '../../src/grid/grid-geometry';
 import { hitTestPageBreakHandle } from '../../src/grid/page-break-preview';
 
@@ -379,5 +381,36 @@ describe('validateWorkbook pageSetup checks', () => {
       ...wb,
       sheets: [{ ...wb.sheets[0]!, pageSetup: { gridlineColor: 'nothex' } }],
     })).toThrow();
+  });
+
+  it('ignores blank font-only styled cells and hidden rows/columns when computing printableArea', () => {
+    const base = emptySheet(makeId(), 'HiddenAndBlank');
+    const sheet: SheetDocument = {
+      ...base,
+      columns: [{ index: 26, size: 96, hidden: true }],
+      rows: [{ index: 40, size: 20, hidden: true }],
+      cells: [
+        { id: makeId(), row: 1, column: 1, content: { kind: 'text', value: 'Visible' } },
+        {
+          id: makeId(), row: 35, column: 22, content: { kind: 'blank' },
+          style: { fontFamily: 'Aptos Narrow', textRgb: 'F2F4F8' },
+        },
+        { id: makeId(), row: 1, column: 26, content: { kind: 'text', value: 'HiddenListItem' } },
+        { id: makeId(), row: 40, column: 1, content: { kind: 'text', value: 'HiddenRowItem' } },
+      ],
+    };
+    const res = computeSheetPagination(sheet);
+    expect(res.printableArea).toEqual({ row: 1, column: 1, rows: 1, columns: 1 });
+    expect(res.pages).toHaveLength(1);
+  });
+
+  it('paginates the SalesDashboard showcase Dashboard sheet to 3 pages', async () => {
+    const bytes = await readFile(new URL('../../docs/showcase/SalesDashboard.exlt', import.meta.url));
+    const doc = await loadNativePackage(new Blob([bytes]));
+    const dashboard = doc.sheets.find(s => s.name === 'Dashboard')!;
+    const res = computeSheetPagination(dashboard, { workbook: doc });
+    expect(res.rowPageCount).toBe(1);
+    expect(res.colPageCount).toBe(3);
+    expect(res.pages).toHaveLength(3);
   });
 });

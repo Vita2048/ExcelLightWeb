@@ -321,7 +321,7 @@ export function FilePrintPane({
         (d.kind === 'shape' || d.kind === 'picture') && !d.hidden,
     );
     const items = targets
-      .map(d => ({ id: d.id, built: buildDrawingEffectImageDataUrl(d, mediaImages) }))
+      .map(d => ({ id: d.id, built: buildDrawingEffectImageDataUrl(d, mediaImages, workbook.media) }))
       .filter((item): item is { id: DocumentId; built: { dataUrl: string; pad: number } } => item.built !== undefined);
     if (items.length === 0) {
       setDrawingImages(prev => (prev.size === 0 ? prev : new Map()));
@@ -345,7 +345,7 @@ export function FilePrintPane({
     return () => {
       cancelled = true;
     };
-  }, [workbook.drawings, mediaImages]);
+  }, [workbook.drawings, mediaImages, workbook.media]);
 
   useEffect(() => {
     const assets = workbook.media ?? [];

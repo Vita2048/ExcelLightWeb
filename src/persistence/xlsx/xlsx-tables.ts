@@ -11,7 +11,7 @@ import {
 import { tableDesign } from '../../core/workbook-names';
 import { ordinalNameKey } from '../../core/workbook-validation';
 import { writeAutoFilterXml } from './xlsx-autofilter';
-import { addXlfnPrefixes } from './xlsx-formulas';
+import { addXlfnPrefixes, serializeStructuredReferencesForExport } from './xlsx-formulas';
 import { writeWorkbookPrintDefinedNameEntries } from './xlsx-page-setup';
 import { escapeAttribute, escapeText } from './xlsx-xml';
 
@@ -111,11 +111,52 @@ function convertSpillRefsToAnchorArray(source: string): string {
   return out;
 }
 
+const totalsRowSubtotalFunctions: Readonly<Record<number, string>> = {
+  101: 'average',
+  102: 'countNums',
+  103: 'count',
+  104: 'max',
+  105: 'min',
+  107: 'stdDev',
+  109: 'sum',
+  110: 'var',
+};
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function buildTableColumnTotalsXml(
+  ooxmlFormula: string,
+  tableName: string,
+  colName: string,
+): { readonly attr: string; readonly child: string } {
+  const escapedCol = escapeRegExp(colName.replaceAll(']', ']]'));
+  const escapedTable = escapeRegExp(tableName);
+  const structuredMatch = /^SUBTOTAL\(\s*(\d+)\s*,\s*(?:([A-Za-z_][A-Za-z0-9_.]*)\[([^\]]+)\]|\[([^\]]+)\])\s*\)$/iu.exec(ooxmlFormula.trim());
+  if (structuredMatch) {
+    const code = Number(structuredMatch[1]);
+    const refTable = structuredMatch[2];
+    const refCol = (structuredMatch[3] ?? structuredMatch[4] ?? '').replaceAll(']]', ']');
+    const fnName = totalsRowSubtotalFunctions[code];
+    const tableMatches = !refTable || new RegExp(`^${escapedTable}$`, 'iu').test(refTable);
+    const colMatches = new RegExp(`^${escapedCol}$`, 'iu').test(refCol) || refCol === colName;
+    if (fnName && tableMatches && colMatches) {
+      return { attr: ` totalsRowFunction="${fnName}"`, child: '' };
+    }
+  }
+  return {
+    attr: ' totalsRowFunction="custom"',
+    child: `<totalsRowFormula>${escapeText(ooxmlFormula)}</totalsRowFormula>`,
+  };
+}
+
 export function buildWorkbookTablesExport(
   document: WorkbookDocument,
   dxfIndexOf: (style: CellStyle) => number,
 ): WorkbookTablesExport {
   const sheetIndexById = new Map(document.sheets.map((sheet, index) => [sheet.id, index]));
+  const allTableEntries = document.names.filter(entry => entry.isTable);
   const tablesBySheetIndex = new Map<number, ExportedTablePart[]>();
   const allTables: ExportedTablePart[] = [];
   let hasUnexportableTables = false;
@@ -142,6 +183,7 @@ export function buildWorkbookTablesExport(
 
     const usedColKeys = new Set<string>();
     const columnEls: string[] = [];
+    const totalRowIndex = area.row + area.rows - 1;
     for (let i = 0; i < area.columns; i++) {
       const rawName = design.headerRow
         ? (cellHeaderText(findCell(sheet, { row: area.row, column: area.column + i }))
@@ -155,7 +197,31 @@ export function buildWorkbookTablesExport(
         colName = `${colName}${suffix}`;
       }
       usedColKeys.add(ordinalNameKey(colName));
-      columnEls.push(`<tableColumn id="${i + 1}" name="${escapeAttribute(colName)}"/>`);
+
+      let totalsAttr = '';
+      let totalsChild = '';
+      if (design.totalRow) {
+        const totalCell = findCell(sheet, { row: totalRowIndex, column: area.column + i });
+        if (totalCell?.content.kind === 'formula') {
+          const rawFormula = totalCell.content.source.startsWith('=')
+            ? totalCell.content.source.slice(1)
+            : totalCell.content.source;
+          const ooxmlFormula = addXlfnPrefixes(
+            serializeStructuredReferencesForExport(rawFormula, allTableEntries, sheet.id, totalRowIndex, area.column + i),
+          );
+          const built = buildTableColumnTotalsXml(ooxmlFormula, entry.name, colName);
+          totalsAttr = built.attr;
+          totalsChild = built.child;
+        } else if (totalCell?.content.kind === 'text' && totalCell.content.value.length > 0) {
+          totalsAttr = ` totalsRowLabel="${escapeAttribute(totalCell.content.value)}"`;
+        }
+      }
+
+      if (totalsChild) {
+        columnEls.push(`<tableColumn id="${i + 1}" name="${escapeAttribute(colName)}"${totalsAttr}>${totalsChild}</tableColumn>`);
+      } else {
+        columnEls.push(`<tableColumn id="${i + 1}" name="${escapeAttribute(colName)}"${totalsAttr}/>`);
+      }
     }
     const tableColumnsXml = `<tableColumns count="${area.columns}">${columnEls.join('')}</tableColumns>`;
 

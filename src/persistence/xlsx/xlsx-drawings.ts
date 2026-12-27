@@ -1716,6 +1716,28 @@ export function importDrawings(
                 : (xfrm && xfrm.cx > 0 && xfrm.cy > 0
                   ? { x: rect.x, y: rect.y, width: xfrm.cx / emuPerPx, height: xfrm.cy / emuPerPx }
                   : rect));
+          let picEffects = fx.effects;
+          const picPrstGeom = firstChild(spPr, 'prstGeom');
+          const picPrst = attr(picPrstGeom, 'prst');
+          if (picPrst === 'ellipse') {
+            picEffects = { ...(picEffects ?? {}), borderRadius: '50%' };
+          } else if (picPrst === 'roundRect') {
+            let adj = 16_667;
+            const avLst = firstChild(picPrstGeom, 'avLst');
+            if (avLst) {
+              for (const gd of childElements(avLst, 'gd')) {
+                if (attr(gd, 'name') === 'adj') {
+                  const match = /^val\s+([+-]?\d+(?:\.\d+)?)$/iu.exec((attr(gd, 'fmla') ?? '').trim());
+                  if (match) adj = clamp(Number(match[1]), 0, 50_000);
+                  break;
+                }
+              }
+            }
+            const radiusPx = Math.round((adj / 100_000) * Math.min(effectiveRect.width, effectiveRect.height));
+            if (radiusPx > 0) {
+              picEffects = { ...(picEffects ?? {}), borderRadius: `${radiusPx}px` };
+            }
+          }
           const placement = pixelRectToPlacement(
             effectiveRect,
             sheetMeta.id,
@@ -1771,7 +1793,7 @@ export function importDrawings(
             ...(border && { border }),
             ...(alpha !== undefined && alpha < 1 && { opacity: alpha }),
             ...(artisticEffect && { adjustments: { artisticEffect } }),
-            ...(fx.effects && { effects: fx.effects }),
+            ...(picEffects && { effects: picEffects }),
             ...(altText && { altText }),
             ...(hyperlink && { hyperlink }),
             ...(groupId && { groupId }),
@@ -2401,7 +2423,13 @@ function buildTxBodyXml(shape: ShapeObject): string {
   const padAttrs = ts?.padding
     ? ` lIns="${Math.round(ts.padding.left * emuPerPx)}" tIns="${Math.round(ts.padding.top * emuPerPx)}"` +
       ` rIns="${Math.round(ts.padding.right * emuPerPx)}" bIns="${Math.round(ts.padding.bottom * emuPerPx)}"`
-    : '';
+    : (() => {
+        const padX = Math.min(6, Math.max(1, Math.floor(shape.placement.width * 0.05)));
+        const padY = Math.min(4, Math.max(1, Math.floor(shape.placement.height * 0.08)));
+        const insX = Math.round(padX * emuPerPx);
+        const insY = Math.round(padY * emuPerPx);
+        return ` lIns="${insX}" tIns="${insY}" rIns="${insX}" bIns="${insY}"`;
+      })();
   const warpOoxml = ts?.transform ? textWarpIdToOoxml[ts.transform] : undefined;
   const warpXml = warpOoxml ? `<a:prstTxWarp prst="${warpOoxml}"><a:avLst/></a:prstTxWarp>` : '';
   const bodyPr = warpXml
@@ -2567,10 +2595,29 @@ export function buildWorkbookDrawingsExport(document: WorkbookDocument): Workboo
         );
         const lnXml = buildLineXml(item.border, item.opacity);
         const fxXml = buildEffectsXml(item.effects);
+        const buildPictureGeomXml = (borderRadius: string | undefined, width: number, height: number): string => {
+          if (!borderRadius) return '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>';
+          const trimmed = borderRadius.trim();
+          if (trimmed.endsWith('%')) {
+            const pct = Number.parseFloat(trimmed);
+            if (!Number.isFinite(pct) || pct <= 0) return '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>';
+            if (pct >= 50) return '<a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom>';
+            const adj = clamp(Math.round((pct / 100) * 100_000), 0, 50_000);
+            return `<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val ${adj}"/></a:avLst></a:prstGeom>`;
+          }
+          const px = Number.parseFloat(trimmed);
+          if (Number.isFinite(px) && px > 0) {
+            const minDim = Math.max(1, Math.min(width, height));
+            const adj = clamp(Math.round((px / minDim) * 100_000), 0, 50_000);
+            return `<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val ${adj}"/></a:avLst></a:prstGeom>`;
+          }
+          return '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>';
+        };
+        const picGeomXml = buildPictureGeomXml(item.effects?.borderRadius, rect.width, rect.height);
         const xml = `<xdr:pic>` +
           `<xdr:nvPicPr>${emitCNvPr(item)}<xdr:cNvPicPr>${locksXml}</xdr:cNvPicPr></xdr:nvPicPr>` +
           `<xdr:blipFill>${blipXml}${srcRectXml}<a:stretch><a:fillRect/></a:stretch></xdr:blipFill>` +
-          `<xdr:spPr>${xfrmXml}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${lnXml}${fxXml}</xdr:spPr>` +
+          `<xdr:spPr>${xfrmXml}${picGeomXml}${lnXml}${fxXml}</xdr:spPr>` +
           `</xdr:pic>`;
         return { xml, bounds: rect };
       }

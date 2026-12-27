@@ -4,13 +4,17 @@ import { WorkbookSession } from '../../src/application/workbook-session';
 import { computeSheetPagination, resolvePageSetup } from '../../src/core/page-setup';
 import { newWorkbook, type CellDocument, type SheetDocument, type WorkbookDocument } from '../../src/core/workbook';
 import {
+  buildDrawingEffectImageDataUrl,
   buildPageAxisIndices,
+  buildPictureEffectSvgDataUrl,
   buildPrintJobPages,
+  buildShapeEffectSvgDataUrl,
   filterAndCollatePrintPages,
   resolveHeaderFooterForPage,
   resolvePrintInkColor,
   sanitizeStyleForPrint,
 } from '../../src/features/page-layout/print-renderer';
+import type { MediaAsset, PictureObject, ShapeObject } from '../../src/core/drawing';
 import { computeDraggedPrintArea } from '../../src/grid/page-break-preview';
 
 function makeWorkbookWithSheets(): WorkbookDocument {
@@ -533,5 +537,132 @@ describe('page break preview drag helpers and movePageBreak command', () => {
     renderPrintPageToCanvas(fakeCanvas, pages[0]!, { workbook: wb }, 1);
     expect(drawnTexts).toContain('Reviewer:');
     expect(drawnTexts).toContain('MyComment');
+  });
+
+  it('embeds gradient, texture, picture, solid, and none fills in shape effect SVGs', () => {
+    const baseShape: ShapeObject = {
+      kind: 'shape',
+      id: 'shape-1',
+      name: 'Banner',
+      preset: 'roundRect',
+      placement: { sheetId: 's1', row: 1, column: 1, offsetX: 0, offsetY: 0, width: 320, height: 80 },
+      effects: { shadow: 'outer-br', glow: { colorRgb: '0EA5E9', size: 8 }, bevel: 'circle' },
+    };
+
+    const banner = buildShapeEffectSvgDataUrl({
+      ...baseShape,
+      fill: { kind: 'gradient', colorRgb: '0F2544', gradientVariant: 'dark-right' },
+      outline: { colorRgb: '0EA5E9', width: 1.5 },
+    });
+    expect(banner).toBeDefined();
+    const bannerSvg = decodeURIComponent(banner!.dataUrl.replace('data:image/svg+xml;charset=utf-8,', ''));
+    expect(bannerSvg).toContain('<linearGradient id="fill"');
+    expect(bannerSvg).toContain('stop-color="#0F2544"');
+    expect(bannerSvg).toContain('fill="url(#fill)"');
+    expect(bannerSvg).toContain('stroke="#0EA5E9"');
+
+    const callout = buildShapeEffectSvgDataUrl({
+      ...baseShape,
+      placement: { sheetId: 's1', row: 11, column: 16, offsetX: 48, offsetY: 6, width: 244, height: 34 },
+      preset: 'wedgeRoundRectCallout',
+      adjustments: { adj1: -0.324, adj2: 1.88, adj3: 0.22 },
+      fill: { kind: 'gradient', colorRgb: '2D1E07', gradientVariant: 'dark-right' },
+      outline: { colorRgb: 'F59E0B', width: 1.5 },
+      effects: { shadow: 'outer-br', glow: { colorRgb: 'F59E0B', size: 8 }, bevel: 'soft-round' },
+    });
+    expect(callout).toBeDefined();
+    expect(callout!.pad).toBeGreaterThanOrEqual(70);
+    const calloutSvg = decodeURIComponent(callout!.dataUrl.replace('data:image/svg+xml;charset=utf-8,', ''));
+    expect(calloutSvg).toContain('<linearGradient id="fill"');
+    expect(calloutSvg).toContain('stop-color="#2D1E07"');
+    expect(calloutSvg).toContain('fill="url(#fill)"');
+    expect(calloutSvg).toContain('filterUnits="userSpaceOnUse"');
+    expect(calloutSvg).toContain(`height="${34 + callout!.pad * 2}"`);
+
+    const radial = buildShapeEffectSvgDataUrl({
+      ...baseShape,
+      fill: { kind: 'gradient', colorRgb: '4472C4', gradientVariant: 'light-center' },
+    });
+    const radialSvg = decodeURIComponent(radial!.dataUrl.replace('data:image/svg+xml;charset=utf-8,', ''));
+    expect(radialSvg).toContain('<radialGradient id="fill"');
+    expect(radialSvg).toContain('cx="50%" cy="50%" r="60%"');
+    expect(radialSvg).toContain('fill="url(#fill)"');
+
+    const { effects: _effects, ...shapeWithoutEffects } = baseShape;
+    const textured = buildShapeEffectSvgDataUrl({
+      ...shapeWithoutEffects,
+      fill: { kind: 'texture', textureId: 'walnut' },
+      opacity: 0.8,
+    });
+    expect(textured).toBeDefined();
+    expect(textured!.pad).toBe(0);
+    const texturedSvg = decodeURIComponent(textured!.dataUrl.replace('data:image/svg+xml;charset=utf-8,', ''));
+    expect(texturedSvg).toContain('<pattern id="fill"');
+    expect(texturedSvg).toContain('fill="url(#fill)"');
+    expect(texturedSvg).toContain('opacity="0.8"');
+    expect(texturedSvg).not.toContain('filter="url(#fx)"');
+
+    const media: MediaAsset = {
+      id: 'm1',
+      mimeType: 'image/png',
+      dataBase64: 'iVBORw0KGgo=',
+      width: 1,
+      height: 1,
+    };
+    const pictured = buildShapeEffectSvgDataUrl(
+      { ...baseShape, fill: { kind: 'picture', mediaId: 'm1' } },
+      [media],
+    );
+    const picturedSvg = decodeURIComponent(pictured!.dataUrl.replace('data:image/svg+xml;charset=utf-8,', ''));
+    expect(picturedSvg).toContain('<pattern id="fill"');
+    expect(picturedSvg).toContain('href="data:image/png;base64,iVBORw0KGgo="');
+    expect(picturedSvg).toContain('fill="url(#fill)"');
+
+    const solid = buildShapeEffectSvgDataUrl({
+      ...baseShape,
+      fill: { kind: 'solid', colorRgb: '0EA5E9' },
+    });
+    const solidSvg = decodeURIComponent(solid!.dataUrl.replace('data:image/svg+xml;charset=utf-8,', ''));
+    expect(solidSvg).toContain('fill="#0EA5E9"');
+
+    const noFill = buildShapeEffectSvgDataUrl({
+      ...baseShape,
+      fill: { kind: 'none' },
+    });
+    const noFillSvg = decodeURIComponent(noFill!.dataUrl.replace('data:image/svg+xml;charset=utf-8,', ''));
+    expect(noFillSvg).toContain('fill="none"');
+  });
+
+  it('renders 2D picture effects including glow, rounded corners, and embedded media', () => {
+    const media: MediaAsset = {
+      id: 'hero-media',
+      mimeType: 'image/svg+xml',
+      dataBase64: 'PHN2Zy8+',
+      width: 480,
+      height: 112,
+    };
+    const pic: PictureObject = {
+      kind: 'picture',
+      id: 'hero-pic',
+      name: 'Hero Banner',
+      mediaId: 'hero-media',
+      placement: { sheetId: 's1', row: 1, column: 14, offsetX: 0, offsetY: 0, width: 480, height: 112 },
+      effects: {
+        borderRadius: '8px',
+        shadow: 'outer-br',
+        glow: { colorRgb: '0EA5E9', size: 8 },
+        bevel: 'circle',
+      },
+    };
+
+    const built = buildDrawingEffectImageDataUrl(pic, undefined, [media]);
+    expect(built).toBeDefined();
+    expect(built).toEqual(buildPictureEffectSvgDataUrl(pic, [media]));
+    const svg = decodeURIComponent(built!.dataUrl.replace('data:image/svg+xml;charset=utf-8,', ''));
+    expect(svg).toContain('flood-color="#0EA5E9"');
+    expect(svg).toContain('filter="url(#fx)"');
+    expect(svg).toContain('clip-path="url(#picClip)"');
+    expect(svg).toContain('rx="8" ry="8"');
+    expect(svg).toContain('href="data:image/svg+xml;base64,PHN2Zy8+"');
   });
 });

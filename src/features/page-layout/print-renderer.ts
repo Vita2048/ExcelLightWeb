@@ -42,11 +42,12 @@ import {
   getSheetRowBlockers,
   getSheetRowMerges,
 } from '../../grid/cell-overflow';
-import { hasTrue3dEffects, type DrawingTextRun, type DrawingTextStyle, type PictureObject, type ShapeObject } from '../../core/drawing';
+import { hasTrue3dEffects, type DrawingTextRun, type DrawingTextStyle, type MediaAsset, type PictureObject, type ShapeObject } from '../../core/drawing';
 import { renderDrawing3dToDataUrl } from '../drawings/drawing-3d-renderer';
+import { resolveGradientStops, shapeTexturePresets } from '../drawings/shape-fills';
 import { textTransformPresets } from '../drawings/text-effects';
 import { renderWarpedTextToCanvas } from '../drawings/text-warp-renderer';
-import { getShapeSvgFilterSpec } from '../drawings/shape-svg-effects';
+import { getShapeSvgFilterSpec, type ShapeSvgFilterSpec } from '../drawings/shape-svg-effects';
 import { drawBorder } from '../../grid/border-rendering';
 import { drawConditionalIcon, drawDataBar } from '../../grid/conditional-format-rendering';
 import { drawSparkline } from '../../grid/sparkline-rendering';
@@ -318,39 +319,232 @@ export interface PrintRenderContext {
   readonly figureImages?: ReadonlyMap<string, HTMLImageElement> | undefined;
 }
 
-/**
- * Generates a self-contained SVG data URL with the exact DrawingOverlay filter chain
- * (bevel, inner/outer shadow, glow, soft edges, sketch) for high-DPI Canvas 2D printing.
- */
-export function buildShapeEffectSvgDataUrl(
-  drawing: ShapeObject,
-): { readonly dataUrl: string; readonly pad: number } | undefined {
-  if (hasTrue3dEffects(drawing.effects)) {
-    const w = Math.max(1, drawing.placement.width);
-    const h = Math.max(1, drawing.placement.height);
-    const geom = buildShapeSvgPaths(drawing.preset, w, h, drawing.adjustments);
-    const rendered = renderDrawing3dToDataUrl({
-      width: w,
-      height: h,
-      svgPaths: geom.paths.map(p => p.d),
-      effects: drawing.effects!,
-      ...(drawing.fill?.colorRgb !== undefined ? { baseColorRgb: drawing.fill.colorRgb } : {}),
-      ...(drawing.opacity !== undefined ? { opacity: drawing.opacity } : {}),
-    });
-    if (rendered) return { dataUrl: rendered.dataUrl, pad: rendered.pad };
-  }
-  const spec = getShapeSvgFilterSpec(drawing.effects, drawing.outline?.sketch);
-  if (!spec.active) return undefined;
+function escapeSvgAttr(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
 
-  const w = Math.max(1, drawing.placement.width);
-  const h = Math.max(1, drawing.placement.height);
-  const pad = 24;
+function buildShapeFillSvgDefs(
+  drawing: ShapeObject,
+  mediaAssets?: readonly MediaAsset[],
+): { readonly defsXml: string; readonly fillAttr: string } {
+  const fill = drawing.fill;
+  if (!fill || fill.kind === 'none') {
+    return { defsXml: '', fillAttr: 'none' };
+  }
+  if (fill.kind === 'solid') {
+    return {
+      defsXml: '',
+      fillAttr: fill.colorRgb ? `#${escapeSvgAttr(fill.colorRgb)}` : 'none',
+    };
+  }
+  if (fill.kind === 'gradient') {
+    const { preset, startColor, midColor, endColor } = resolveGradientStops(fill.colorRgb, fill.gradientVariant);
+    if (preset.kind === 'radial') {
+      const cx = preset.cx ?? '50%';
+      const cy = preset.cy ?? '50%';
+      const r = cx === '50%' && cy === '50%' ? '60%' : '85%';
+      return {
+        defsXml:
+          `<radialGradient id="fill" cx="${escapeSvgAttr(cx)}" cy="${escapeSvgAttr(cy)}" r="${r}">` +
+          `<stop offset="0%" stop-color="${escapeSvgAttr(startColor)}"/>` +
+          `<stop offset="55%" stop-color="${escapeSvgAttr(midColor)}"/>` +
+          `<stop offset="100%" stop-color="${escapeSvgAttr(endColor)}"/>` +
+          `</radialGradient>`,
+        fillAttr: 'url(#fill)',
+      };
+    }
+    return {
+      defsXml:
+        `<linearGradient id="fill" x1="${escapeSvgAttr(preset.x1)}" y1="${escapeSvgAttr(preset.y1)}" x2="${escapeSvgAttr(preset.x2)}" y2="${escapeSvgAttr(preset.y2)}">` +
+        `<stop offset="0%" stop-color="${escapeSvgAttr(startColor)}"/>` +
+        `<stop offset="50%" stop-color="${escapeSvgAttr(midColor)}"/>` +
+        `<stop offset="100%" stop-color="${escapeSvgAttr(endColor)}"/>` +
+        `</linearGradient>`,
+      fillAttr: 'url(#fill)',
+    };
+  }
+  if (fill.kind === 'texture') {
+    const tex = shapeTexturePresets.find(t => t.id === fill.textureId) ?? shapeTexturePresets[0]!;
+    let motifXml = '';
+    if (tex.motif === 'weave') {
+      motifXml =
+        `<path d="M0 4 H24 M0 12 H24 M0 20 H24" stroke="${escapeSvgAttr(tex.accentHex)}" stroke-width="1.2" opacity="0.5"/>` +
+        `<path d="M4 0 V24 M12 0 V24 M20 0 V24" stroke="${escapeSvgAttr(tex.highlightHex)}" stroke-width="1" opacity="0.45"/>`;
+    } else if (tex.motif === 'wood') {
+      motifXml =
+        `<path d="M0 5 Q8 2 16 5 T24 5" fill="none" stroke="${escapeSvgAttr(tex.accentHex)}" stroke-width="2.2" opacity="0.65"/>` +
+        `<path d="M0 14 Q10 17 18 13 T24 14" fill="none" stroke="${escapeSvgAttr(tex.highlightHex)}" stroke-width="1.4" opacity="0.55"/>` +
+        `<path d="M0 21 Q6 19 14 22 T24 21" fill="none" stroke="${escapeSvgAttr(tex.accentHex)}" stroke-width="1.8" opacity="0.6"/>`;
+    } else if (tex.motif === 'drops') {
+      motifXml =
+        `<circle cx="6" cy="7" r="3.2" fill="${escapeSvgAttr(tex.accentHex)}" opacity="0.5"/>` +
+        `<circle cx="5.2" cy="6" r="1" fill="${escapeSvgAttr(tex.highlightHex)}" opacity="0.85"/>` +
+        `<circle cx="17" cy="17" r="4" fill="${escapeSvgAttr(tex.accentHex)}" opacity="0.45"/>` +
+        `<circle cx="15.8" cy="15.8" r="1.2" fill="${escapeSvgAttr(tex.highlightHex)}" opacity="0.85"/>`;
+    } else if (tex.motif === 'stone') {
+      motifXml =
+        `<path d="M0 10 L10 4 L19 13 L24 8" fill="none" stroke="${escapeSvgAttr(tex.highlightHex)}" stroke-width="1.8" opacity="0.55"/>` +
+        `<path d="M2 22 L14 15 L22 23" fill="none" stroke="${escapeSvgAttr(tex.accentHex)}" stroke-width="1.5" opacity="0.6"/>`;
+    } else if (tex.motif === 'cork') {
+      motifXml =
+        `<rect x="2" y="3" width="4" height="3" fill="${escapeSvgAttr(tex.accentHex)}" opacity="0.65"/>` +
+        `<rect x="13" y="5" width="5" height="4" fill="${escapeSvgAttr(tex.highlightHex)}" opacity="0.55"/>` +
+        `<rect x="7" y="14" width="6" height="4" fill="${escapeSvgAttr(tex.accentHex)}" opacity="0.6"/>` +
+        `<rect x="18" y="17" width="4" height="4" fill="${escapeSvgAttr(tex.highlightHex)}" opacity="0.5"/>`;
+    } else if (tex.motif === 'paper') {
+      motifXml =
+        `<path d="M0 8 L9 3 L16 12 L24 6" fill="none" stroke="${escapeSvgAttr(tex.accentHex)}" stroke-width="1.4" opacity="0.45"/>` +
+        `<path d="M3 20 L12 14 L21 21" fill="none" stroke="${escapeSvgAttr(tex.highlightHex)}" stroke-width="1.2" opacity="0.55"/>`;
+    }
+    return {
+      defsXml:
+        `<pattern id="fill" width="24" height="24" patternUnits="userSpaceOnUse">` +
+        `<rect width="24" height="24" fill="${escapeSvgAttr(tex.baseHex)}"/>${motifXml}</pattern>`,
+      fillAttr: 'url(#fill)',
+    };
+  }
+  if (fill.kind === 'picture' && fill.mediaId) {
+    const asset = mediaAssets?.find(m => m.id === fill.mediaId);
+    if (asset) {
+      return {
+        defsXml:
+          `<pattern id="fill" width="100%" height="100%" patternContentUnits="objectBoundingBox">` +
+          `<image href="data:${escapeSvgAttr(asset.mimeType)};base64,${asset.dataBase64}" width="1" height="1" preserveAspectRatio="xMidYMid slice"/>` +
+          `</pattern>`,
+        fillAttr: 'url(#fill)',
+      };
+    }
+  }
+  return { defsXml: '', fillAttr: 'none' };
+}
+
+function computeSvgPathsBounds(
+  paths: readonly { readonly d: string }[],
+  w: number,
+  h: number,
+): { readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number } {
+  let minX = 0;
+  let minY = 0;
+  let maxX = w;
+  let maxY = h;
+  const expand = (x: number, y: number): void => {
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+  };
+  const tokenRe = /[MmLlHhVvCcSsQqTtAaZz]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g;
+
+  for (const path of paths) {
+    const tokens = path.d.match(tokenRe);
+    if (!tokens) continue;
+    let i = 0;
+    let cmd = '';
+    let cx = 0;
+    let cy = 0;
+    let sx = 0;
+    let sy = 0;
+    const isCmd = (t: string) => /^[A-Za-z]$/.test(t);
+    const nextNum = (): number => Number.parseFloat(tokens[i++]!);
+
+    while (i < tokens.length) {
+      if (isCmd(tokens[i]!)) {
+        cmd = tokens[i++]!;
+      }
+      if (!cmd) break;
+      const rel = cmd === cmd.toLowerCase();
+      const upper = cmd.toUpperCase();
+      if (upper === 'Z') {
+        cx = sx;
+        cy = sy;
+        cmd = '';
+        continue;
+      }
+      if (upper === 'M') {
+        if (i + 1 >= tokens.length || isCmd(tokens[i]!) || isCmd(tokens[i + 1]!)) break;
+        const x = (rel ? cx : 0) + nextNum();
+        const y = (rel ? cy : 0) + nextNum();
+        cx = x;
+        cy = y;
+        sx = x;
+        sy = y;
+        expand(x, y);
+        cmd = rel ? 'l' : 'L';
+      } else if (upper === 'L' || upper === 'T') {
+        if (i + 1 >= tokens.length || isCmd(tokens[i]!) || isCmd(tokens[i + 1]!)) break;
+        const x = (rel ? cx : 0) + nextNum();
+        const y = (rel ? cy : 0) + nextNum();
+        cx = x;
+        cy = y;
+        expand(x, y);
+      } else if (upper === 'H') {
+        if (i >= tokens.length || isCmd(tokens[i]!)) break;
+        cx = (rel ? cx : 0) + nextNum();
+        expand(cx, cy);
+      } else if (upper === 'V') {
+        if (i >= tokens.length || isCmd(tokens[i]!)) break;
+        cy = (rel ? cy : 0) + nextNum();
+        expand(cx, cy);
+      } else if (upper === 'C') {
+        if (i + 5 >= tokens.length) break;
+        const x1 = (rel ? cx : 0) + nextNum();
+        const y1 = (rel ? cy : 0) + nextNum();
+        const x2 = (rel ? cx : 0) + nextNum();
+        const y2 = (rel ? cy : 0) + nextNum();
+        const x = (rel ? cx : 0) + nextNum();
+        const y = (rel ? cy : 0) + nextNum();
+        expand(x1, y1);
+        expand(x2, y2);
+        expand(x, y);
+        cx = x;
+        cy = y;
+      } else if (upper === 'S' || upper === 'Q') {
+        if (i + 3 >= tokens.length) break;
+        const x1 = (rel ? cx : 0) + nextNum();
+        const y1 = (rel ? cy : 0) + nextNum();
+        const x = (rel ? cx : 0) + nextNum();
+        const y = (rel ? cy : 0) + nextNum();
+        expand(x1, y1);
+        expand(x, y);
+        cx = x;
+        cy = y;
+      } else if (upper === 'A') {
+        if (i + 6 >= tokens.length) break;
+        nextNum(); // rx
+        nextNum(); // ry
+        nextNum(); // xAxisRotation
+        nextNum(); // largeArcFlag
+        nextNum(); // sweepFlag
+        const x = (rel ? cx : 0) + nextNum();
+        const y = (rel ? cy : 0) + nextNum();
+        expand(x, y);
+        cx = x;
+        cy = y;
+      } else {
+        break;
+      }
+    }
+  }
+  return { minX, minY, maxX, maxY };
+}
+
+function buildSvgFilterDefXml(
+  spec: ShapeSvgFilterSpec,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+): string {
   const { bevel, innerShadow: inner, outerShadow: outer, glow, softEdgeBlur, sketch } = spec;
   const hasSoftBlur = softEdgeBlur !== undefined && softEdgeBlur > 0;
   const softBlur = hasSoftBlur ? softEdgeBlur : 0;
-
-  const parts: string[] = [];
-  parts.push(`<filter id="fx" x="-40%" y="-40%" width="180%" height="180%" color-interpolation-filters="sRGB">`);
+  const parts: string[] = [
+    `<filter id="fx" filterUnits="userSpaceOnUse" x="${x}" y="${y}" width="${width}" height="${height}" color-interpolation-filters="sRGB">`,
+  ];
   if (bevel) {
     parts.push(
       `<feGaussianBlur in="SourceAlpha" stdDeviation="${bevel.stdDeviation}" result="bevBlur"/>`,
@@ -420,12 +614,131 @@ export function buildShapeEffectSvgDataUrl(
     );
   }
   parts.push(`</filter>`);
+  return parts.join('');
+}
 
+function parseBorderRadiusPx(borderRadius: string | undefined, w: number, h: number): number {
+  if (!borderRadius) return 0;
+  const trimmed = borderRadius.trim();
+  const maxR = Math.min(w, h) / 2;
+  if (trimmed.endsWith('%')) {
+    const pct = Number.parseFloat(trimmed);
+    return Number.isFinite(pct) && pct > 0 ? Math.min(maxR, (pct / 100) * Math.min(w, h)) : 0;
+  }
+  const px = Number.parseFloat(trimmed);
+  return Number.isFinite(px) && px > 0 ? Math.min(maxR, px) : 0;
+}
+
+/**
+ * Generates a self-contained SVG data URL for a PictureObject with 2D effects
+ * (glow, shadow, bevel, soft edges, rounded corners, border, crop, opacity).
+ */
+export function buildPictureEffectSvgDataUrl(
+  drawing: PictureObject,
+  mediaAssets?: readonly MediaAsset[],
+): { readonly dataUrl: string; readonly pad: number } | undefined {
+  const w = Math.max(1, drawing.placement.width);
+  const h = Math.max(1, drawing.placement.height);
+  const spec = getShapeSvgFilterSpec(drawing.effects, drawing.border?.sketch);
+  const radiusPx = parseBorderRadiusPx(drawing.effects?.borderRadius, w, h);
+  const hasBorder = Boolean(drawing.border?.colorRgb);
+  if (!spec.active && radiusPx <= 0 && !hasBorder) return undefined;
+
+  const asset = mediaAssets?.find(m => m.id === drawing.mediaId);
+  if (!asset) return undefined;
+
+  const pad = spec.active ? Math.max(24, Math.ceil((spec.glow?.stdDeviation ?? 0) * 3 + 8)) : 0;
+  const defs: string[] = [];
+  if (spec.active) {
+    defs.push(buildSvgFilterDefXml(spec, -pad, -pad, w + pad * 2, h + pad * 2));
+  }
+  const crop = drawing.crop;
+  const hasCrop = Boolean(crop && (crop.top > 0 || crop.right > 0 || crop.bottom > 0 || crop.left > 0));
+  const useClip = radiusPx > 0 || hasCrop;
+  if (useClip) {
+    defs.push(
+      `<clipPath id="picClip"><rect x="0" y="0" width="${w}" height="${h}" rx="${radiusPx}" ry="${radiusPx}"/></clipPath>`,
+    );
+  }
+
+  let imgX = 0;
+  let imgY = 0;
+  let imgW = w;
+  let imgH = h;
+  if (hasCrop && crop) {
+    const visW = Math.max(0.05, 1 - crop.left - crop.right);
+    const visH = Math.max(0.05, 1 - crop.top - crop.bottom);
+    imgW = w / visW;
+    imgH = h / visH;
+    imgX = -crop.left * imgW;
+    imgY = -crop.top * imgH;
+  }
+
+  const borderEl = hasBorder && drawing.border?.colorRgb
+    ? `<rect x="0" y="0" width="${w}" height="${h}" rx="${radiusPx}" ry="${radiusPx}" fill="none" stroke="#${escapeSvgAttr(drawing.border.colorRgb)}" stroke-width="${drawing.border.width ?? 1.5}"/>`
+    : '';
+  const groupAttrs = [
+    spec.active ? 'filter="url(#fx)"' : '',
+    drawing.opacity !== undefined && drawing.opacity < 1 ? `opacity="${Math.max(0, drawing.opacity)}"` : '',
+  ].filter(Boolean).join(' ');
+
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${w + pad * 2}" height="${h + pad * 2}" viewBox="${-pad} ${-pad} ${w + pad * 2} ${h + pad * 2}">` +
+    (defs.length > 0 ? `<defs>${defs.join('')}</defs>` : '') +
+    `<g${groupAttrs ? ` ${groupAttrs}` : ''}>` +
+    `<image href="data:${escapeSvgAttr(asset.mimeType)};base64,${asset.dataBase64}" x="${imgX}" y="${imgY}" width="${imgW}" height="${imgH}" preserveAspectRatio="none"${useClip ? ' clip-path="url(#picClip)"' : ''}/>` +
+    borderEl +
+    `</g></svg>`;
+  return {
+    dataUrl: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
+    pad,
+  };
+}
+
+/**
+ * Generates a self-contained SVG data URL with the exact DrawingOverlay filter chain
+ * (bevel, inner/outer shadow, glow, soft edges, sketch) and fill defs for high-DPI Canvas 2D printing.
+ */
+export function buildShapeEffectSvgDataUrl(
+  drawing: ShapeObject,
+  mediaAssets?: readonly MediaAsset[],
+): { readonly dataUrl: string; readonly pad: number } | undefined {
+  if (hasTrue3dEffects(drawing.effects)) {
+    const w = Math.max(1, drawing.placement.width);
+    const h = Math.max(1, drawing.placement.height);
+    const geom = buildShapeSvgPaths(drawing.preset, w, h, drawing.adjustments);
+    const rendered = renderDrawing3dToDataUrl({
+      width: w,
+      height: h,
+      svgPaths: geom.paths.map(p => p.d),
+      effects: drawing.effects!,
+      ...(drawing.fill?.colorRgb !== undefined ? { baseColorRgb: drawing.fill.colorRgb } : {}),
+      ...(drawing.opacity !== undefined ? { opacity: drawing.opacity } : {}),
+    });
+    if (rendered) return { dataUrl: rendered.dataUrl, pad: rendered.pad };
+  }
+  const spec = getShapeSvgFilterSpec(drawing.effects, drawing.outline?.sketch);
+  const needsSvgFill = drawing.fill?.kind === 'texture' ||
+    (drawing.fill?.kind === 'picture' && Boolean(mediaAssets?.some(m => m.id === drawing.fill?.mediaId)));
+  if (!spec.active && !needsSvgFill) return undefined;
+
+  const w = Math.max(1, drawing.placement.width);
+  const h = Math.max(1, drawing.placement.height);
   const geom = buildShapeSvgPaths(drawing.preset, w, h, drawing.adjustments);
+  const bounds = computeSvgPathsBounds(geom.paths, w, h);
+  const overflow = Math.ceil(Math.max(0, -bounds.minX, -bounds.minY, bounds.maxX - w, bounds.maxY - h));
+  const pad = (spec.active ? 24 : 0) + overflow;
+  const parts: string[] = [];
+
+  if (spec.active) {
+    parts.push(buildSvgFilterDefXml(spec, -pad, -pad, w + pad * 2, h + pad * 2));
+  }
+
+  const { defsXml: fillDefsXml, fillAttr: resolvedFill } = buildShapeFillSvgDefs(drawing, mediaAssets);
+  if (fillDefsXml) parts.push(fillDefsXml);
+
   const pathEls = geom.paths.map(p => {
-    const fillAttr = drawing.fill?.kind === 'solid' && drawing.fill.colorRgb && !p.noFill
-      ? `#${drawing.fill.colorRgb}`
-      : 'none';
+    const fillAttr = !p.noFill ? resolvedFill : 'none';
     const strokeAttr = drawing.outline?.colorRgb && !p.noStroke
       ? `#${drawing.outline.colorRgb}`
       : 'none';
@@ -433,10 +746,15 @@ export function buildShapeEffectSvgDataUrl(
     return `<path d="${p.d}" fill="${fillAttr}" stroke="${strokeAttr}" stroke-width="${strokeW}"/>`;
   }).join('');
 
+  const groupAttrs = [
+    spec.active ? 'filter="url(#fx)"' : '',
+    drawing.opacity !== undefined && drawing.opacity < 1 ? `opacity="${Math.max(0, drawing.opacity)}"` : '',
+  ].filter(Boolean).join(' ');
+
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" width="${w + pad * 2}" height="${h + pad * 2}" viewBox="${-pad} ${-pad} ${w + pad * 2} ${h + pad * 2}">` +
-    `<defs>${parts.join('')}</defs>` +
-    `<g filter="url(#fx)">${pathEls}</g>` +
+    (parts.length > 0 ? `<defs>${parts.join('')}</defs>` : '') +
+    `<g${groupAttrs ? ` ${groupAttrs}` : ''}>${pathEls}</g>` +
     `</svg>`;
   return {
     dataUrl: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
@@ -447,11 +765,14 @@ export function buildShapeEffectSvgDataUrl(
 export function buildDrawingEffectImageDataUrl(
   drawing: ShapeObject | PictureObject,
   mediaImages?: ReadonlyMap<DocumentId, HTMLImageElement>,
+  mediaAssets?: readonly MediaAsset[],
 ): { readonly dataUrl: string; readonly pad: number } | undefined {
   if (drawing.kind === 'shape') {
-    return buildShapeEffectSvgDataUrl(drawing);
+    return buildShapeEffectSvgDataUrl(drawing, mediaAssets);
   }
-  if (!hasTrue3dEffects(drawing.effects)) return undefined;
+  if (!hasTrue3dEffects(drawing.effects)) {
+    return buildPictureEffectSvgDataUrl(drawing, mediaAssets);
+  }
   const w = Math.max(1, drawing.placement.width);
   const h = Math.max(1, drawing.placement.height);
   const img = mediaImages?.get(drawing.mediaId);
@@ -1283,7 +1604,8 @@ export function renderPrintPageToCanvas(
     );
     const w = drawing.placement.width;
     const h = drawing.placement.height;
-    if (pos.x + w < 0 || pos.x > colLayout.total || pos.y + h < 0 || pos.y > rowLayout.total) continue;
+    const cullPad = !blackAndWhite ? (renderContext.drawingImages?.get(drawing.id)?.pad ?? 0) : 0;
+    if (pos.x + w + cullPad < 0 || pos.x - cullPad > colLayout.total || pos.y + h + cullPad < 0 || pos.y - cullPad > rowLayout.total) continue;
 
     ctx.save();
     const rot = drawing.placement.rotation ?? 0;
@@ -1323,11 +1645,61 @@ export function renderPrintPageToCanvas(
           h + effectEntry.pad * 2,
         );
       } else {
+        const prevAlpha = ctx.globalAlpha;
+        if (drawing.opacity !== undefined && drawing.opacity < 1) {
+          ctx.globalAlpha = prevAlpha * Math.max(0, drawing.opacity);
+        }
         for (const p of geom.paths) {
           const path2d = new Path2D(p.d);
-          if (drawing.fill?.kind === 'solid' && drawing.fill.colorRgb && !blackAndWhite && !p.noFill) {
-            ctx.fillStyle = `#${drawing.fill.colorRgb}`;
-            ctx.fill(path2d);
+          if (!blackAndWhite && !p.noFill && drawing.fill && drawing.fill.kind !== 'none') {
+            if (drawing.fill.kind === 'solid' && drawing.fill.colorRgb) {
+              ctx.fillStyle = `#${drawing.fill.colorRgb}`;
+              ctx.fill(path2d);
+            } else if (drawing.fill.kind === 'gradient') {
+              const { preset, startColor, midColor, endColor } = resolveGradientStops(
+                drawing.fill.colorRgb,
+                drawing.fill.gradientVariant,
+              );
+              const pct = (value: string | undefined, span: number, fallback: number): number => {
+                if (!value) return fallback;
+                const parsed = Number.parseFloat(value);
+                return Number.isFinite(parsed) ? (parsed / 100) * span : fallback;
+              };
+              if (preset.kind === 'radial') {
+                const cx = pct(preset.cx, w, w * 0.5);
+                const cy = pct(preset.cy, h, h * 0.5);
+                const rFactor = preset.cx === '50%' && preset.cy === '50%' ? 0.6 : 0.85;
+                const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(1, Math.max(w, h) * rFactor));
+                grad.addColorStop(0, startColor);
+                grad.addColorStop(0.55, midColor);
+                grad.addColorStop(1, endColor);
+                ctx.fillStyle = grad;
+              } else {
+                const grad = ctx.createLinearGradient(
+                  pct(preset.x1, w, 0),
+                  pct(preset.y1, h, 0),
+                  pct(preset.x2, w, 0),
+                  pct(preset.y2, h, h),
+                );
+                grad.addColorStop(0, startColor);
+                grad.addColorStop(0.5, midColor);
+                grad.addColorStop(1, endColor);
+                ctx.fillStyle = grad;
+              }
+              ctx.fill(path2d);
+            } else if (drawing.fill.kind === 'texture') {
+              const tex = shapeTexturePresets.find(t => t.id === drawing.fill?.textureId) ?? shapeTexturePresets[0]!;
+              ctx.fillStyle = tex.baseHex;
+              ctx.fill(path2d);
+            } else if (drawing.fill.kind === 'picture' && drawing.fill.mediaId) {
+              const fillImg = renderContext.mediaImages?.get(drawing.fill.mediaId);
+              if (fillImg && fillImg.complete && fillImg.naturalWidth > 0) {
+                ctx.save();
+                ctx.clip(path2d);
+                ctx.drawImage(fillImg, 0, 0, w, h);
+                ctx.restore();
+              }
+            }
           }
           if (drawing.outline?.colorRgb && !p.noStroke) {
             ctx.strokeStyle = blackAndWhite ? '#000000' : `#${drawing.outline.colorRgb}`;
@@ -1335,6 +1707,7 @@ export function renderPrintPageToCanvas(
             ctx.stroke(path2d);
           }
         }
+        ctx.globalAlpha = prevAlpha;
       }
       if (drawing.text || drawing.textRuns?.length) {
         drawShapeTextRuns(
