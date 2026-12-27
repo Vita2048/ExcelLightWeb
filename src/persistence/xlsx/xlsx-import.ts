@@ -1,6 +1,6 @@
 import type { Element } from '@xmldom/xmldom';
 import { BlobReader, ZipReader } from '@zip.js/zip.js';
-import { parseFormula, copyReferences } from '../../core/formula-references';
+import { parseFormula, copyReferences, UnsupportedFormulaReference } from '../../core/formula-references';
 import { normalizeOoxmlPivotStyle } from '../../core/pivot-style';
 import { normalizeOoxmlTableStyle, type CustomTableStyle } from '../../core/table-style';
 import {
@@ -287,18 +287,27 @@ function errorValue(text: string): typeof formulaErrors[number] {
   return key as typeof formulaErrors[number];
 }
 
-function formulaNeedsExternalCalculation(
+type ImportedFormulaStatus = 'supported' | 'unsupported' | 'malformed';
+
+function hasUnsupportedExcelSyntax(source: string): boolean {
+  const unquoted = source.replace(/"(?:""|[^"])*"|'(?:''|[^'])*'/gu, ' ');
+  return /(?:\.:|:\.)/u.test(unquoted);
+}
+
+function classifyImportedFormula(
   source: string,
   tables: readonly WorkbookName[],
   sheetId: DocumentId,
   row: number,
   column: number,
-): boolean {
+): ImportedFormulaStatus {
   let expression;
   try {
     expression = parseFormula(source).expression;
-  } catch {
-    return true;
+  } catch (exception) {
+    return exception instanceof UnsupportedFormulaReference || hasUnsupportedExcelSyntax(source)
+      ? 'unsupported'
+      : 'malformed';
   }
   function structuredSupported(reference: Extract<ReturnType<typeof parseFormula>['expression'], { kind: 'structured' }>['reference']): boolean {
     if (reference.table) {
@@ -340,7 +349,7 @@ function formulaNeedsExternalCalculation(
         return false;
     }
   }
-  return visit(expression);
+  return visit(expression) ? 'unsupported' : 'supported';
 }
 
 function sharedFormulaText(master: string, dr: number, dc: number): string | undefined {
@@ -585,7 +594,7 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
       }
       continue;
     }
-    const isExternal = formulaNeedsExternalCalculation(source, tables, sheetId, record.row, record.column);
+    const isExternal = classifyImportedFormula(source, tables, sheetId, record.row, record.column) !== 'supported';
     if (isDynamicArray && isExternal) continue;
     const area = record.formula.ref
       ? parseArea(record.formula.ref)
@@ -666,6 +675,7 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
     let cache: CellCache | undefined;
     let content: CellDocument['content'];
     let requiresExternal = false;
+    let isMalformed = false;
     let importedRuns: readonly CellTextRun[] | undefined;
 
     if (record.formula) {
@@ -698,9 +708,16 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
         : { kind: 'formula', source };
       const isDynamicArray = record.formula.kind === 'array' && record.cm !== undefined && dynamicArrayCm.has(record.cm);
       const isSupportedCse = record.formula.kind === 'array' && cseAnchor !== undefined;
+      const formulaStatus = classifyImportedFormula(source, tables, sheetId, record.row, record.column);
       requiresExternal = requiresExternal || (record.formula.kind === 'array' && !isDynamicArray && !isSupportedCse) ||
-        formulaNeedsExternalCalculation(source, tables, sheetId, record.row, record.column);
+        formulaStatus === 'unsupported';
+      if (!requiresExternal && formulaStatus === 'malformed') {
+        isMalformed = true;
+      }
       cache = readCellCacheValue(record, shared, use1904, dateFormatted, report);
+      if (isMalformed && cache === undefined) {
+        cache = { kind: 'error', value: '#NAME?' };
+      }
     } else if (spillOwner !== undefined) {
       content = { kind: 'blank' };
       cache = readCellCacheValue(record, shared, use1904, dateFormatted, report, true);
@@ -752,9 +769,10 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
     }
     emittedCoords.add(coord);
     const multiCellCse = cseAnchor && cseAnchor.extent.rows * cseAnchor.extent.columns > 1 ? cseAnchor : undefined;
-    const ownedSpill = !requiresExternal && anchorSpill ? anchorSpill : multiCellCse;
+    const canOwnSpill = !requiresExternal && !isMalformed;
+    const ownedSpill = canOwnSpill && anchorSpill ? anchorSpill : multiCellCse;
     cells.push({
-      id: cseAnchor ? cseAnchor.id : (!requiresExternal && anchorSpill ? anchorSpill.id : makeId()),
+      id: cseAnchor ? cseAnchor.id : (canOwnSpill && anchorSpill ? anchorSpill.id : makeId()),
       row: record.row, column: record.column, content,
       ...(style ? { style } : {}),
       ...(richText ? { richText } : {}),
@@ -776,17 +794,6 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
       spillKind: 'formula',
     });
   }
-
-  const covered = (cell: { row: number; column: number }) => merges.some(area =>
-    cell.row >= area.row && cell.row < area.row + area.rows &&
-    cell.column >= area.column && cell.column < area.column + area.columns &&
-    !(cell.row === area.row && cell.column === area.column));
-  const kept = merges.length === 0 ? cells : cells.filter(cell => {
-    if (!covered(cell)) return true;
-    if (cell.content.kind === 'blank') return true;
-    report.add(exchangeCodes.mergedCells, 'Values stored in covered merge cells were discarded; the upper-left value is kept.');
-    return false;
-  });
 
   const freeze = readFreeze(raw, report);
   const rawAutoFilter = readSheetAutoFilter(raw, styles, report);
@@ -833,7 +840,7 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
   return {
     id: sheetId,
     name: sheetName,
-    cells: kept,
+    cells,
     rows: dimensions.rows,
     columns: dimensions.columns,
     ...(outlineSettings ? { outline: outlineSettings } : {}),

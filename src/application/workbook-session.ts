@@ -311,6 +311,22 @@ export class WorkbookSession {
             }),
           });
         }
+        {
+          const sheetsById = new Map(candidate.sheets.map(sheet => [sheet.id, sheet]));
+          for (const edit of command.edits) {
+            if (edit.content.kind === 'blank') continue;
+            const sheet = sheetsById.get(edit.target.sheetId);
+            if (!sheet || sheet.merges.length === 0) continue;
+            const isCovered = sheet.merges.some(m =>
+              edit.target.row >= m.row && edit.target.row < m.row + m.rows &&
+              edit.target.column >= m.column && edit.target.column < m.column + m.columns &&
+              !(edit.target.row === m.row && edit.target.column === m.column));
+            if (!isCovered) continue;
+            const prior = findReferencedCell(this.active, edit.target);
+            requireDocument(prior !== undefined && equalDto(prior.content, edit.content),
+              'Cannot put this cell in a merged range.');
+          }
+        }
         break;
       default:
         throw new DocumentError('Unsupported workbook command.');

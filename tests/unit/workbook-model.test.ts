@@ -53,7 +53,7 @@ describe('sparse workbook model', () => {
     expect(() => validateWorkbook(withCells([{ ...python, content: { ...python.content, source: 'é'.repeat(524_289) } }]))).toThrow(/1 MiB/);
   });
 
-  it('validates sheet metadata and rejects covering a populated cell with a merge', () => {
+  it('validates sheet metadata, allows covered merge values, and rejects Python cells in merges', () => {
     const state = {
       ...sheet, rows: [{ index: 5, size: 30, hidden: true }], columns: [{ index: 3, size: 50 }],
       filter: { row: 1, column: 3, rows: 2, columns: 2, criteria: [{ column: 4, allowed: ['', 'One'] }] },
@@ -62,7 +62,8 @@ describe('sparse workbook model', () => {
     };
     const validate = (changes: Partial<typeof state>) => validateWorkbook({ ...book, sheets: [{ ...state, ...changes }] });
     expect(() => validate({})).not.toThrow();
-    expect(() => validate({ cells: [cell(1)] })).toThrow(/merged range/);
+    expect(() => validate({ cells: [cell(1)] })).not.toThrow();
+    expect(() => validate({ cells: [{ ...cell(1), content: { kind: 'python', source: '1', blockId: 'py-covered' } }] })).toThrow(/merged range/);
     expect(() => validate({ merges: [...state.merges, ...state.merges] })).toThrow(/overlap/);
     expect(() => validate({ rows: [...state.rows, ...state.rows] })).toThrow(/dimension/);
     expect(() => validate({ frozenPanes: { rows: documentLimits.rows, columns: 0 } })).toThrow(/frozen panes/);

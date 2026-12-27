@@ -1170,7 +1170,7 @@ function validateSheets(document: WorkbookDocument, addId: (id: DocumentId) => v
         blocks.add(cell.content.blockId);
       }
       const merged = mergeRole(sheet.merges, cell);
-      requireDocument(!(merged && cell.content.kind === 'python') && (merged !== 2 || cell.content.kind === 'blank'),
+      requireDocument(!(merged && cell.content.kind === 'python'),
         'Cannot put this cell in a merged range.');
       requireDocument(cell.requiresExternalCalculation === undefined || cell.requiresExternalCalculation === false ||
         cell.requiresExternalCalculation === true && cell.content.kind === 'formula', 'External calculation requires a formula.');

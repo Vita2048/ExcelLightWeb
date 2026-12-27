@@ -20,7 +20,10 @@ export function fitDimensions(sheet: SheetDocument, axis: Axis, indexes: readonl
     const style = resolvedCellStyle(sheet, cell, cell);
     const value = cellDisplay(cell, showFormulas, separator, style?.numberFormat);
     if (!value) continue;
-    const merge = sheet.merges.find(merge => merge.row === cell.row && merge.column === cell.column);
+    const merge = sheet.merges.find(merge =>
+      cell.row >= merge.row && cell.row < merge.row + merge.rows &&
+      cell.column >= merge.column && cell.column < merge.column + merge.columns);
+    if (merge && (merge.row !== cell.row || merge.column !== cell.column)) continue;
     if (axis === 'column' && merge && merge.columns > 1) continue;
     const measured = cellFont(style, font, 1, defaultFont);
     context.font = measured.css;

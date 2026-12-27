@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { expect, it } from 'vitest';
+import { proposeMerge } from '../../src/application/alignment-commands';
 import { insertShape } from '../../src/application/drawing-commands';
 import { WorkbookSession } from '../../src/application/workbook-session';
 import { runNativeGeneration } from '../../src/calculation/native-generation';
@@ -180,16 +181,82 @@ it('resolves shared formulas by shifting relative references for each dependent 
   expect(cell(target, 3, 1)?.content).toEqual({ kind: 'formula', source: '=B3+1' });
 });
 
-it('keeps the merged anchor and reports covered values it discards', async () => {
+it('preserves values in covered merge cells without warning, matching Excel', async () => {
   const merged = worksheetXml('<row r="1"><c r="A1"><v>1</v></c><c r="B1"><v>2</v></c></row>' +
     '<row r="2"><c r="B2"/></row>').replace('</worksheet>',
     '<mergeCells count="1"><mergeCell ref="A1:B2"/></mergeCells></worksheet>');
   const { document, report } = await importXlsx(await simplePackage(merged));
   const target = document.sheets[0]!;
   expect(target.merges).toEqual([{ row: 1, column: 1, rows: 2, columns: 2 }]);
-  expect(target.cells.filter(entry => entry.row === 1).map(entry => entry.column)).toEqual([1]);
+  expect(target.cells.filter(entry => entry.row === 1).map(entry => entry.column)).toEqual([1, 2]);
   expect(cell(target, 1, 1)?.content).toEqual({ kind: 'number', value: 1 });
-  expect(report.has('merged-cells')).toBe(true);
+  expect(cell(target, 1, 2)?.content).toEqual({ kind: 'number', value: 2 });
+  expect(report.has('merged-cells')).toBe(false);
+});
+
+it('reveals covered merge cell value and format on unmerge and round-trips through XLSX export', async () => {
+  const stylesXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    '<numFmts count="1"><numFmt numFmtId="164" formatCode="yyyy-mm-dd"/></numFmts>' +
+    '<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>' +
+    '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>' +
+    '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
+    '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+    '<cellXfs count="2">' +
+    '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+    '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>' +
+    '</cellXfs></styleSheet>';
+  const sheet = worksheetXml(
+    '<row r="8"><c r="A8" t="str"><v>Reported</v></c><c r="B8" s="1"><v>46220</v></c></row>',
+  ).replace('</worksheet>', '<mergeCells count="1"><mergeCell ref="A8:E8"/></mergeCells></worksheet>');
+  const rels = '<?xml version="1.0" encoding="UTF-8"?>' +
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+    '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+    '</Relationships>';
+  const types = contentTypes.replace('</Types>',
+    '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>');
+  const pkg = await packageOf({
+    '[Content_Types].xml': types,
+    'xl/workbook.xml': workbookXml('<sheet name="Sales" sheetId="1" r:id="rId1"/>'),
+    'xl/_rels/workbook.xml.rels': rels,
+    'xl/styles.xml': stylesXml,
+    'xl/worksheets/sheet1.xml': sheet,
+  });
+
+  const { document, report } = await importXlsx(pkg);
+  expect(report.has('merged-cells')).toBe(false);
+  const importedSheet = document.sheets[0]!;
+  expect(importedSheet.merges).toEqual([{ row: 8, column: 1, rows: 1, columns: 5 }]);
+  expect(cell(importedSheet, 8, 1)?.content).toEqual({ kind: 'text', value: 'Reported' });
+  expect(cell(importedSheet, 8, 2)?.content).toEqual({ kind: 'number', value: 46220 });
+  expect(cell(importedSheet, 8, 2)?.style?.numberFormat).toBe('yyyy-mm-dd');
+
+  let nextId = 1;
+  const makeId = () => `unmerge-${nextId++}`;
+  const session = new WorkbookSession(document, { makeId });
+  const unmerge = proposeMerge(
+    session.capture(),
+    { sheetId: importedSheet.id, row: 8, column: 1, rows: 1, columns: 5 },
+    'unmerge',
+    makeId,
+  );
+  expect(unmerge.discards).toBe(false);
+  session.execute(unmerge.command);
+  const afterUnmerge = session.active.sheets[0]!;
+  expect(afterUnmerge.merges).toEqual([]);
+  expect(cell(afterUnmerge, 8, 1)?.content).toEqual({ kind: 'text', value: 'Reported' });
+  expect(cell(afterUnmerge, 8, 2)?.content).toEqual({ kind: 'number', value: 46220 });
+  expect(cell(afterUnmerge, 8, 2)?.style?.numberFormat).toBe('yyyy-mm-dd');
+
+  const exported = await writeXlsx(document);
+  const reimported = await importXlsx(exported.blob);
+  expect(reimported.report.has('merged-cells')).toBe(false);
+  const roundTripped = reimported.document.sheets[0]!;
+  expect(roundTripped.merges).toEqual([{ row: 8, column: 1, rows: 1, columns: 5 }]);
+  expect(cell(roundTripped, 8, 1)?.content).toEqual({ kind: 'text', value: 'Reported' });
+  expect(cell(roundTripped, 8, 2)?.content).toEqual({ kind: 'number', value: 46220 });
+  expect(cell(roundTripped, 8, 2)?.style?.numberFormat).toBe('yyyy-mm-dd');
 });
 
 it('reports every omitted workbook object family it can detect', async () => {
@@ -1058,4 +1125,47 @@ it('resolves valid ../customXml relationships from workbook.xml.rels while rejec
       '</Relationships>',
   };
   await expect(importXlsx(await packageOf(traversalParts))).rejects.toThrow('XLSX sheet target is not allowed.');
+});
+
+it('differentiates malformed formulas from valid-but-unsupported Excel formulas on import and recalculation', async () => {
+  const malformedSource = 'XLOOKUP(C2, Products!$A$2:$A$61, Products!$D$2:$D$61) — no column counting, exact match by default';
+  const malformedSheet = worksheetXml(
+    '<row r="1">' +
+    '<c r="A1"><f>1+2</f><v>3</v></c>' +
+    `<c r="B1"><f>${malformedSource}</f><v /></c>` +
+    '</row>',
+  );
+  const malformedImport = await importXlsx(await simplePackage(malformedSheet));
+  expect(malformedImport.report.has('unsupported-formulas')).toBe(false);
+  expect(malformedImport.report.has('malformed-formulas')).toBe(false);
+  expect(malformedImport.report.issues).toEqual([]);
+  const malformedCell = cell(malformedImport.document.sheets[0]!, 1, 2)!;
+  expect(malformedCell.requiresExternalCalculation).toBeUndefined();
+  expect(malformedCell.content).toEqual({ kind: 'formula', source: '=' + malformedSource });
+  expect(malformedCell.cache).toEqual({ kind: 'error', value: '#NAME?' });
+
+  const recalculated = runNativeGeneration(malformedImport.document, 'workbook');
+  expect(recalculated.updates.find(u => u.target.row === 1 && u.target.column === 2)?.cache)
+    .toEqual({ kind: 'error', value: '#NAME?' });
+
+  const unsupportedSheet = worksheetXml(
+    '<row r="1">' +
+    '<c r="A1"><f>[1]Sheet1!A1</f><v>99</v></c>' +
+    '<c r="B1"><f>SUM(A1.:.A10)</f><v>10</v></c>' +
+    '<c r="C1"><f>UNKNOWN_FN(1)</f><v>7</v></c>' +
+    '<c r="D1"><f>Sheet1:Sheet2!A1</f><v>5</v></c>' +
+    '</row>',
+  );
+  const unsupportedImport = await importXlsx(await simplePackage(unsupportedSheet));
+  expect(unsupportedImport.report.has('unsupported-formulas')).toBe(true);
+  expect(unsupportedImport.report.has('malformed-formulas')).toBe(false);
+  const unsupportedTarget = unsupportedImport.document.sheets[0]!;
+  expect(cell(unsupportedTarget, 1, 1)?.requiresExternalCalculation).toBe(true);
+  expect(cell(unsupportedTarget, 1, 1)?.cache).toEqual({ kind: 'number', value: 99 });
+  expect(cell(unsupportedTarget, 1, 2)?.requiresExternalCalculation).toBe(true);
+  expect(cell(unsupportedTarget, 1, 2)?.cache).toEqual({ kind: 'number', value: 10 });
+  expect(cell(unsupportedTarget, 1, 3)?.requiresExternalCalculation).toBe(true);
+  expect(cell(unsupportedTarget, 1, 3)?.cache).toEqual({ kind: 'number', value: 7 });
+  expect(cell(unsupportedTarget, 1, 4)?.requiresExternalCalculation).toBe(true);
+  expect(cell(unsupportedTarget, 1, 4)?.cache).toEqual({ kind: 'number', value: 5 });
 });

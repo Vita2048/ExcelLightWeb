@@ -741,7 +741,9 @@ export function evaluateNative(inputs: ReturnType<typeof indexNativeInputs>, gra
       }
     } else if (!expression) {
       diagnostics.set(cell.id, 'Malformed formula');
-      const errCache = error('#VALUE!');
+      const errCache = !isSyntheticCf && cell.cache?.kind === 'error' && cell.cache.value === '#NAME?'
+        ? cell.cache
+        : error('#VALUE!');
       if (cseExtent && cseExtent.rows * cseExtent.columns > 1) {
         ({ cache, spill } = materializeCseResult(sheet, cell, cseExtent.rows, cseExtent.columns, 1, 1, () => errCache));
       } else {
