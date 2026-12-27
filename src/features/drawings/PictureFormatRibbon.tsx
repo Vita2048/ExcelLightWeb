@@ -10,6 +10,7 @@ import type {
 } from '../../core/drawing';
 import type { DrawingReorderAction, PictureStylePatch } from '../../application/drawing-commands';
 import { ColorPalette, ColorPickerDialog, ribbonColors, standards } from '../formatting/ColorControl';
+import { RibbonLargeSplitButton } from '../shell/RibbonControls';
 import { positionRibbonPopup, RibbonFlyout } from '../shell/RibbonFlyout';
 import { dashArrayFor } from '../charts/chart-chrome';
 import {
@@ -1223,44 +1224,37 @@ export function PictureFormatRibbon({
 
       <fieldset>
         <legend>Size</legend>
-        <div className="ribbon-stack outline-split-stack">
-          <button
-            type="button"
-            className={'ribbon-command outline-split-primary' + (cropMode ? ' active' : '')}
-            aria-label="Crop"
-            aria-pressed={cropMode}
-            title="Crop"
-            onClick={onToggleCrop}
-          >
-            <CropIcon />
-          </button>
-          <RibbonFlyout
-            label="Crop options"
-            caption={<span>Crop</span>}
-            preserveFocus
-            items={[
-              { label: 'Crop', iconNode: <CropSmallIcon kind="crop" />, select: onToggleCrop },
-              {
-                label: 'Aspect Ratio',
-                children: [
-                  { group: 'Square', label: '1:1', select: () => applyCropAspectRatio(1, 1) },
-                  { group: 'Portrait', label: '2:3', select: () => applyCropAspectRatio(2, 3) },
-                  { group: 'Portrait', label: '3:4', select: () => applyCropAspectRatio(3, 4) },
-                  { group: 'Portrait', label: '3:5', select: () => applyCropAspectRatio(3, 5) },
-                  { group: 'Portrait', label: '4:5', select: () => applyCropAspectRatio(4, 5) },
-                  { group: 'Landscape', label: '3:2', select: () => applyCropAspectRatio(3, 2) },
-                  { group: 'Landscape', label: '4:3', select: () => applyCropAspectRatio(4, 3) },
-                  { group: 'Landscape', label: '5:3', select: () => applyCropAspectRatio(5, 3) },
-                  { group: 'Landscape', label: '5:4', select: () => applyCropAspectRatio(5, 4) },
-                  { group: 'Landscape', label: '16:9', select: () => applyCropAspectRatio(16, 9) },
-                  { group: 'Landscape', label: '16:10', select: () => applyCropAspectRatio(16, 10) },
-                ],
-              },
-              { label: 'Fill', divider: true, iconNode: <CropSmallIcon kind="fill" />, select: applyCropFill },
-              { label: 'Fit', iconNode: <CropSmallIcon kind="fit" />, select: applyCropFit },
-            ]}
-          />
-        </div>
+        <RibbonLargeSplitButton
+          primaryLabel="Crop"
+          primaryTitle="Crop"
+          iconNode={<CropIcon />}
+          pressed={cropMode}
+          onPrimaryClick={onToggleCrop}
+          menuLabel="Crop options"
+          caption="Crop"
+          preserveFocus
+          items={[
+            { label: 'Crop', iconNode: <CropSmallIcon kind="crop" />, select: onToggleCrop },
+            {
+              label: 'Aspect Ratio',
+              children: [
+                { group: 'Square', label: '1:1', select: () => applyCropAspectRatio(1, 1) },
+                { group: 'Portrait', label: '2:3', select: () => applyCropAspectRatio(2, 3) },
+                { group: 'Portrait', label: '3:4', select: () => applyCropAspectRatio(3, 4) },
+                { group: 'Portrait', label: '3:5', select: () => applyCropAspectRatio(3, 5) },
+                { group: 'Portrait', label: '4:5', select: () => applyCropAspectRatio(4, 5) },
+                { group: 'Landscape', label: '3:2', select: () => applyCropAspectRatio(3, 2) },
+                { group: 'Landscape', label: '4:3', select: () => applyCropAspectRatio(4, 3) },
+                { group: 'Landscape', label: '5:3', select: () => applyCropAspectRatio(5, 3) },
+                { group: 'Landscape', label: '5:4', select: () => applyCropAspectRatio(5, 4) },
+                { group: 'Landscape', label: '16:9', select: () => applyCropAspectRatio(16, 9) },
+                { group: 'Landscape', label: '16:10', select: () => applyCropAspectRatio(16, 10) },
+              ],
+            },
+            { label: 'Fill', divider: true, iconNode: <CropSmallIcon kind="fill" />, select: applyCropFill },
+            { label: 'Fit', iconNode: <CropSmallIcon kind="fit" />, select: applyCropFit },
+          ]}
+        />
         <div className="ribbon-stack chart-format-size">
           <label>
             <span>Height:</span>

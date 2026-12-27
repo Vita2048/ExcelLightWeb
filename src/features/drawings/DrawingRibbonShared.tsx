@@ -10,6 +10,7 @@ import {
 } from '../../core/drawing';
 import type { ConnectorArrowHead } from '../../core/shape-geometry';
 import type { DrawingReorderAction } from '../../application/drawing-commands';
+import { RibbonLargeSplitButton } from '../shell/RibbonControls';
 import { positionRibbonPopup, RibbonFlyout } from '../shell/RibbonFlyout';
 import {
   BringForwardIcon,
@@ -468,46 +469,32 @@ export function DrawingArrangeGroup({
   return (
     <fieldset>
       <legend>Arrange</legend>
-      <div className="ribbon-stack outline-split-stack">
-        <button
-          type="button"
-          className="ribbon-command outline-split-primary"
-          aria-label="Bring Forward"
-          title="Bring Forward"
-          onClick={() => onReorder('bringForward')}
-        >
-          <BringForwardIcon size={28} />
-        </button>
-        <RibbonFlyout
-          label="Bring Forward options"
-          caption={<>Bring<br />Forward</>}
-          preserveFocus
-          items={[
-            { label: 'Bring Forward', iconNode: <BringForwardIcon size={20} />, select: () => onReorder('bringForward') },
-            { label: 'Bring to Front', iconNode: <BringToFrontIcon size={20} />, select: () => onReorder('bringToFront') },
-          ]}
-        />
-      </div>
-      <div className="ribbon-stack outline-split-stack">
-        <button
-          type="button"
-          className="ribbon-command outline-split-primary"
-          aria-label="Send Backward"
-          title="Send Backward"
-          onClick={() => onReorder('sendBackward')}
-        >
-          <SendBackwardIcon size={28} />
-        </button>
-        <RibbonFlyout
-          label="Send Backward options"
-          caption={<>Send<br />Backward</>}
-          preserveFocus
-          items={[
-            { label: 'Send Backward', iconNode: <SendBackwardIcon size={20} />, select: () => onReorder('sendBackward') },
-            { label: 'Send to Back', iconNode: <SendToBackIcon size={20} />, select: () => onReorder('sendToBack') },
-          ]}
-        />
-      </div>
+      <RibbonLargeSplitButton
+        primaryLabel="Bring Forward"
+        primaryTitle="Bring Forward"
+        iconNode={<BringForwardIcon size={28} />}
+        onPrimaryClick={() => onReorder('bringForward')}
+        menuLabel="Bring Forward options"
+        captionLines={['Bring', 'Forward']}
+        preserveFocus
+        items={[
+          { label: 'Bring Forward', iconNode: <BringForwardIcon size={20} />, select: () => onReorder('bringForward') },
+          { label: 'Bring to Front', iconNode: <BringToFrontIcon size={20} />, select: () => onReorder('bringToFront') },
+        ]}
+      />
+      <RibbonLargeSplitButton
+        primaryLabel="Send Backward"
+        primaryTitle="Send Backward"
+        iconNode={<SendBackwardIcon size={28} />}
+        onPrimaryClick={() => onReorder('sendBackward')}
+        menuLabel="Send Backward options"
+        captionLines={['Send', 'Backward']}
+        preserveFocus
+        items={[
+          { label: 'Send Backward', iconNode: <SendBackwardIcon size={20} />, select: () => onReorder('sendBackward') },
+          { label: 'Send to Back', iconNode: <SendToBackIcon size={20} />, select: () => onReorder('sendToBack') },
+        ]}
+      />
       <button
         type="button"
         className={'ribbon-command ribbon-large' + (selectionPaneOpen ? ' active' : '')}

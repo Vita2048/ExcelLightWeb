@@ -4,6 +4,7 @@ import type { ChartDocument, ChartLineDash, ChartPlacement } from '../../core/ch
 import type { ChartReorderAction, ChartUpdatePatch } from '../../application/chart-commands';
 import type { ResolvedChartData } from '../../charts/chart-data';
 import { ColorPalette, ColorPickerDialog, ribbonColors, standards } from '../formatting/ColorControl';
+import { RibbonLargeSplitButton } from '../shell/RibbonControls';
 import { positionRibbonPopup, RibbonFlyout } from '../shell/RibbonFlyout';
 import {
   dashArrayFor,
@@ -613,21 +614,25 @@ export function ChartFormatRibbon({
 
       <fieldset>
         <legend>Arrange</legend>
-        <RibbonFlyout
-          label="Bring Forward"
-          caption={<>Bring<br />Forward</>}
-          iconNode={<BringForwardIcon />}
-          large
+        <RibbonLargeSplitButton
+          primaryLabel="Bring Forward"
+          primaryTitle="Bring Forward"
+          iconNode={<BringForwardIcon size={28} />}
+          onPrimaryClick={() => onReorderChart('bringForward')}
+          menuLabel="Bring Forward options"
+          captionLines={['Bring', 'Forward']}
           items={[
             { label: 'Bring Forward', iconNode: <BringForwardIcon size={20} />, select: () => onReorderChart('bringForward') },
             { label: 'Bring to Front', iconNode: <BringToFrontIcon size={20} />, select: () => onReorderChart('bringToFront') },
           ]}
         />
-        <RibbonFlyout
-          label="Send Backward"
-          caption={<>Send<br />Backward</>}
-          iconNode={<SendBackwardIcon />}
-          large
+        <RibbonLargeSplitButton
+          primaryLabel="Send Backward"
+          primaryTitle="Send Backward"
+          iconNode={<SendBackwardIcon size={28} />}
+          onPrimaryClick={() => onReorderChart('sendBackward')}
+          menuLabel="Send Backward options"
+          captionLines={['Send', 'Backward']}
           items={[
             { label: 'Send Backward', iconNode: <SendBackwardIcon size={20} />, select: () => onReorderChart('sendBackward') },
             { label: 'Send to Back', iconNode: <SendToBackIcon size={20} />, select: () => onReorderChart('sendToBack') },

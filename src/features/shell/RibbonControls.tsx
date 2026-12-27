@@ -41,7 +41,8 @@ export function RibbonGroup({
 export interface RibbonLargeSplitButtonProps {
   readonly primaryLabel: string;
   readonly primaryTitle?: string;
-  readonly icon: string;
+  readonly icon?: string;
+  readonly iconNode?: ReactNode;
   readonly iconSize?: number;
   readonly pressed?: boolean;
   readonly onPrimaryClick: () => void;
@@ -49,12 +50,14 @@ export interface RibbonLargeSplitButtonProps {
   readonly caption?: ReactNode;
   readonly captionLines?: readonly [string, string];
   readonly items: readonly RibbonItem[] | (() => readonly RibbonItem[]);
+  readonly preserveFocus?: boolean;
 }
 
 export function RibbonLargeSplitButton({
   primaryLabel,
   primaryTitle,
   icon,
+  iconNode,
   iconSize = 28,
   pressed,
   onPrimaryClick,
@@ -62,6 +65,7 @@ export function RibbonLargeSplitButton({
   caption,
   captionLines,
   items,
+  preserveFocus,
 }: RibbonLargeSplitButtonProps) {
   return (
     <div className={'ribbon-stack ribbon-split-large' + (pressed ? ' active' : '')}>
@@ -73,13 +77,14 @@ export function RibbonLargeSplitButton({
         title={primaryTitle ?? primaryLabel}
         onClick={onPrimaryClick}
       >
-        <RibbonGlyph name={icon} size={iconSize} />
+        {iconNode ?? (icon ? <RibbonGlyph name={icon} size={iconSize} /> : null)}
       </button>
       <RibbonFlyout
         label={menuLabel}
         {...(caption !== undefined && { caption })}
         {...(captionLines !== undefined && { captionLines })}
         items={items}
+        {...(preserveFocus !== undefined && { preserveFocus })}
       />
     </div>
   );
