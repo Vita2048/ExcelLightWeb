@@ -1935,7 +1935,7 @@ function readDimensions(root: Record<string, unknown>, key: string): readonly Ax
     const obj = requireObject(item, key);
     rejectUnknown(obj, 'index', 'size', 'hidden', 'style', 'outlineLevel', 'collapsed');
     const size = Object.hasOwn(obj, 'size') ? requireFinite(obj.size, 'size') : undefined;
-    const style = Object.hasOwn(obj, 'style') && obj.style !== null ? readStyle(requireObject(obj.style, 'style')) : undefined;
+    const style = Object.hasOwn(obj, 'style') && obj.style !== null ? readStyle(requireObject(obj.style, 'style'), true) : undefined;
     const outlineLevel = Object.hasOwn(obj, 'outlineLevel') ? requireInt(obj.outlineLevel, 'outlineLevel') : undefined;
     const collapsed = Object.hasOwn(obj, 'collapsed') ? requireBool(obj.collapsed, 'collapsed') : false;
     return {

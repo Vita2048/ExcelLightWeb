@@ -4,7 +4,7 @@ import { proposeMerge } from '../../src/application/alignment-commands';
 import { insertShape } from '../../src/application/drawing-commands';
 import { WorkbookSession } from '../../src/application/workbook-session';
 import { runNativeGeneration } from '../../src/calculation/native-generation';
-import { findCell, newWorkbook, type SheetDocument } from '../../src/core/workbook';
+import { findCell, newWorkbook, resolvedCellStyle, type SheetDocument } from '../../src/core/workbook';
 import { loadNativePackage, saveNativePackage } from '../../src/persistence/native';
 import { readProbeParts, writeProbeParts } from '../../src/persistence/bounded-zip';
 import { importXlsx, writeXlsx } from '../../src/persistence/xlsx';
@@ -1168,4 +1168,184 @@ it('differentiates malformed formulas from valid-but-unsupported Excel formulas 
   expect(cell(unsupportedTarget, 1, 3)?.cache).toEqual({ kind: 'number', value: 7 });
   expect(cell(unsupportedTarget, 1, 4)?.requiresExternalCalculation).toBe(true);
   expect(cell(unsupportedTarget, 1, 4)?.cache).toEqual({ kind: 'number', value: 5 });
+});
+
+it('preserves explicit Normal row and cell overrides over styled columns when fontId=0 has literal FF000000', async () => {
+  const stylesXml = '<?xml version="1.0" encoding="utf-8" standalone="yes"?>' +
+    '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    '<fonts count="2">' +
+    '<font><sz val="11"/><color rgb="FF000000"/><name val="Calibri"/></font>' +
+    '<font><b/><sz val="11"/><color rgb="FFFF0000"/><name val="Calibri"/></font>' +
+    '</fonts>' +
+    '<fills count="3">' +
+    '<fill><patternFill patternType="none"/></fill>' +
+    '<fill><patternFill patternType="gray125"/></fill>' +
+    '<fill><patternFill patternType="solid"><fgColor rgb="FF00FFFF"/></patternFill></fill>' +
+    '</fills>' +
+    '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
+    '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+    '<cellXfs count="2">' +
+    '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+    '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>' +
+    '</cellXfs>' +
+    '</styleSheet>';
+  const sheetXml = '<?xml version="1.0" encoding="utf-8" standalone="yes"?>' +
+    '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    '<cols>' +
+    '<col min="1" max="3" width="9.140625" style="1" customWidth="1"/>' +
+    '<col min="4" max="6" width="5.710625" style="0" customWidth="1"/>' +
+    '<col min="7" max="10" width="9.140625" style="1" customWidth="1"/>' +
+    '</cols>' +
+    '<sheetData>' +
+    '<row r="1"><c r="A1" s="1" t="inlineStr"><is><t>Test</t></is></c><c r="B1" s="1" t="inlineStr"><is><t>Case</t></is></c></row>' +
+    '<row r="2"><c r="A2" s="0" t="inlineStr"><is><t>Default</t></is></c></row>' +
+    '<row r="4" ht="20" customHeight="1" s="0" customFormat="1"/>' +
+    '<row r="5" ht="20" customHeight="1" s="0" customFormat="1"/>' +
+    '<row r="6" ht="20" customHeight="1" s="0" customFormat="1"/>' +
+    '</sheetData>' +
+    '</worksheet>';
+  const rels = '<?xml version="1.0" encoding="UTF-8"?>' +
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+    '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+    '</Relationships>';
+  const types = contentTypes.replace('</Types>',
+    '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>');
+  const { document } = await importXlsx(await packageOf({
+    '[Content_Types].xml': types,
+    'xl/workbook.xml': workbookXml('<sheet name="Sheet1" sheetId="1" r:id="rId1"/>'),
+    'xl/_rels/workbook.xml.rels': rels,
+    'xl/styles.xml': stylesXml,
+    'xl/worksheets/sheet1.xml': sheetXml,
+  }));
+  const imported = document.sheets[0]!;
+  expect(cell(imported, 2, 1)?.style).toEqual({});
+  expect(resolvedCellStyle(imported, { row: 2, column: 1 }, cell(imported, 2, 1))).toEqual({});
+  for (const r of [4, 5, 6]) {
+    expect(imported.rows.find(entry => entry.index === r)?.style).toEqual({});
+    expect(resolvedCellStyle(imported, { row: r, column: 1 })).toEqual({});
+    expect(resolvedCellStyle(imported, { row: r, column: 7 })).toEqual({});
+  }
+  for (const c of [1, 2, 3, 7, 8, 9, 10]) {
+    expect(imported.columns.find(entry => entry.index === c)?.style).toMatchObject({
+      fillRgb: '00FFFF',
+      textRgb: 'FF0000',
+    });
+  }
+  const saved = await saveNativePackage(document);
+  expect(await loadNativePackage(saved)).toEqual(document);
+});
+
+it('auto-sizes rows without explicit ht for larger rich-text/cell fonts and multi-line text while preserving explicit ht', async () => {
+  const stylesXml = '<?xml version="1.0" encoding="utf-8" standalone="yes"?>' +
+    '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    '<fonts count="3">' +
+    '<font><sz val="11"/><color rgb="FF000000"/><name val="Calibri"/></font>' +
+    '<font><sz val="25"/><color rgb="FF000000"/><name val="Calibri"/></font>' +
+    '<font><sz val="15"/><color rgb="FF000000"/><name val="Calibri"/></font>' +
+    '</fonts>' +
+    '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>' +
+    '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
+    '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+    '<cellXfs count="3">' +
+    '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+    '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>' +
+    '<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/>' +
+    '</cellXfs>' +
+    '</styleSheet>';
+  const sharedStringsXml = '<?xml version="1.0" encoding="utf-8"?>' +
+    '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    '<si><r><rPr><sz val="11"/><color rgb="FF0000FF"/><rFont val="Calibri"/></rPr><t>Small</t></r></si>' +
+    '<si><r><rPr><sz val="25"/><color rgb="FF000000"/><rFont val="Arial"/></rPr><t>Major scheme</t></r></si>' +
+    '<si><t>Line 1\nLine 2</t></si>' +
+    '</sst>';
+  const sheetXml = '<?xml version="1.0" encoding="utf-8" standalone="yes"?>' +
+    '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    '<sheetFormatPr defaultRowHeight="15"/>' +
+    '<sheetData>' +
+    '<row r="1"><c r="A1" s="0" t="s"><v>0</v></c></row>' +
+    '<row r="6"><c r="A6" s="1" t="s"><v>1</v></c></row>' +
+    '<row r="7" ht="20" customHeight="1"><c r="A7" s="1" t="s"><v>1</v></c></row>' +
+    '<row r="8"><c r="A8" s="0" t="s"><v>2</v></c></row>' +
+    '<row r="9"><c r="A9" s="2" t="s"><v>0</v></c></row>' +
+    '</sheetData>' +
+    '</worksheet>';
+  const rels = '<?xml version="1.0" encoding="UTF-8"?>' +
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+    '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+    '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>' +
+    '</Relationships>';
+  const types = contentTypes.replace('</Types>',
+    '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
+    '<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/></Types>');
+  const { document } = await importXlsx(await packageOf({
+    '[Content_Types].xml': types,
+    'xl/workbook.xml': workbookXml('<sheet name="Sheet1" sheetId="1" r:id="rId1"/>'),
+    'xl/_rels/workbook.xml.rels': rels,
+    'xl/styles.xml': stylesXml,
+    'xl/sharedStrings.xml': sharedStringsXml,
+    'xl/worksheets/sheet1.xml': sheetXml,
+  }));
+  const imported = document.sheets[0]!;
+  expect(imported.rows.find(r => r.index === 1)).toBeUndefined();
+  expect(imported.rows.find(r => r.index === 6)?.size).toBe(44);
+  expect(imported.rows.find(r => r.index === 7)?.size).toBeCloseTo(20 / 0.75, 5);
+  expect(imported.rows.find(r => r.index === 8)?.size).toBeGreaterThan(26);
+  expect(imported.rows.find(r => r.index === 9)?.size).toBe(26);
+
+  const saved = await saveNativePackage(document);
+  expect(await loadNativePackage(saved)).toEqual(document);
+  const exported = await writeXlsx(document);
+  const reimported = await importXlsx(exported.blob);
+  expect(reimported.document.sheets[0]!.rows.find(r => r.index === 6)?.size).toBe(44);
+  expect(reimported.document.sheets[0]!.rows.find(r => r.index === 9)?.size).toBe(26);
+});
+
+it('imports workbook default font from fontId=0 (defaulting to Calibri) and round-trips through native and XLSX', async () => {
+  const stylesXml = '<?xml version="1.0" encoding="utf-8" standalone="yes"?>' +
+    '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    '<fonts count="2">' +
+    '<font><sz val="11"/><color theme="1"/><name val="Calibri"/></font>' +
+    '<font><sz val="11"/><color theme="1"/><name val="Stencil"/></font>' +
+    '</fonts>' +
+    '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>' +
+    '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
+    '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+    '<cellXfs count="2">' +
+    '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+    '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>' +
+    '</cellXfs>' +
+    '</styleSheet>';
+  const sheetXml = worksheetXml('<row r="1"><c r="A1" s="0" t="inlineStr"><is><t>Default</t></is></c>' +
+    '<c r="B1" s="1" t="inlineStr"><is><t>Stencil</t></is></c></row>');
+  const rels = '<?xml version="1.0" encoding="UTF-8"?>' +
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+    '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+    '</Relationships>';
+  const types = contentTypes.replace('</Types>',
+    '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>');
+  const { document } = await importXlsx(await packageOf({
+    '[Content_Types].xml': types,
+    'xl/workbook.xml': workbookXml('<sheet name="Sheet1" sheetId="1" r:id="rId1"/>'),
+    'xl/_rels/workbook.xml.rels': rels,
+    'xl/styles.xml': stylesXml,
+    'xl/worksheets/sheet1.xml': sheetXml,
+  }));
+  expect(document.defaultFontFamily).toBe('Calibri');
+  expect(document.defaultFontSize).toBe(11);
+  expect(cell(document.sheets[0]!, 1, 2)?.style?.fontFamily).toBe('Stencil');
+
+  const saved = await saveNativePackage(document);
+  expect(await loadNativePackage(saved)).toEqual(document);
+  const exported = await writeXlsx(document);
+  const reimported = await importXlsx(exported.blob);
+  expect(reimported.document.defaultFontFamily).toBe('Calibri');
+  expect(reimported.document.defaultFontSize).toBe(11);
+  expect(cell(reimported.document.sheets[0]!, 1, 2)?.style?.fontFamily).toBe('Stencil');
+
+  const noStyles = await importXlsx(await simplePackage(worksheetXml('<row r="1"><c r="A1"><v>1</v></c></row>')));
+  expect(noStyles.document.defaultFontFamily).toBe('Calibri');
+  expect(noStyles.document.defaultFontSize).toBe(11);
 });

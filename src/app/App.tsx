@@ -7665,7 +7665,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onOpenPageSetup: tab => {
       setPageSetupDialog({ tab });
     },
-    onFocusGrid: scheduleFocusGrid,
+    onFocusGrid: focusGrid,
     onApplyTheme: theme => {
       if (!python.barrier()) return;
       try {

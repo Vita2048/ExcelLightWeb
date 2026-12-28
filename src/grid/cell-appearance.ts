@@ -40,11 +40,20 @@ export function drawCellText(context: CanvasRenderingContext2D, text: string, st
   const thickness = Math.max(1, size / 15);
   if (style.strikethrough) context.fillRect(start, y + shift - size * .05, width, thickness);
   if (!style.underline) return;
+  const stroke = Math.max(1, Math.round(thickness));
   const double = style.doubleUnderline || style.underlineKind === 'doubleAccounting';
-  const belowText = y + shift + Math.max(size * .3, metrics.actualBoundingBoxDescent + thickness);
-  const underline = Math.min(bottom - thickness, belowText + (style.underlineKind ? size * .14 : 0));
-  context.fillRect(start, underline, width, thickness);
-  if (double) context.fillRect(start, underline - 2 * thickness, width, thickness);
+  const belowText = y + shift + Math.max(size * .3, metrics.actualBoundingBoxDescent + stroke);
+  const firstY = Math.round(belowText + (style.underlineKind ? size * .14 : 0));
+  if (double) {
+    const step = Math.max(2, stroke * 2);
+    const lowerY = Math.min(Math.floor(bottom - stroke), firstY + step);
+    const upperY = lowerY - step;
+    context.fillRect(start, upperY, width, stroke);
+    context.fillRect(start, lowerY, width, stroke);
+  } else {
+    const underlineY = Math.min(Math.floor(bottom - stroke), firstY);
+    context.fillRect(start, underlineY, width, stroke);
+  }
 }
 
 interface TextBox { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
@@ -86,10 +95,18 @@ export function drawAlignedText(ctx: CanvasRenderingContext2D, text: string, sty
   if (!stacked && !angle && !wrap && !style?.shrinkToFit && !style?.underline && !style?.strikethrough &&
       align !== 'fill' && align !== 'distributed' && align !== 'justify' &&
       vertical !== 'distributed' && vertical !== 'justify' && !text.includes('\n') && !text.includes('\r')) {
-    const extra = Math.max(0, height - baseHeight);
-    const start = top + (vertical === 'top' ? 0 : vertical === 'center' ? extra / 2 : extra);
     ctx.textAlign = horizontal;
-    ctx.fillText(text, x, start + baseHeight / 2 + normal.shift);
+    if (vertical === 'bottom') {
+      const baselineY = box.y + box.height - Math.round(normal.size * 0.27) - 1 * scale + normal.shift;
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillText(text, x, baselineY);
+      ctx.textBaseline = 'middle';
+    } else {
+      const start = baseHeight > height && vertical !== 'top'
+        ? box.y + (box.height - baseHeight) / 2
+        : top + (vertical === 'top' ? 0 : (height - baseHeight) / 2);
+      ctx.fillText(text, x, start + baseHeight / 2 + normal.shift);
+    }
     return;
   }
   const measure = (value: string) => ctx.measureText(value).width;
@@ -106,6 +123,9 @@ export function drawAlignedText(ctx: CanvasRenderingContext2D, text: string, sty
   const lineHeight = baseHeight * shrink;
   const textHeight = lineHeight * lines.length;
   const verticalOrigin = (size: number) => {
+    if (size > height && vertical !== 'top' && vertical !== 'justify') {
+      return box.y + (box.height - size) / 2;
+    }
     const extra = Math.max(0, height - size);
     return top + (vertical === 'top' || vertical === 'justify' ? 0 :
       vertical === 'center' || vertical === 'distributed' ? extra / 2 : extra);
@@ -156,16 +176,17 @@ export function drawAlignedText(ctx: CanvasRenderingContext2D, text: string, sty
   const gap = vertical === 'distributed' ? extra / lines.length :
     vertical === 'justify' && lines.length > 1 ? extra / (lines.length - 1) : 0;
   const start = vertical === 'distributed' ? top + gap / 2 : verticalOrigin(textHeight);
+  const underlineBottom = box.y + box.height - 1;
   lines.forEach((line, index) => {
     const baseline = start + (lineHeight + gap) * index + lineHeight / 2;
     if (align === 'fill' && line) {
       const count = Math.max(1, Math.min(Math.floor(width / (measure(line) || 1)), Math.floor(32768 / line.length)));
-      drawCellText(ctx, line.repeat(count), style, fallback, scale, left, baseline, 'left', bottom, defaultFont);
+      drawCellText(ctx, line.repeat(count), style, fallback, scale, left, baseline, 'left', underlineBottom, defaultFont);
       return;
     }
     if ((align === 'distributed' || align === 'justify' && (style?.justifyLastLine || index < lines.length - 1)) &&
         drawSpaced(line, width, left, baseline, align === 'distributed')) return;
-    drawCellText(ctx, line, style, fallback, fontScale, x, baseline, horizontal, bottom, defaultFont);
+    drawCellText(ctx, line, style, fallback, fontScale, x, baseline, horizontal, underlineBottom, defaultFont);
   });
 
   function drawSpaced(line: string, area: number, start: number, baseline: number, distribute: boolean) {
@@ -403,16 +424,20 @@ function paintRichLine(
         ctx.fillRect(cursorX, segY - seg.font.size * 0.3, seg.width, thickness);
       }
       if (seg.style.underline) {
+        const stroke = Math.max(1, Math.round(thickness));
         const double = seg.style.doubleUnderline || seg.style.underlineKind === 'doubleAccounting';
         const metrics = ctx.measureText(seg.text);
-        const descent = Math.max(seg.font.size * 0.14, metrics.actualBoundingBoxDescent + thickness);
-        const underlineY = Math.min(
-          bottomLimit - thickness,
-          segY + descent + (seg.style.underlineKind ? seg.font.size * 0.14 : 0),
-        );
-        ctx.fillRect(cursorX, underlineY, seg.width, thickness);
+        const descent = Math.max(seg.font.size * 0.14, metrics.actualBoundingBoxDescent + stroke);
+        const firstY = Math.round(segY + descent + (seg.style.underlineKind ? seg.font.size * 0.14 : 0));
         if (double) {
-          ctx.fillRect(cursorX, underlineY - 2 * thickness, seg.width, thickness);
+          const step = Math.max(2, stroke * 2);
+          const lowerY = Math.min(Math.floor(bottomLimit - stroke), firstY + step);
+          const upperY = lowerY - step;
+          ctx.fillRect(cursorX, upperY, seg.width, stroke);
+          ctx.fillRect(cursorX, lowerY, seg.width, stroke);
+        } else {
+          const underlineY = Math.min(Math.floor(bottomLimit - stroke), firstY);
+          ctx.fillRect(cursorX, underlineY, seg.width, stroke);
         }
       }
     }
@@ -498,6 +523,9 @@ function drawRichAlignedText(
   const finalHeight = lines.reduce((sum, l) => sum + l.height, 0);
   const finalMaxWidth = lines.reduce((m, l) => Math.max(m, l.width), 0);
   const verticalOrigin = (size: number) => {
+    if (size > height && vertical !== 'top' && vertical !== 'justify') {
+      return box.y + (box.height - size) / 2;
+    }
     const extra = Math.max(0, height - size);
     return top + (vertical === 'top' || vertical === 'justify' ? 0 :
       vertical === 'center' || vertical === 'distributed' ? extra / 2 : extra);
@@ -533,7 +561,7 @@ function drawRichAlignedText(
           : horizontal === 'center'
             ? left + (width - line.width) / 2
             : left;
-    paintRichLine(ctx, line, startX, lineTop, bottom);
+    paintRichLine(ctx, line, startX, lineTop, box.y + box.height - 1);
     lineTop += line.height + gap;
   }
   ctx.restore();

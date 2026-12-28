@@ -212,3 +212,77 @@ it('resolves xl/theme/theme1.xml clrScheme slots with OOXML tint and custom/stan
   expect(dxf0?.fillRgb).toBeUndefined();
   expect(defaultOfficeThemeColors).toHaveLength(12);
 });
+
+it('treats literal FF000000 on the default Normal font (fontId=0) as automatic text while keeping explicit black fonts', () => {
+  const xml = '<?xml version="1.0" encoding="UTF-8"?>' +
+    '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    '<fonts count="2">' +
+    '<font><sz val="11"/><color rgb="FF000000"/><name val="Calibri"/></font>' +
+    '<font><sz val="11"/><color rgb="FF000000"/><name val="Calibri"/></font>' +
+    '</fonts>' +
+    '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>' +
+    '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
+    '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+    '<cellXfs count="2">' +
+    '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+    '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>' +
+    '</cellXfs>' +
+    '</styleSheet>';
+  const report = new XlsxReport();
+  const styles = readStyles(new TextEncoder().encode(xml), report);
+  expect(styles.cellStyle(0)?.textRgb).toBeUndefined();
+  expect(styles.cellStyle(1)?.textRgb).toBe('000000');
+});
+
+it('reads workbook default font family and size from fontId=0 and omits redundant defaults on cells', () => {
+  const xml = '<?xml version="1.0" encoding="UTF-8"?>' +
+    '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    '<fonts count="3">' +
+    '<font><sz val="12"/><color theme="1"/><name val="Aptos Narrow"/></font>' +
+    '<font><sz val="12"/><color theme="1"/><name val="Stencil"/></font>' +
+    '<font><sz val="11"/><color theme="1"/><name val="Calibri"/></font>' +
+    '</fonts>' +
+    '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>' +
+    '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
+    '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+    '<cellXfs count="3">' +
+    '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+    '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>' +
+    '<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/>' +
+    '</cellXfs>' +
+    '</styleSheet>';
+  const report = new XlsxReport();
+  const styles = readStyles(new TextEncoder().encode(xml), report);
+  expect(styles.defaultFontFamily).toBe('Aptos Narrow');
+  expect(styles.defaultFontSize).toBe(12);
+  expect(styles.cellStyle(0)).toBeUndefined();
+  expect(styles.cellStyle(1)).toEqual({ fontFamily: 'Stencil' });
+  expect(styles.cellStyle(2)).toEqual({ fontFamily: 'Calibri', fontSize: 11 });
+});
+
+it('resolves scheme=major/minor fonts against themeFonts and always populates defaultFontSize', () => {
+  const xml = '<?xml version="1.0" encoding="UTF-8"?>' +
+    '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    '<fonts count="2">' +
+    '<font><sz val="11"/><color theme="1"/><name val="Calibri"/></font>' +
+    '<font><sz val="11"/><color theme="1"/><name val="Calibri"/><scheme val="major"/></font>' +
+    '</fonts>' +
+    '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>' +
+    '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
+    '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+    '<cellXfs count="2">' +
+    '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+    '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>' +
+    '</cellXfs>' +
+    '</styleSheet>';
+  const report = new XlsxReport();
+  const styles = readStyles(
+    new TextEncoder().encode(xml),
+    report,
+    undefined,
+    { name: 'Office', major: 'Cambria', minor: 'Calibri' },
+  );
+  expect(styles.defaultFontFamily).toBe('Calibri');
+  expect(styles.defaultFontSize).toBe(11);
+  expect(styles.cellStyle(1)).toEqual({ fontFamily: 'Cambria', fontScheme: 'major' });
+});

@@ -277,6 +277,7 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
   const top = headings ? gridMetrics.columnHeader * scale : 0;
   const x = (track: Track) => left + track.start;
   const y = (track: Track) => top + track.start;
+  const snap = (position: number) => Math.round(position * ratio) / ratio;
   const line = (position: number) => Math.round(position * ratio) / ratio - 1 / ratio;
   const font = (size: number, weight = '') => `${weight ? weight + ' ' : ''}${size * scale}px ${fontFamily}`;
 
@@ -415,6 +416,25 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
       !frame.sheet.protection.selectUnlockedCells,
     );
     const drawSelectionTint = includeSelectionTint && !hideSelection;
+    if (frame.gridlines) {
+      target.fillStyle = forced ? 'GrayText' : (frame.gridlineColor ? '#' + frame.gridlineColor : gridColor);
+      if (!frame.sheet.merges.length) {
+        for (const row of rows) target.fillRect(left, line(y(row) + row.size), width - left, 1 / ratio);
+        for (const column of columns) target.fillRect(line(x(column) + column.size), top, 1 / ratio, height - top);
+      } else {
+        for (const row of rows) for (const column of columns) {
+          const merge = mergeAt(frame.sheet, row.index, column.index);
+          const nextRow = frame.rowAxis.step(row.index, 1);
+          const nextColumn = frame.columnAxis.step(column.index, 1);
+          if (!merge || nextRow === row.index || nextRow >= merge.row + merge.rows) {
+            target.fillRect(x(column), line(y(row) + row.size), column.size, 1 / ratio);
+          }
+          if (!merge || nextColumn === column.index || nextColumn >= merge.column + merge.columns) {
+            target.fillRect(line(x(column) + column.size), y(row), 1 / ratio, row.size);
+          }
+        }
+      }
+    }
     for (const row of rows) {
       const rowStyle = findRowStyle(frame.sheet, row.index);
       for (const column of columns) {
@@ -439,7 +459,11 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
         if (borderStyle && (borderStyle.borders || borderStyle.borderDetails)) {
           bordered.push({ style: borderStyle, merge, row, column, rect });
         }
-        if (!forced) drawCellFill(target, cellStyle, rect.x, rect.y, rect.width, rect.height, scale);
+        if (!forced) {
+          const fillX = snap(rect.x);
+          const fillY = snap(rect.y);
+          drawCellFill(target, cellStyle, fillX, fillY, snap(rect.x + rect.width) - fillX, snap(rect.y + rect.height) - fillY, scale);
+        }
         if (cf?.dataBar) drawDataBar(target, cf.dataBar, rect, scale, forced);
         if (selected && !active) {
           target.fillStyle = tint;
@@ -551,25 +575,6 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
           isMerged: false,
           isCenterContinuous: false,
         });
-      }
-    }
-    if (frame.gridlines) {
-      target.fillStyle = forced ? 'GrayText' : (frame.gridlineColor ? '#' + frame.gridlineColor : gridColor);
-      if (!frame.sheet.merges.length) {
-        for (const row of rows) target.fillRect(left, line(y(row) + row.size), width - left, 1 / ratio);
-        for (const column of columns) target.fillRect(line(x(column) + column.size), top, 1 / ratio, height - top);
-      } else {
-        for (const row of rows) for (const column of columns) {
-          const merge = mergeAt(frame.sheet, row.index, column.index);
-          const nextRow = frame.rowAxis.step(row.index, 1);
-          const nextColumn = frame.columnAxis.step(column.index, 1);
-          if (!merge || nextRow === row.index || nextRow >= merge.row + merge.rows) {
-            target.fillRect(x(column), line(y(row) + row.size), column.size, 1 / ratio);
-          }
-          if (!merge || nextColumn === column.index || nextColumn >= merge.column + merge.columns) {
-            target.fillRect(line(x(column) + column.size), y(row), 1 / ratio, row.size);
-          }
-        }
       }
     }
     for (const entry of sparklineEntries) {

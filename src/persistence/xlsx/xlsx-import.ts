@@ -837,11 +837,21 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
   const summaryRight = !outlinePr || summaryRightAttr === undefined ? true : isTruthyAttribute(outlinePr, 'summaryRight');
   const outlineSettings = !summaryBelow || !summaryRight ? { summaryBelow, summaryRight } : undefined;
 
+  const resolvedRows = applyAutoRowHeights(
+    dimensions.rows,
+    dimensions.columns,
+    cells,
+    merges,
+    dimensions.defaultRowHeight,
+    dimensions.defaultColumnWidth,
+    dimensions.explicitHeightRows,
+  );
+
   return {
     id: sheetId,
     name: sheetName,
     cells,
-    rows: dimensions.rows,
+    rows: resolvedRows,
     columns: dimensions.columns,
     ...(outlineSettings ? { outline: outlineSettings } : {}),
     ...(dimensions.defaultRowHeight !== undefined ? { defaultRowHeight: dimensions.defaultRowHeight } : {}),
@@ -860,6 +870,88 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
   };
 }
 
+function applyAutoRowHeights(
+  rows: SheetDocument['rows'],
+  columns: SheetDocument['columns'],
+  cells: readonly CellDocument[],
+  merges: readonly CellExtent[],
+  defaultRowHeight: number | undefined,
+  defaultColumnWidth: number | undefined,
+  explicitHeightRows: ReadonlySet<number>,
+): SheetDocument['rows'] {
+  if (cells.length === 0) return rows;
+  const colWidthByIdx = new Map<number, number>();
+  const colStyleByIdx = new Map<number, CellStyle>();
+  for (const col of columns) {
+    if (col.size !== undefined) colWidthByIdx.set(col.index, col.size);
+    if (col.style !== undefined) colStyleByIdx.set(col.index, col.style);
+  }
+  const rowStyleByIdx = new Map<number, CellStyle>();
+  for (const row of rows) {
+    if (row.style !== undefined) rowStyleByIdx.set(row.index, row.style);
+  }
+  const effectiveDefaultRowHeight = defaultRowHeight ?? 20;
+  const fallbackColWidth = defaultColumnWidth ?? 64;
+  const autoHeights = new Map<number, number>();
+
+  for (const cell of cells) {
+    if (explicitHeightRows.has(cell.row) || cell.content.kind === 'blank') continue;
+    const merge = merges.find(m =>
+      cell.row >= m.row && cell.row < m.row + m.rows &&
+      cell.column >= m.column && cell.column < m.column + m.columns);
+    if (merge && merge.rows > 1) continue;
+
+    const style = cell.style ?? rowStyleByIdx.get(cell.row) ?? colStyleByIdx.get(cell.column);
+    const baseFontPt = style?.fontSize ?? 11;
+    let maxFontPt = baseFontPt;
+    if (cell.richText?.length) {
+      for (const run of cell.richText) {
+        const runPt = run.style?.fontSize ?? baseFontPt;
+        if (runPt > maxFontPt) maxFontPt = runPt;
+      }
+    }
+
+    let lineCount = 1;
+    if (cell.content.kind === 'text' && cell.content.value.length > 0) {
+      const lines = cell.content.value.split(/\r\n|\r|\n/u);
+      if (style?.wrap) {
+        const spanCols = merge ? merge.columns : 1;
+        let spanWidth = 0;
+        for (let c = cell.column; c < cell.column + spanCols; c++) {
+          spanWidth += colWidthByIdx.get(c) ?? fallbackColWidth;
+        }
+        const avail = Math.max(12, spanWidth - 10);
+        const avgCharPx = maxFontPt * (4 / 3) * 0.56;
+        lineCount = 0;
+        for (const line of lines) {
+          lineCount += Math.max(1, Math.ceil((line.length * avgCharPx) / avail));
+        }
+      } else {
+        lineCount = lines.length;
+      }
+    }
+
+    if (maxFontPt <= 11 && lineCount <= 1) continue;
+    const needed = Math.min(4096, Math.ceil(maxFontPt * (4 / 3) * 1.3 * lineCount));
+    if (needed > effectiveDefaultRowHeight) {
+      const prev = autoHeights.get(cell.row) ?? 0;
+      if (needed > prev) autoHeights.set(cell.row, needed);
+    }
+  }
+
+  if (autoHeights.size === 0) return rows;
+  const merged = new Map(rows.map(row => [row.index, row]));
+  for (const [index, size] of autoHeights) {
+    const existing = merged.get(index);
+    if (existing) {
+      merged.set(index, { ...existing, size });
+    } else {
+      merged.set(index, { index, size, hidden: false });
+    }
+  }
+  return [...merged.values()].sort((left, right) => left.index - right.index);
+}
+
 function readDimensions(raw: Element, usedMaxRow: number, usedMaxColumn: number,
   styles: ReturnType<typeof readStyles>, report: XlsxReport): {
   rows: SheetDocument['rows'];
@@ -868,10 +960,12 @@ function readDimensions(raw: Element, usedMaxRow: number, usedMaxColumn: number,
   defaultColumnWidth?: number;
   rowStyleByIndex: ReadonlyMap<number, number>;
   colStyleByIndex: ReadonlyMap<number, number>;
+  explicitHeightRows: ReadonlySet<number>;
 } {
   const rows: { index: number; size?: number; hidden?: boolean; style?: CellStyle; outlineLevel?: number; collapsed?: boolean }[] = [];
   const rowStyleByIndex = new Map<number, number>();
   const colStyleByIndex = new Map<number, number>();
+  const explicitHeightRows = new Set<number>();
   const sheetFormatPr = firstChild(raw, 'sheetFormatPr');
   const rawDefaultRowHeight = attr(sheetFormatPr, 'defaultRowHeight');
   const parsedDefaultRowHeight = rawDefaultRowHeight === undefined ? undefined : Number(rawDefaultRowHeight);
@@ -896,45 +990,6 @@ function readDimensions(raw: Element, usedMaxRow: number, usedMaxColumn: number,
     defaultColumnWidth = Math.min(4096, Math.max(4, rawColPx));
   } else {
     defaultColumnWidth = 64;
-  }
-
-  for (const row of childElements(firstChild(raw, 'sheetData'), 'row')) {
-    const index = Number(attr(row, 'r'));
-    if (!Number.isInteger(index) || index < 1 || index > documentLimits.rows) continue;
-    const styleText = attr(row, 's');
-    const rowStyleIndex = styleText === undefined ? undefined : Number(styleText);
-    if (rowStyleIndex !== undefined && (!Number.isInteger(rowStyleIndex) || rowStyleIndex < 0)) {
-      throw new PackageException('XLSX style index is invalid. No document was adopted.');
-    }
-    const style = styles.cellStyle(rowStyleIndex);
-    if (style !== undefined && rowStyleIndex !== undefined) rowStyleByIndex.set(index, rowStyleIndex);
-    const outlineRaw = attr(row, 'outlineLevel');
-    const parsedOutline = outlineRaw === undefined ? undefined : Number(outlineRaw);
-    const outlineLevel = parsedOutline !== undefined && Number.isInteger(parsedOutline) && parsedOutline >= 1 && parsedOutline <= 7
-      ? parsedOutline : undefined;
-    const collapsed = isTruthyAttribute(row, 'collapsed');
-    if (style === undefined && outlineLevel === undefined && !collapsed && index > usedMaxRow) continue;
-    const hidden = isTruthyAttribute(row, 'hidden');
-    const heightText = attr(row, 'ht');
-    let size: number | undefined;
-    if (heightText !== undefined) {
-      const height = Number(heightText);
-      if (Number.isFinite(height) && Math.abs(height - sheetDefaultRowPoints) > .001) {
-        if (height * 1000 < 4000 || height / .75 > 4096) {
-          report.add(exchangeCodes.dimensionLimits, 'Dimensions outside native bounds were clamped.');
-        }
-        size = Math.min(4096, Math.max(4, height / .75));
-      }
-    }
-    if (size === undefined && !hidden && style === undefined && outlineLevel === undefined && !collapsed) continue;
-    rows.push({
-      index,
-      ...(size !== undefined ? { size } : {}),
-      hidden,
-      ...(style !== undefined ? { style } : {}),
-      ...(outlineLevel !== undefined ? { outlineLevel } : {}),
-      ...(collapsed ? { collapsed: true } : {}),
-    });
   }
 
   const columns = new Map<number, { index: number; size?: number; hidden?: boolean; style?: CellStyle; outlineLevel?: number; collapsed?: boolean }>();
@@ -987,6 +1042,47 @@ function readDimensions(raw: Element, usedMaxRow: number, usedMaxColumn: number,
       });
     }
   }
+
+  for (const row of childElements(firstChild(raw, 'sheetData'), 'row')) {
+    const index = Number(attr(row, 'r'));
+    if (!Number.isInteger(index) || index < 1 || index > documentLimits.rows) continue;
+    const styleText = attr(row, 's');
+    const rowStyleIndex = styleText === undefined ? undefined : Number(styleText);
+    if (rowStyleIndex !== undefined && (!Number.isInteger(rowStyleIndex) || rowStyleIndex < 0)) {
+      throw new PackageException('XLSX style index is invalid. No document was adopted.');
+    }
+    const rawRowStyle = styles.cellStyle(rowStyleIndex);
+    const style = rawRowStyle ?? (isTruthyAttribute(row, 'customFormat') && rowStyleIndex !== undefined && colStyleByIndex.size > 0 ? {} : undefined);
+    if (style !== undefined && rowStyleIndex !== undefined) rowStyleByIndex.set(index, rowStyleIndex);
+    const outlineRaw = attr(row, 'outlineLevel');
+    const parsedOutline = outlineRaw === undefined ? undefined : Number(outlineRaw);
+    const outlineLevel = parsedOutline !== undefined && Number.isInteger(parsedOutline) && parsedOutline >= 1 && parsedOutline <= 7
+      ? parsedOutline : undefined;
+    const collapsed = isTruthyAttribute(row, 'collapsed');
+    if (style === undefined && outlineLevel === undefined && !collapsed && index > usedMaxRow) continue;
+    const hidden = isTruthyAttribute(row, 'hidden');
+    const heightText = attr(row, 'ht');
+    let size: number | undefined;
+    if (heightText !== undefined) {
+      const height = Number(heightText);
+      if (Number.isFinite(height)) explicitHeightRows.add(index);
+      if (Number.isFinite(height) && Math.abs(height - sheetDefaultRowPoints) > .001) {
+        if (height * 1000 < 4000 || height / .75 > 4096) {
+          report.add(exchangeCodes.dimensionLimits, 'Dimensions outside native bounds were clamped.');
+        }
+        size = Math.min(4096, Math.max(4, height / .75));
+      }
+    }
+    if (size === undefined && !hidden && style === undefined && outlineLevel === undefined && !collapsed) continue;
+    rows.push({
+      index,
+      ...(size !== undefined ? { size } : {}),
+      hidden,
+      ...(style !== undefined ? { style } : {}),
+      ...(outlineLevel !== undefined ? { outlineLevel } : {}),
+      ...(collapsed ? { collapsed: true } : {}),
+    });
+  }
   return {
     rows,
     columns: [...columns.values()].sort((left, right) => left.index - right.index),
@@ -994,6 +1090,7 @@ function readDimensions(raw: Element, usedMaxRow: number, usedMaxColumn: number,
     ...(defaultColumnWidth !== undefined ? { defaultColumnWidth } : {}),
     rowStyleByIndex,
     colStyleByIndex,
+    explicitHeightRows,
   };
 }
 
@@ -1675,7 +1772,7 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
   const themeColors = readThemeColors(themeBytes);
   const workbookTheme = readWorkbookTheme(themeBytes);
   const defaultShapeStyle = readDefaultShapeStyle(themeBytes, themeColors);
-  const styles = readStyles(parts.get('xl/styles.xml'), report, themeColors);
+  const styles = readStyles(parts.get('xl/styles.xml'), report, themeColors, workbookTheme?.fonts);
   const shared = readSharedStrings(parts.get('xl/sharedstrings.xml'), report, themeColors, styles.indexedPalette);
   const sheetMetas: ParsedSheetMeta[] = [];
   for (const sheet of sheetElements) {
@@ -1808,6 +1905,8 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
   return {
     document: {
       ...document,
+      defaultFontFamily: styles.defaultFontFamily ?? 'Calibri',
+      defaultFontSize: styles.defaultFontSize ?? 11,
       ...(workbookTheme ? { theme: workbookTheme } : {}),
       ...(styles.customTableStyles?.length ? { customTableStyles: styles.customTableStyles } : {}),
       ...(styles.defaultTableStyle !== undefined ? { defaultTableStyle: styles.defaultTableStyle } : {}),

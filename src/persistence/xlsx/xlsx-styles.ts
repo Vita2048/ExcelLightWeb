@@ -18,6 +18,7 @@ import {
   type ThemeColorRef,
   type ThemeFontScheme,
   type WorkbookTheme,
+  type WorkbookThemeFonts,
 } from '../../core/theme';
 import type { CellBorder, CellFill, CellStyle } from '../../core/workbook';
 import { borderStyles } from '../../core/formats/borders';
@@ -124,13 +125,23 @@ function readFontColorRgb(element: Element, report: XlsxReport, colors: ColorCon
   return color === 'default' || color === 'loss' ? undefined : color.rgb;
 }
 
-function readFont(element: Element, report: XlsxReport, colors: ColorContext = defaultColorContext): FontRecord {
+function readFont(
+  element: Element,
+  report: XlsxReport,
+  colors: ColorContext = defaultColorContext,
+  defaultFamily = 'Calibri',
+  defaultSize = 11,
+  themeFonts?: WorkbookThemeFonts,
+): FontRecord {
   const underlineEl = firstChild(element, 'u');
   const underline: UnderlineStyle = underlineEl ? parseUnderlineValue(underlineEl) : 'none';
   const vertAlign = attr(firstChild(element, 'vertAlign'), 'val');
   const rawName = attr(firstChild(element, 'name'), 'val');
   const rawScheme = attr(firstChild(element, 'scheme'), 'val');
   const fontScheme: ThemeFontScheme | undefined = rawScheme === 'major' || rawScheme === 'minor' ? rawScheme : undefined;
+  const effectiveName = fontScheme && themeFonts
+    ? (fontScheme === 'major' ? themeFonts.major : themeFonts.minor) || rawName
+    : rawName;
   const size = parseClampedFontSize(firstChild(element, 'sz'), report);
   const colorResult = readColor(firstChild(element, 'color'), report, exchangeCodes.themeFont,
     'Non-default theme/indexed font colors are omitted; explicit RGB colors are preserved.', true, colors);
@@ -142,9 +153,9 @@ function readFont(element: Element, report: XlsxReport, colors: ColorContext = d
     strikethrough: flag(firstChild(element, 'strike')),
     underline,
     ...(vertAlign === 'superscript' || vertAlign === 'subscript' ? { script: vertAlign } : {}),
-    ...(rawName && rawName !== 'Calibri' ? { family: rawName } : {}),
+    ...(effectiveName && effectiveName !== defaultFamily ? { family: effectiveName } : {}),
     ...(fontScheme ? { fontScheme } : {}),
-    ...(size !== undefined && Math.abs(size - 11) >= .001 ? { size } : {}),
+    ...(size !== undefined && Math.abs(size - defaultSize) >= .001 ? { size } : {}),
     ...(textRgb !== undefined ? { color: textRgb } : {}),
     ...(colorTheme !== undefined ? { colorTheme } : {}),
     shadow: flag(firstChild(element, 'shadow')),
@@ -362,6 +373,10 @@ export interface ReadStyles {
   readonly defaultTableStyle?: TableStyleId;
   /** Custom `<cellStyles>` definitions (without `builtinId`) imported from `xl/styles.xml`. */
   readonly customCellStyles?: readonly CustomCellStyle[];
+  /** Workbook default font family read from `fontId="0"` (defaults to `Calibri`). */
+  readonly defaultFontFamily?: string;
+  /** Workbook default font size read from `fontId="0"` when different from `11`. */
+  readonly defaultFontSize?: number;
 }
 
 const emptyStyles: ReadStyles = Object.freeze({
@@ -369,12 +384,15 @@ const emptyStyles: ReadStyles = Object.freeze({
   dxfStyle: () => undefined,
   isDateFormatted: () => false,
   numberFormatForId: () => undefined,
+  defaultFontFamily: 'Calibri',
+  defaultFontSize: 11,
 });
 
 export function readStyles(
   bytes: Uint8Array | undefined,
   report: XlsxReport,
   themeColors: readonly string[] = defaultOfficeThemeColors,
+  themeFonts?: WorkbookThemeFonts,
 ): ReadStyles {
   if (!bytes) return emptyStyles;
   const { root } = parseXmlPart(bytes, 'The XLSX styles part');
@@ -388,7 +406,14 @@ export function readStyles(
     const code = attr(record, 'formatCode');
     if (Number.isInteger(id) && code !== undefined) numFmts.set(id, code);
   }
-  const fonts = childElements(firstChild(root, 'fonts'), 'font').map(font => readFont(font, report, colorContext));
+  const fontElements = childElements(firstChild(root, 'fonts'), 'font');
+  const rawDefaultFamily = fontElements[0] ? attr(firstChild(fontElements[0], 'name'), 'val')?.trim() : undefined;
+  const defaultFontFamily = rawDefaultFamily && rawDefaultFamily.length <= 100 && !/\p{Cc}/u.test(rawDefaultFamily)
+    ? rawDefaultFamily
+    : 'Calibri';
+  const parsedDefaultSize = fontElements[0] ? parseClampedFontSize(firstChild(fontElements[0], 'sz'), report) : undefined;
+  const defaultFontSize = parsedDefaultSize ?? 11;
+  const fonts = fontElements.map(font => readFont(font, report, colorContext, defaultFontFamily, defaultFontSize, themeFonts));
   const fills = childElements(firstChild(root, 'fills'), 'fill').map(fill => readFill(fill, report, colorContext));
   const borders = childElements(firstChild(root, 'borders'), 'border').map(border => readBorder(border, report, colorContext));
   const xfs: XfRecord[] = childElements(firstChild(root, 'cellXfs'), 'xf').map(xf => {
@@ -441,6 +466,8 @@ export function readStyles(
     const textRotation = textRotationRaw === 255 ? 255 : textRotationRaw > 90 ? 90 - textRotationRaw : textRotationRaw;
     const indent = alignment ? numericAttribute(alignment, 'indent', 0) : 0;
     const legacyBorders = border ? legacyBorderText(border, font?.color) : undefined;
+    const isDefaultBlackFont = xf.fontId === 0 && font?.color === '000000' && font?.colorTheme === undefined;
+    const textRgb = isDefaultBlackFont ? undefined : font?.color;
     const style: CellStyle = {
       ...(font?.bold ? { bold: true } : {}),
       ...(numberFormat ? { numberFormat } : {}),
@@ -451,7 +478,7 @@ export function readStyles(
       ...(font?.size !== undefined ? { fontSize: font.size } : {}),
       ...(font?.italic ? { italic: true } : {}),
       ...(font && font.underline !== 'none' ? { underline: true } : {}),
-      ...(font?.color ? { textRgb: font.color } : {}),
+      ...(textRgb ? { textRgb } : {}),
       ...(font?.colorTheme ? { textTheme: font.colorTheme } : {}),
       ...(legacyBorders ? { borders: legacyBorders } : {}),
       ...(horizontal && ['left', 'center', 'right', 'fill', 'justify', 'centerContinuous', 'distributed'].includes(horizontal)
@@ -617,6 +644,8 @@ export function readStyles(
     ...(customTableStyles.length > 0 ? { customTableStyles } : {}),
     ...(defaultTableStyle !== undefined ? { defaultTableStyle } : {}),
     ...(customCellStyles.length > 0 ? { customCellStyles } : {}),
+    defaultFontFamily,
+    defaultFontSize,
   };
 }
 
@@ -766,14 +795,19 @@ export interface StyleWriter {
   toXml(): string;
 }
 
-export function createStyleWriter(theme: WorkbookTheme = defaultWorkbookTheme): StyleWriter {
-  const defaultMinorFont = theme.fonts.minor || 'Calibri';
+export function createStyleWriter(
+  theme: WorkbookTheme = defaultWorkbookTheme,
+  defaultFontFamily?: string,
+  defaultFontSize?: number,
+): StyleWriter {
+  const defaultMinorFont = defaultFontFamily || theme.fonts.minor || 'Calibri';
+  const defaultSize = defaultFontSize ?? 11;
   const numFmts: string[] = [];
   const numFmtIndex = new Map<string, number>();
   const fonts: string[] = [
-    `<font><sz val="11"/><color theme="1"/><name val="${escapeAttribute(defaultMinorFont)}"/><family val="2"/><scheme val="minor"/></font>`,
+    `<font><sz val="${defaultSize}"/><color theme="1"/><name val="${escapeAttribute(defaultMinorFont)}"/><family val="2"/><scheme val="minor"/></font>`,
   ];
-  const fontIndex = new Map<string, number>([[`|||||${defaultMinorFont}|minor|11||`, 0]]);
+  const fontIndex = new Map<string, number>([[`|||||${defaultMinorFont}|minor|${defaultSize}||`, 0]]);
   const fills: string[] = [
     '<fill><patternFill patternType="none"/></fill>',
     '<fill><patternFill patternType="gray125"/></fill>',
@@ -811,7 +845,7 @@ export function createStyleWriter(theme: WorkbookTheme = defaultWorkbookTheme): 
       : (style.textRgb ?? '');
     const key = [
       style.bold ? 'b' : '', style.italic ? 'i' : '', style.strikethrough ? 's' : '',
-      underline, style.script ?? '', fontName, scheme, String(style.fontSize ?? 11),
+      underline, style.script ?? '', fontName, scheme, String(style.fontSize ?? defaultSize),
       colorKey,
     ].join('|');
     const existing = fontIndex.get(key);
@@ -825,7 +859,7 @@ export function createStyleWriter(theme: WorkbookTheme = defaultWorkbookTheme): 
       (style.strikethrough ? '<strike/>' : '') + underline +
       (style.script === 'superscript' ? '<vertAlign val="superscript"/>' :
         style.script === 'subscript' ? '<vertAlign val="subscript"/>' : '') +
-      `<sz val="${style.fontSize ?? 11}"/>` +
+      `<sz val="${style.fontSize ?? defaultSize}"/>` +
       colorXml +
       `<name val="${escapeAttribute(fontName)}"/>` + schemeXml + '</font>');
     fontIndex.set(key, id);

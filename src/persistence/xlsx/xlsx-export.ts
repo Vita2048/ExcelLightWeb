@@ -625,7 +625,7 @@ function relationships(
 export async function writeXlsx(document: WorkbookDocument): Promise<XlsxExport> {
   validateWorkbook(document);
   const report = inspectXlsxExport(document);
-  const styles = createStyleWriter(document.theme);
+  const styles = createStyleWriter(document.theme, document.defaultFontFamily, document.defaultFontSize);
   const strings = new SharedStrings();
   const exportState = { hasDynamicArrays: false };
   const allTables = document.names.filter(entry => entry.isTable);
