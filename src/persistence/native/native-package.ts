@@ -61,7 +61,16 @@ import type {
   PivotReportLayout, PivotShowValuesAs, PivotSortRule, PivotStyleId, PivotSubtotalPosition,
   PivotTableDocument, PivotValueField, PivotValueFilter, PivotValueFilterOp,
 } from '../../core/pivot';
-import { isValidSlicerStyle, type SlicerDocument, type SlicerStyleId } from '../../core/slicer';
+import {
+  isCustomSlicerStyle,
+  isValidSlicerStyle,
+  slicerStyleElementKeys,
+  type CustomSlicerStyle,
+  type SlicerDocument,
+  type SlicerElementFormat,
+  type SlicerStyleElementKey,
+  type SlicerStyleId,
+} from '../../core/slicer';
 import {
   sparklineColorKeys,
   type SparklineAxisScaleType, type SparklineColors, type SparklineEmptyCellMode,
@@ -342,7 +351,7 @@ function readDocument(
   }
 
   const workbookRoot = requireObject(workbook, 'workbook.json');
-  rejectUnknown(workbookRoot, 'workbookId', 'sheets', 'names', 'pivots', 'slicers', 'charts', 'media', 'drawings', 'protection', 'theme', 'customTableStyles', 'customCellStyles', 'defaultTableStyle', 'defaultShapeStyle', 'defaultFontFamily', 'defaultFontSize');
+  rejectUnknown(workbookRoot, 'workbookId', 'sheets', 'names', 'pivots', 'slicers', 'charts', 'media', 'drawings', 'protection', 'theme', 'customTableStyles', 'customCellStyles', 'customSlicerStyles', 'defaultTableStyle', 'defaultSlicerStyle', 'defaultShapeStyle', 'defaultFontFamily', 'defaultFontSize');
 
   if (requireGuid(requireProperty(workbookRoot, 'workbookId'), 'workbookId') !== workbookId) {
     throw new PackageException('Workbook id does not match the manifest.');
@@ -391,6 +400,45 @@ function readDocument(
     }
   }
 
+  let customSlicerStyles: CustomSlicerStyle[] | undefined;
+  if (Object.hasOwn(workbookRoot, 'customSlicerStyles')) {
+    const rawArr = workbookRoot.customSlicerStyles;
+    if (!Array.isArray(rawArr)) {
+      throw new PackageException('Invalid workbook customSlicerStyles: must be an array.');
+    }
+    const allowedEls = new Set<string>(slicerStyleElementKeys);
+    customSlicerStyles = rawArr.map((raw, idx): CustomSlicerStyle => {
+      const obj = requireObject(raw, `customSlicerStyles[${idx}]`);
+      rejectUnknown(obj, 'id', 'name', 'elements');
+      const id = requireString(requireProperty(obj, 'id'), `customSlicerStyles[${idx}].id`);
+      if (!isCustomSlicerStyle(id)) throw new PackageException(`Invalid custom slicer style ID '${id}'.`);
+      const name = requireString(requireProperty(obj, 'name'), `customSlicerStyles[${idx}].name`);
+      const elsObj = requireObject(requireProperty(obj, 'elements'), `customSlicerStyles[${idx}].elements`);
+      const elements: Partial<Record<SlicerStyleElementKey, SlicerElementFormat>> = {};
+      for (const [k, v] of Object.entries(elsObj)) {
+        if (!allowedEls.has(k)) throw new PackageException(`Invalid slicer style element '${k}'.`);
+        const fObj = requireObject(v, `customSlicerStyles[${idx}].elements.${k}`);
+        rejectUnknown(fObj, 'fillRgb', 'textRgb', 'bold', 'italic', 'underline', 'strikethrough', 'fontFamily', 'fontSize', 'borderRgb');
+        elements[k as SlicerStyleElementKey] = {
+          ...(Object.hasOwn(fObj, 'fillRgb') ? { fillRgb: requireString(fObj.fillRgb, `customSlicerStyles[${idx}].elements.${k}.fillRgb`) } : {}),
+          ...(Object.hasOwn(fObj, 'textRgb') ? { textRgb: requireString(fObj.textRgb, `customSlicerStyles[${idx}].elements.${k}.textRgb`) } : {}),
+          ...(Object.hasOwn(fObj, 'bold') ? { bold: requireBool(fObj.bold, `customSlicerStyles[${idx}].elements.${k}.bold`) } : {}),
+          ...(Object.hasOwn(fObj, 'italic') ? { italic: requireBool(fObj.italic, `customSlicerStyles[${idx}].elements.${k}.italic`) } : {}),
+          ...(Object.hasOwn(fObj, 'underline') ? { underline: requireBool(fObj.underline, `customSlicerStyles[${idx}].elements.${k}.underline`) } : {}),
+          ...(Object.hasOwn(fObj, 'strikethrough') ? { strikethrough: requireBool(fObj.strikethrough, `customSlicerStyles[${idx}].elements.${k}.strikethrough`) } : {}),
+          ...(Object.hasOwn(fObj, 'fontFamily') ? { fontFamily: requireString(fObj.fontFamily, `customSlicerStyles[${idx}].elements.${k}.fontFamily`) } : {}),
+          ...(Object.hasOwn(fObj, 'fontSize') ? { fontSize: requireFinite(fObj.fontSize, `customSlicerStyles[${idx}].elements.${k}.fontSize`) } : {}),
+          ...(Object.hasOwn(fObj, 'borderRgb') ? { borderRgb: requireString(fObj.borderRgb, `customSlicerStyles[${idx}].elements.${k}.borderRgb`) } : {}),
+        };
+      }
+      return { id, name, elements };
+    });
+  }
+  const defaultSlicerStyle = typeof workbookRoot.defaultSlicerStyle === 'string' &&
+    isValidSlicerStyle(workbookRoot.defaultSlicerStyle, customSlicerStyles)
+    ? (workbookRoot.defaultSlicerStyle as SlicerStyleId)
+    : undefined;
+
   let slicers: SlicerDocument[] | undefined;
   if (Object.hasOwn(workbookRoot, 'slicers')) {
     const slicersVal = workbookRoot.slicers;
@@ -399,11 +447,11 @@ function readDocument(
     }
     slicers = slicersVal.map((raw, idx): SlicerDocument => {
       const obj = requireObject(raw, `slicers[${idx}]`);
-      rejectUnknown(obj, 'id', 'name', 'caption', 'sheetId', 'fieldName', 'pivotIds', 'anchor', 'columns', 'style', 'selectedItems', 'showHeader', 'sortOrder', 'buttonHeight');
+      rejectUnknown(obj, 'id', 'name', 'caption', 'sheetId', 'fieldName', 'pivotIds', 'anchor', 'columns', 'style', 'selectedItems', 'showHeader', 'sortOrder', 'buttonHeight', 'zIndex');
       const aObj = requireObject(requireProperty(obj, 'anchor'), `slicers[${idx}].anchor`);
       rejectUnknown(aObj, 'row', 'column', 'offsetX', 'offsetY', 'width', 'height');
       const style = requireString(requireProperty(obj, 'style'), `slicers[${idx}].style`);
-      if (!isValidSlicerStyle(style)) throw new PackageException(`Invalid slicer style '${style}'.`);
+      if (!isValidSlicerStyle(style, customSlicerStyles)) throw new PackageException(`Invalid slicer style '${style}'.`);
       const pivotIdsRaw = requireProperty(obj, 'pivotIds');
       if (!Array.isArray(pivotIdsRaw)) throw new PackageException(`Invalid slicers[${idx}].pivotIds.`);
       return {
@@ -433,6 +481,7 @@ function readDocument(
           })(),
         } : {}),
         ...(Object.hasOwn(obj, 'buttonHeight') ? { buttonHeight: requireFinite(obj.buttonHeight, `slicers[${idx}].buttonHeight`) } : {}),
+        ...(Object.hasOwn(obj, 'zIndex') ? { zIndex: requireInt(obj.zIndex, `slicers[${idx}].zIndex`) } : {}),
       };
     });
   }
@@ -550,7 +599,9 @@ function readDocument(
     ...(theme !== undefined ? { theme } : {}),
     ...(customTableStyles && customTableStyles.length > 0 ? { customTableStyles } : {}),
     ...(customCellStyles && customCellStyles.length > 0 ? { customCellStyles } : {}),
+    ...(customSlicerStyles && customSlicerStyles.length > 0 ? { customSlicerStyles } : {}),
     ...(defaultTableStyle !== undefined ? { defaultTableStyle } : {}),
+    ...(defaultSlicerStyle !== undefined ? { defaultSlicerStyle } : {}),
     ...(defaultShapeStyle !== undefined ? { defaultShapeStyle } : {}),
     ...(defaultFontFamily !== undefined ? { defaultFontFamily } : {}),
     ...(defaultFontSize !== undefined ? { defaultFontSize } : {}),
@@ -789,6 +840,37 @@ function readPivotTable(raw: unknown): PivotTableDocument {
   } else if (srcKind === 'table') {
     rejectUnknown(srcObj, 'kind', 'tableId');
     source = { kind: 'table', tableId: requireGuid(requireProperty(srcObj, 'tableId'), 'source.tableId') };
+  } else if (srcKind === 'consolidation') {
+    rejectUnknown(srcObj, 'kind', 'rangeSets', 'pageFieldNames');
+    const rsArr = requireProperty(srcObj, 'rangeSets');
+    if (!Array.isArray(rsArr) || rsArr.length === 0) {
+      throw new PackageException('Invalid pivot consolidation source.rangeSets.');
+    }
+    const rangeSets = rsArr.map((rawRs, idx) => {
+      const rsObj = requireObject(rawRs, `source.rangeSets[${idx}]`);
+      rejectUnknown(rsObj, 'area', 'pageItems');
+      const aObj = requireObject(requireProperty(rsObj, 'area'), `source.rangeSets[${idx}].area`);
+      rejectUnknown(aObj, 'sheetId', 'row', 'column', 'rows', 'columns', 'invalid');
+      return {
+        area: {
+          sheetId: requireGuid(requireProperty(aObj, 'sheetId'), `source.rangeSets[${idx}].area.sheetId`),
+          row: requireInt(requireProperty(aObj, 'row'), `source.rangeSets[${idx}].area.row`),
+          column: requireInt(requireProperty(aObj, 'column'), `source.rangeSets[${idx}].area.column`),
+          rows: requireInt(requireProperty(aObj, 'rows'), `source.rangeSets[${idx}].area.rows`),
+          columns: requireInt(requireProperty(aObj, 'columns'), `source.rangeSets[${idx}].area.columns`),
+          ...(Object.hasOwn(aObj, 'invalid') ? { invalid: requireBool(aObj.invalid, `source.rangeSets[${idx}].area.invalid`) } : {}),
+        },
+        ...(Object.hasOwn(rsObj, 'pageItems') ? { pageItems: readPivotStringList(rsObj.pageItems, `source.rangeSets[${idx}].pageItems`) } : {}),
+      };
+    });
+    const pageFieldNames = Object.hasOwn(srcObj, 'pageFieldNames')
+      ? readPivotStringList(srcObj.pageFieldNames, 'source.pageFieldNames')
+      : undefined;
+    source = {
+      kind: 'consolidation',
+      rangeSets,
+      ...(pageFieldNames ? { pageFieldNames } : {}),
+    };
   } else {
     throw new PackageException(`Invalid pivot source kind '${srcKind}'.`);
   }
@@ -2954,8 +3036,14 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
     if (owned.customCellStyles && owned.customCellStyles.length > 0) {
       workbookObj.customCellStyles = owned.customCellStyles;
     }
+    if (owned.customSlicerStyles && owned.customSlicerStyles.length > 0) {
+      workbookObj.customSlicerStyles = owned.customSlicerStyles;
+    }
     if (owned.defaultTableStyle !== undefined) {
       workbookObj.defaultTableStyle = owned.defaultTableStyle;
+    }
+    if (owned.defaultSlicerStyle !== undefined) {
+      workbookObj.defaultSlicerStyle = owned.defaultSlicerStyle;
     }
     if (owned.defaultShapeStyle !== undefined) {
       workbookObj.defaultShapeStyle = owned.defaultShapeStyle;

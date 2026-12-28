@@ -143,10 +143,82 @@ interface ResolvedPivotSource {
   readonly sheet: SheetDocument;
   readonly dataArea: CellExtent;
   readonly headers: readonly string[];
-  readonly worksheetSourceXml: string;
+  readonly cacheSourceXml: string;
+  readonly consolidationRows?: readonly (readonly SharedItemValue[])[];
 }
 
 function resolvePivotSource(document: WorkbookDocument, pivot: PivotTableDocument): ResolvedPivotSource | undefined {
+  if (pivot.source.kind === 'consolidation') {
+    const validSets = pivot.source.rangeSets.filter(rs => !rs.area.invalid && rs.area.rows >= 2 && rs.area.columns >= 2);
+    if (validSets.length === 0) return undefined;
+    const firstSheet = document.sheets.find(s => s.id === validSets[0]!.area.sheetId);
+    if (!firstSheet) return undefined;
+    const pageCount = Math.max(
+      pivot.source.pageFieldNames?.length ?? 0,
+      ...validSets.map(rs => rs.pageItems?.length ?? 0),
+    );
+    const sourceObj = pivot.source;
+    const pageFieldNames = Array.from({ length: pageCount }, (_, i) => sourceObj.pageFieldNames?.[i] ?? `Page${i + 1}`);
+    const pageLists: string[][] = Array.from({ length: pageCount }, () => []);
+    const pageIndexMaps: Map<string, number>[] = Array.from({ length: pageCount }, () => new Map());
+    const rangeSetXmlParts: string[] = [];
+    const consolidationRows: SharedItemValue[][] = [];
+
+    for (let rsIdx = 0; rsIdx < validSets.length; rsIdx++) {
+      const rs = validSets[rsIdx]!;
+      const srcSheet = document.sheets.find(s => s.id === rs.area.sheetId);
+      if (!srcSheet) continue;
+      const idxAttrs: string[] = [];
+      const pageVals: SharedItemValue[] = [];
+      for (let p = 0; p < pageCount; p++) {
+        const label = rs.pageItems?.[p] ?? `Item${rsIdx + 1}`;
+        let pIdx = pageIndexMaps[p]!.get(label);
+        if (pIdx === undefined) {
+          pIdx = pageLists[p]!.length;
+          pageLists[p]!.push(label);
+          pageIndexMaps[p]!.set(label, pIdx);
+        }
+        idxAttrs.push(`i${p + 1}="${pIdx}"`);
+        pageVals.push({ kind: 'string', value: label });
+      }
+      const ref = formatRef({ row: rs.area.row, column: rs.area.column, rows: rs.area.rows, columns: rs.area.columns });
+      const attrPrefix = idxAttrs.length > 0 ? `${idxAttrs.join(' ')} ` : '';
+      rangeSetXmlParts.push(`<rangeSet ${attrPrefix}ref="${ref}" sheet="${escapeAttribute(srcSheet.name)}"/>`);
+
+      const colHeaders: string[] = [];
+      for (let c = 1; c < rs.area.columns; c++) {
+        const hv = readCellSharedValue(srcSheet, rs.area.row, rs.area.column + c);
+        const label = sharedItemKey(hv);
+        colHeaders.push(label === '(blank)' ? `Column${c}` : label);
+      }
+      for (let r = 1; r < rs.area.rows; r++) {
+        const rowVal = readCellSharedValue(srcSheet, rs.area.row + r, rs.area.column);
+        for (let c = 1; c < rs.area.columns; c++) {
+          const val = readCellSharedValue(srcSheet, rs.area.row + r, rs.area.column + c);
+          if (rowVal.kind === 'blank' && val.kind === 'blank') continue;
+          consolidationRows.push([
+            rowVal,
+            { kind: 'string', value: colHeaders[c - 1]! },
+            val,
+            ...pageVals,
+          ]);
+        }
+      }
+    }
+    const pagesXml = pageLists.length > 0
+      ? `<pages count="${pageLists.length}">${pageLists.map(list =>
+        `<page count="${list.length}">${list.map(name => `<pageItem name="${escapeAttribute(name)}"/>`).join('')}</page>`,
+      ).join('')}</pages>`
+      : '';
+    return {
+      sheet: firstSheet,
+      dataArea: { row: 1, column: 1, rows: consolidationRows.length, columns: 3 + pageCount },
+      headers: ['Row', 'Column', 'Value', ...pageFieldNames],
+      cacheSourceXml: `<cacheSource type="consolidation"><consolidation>${pagesXml}<rangeSets count="${rangeSetXmlParts.length}">${rangeSetXmlParts.join('')}</rangeSets></consolidation></cacheSource>`,
+      consolidationRows,
+    };
+  }
+
   if (pivot.source.kind === 'table') {
     const tableId = pivot.source.tableId;
     const table = document.names.find(n => n.isTable && n.id === tableId);
@@ -176,7 +248,7 @@ function resolvePivotSource(document: WorkbookDocument, pivot: PivotTableDocumen
         columns: table.area.columns,
       },
       headers,
-      worksheetSourceXml: `<worksheetSource name="${escapeAttribute(table.name)}"/>`,
+      cacheSourceXml: `<cacheSource type="worksheet"><worksheetSource name="${escapeAttribute(table.name)}"/></cacheSource>`,
     };
   }
 
@@ -200,7 +272,7 @@ function resolvePivotSource(document: WorkbookDocument, pivot: PivotTableDocumen
       columns: area.columns,
     },
     headers,
-    worksheetSourceXml: `<worksheetSource ref="${fullRef}" sheet="${escapeAttribute(sheet.name)}"/>`,
+    cacheSourceXml: `<cacheSource type="worksheet"><worksheetSource ref="${fullRef}" sheet="${escapeAttribute(sheet.name)}"/></cacheSource>`,
   };
 }
 
@@ -265,7 +337,7 @@ export function buildWorkbookPivotsExport(
     for (const c of pivot.columns) addHidden(c.fieldName, c.hiddenItems);
     for (const f of pivot.filters) addHidden(f.fieldName, f.hiddenItems);
 
-    const recordCount = resolved.dataArea.rows;
+    const recordCount = resolved.consolidationRows ? resolved.consolidationRows.length : resolved.dataArea.rows;
     const fieldSharedItems: SharedItemValue[][] = Array.from({ length: fieldCount }, () => []);
     const fieldSharedIndex: Map<string, number>[] = Array.from({ length: fieldCount }, () => new Map());
     const rawRecords: SharedItemValue[][] = [];
@@ -273,7 +345,9 @@ export function buildWorkbookPivotsExport(
     for (let r = 0; r < recordCount; r++) {
       const rowValues: SharedItemValue[] = [];
       for (let c = 0; c < fieldCount; c++) {
-        const val = readCellSharedValue(resolved.sheet, resolved.dataArea.row + r, resolved.dataArea.column + c);
+        const val = resolved.consolidationRows
+          ? resolved.consolidationRows[r]![c]!
+          : readCellSharedValue(resolved.sheet, resolved.dataArea.row + r, resolved.dataArea.column + c);
         rowValues.push(val);
         const key = sharedItemKey(val);
         const map = fieldSharedIndex[c]!;
@@ -414,7 +488,7 @@ export function buildWorkbookPivotsExport(
     const cacheDefXml =
       '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
       `<pivotCacheDefinition xmlns="${spreadsheetNamespace}" xmlns:r="${relationshipNamespace}" r:id="rId1"${refreshOnLoadAttr} createdVersion="6" refreshedVersion="6" minRefreshableVersion="3" recordCount="${recordCount}">` +
-      `<cacheSource type="worksheet">${resolved.worksheetSourceXml}</cacheSource>` +
+      `${resolved.cacheSourceXml}` +
       `<cacheFields count="${allCacheFieldCount}">${cacheFieldsXml}${virtualGroupCacheFieldsXml}${calcCacheFieldsXml}</cacheFields>` +
       '</pivotCacheDefinition>';
 

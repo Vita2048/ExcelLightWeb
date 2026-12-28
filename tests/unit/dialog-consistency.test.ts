@@ -114,6 +114,7 @@ describe('Dialog design system consistency', () => {
       'src/features/pivot/CreatePivotTableDialog.tsx',
       'src/features/pivot/PivotDialogs.tsx',
       'src/features/pivot/SlicerDialogs.tsx',
+      'src/features/pivot/NewSlicerStyleDialog.tsx',
       'src/features/data/SortDialog.tsx',
       'src/features/data/RemoveDuplicatesDialog.tsx',
       'src/features/data/TextToColumnsDialog.tsx',

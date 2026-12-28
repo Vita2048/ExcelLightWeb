@@ -1,4 +1,5 @@
 import type { ChartDocument } from '../core/chart';
+import type { SlicerAnchor } from '../core/slicer';
 import { assertSheetPermission } from '../core/protection';
 import {
   decodeBase64Bytes,
@@ -488,12 +489,26 @@ function floatingRectForPlacement(
   };
 }
 
+function floatingRectForSlicer(
+  sheet: SheetDocument | undefined,
+  anchor: SlicerAnchor,
+): FloatingBox {
+  const defaultRow = sheet?.defaultRowHeight ?? 26;
+  const defaultCol = sheet?.defaultColumnWidth ?? 96;
+  return {
+    x: axisOffset(sheet?.columns, defaultCol, anchor.column) + (anchor.offsetX ?? 0),
+    y: axisOffset(sheet?.rows, defaultRow, anchor.row) + (anchor.offsetY ?? 0),
+    width: Math.max(1, anchor.width),
+    height: Math.max(1, anchor.height),
+  };
+}
+
 function rectsOverlap(a: FloatingBox, b: FloatingBox): boolean {
   return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
 }
 
 export interface FloatingRef {
-  readonly kind: 'chart' | 'drawing' | 'ink';
+  readonly kind: 'chart' | 'drawing' | 'ink' | 'slicer';
   readonly id: DocumentId;
   readonly groupId?: DocumentId;
   readonly zIndex: number;
@@ -523,6 +538,7 @@ export function collectSheetFloatingRefs(
 ): FloatingRef[] {
   const existingDrawings = document.drawings ?? [];
   const existingCharts = document.charts ?? [];
+  const existingSlicers = document.slicers ?? [];
   const sheet = document.sheets.find(item => item.id === sheetId);
   const existingInk = sheet?.inkStrokes ?? [];
   const combined: FloatingRef[] = [];
@@ -563,6 +579,18 @@ export function collectSheetFloatingRefs(
       });
     }
   });
+  existingSlicers.forEach((slicer, idx) => {
+    if (slicer.sheetId === sheetId) {
+      const base = existingCharts.length + existingDrawings.length + existingInk.length;
+      combined.push({
+        kind: 'slicer',
+        id: slicer.id,
+        zIndex: slicer.zIndex ?? base + idx + 1,
+        order: base + idx,
+        rect: floatingRectForSlicer(sheet, slicer.anchor),
+      });
+    }
+  });
   combined.sort((a, b) => a.zIndex - b.zIndex || a.order - b.order);
   return combined;
 }
@@ -574,12 +602,15 @@ export function applyOrderedZIndices(
 ): WorkbookDocument {
   const existingCharts = document.charts ?? [];
   const existingDrawings = document.drawings ?? [];
+  const existingSlicers = document.slicers ?? [];
   const chartZ = new Map<DocumentId, number>();
   const drawingZ = new Map<DocumentId, number>();
   const inkZ = new Map<DocumentId, number>();
+  const slicerZ = new Map<DocumentId, number>();
   orderedIds.forEach((entry, idx) => {
     if (entry.kind === 'chart') chartZ.set(entry.id, idx + 1);
     else if (entry.kind === 'drawing') drawingZ.set(entry.id, idx + 1);
+    else if (entry.kind === 'slicer') slicerZ.set(entry.id, idx + 1);
     else inkZ.set(entry.id, idx + 1);
   });
 
@@ -592,6 +623,13 @@ export function applyOrderedZIndices(
     const z = drawingZ.get(drawing.id);
     if (z === undefined || z === drawing.placement.zIndex) return drawing;
     return { ...drawing, placement: { ...drawing.placement, zIndex: z } };
+  });
+  let slicersChanged = false;
+  const nextSlicers = existingSlicers.map(slicer => {
+    const z = slicerZ.get(slicer.id);
+    if (z === undefined || z === slicer.zIndex) return slicer;
+    slicersChanged = true;
+    return { ...slicer, zIndex: z };
   });
 
   let inkChanged = false;
@@ -606,7 +644,8 @@ export function applyOrderedZIndices(
     return inkChanged ? { ...s, inkStrokes: nextInk } : s;
   });
 
-  const baseDoc = inkChanged ? { ...document, sheets: nextSheets } : document;
+  let baseDoc = inkChanged ? { ...document, sheets: nextSheets } : document;
+  if (slicersChanged) baseDoc = { ...baseDoc, slicers: nextSlicers };
   return replaceDrawingsAndMedia(baseDoc, nextDrawings, document.media, nextCharts);
 }
 

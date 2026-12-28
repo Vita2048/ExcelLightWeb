@@ -13,6 +13,7 @@ import {
   type PivotFilterField,
   type PivotGroupBy,
   type PivotReportLayout,
+  type PivotConsolidationRangeSet,
   type PivotShowValuesAs,
   type PivotSource,
   type PivotStyleId,
@@ -1390,24 +1391,63 @@ function importPivotTables(
         if (cacheRoot.localName !== 'pivotCacheDefinition') continue;
 
         const cacheSource = firstChild(cacheRoot, 'cacheSource');
-        if (attr(cacheSource, 'type') !== 'worksheet') continue;
-        const wsSource = firstChild(cacheSource, 'worksheetSource');
-        if (!wsSource) continue;
-
+        const cacheSourceType = attr(cacheSource, 'type');
         let source: PivotSource | undefined;
-        const wsTableName = attr(wsSource, 'name')?.trim();
-        const wsSheetName = attr(wsSource, 'sheet')?.trim();
-        const wsRef = attr(wsSource, 'ref')?.trim();
-        if (wsTableName) {
-          const tbl = document.names.find(n => n.isTable && !n.area.invalid && ordinalNameKey(n.name) === ordinalNameKey(wsTableName));
-          if (tbl) source = { kind: 'table', tableId: tbl.id };
-        }
-        if (!source && wsSheetName && wsRef) {
-          const srcSheet = document.sheets.find(s => ordinalNameKey(s.name) === ordinalNameKey(wsSheetName));
-          const srcArea = parseArea(wsRef);
-          if (srcSheet && srcArea) {
-            source = { kind: 'range', area: { sheetId: srcSheet.id, ...srcArea } };
+        if (cacheSourceType === 'worksheet') {
+          const wsSource = firstChild(cacheSource, 'worksheetSource');
+          if (!wsSource) continue;
+          const wsTableName = attr(wsSource, 'name')?.trim();
+          const wsSheetName = attr(wsSource, 'sheet')?.trim();
+          const wsRef = attr(wsSource, 'ref')?.trim();
+          if (wsTableName) {
+            const tbl = document.names.find(n => n.isTable && !n.area.invalid && ordinalNameKey(n.name) === ordinalNameKey(wsTableName));
+            if (tbl) source = { kind: 'table', tableId: tbl.id };
           }
+          if (!source && wsSheetName && wsRef) {
+            const srcSheet = document.sheets.find(s => ordinalNameKey(s.name) === ordinalNameKey(wsSheetName));
+            const srcArea = parseArea(wsRef);
+            if (srcSheet && srcArea) {
+              source = { kind: 'range', area: { sheetId: srcSheet.id, ...srcArea } };
+            }
+          }
+        } else if (cacheSourceType === 'consolidation') {
+          const consEl = firstChild(cacheSource, 'consolidation');
+          if (!consEl) continue;
+          const pageLists = childElements(firstChild(consEl, 'pages'), 'page').map(pg =>
+            childElements(pg, 'pageItem').map(pi => attr(pi, 'name') ?? ''),
+          );
+          const rangeSets: PivotConsolidationRangeSet[] = [];
+          for (const rsEl of childElements(firstChild(consEl, 'rangeSets'), 'rangeSet')) {
+            const rsSheetName = attr(rsEl, 'sheet')?.trim();
+            const rsRef = attr(rsEl, 'ref')?.trim();
+            if (!rsSheetName || !rsRef) continue;
+            const srcSheet = document.sheets.find(s => ordinalNameKey(s.name) === ordinalNameKey(rsSheetName));
+            const srcArea = parseArea(rsRef);
+            if (!srcSheet || !srcArea) continue;
+            const pageItems: string[] = [];
+            for (let p = 0; p < pageLists.length && p < 4; p++) {
+              const idxAttr = attr(rsEl, `i${p + 1}`);
+              const idx = idxAttr !== undefined && /^\d+$/u.test(idxAttr) ? Number(idxAttr) : -1;
+              const label = pageLists[p]![idx];
+              if (label !== undefined) pageItems.push(label);
+            }
+            rangeSets.push({
+              area: { sheetId: srcSheet.id, ...srcArea },
+              ...(pageItems.length > 0 ? { pageItems } : {}),
+            });
+          }
+          if (rangeSets.length > 0) {
+            const cfNames = childElements(firstChild(cacheRoot, 'cacheFields'), 'cacheField')
+              .map(cf => (attr(cf, 'name') ?? '').trim());
+            const pageFieldNames = cfNames.slice(3).filter(Boolean);
+            source = {
+              kind: 'consolidation',
+              rangeSets,
+              ...(pageFieldNames.length > 0 ? { pageFieldNames } : {}),
+            };
+          }
+        } else {
+          continue;
         }
         if (!source) continue;
 
@@ -1586,6 +1626,12 @@ function importPivotTables(
         if (dataAreaNumberFormat) {
           for (let i = 0; i < values.length; i++) {
             values[i] = { ...values[i]!, numberFormat: dataAreaNumberFormat };
+          }
+        } else {
+          for (let i = 0; i < values.length; i++) {
+            if (values[i]!.numberFormat === undefined) {
+              values[i] = { ...values[i]!, numberFormat: 'General' };
+            }
           }
         }
 

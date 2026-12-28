@@ -10,17 +10,17 @@ Live status tracker for [ExpansionPlan.md](ExpansionPlan.md). Update after every
 | **7.2** | PivotTable Calculated Fields (`<cacheField formula="...">`) | Completed | Typecheck: exit 0; Vitest: `129/129` files (`128/129` initial + `pivot-engine.test.ts` `20/20` after fixing test `columns: []`/float tolerance -> `3079` passed, `2` skipped, `0` failed); Build: exit 0 (`47.67 MiB` / `34.56 MiB` gzip, `78` files); `Ex 1 Pivot` `Profit%` matches Excel cached XML exactly (CA `0.12979737440810807`, NY `0.12330587295932202`, IL `0.1244965513924498`, TX `0.3016547823640325`) | 2026-12-28 |
 | **7.3** | Date & Numeric Field Grouping (`<fieldGroup><rangePr>`) | Completed | Typecheck: exit 0; Vitest: `129/129` files (`127/129` initial + `pivot-engine.test.ts` `21/21` & `xlsx-pivots-export.test.ts` `10/10` after fixes -> `3082` passed, `2` skipped, `0` failed); Build: exit 0 (`47.68 MiB` / `34.56 MiB` gzip, `78` files); `Ex 1 Pivot 2` renders `30×3` `Years` (`2020`–`2022`) + chronological `Months` outline | 2026-12-28 |
 | **7.4** | Native PivotTable Slicers (`xl/slicers/` & `xl/slicerCaches/`) | Completed | Typecheck: exit 0; Vitest: `130/130` files (`3083` passed, `2` skipped, `0` failed); Build: exit 0 (`47.71 MiB` / `34.57 MiB` gzip, `78` files); Chromium E2E `pivot-tables.spec.ts`: `8/8` passed; `Basic-Pivot-Table-In-Excel.xlsx`: `Product_1` slicer imported (`selectedItems: ["Potato Chips"]`, `PivotTable5` filtered to `19×3`, `Grand Total: 1651.77`, `drawings` warning cleared) | 2026-12-28 |
-| **7.5** | Multiple Consolidation Ranges & Tier 7 Completion Gate | Planned | — | — |
+| **7.5** | Multiple Consolidation Ranges & Tier 7 Completion Gate | Completed | Typecheck: exit 0; Vitest: `130/130` files (`3087` passed, `2` skipped, `0` failed); Build: exit 0 (`47.76 MiB` / `34.58 MiB` gzip, `78` files); Chromium E2E Tier 7 gate: `16/16` passed (`8/8` `pivot-tables.spec.ts` + `8/8` `xlsx-files.spec.ts`); `Basic-Pivot-Table-In-Excel.xlsx`: `0` warnings (`issues: []`, `pivots: false`, `drawings: false`), `9/9` live PivotTables incl. `FAQ` `PivotTable7` (`consolidation`, `4` rangeSets, `86×4`) | 2026-12-28 |
 
 ## Current Baseline
 
-Latest baseline recorded on **2026-12-28** (after Sprint 6.5 Tier 6 Completion Gate + `draw-worksheet.ts` `save()`/`restore()` fix) for regression comparison:
+Latest baseline recorded on **2026-12-28** (after Sprint 7.5 Tier 7 Completion Gate) for regression comparison:
 
 - `npm run typecheck` -> exit 0
-- `node C:/Temp/ExcelLightWeb/node_modules/vitest/vitest.mjs run` -> `129/129` files (`3072` passed, `2` pre-existing skipped in `tests/parity/native-formulas.test.ts`, `0` failed; `draw-worksheet-cache.test.ts` `8/8` passed after `save()`/`restore()` fix)
-- `npm run build` -> exit 0 (`78` files, `47.64 MiB` uncompressed / `34.55 MiB` gzip)
-- Chromium E2E Tier 6 gate -> `16/16` passed (`8/8` `pivot-tables.spec.ts` + `8/8` `xlsx-files.spec.ts`)
-- `PivotTables.xlsx` -> `0` pivot warnings, `10/10` tabs evaluated cleanly (`pvt1`, `pvt2`, `pvt3` preserve name `'pvt'`; `pvtHideSubTotals` verified)
+- `node C:/Temp/ExcelLightWeb/node_modules/vitest/vitest.mjs run` -> `130/130` files (`3087` passed, `2` pre-existing skipped in `tests/parity/native-formulas.test.ts`, `0` failed)
+- `npm run build` -> exit 0 (`78` files, `47.76 MiB` uncompressed / `34.58 MiB` gzip)
+- Chromium E2E Tier 7 gate -> `16/16` passed (`8/8` `pivot-tables.spec.ts` + `8/8` `xlsx-files.spec.ts`)
+- `Basic-Pivot-Table-In-Excel.xlsx` -> `0` warnings (`all issues: []`), `9/9` live PivotTables (incl. `FAQ` `PivotTable7` consolidation), `Product_1` slicer live, `Ex 1 Pivot` `<formats>` currency override applied
 
 ## Open Risks
 

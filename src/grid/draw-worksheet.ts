@@ -10,7 +10,7 @@ import type { WorkbookTheme } from '../core/theme';
 import { extentContains, tableDesign } from '../core/workbook-names';
 import { mergeAt } from '../application/border-commands';
 import { cellBorders, type BorderSegment } from '../core/formats/borders';
-import { displayCellValue } from '../core/formats/cell-format';
+import { displayCellValue, getNumberSeparatorOverride } from '../core/formats/cell-format';
 import { drawBorder } from './border-rendering';
 import {
   applyConditionalFormatStyle, cellFont, drawCellFill, drawAlignedText, effectiveCellStyle,
@@ -257,6 +257,29 @@ export function selectAllCornerTriangle(width: number, height: number): readonly
     { x: right, y: bottom },
     { x: right, y: bottom - size },
   ];
+}
+
+export function fitGeneralNumberToWidth(
+  value: number,
+  text: string,
+  ctx: CanvasRenderingContext2D,
+  maxWidth: number,
+): string {
+  if (maxWidth <= 0 || !Number.isFinite(value) || /[eE]/u.test(text)) return text;
+  const decimal = getNumberSeparatorOverride()?.decimal ?? '.';
+  const dotIdx = text.indexOf(decimal);
+  if (dotIdx < 0) return text;
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  const intPart = text.slice(0, dotIdx);
+  if (ctx.measureText(intPart).width > maxWidth) return text;
+  const maxDecimals = text.length - dotIdx - 1;
+  for (let d = maxDecimals - 1; d >= 0; d--) {
+    const rounded = Number(value.toFixed(d));
+    const raw = String(rounded);
+    const candidate = decimal !== '.' ? raw.replace('.', decimal) : raw;
+    if (ctx.measureText(candidate).width <= maxWidth) return candidate;
+  }
+  return String(Math.round(value));
 }
 
 export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void {
@@ -663,6 +686,22 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
         const iconY = cellY + (height - iconSize) / 2;
         drawConditionalIcon(target, cf.icon, iconX, iconY, iconSize, forced);
       }
+      let displayLabel = label;
+      const isGeneralNumber =
+        !cellShowFormulas &&
+        value?.kind === 'number' &&
+        (!numberFormat || /^general$/iu.test(numberFormat)) &&
+        !renderStyle?.wrap &&
+        !renderStyle?.shrinkToFit &&
+        !renderStyle?.textRotation &&
+        !hideValue;
+      if (isGeneralNumber && label.includes(getNumberSeparatorOverride()?.decimal ?? '.') && !/[eE]/u.test(label)) {
+        const iconSizeGuess = cf?.icon ? Math.max(8, Math.min(14 * scale, height - 4 * scale, width - 4 * scale)) : 0;
+        const availW = (cf?.icon && iconSizeGuess >= 4 ? Math.max(0, width - iconSizeGuess - 4 * scale) : width) - 6 * scale;
+        const activeFont = cellFont(renderStyle, fontFamily, scale, frame.defaultFont);
+        target.font = activeFont.css;
+        displayLabel = fitGeneralNumberToWidth(value.value, label, target, availW);
+      }
       if (!hideValue) {
         const textBox = cf?.icon && iconSize >= 4
           ? { x: cellX + iconSize + 4 * scale, y: cellY, width: Math.max(0, width - iconSize - 4 * scale), height }
@@ -675,14 +714,14 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
           // Draw in-cell portion with dark ink on light fill, overflowing tail(s) with light ink on dark canvas.
           clip(target, cellX, cellY, width, height);
           target.fillStyle = fillColor;
-          drawAlignedText(target, label, renderStyle, fontFamily, scale,
+          drawAlignedText(target, displayLabel, renderStyle, fontFamily, scale,
             textBox, value?.kind ?? 'blank', defaultFont, 'ltr', richOptions, frame.defaultFont);
           target.restore();
           const rightTailWidth = (clipX + clipWidth) - (cellX + width);
           if (rightTailWidth > 0) {
             clip(target, cellX + width, cellY, rightTailWidth, height);
             target.fillStyle = textColor;
-            drawAlignedText(target, label, renderStyle, fontFamily, scale,
+            drawAlignedText(target, displayLabel, renderStyle, fontFamily, scale,
               textBox, value?.kind ?? 'blank', defaultFont, 'ltr', richOptions, frame.defaultFont);
             target.restore();
           }
@@ -690,7 +729,7 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
           if (leftTailWidth > 0) {
             clip(target, clipX, cellY, leftTailWidth, height);
             target.fillStyle = textColor;
-            drawAlignedText(target, label, renderStyle, fontFamily, scale,
+            drawAlignedText(target, displayLabel, renderStyle, fontFamily, scale,
               textBox, value?.kind ?? 'blank', defaultFont, 'ltr', richOptions, frame.defaultFont);
             target.restore();
           }
@@ -698,11 +737,11 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
           target.fillStyle = fillColor;
           if (renderStyle?.textRotation) {
             target.save();
-            drawAlignedText(target, label, renderStyle, fontFamily, scale,
+            drawAlignedText(target, displayLabel, renderStyle, fontFamily, scale,
               textBox, value?.kind ?? 'blank', defaultFont, 'ltr', richOptions, frame.defaultFont);
             target.restore();
           } else {
-            drawAlignedText(target, label, renderStyle, fontFamily, scale,
+            drawAlignedText(target, displayLabel, renderStyle, fontFamily, scale,
               textBox, value?.kind ?? 'blank', defaultFont, 'ltr', richOptions, frame.defaultFont);
           }
         }

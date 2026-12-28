@@ -281,4 +281,54 @@ describe('workbook completion guards', () => {
       await worker.terminate();
     }
   });
+
+  it('undoes a workbook meta delta even when cell positions shifted from spill cleanup', () => {
+    const { session, sheet } = setup();
+    const sheetId = sheet.id;
+    const doc0 = session.active;
+    const sheet0 = doc0.sheets[0]!;
+    // Create a named range and a formula referencing it with a dynamic spill cell at G2.
+    const nameId = '00000000-0000-4000-9000-000000000090';
+    const f2Id = '00000000-0000-4000-9000-000000000093';
+    const withSpill = {
+      ...doc0,
+      names: [{ id: nameId, name: 'North', area: { sheetId, row: 2, column: 2, rows: 1, columns: 2 } }],
+      sheets: [{
+        ...sheet0,
+        cells: [
+          { id: '00000000-0000-4000-9000-000000000091', row: 2, column: 2, content: { kind: 'number' as const, value: 10 } },
+          { id: '00000000-0000-4000-9000-000000000092', row: 2, column: 3, content: { kind: 'number' as const, value: 20 } },
+          {
+            id: f2Id, row: 2, column: 6,
+            content: { kind: 'formula' as const, source: '=North' },
+            spillExtent: { rows: 1, columns: 2 },
+            cache: { kind: 'number' as const, value: 10 },
+          },
+          {
+            id: '00000000-0000-4000-9000-000000000094', row: 2, column: 7,
+            content: { kind: 'blank' as const },
+            spillOwner: f2Id,
+            spillKind: 'formula' as const,
+            cache: { kind: 'number' as const, value: 20 },
+          },
+        ],
+      }],
+    };
+    session.adopt(withSpill);
+    // Delete the name (produces a 'workbook' meta delta).
+    session.execute({
+      kind: 'structure',
+      label: 'Delete workbook name',
+      document: { ...session.active, names: [] },
+    });
+    // Native recalculation clears the spill child because =North became #REF!.
+    const req = session.beginNativeCalculation('test-runtime');
+    expect(session.tryCommitNativeCalculation(completion(req, [{
+      target: { sheetId, row: 2, column: 6 },
+      cache: { kind: 'error', value: '#REF!' },
+    }]))).toBe(true);
+    // Undo must restore the deleted name without throwing 'Invalid cell position in delta.'.
+    expect(session.undo()).toBe(true);
+    expect(session.active.names.map(n => n.name)).toEqual(['North']);
+  });
 });

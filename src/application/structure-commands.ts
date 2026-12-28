@@ -86,7 +86,15 @@ export function changeSheet(basis: WorkbookSnapshot, id: string, change: SheetCh
         .filter(pivot => pivot.target.sheetId !== id)
         .map(pivot => pivot.source.kind === 'range' && pivot.source.area.sheetId === id
           ? { ...pivot, source: { kind: 'range' as const, area: { ...pivot.source.area, invalid: true } } }
-          : pivot);
+          : pivot.source.kind === 'consolidation' && pivot.source.rangeSets.some(rs => rs.area.sheetId === id)
+            ? {
+              ...pivot,
+              source: {
+                ...pivot.source,
+                rangeSets: pivot.source.rangeSets.map(rs => rs.area.sheetId === id ? { ...rs, area: { ...rs.area, invalid: true } } : rs),
+              },
+            }
+            : pivot);
       pivots = kept.length > 0 ? kept : undefined;
     }
     if (charts) {

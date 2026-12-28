@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
+import { insertShape, reorderDrawing } from '../../src/application/drawing-commands';
 import { createPivotTable } from '../../src/application/pivot-commands';
-import { deleteSlicer, insertSlicers, setSlicerSelection, updateSlicer } from '../../src/application/slicer-commands';
+import {
+  deleteCustomSlicerStyle,
+  deleteSlicer,
+  insertSlicers,
+  reorderSlicer,
+  saveCustomSlicerStyle,
+  setSlicerSelection,
+  updateSlicer,
+} from '../../src/application/slicer-commands';
 import { WorkbookSession } from '../../src/application/workbook-session';
 import { newWorkbook, type CellDocument, type WorkbookDocument } from '../../src/core/workbook';
 import { loadNativePackage, saveNativePackage } from '../../src/persistence/native/native-package';
@@ -101,5 +110,122 @@ describe('slicer commands and .exlt persistence', () => {
     session.undo();
     expect(session.active.slicers).toHaveLength(1);
     expect(grandTotalValue()).toBe(150);
+  });
+
+  it('creates, persists, applies default, deletes, and undoes custom slicer styles', async () => {
+    const { doc, makeId, sheetId } = buildWorkbook();
+    const session = new WorkbookSession(doc, { makeId });
+    session.execute(createPivotTable(session.capture(), {
+      source: { kind: 'range', area: { sheetId, row: 1, column: 1, rows: 5, columns: 3 } },
+      target: { sheetId, row: 1, column: 5 },
+      rows: [{ fieldName: 'Region' }],
+      values: [{ id: makeId(), fieldName: 'Sales', aggregation: 'sum' }],
+    }, makeId));
+    const pivotId = session.active.pivots![0]!.id;
+    const inserted = insertSlicers(session.capture(), pivotId, ['Product'], makeId);
+    session.execute(inserted.command);
+    const slicerId = inserted.slicerIds[0]!;
+
+    const customStyle = {
+      id: 'CustomSlicerStyle_Brand_1' as const,
+      name: 'Brand Style',
+      elements: {
+        wholeSlicer: { fillRgb: '18202C', borderRgb: '4F81BD' },
+        header: { fillRgb: '253858', textRgb: 'FFFFFF', bold: true },
+        selectedItemWithData: { fillRgb: '00B050', textRgb: 'FFFFFF' },
+      },
+    };
+    session.execute(saveCustomSlicerStyle(session.capture(), customStyle, true, slicerId));
+    expect(session.active.customSlicerStyles).toEqual([customStyle]);
+    expect(session.active.defaultSlicerStyle).toBe('CustomSlicerStyle_Brand_1');
+    expect(session.active.slicers![0]!.style).toBe('CustomSlicerStyle_Brand_1');
+
+    // Newly inserted slicer inherits defaultSlicerStyle
+    const inserted2 = insertSlicers(session.capture(), pivotId, ['Region'], makeId);
+    session.execute(inserted2.command);
+    expect(session.active.slicers![1]!.style).toBe('CustomSlicerStyle_Brand_1');
+
+    // .exlt v1 round-trip
+    const saved = await saveNativePackage(session.active);
+    const loaded = await loadNativePackage(saved);
+    expect(loaded.customSlicerStyles).toEqual([customStyle]);
+    expect(loaded.defaultSlicerStyle).toBe('CustomSlicerStyle_Brand_1');
+    expect(loaded.slicers![0]!.style).toBe('CustomSlicerStyle_Brand_1');
+
+    // Delete resets slicers using the style and clears defaultSlicerStyle
+    session.execute(deleteCustomSlicerStyle(session.capture(), 'CustomSlicerStyle_Brand_1'));
+    expect(session.active.customSlicerStyles).toBeUndefined();
+    expect(session.active.defaultSlicerStyle).toBeUndefined();
+    expect(session.active.slicers![0]!.style).toBe('SlicerStyleLight1');
+    expect(session.active.slicers![1]!.style).toBe('SlicerStyleLight1');
+
+    // Undo restores custom style and default
+    session.undo();
+    expect(session.active.customSlicerStyles).toEqual([customStyle]);
+    expect(session.active.defaultSlicerStyle).toBe('CustomSlicerStyle_Brand_1');
+    expect(session.active.slicers![0]!.style).toBe('CustomSlicerStyle_Brand_1');
+  });
+
+  it('shares a unified z-order between shapes and slicers on the same sheet', () => {
+    const { doc, sheetId, makeId } = buildWorkbook();
+    const session = new WorkbookSession(doc, { makeId });
+    session.execute(createPivotTable(session.capture(), {
+      source: { kind: 'range', area: { sheetId, row: 1, column: 1, rows: 5, columns: 3 } },
+      target: { sheetId, row: 1, column: 5 },
+      rows: [{ fieldName: 'Region' }],
+      values: [{ id: 'v1', fieldName: 'Sales', aggregation: 'sum' }],
+    }, makeId));
+    const pivotId = session.active.pivots![0]!.id;
+
+    // Insert a shape overlapping the slicer position
+    const shapeCmd = insertShape(session.capture(), {
+      preset: 'rect',
+      placement: {
+        sheetId,
+        row: 1,
+        column: 7,
+        offsetX: 0,
+        offsetY: 0,
+        width: 185,
+        height: 220,
+      },
+    }, makeId);
+    session.execute(shapeCmd);
+    const shapeId = session.active.drawings![0]!.id;
+
+    // Insert a slicer overlapping that shape
+    const inserted = insertSlicers(session.capture(), pivotId, ['Product'], makeId);
+    session.execute(inserted.command);
+    const slicerId = inserted.slicerIds[0]!;
+    session.execute(updateSlicer(session.capture(), slicerId, {
+      anchor: { row: 1, column: 7, offsetX: 0, offsetY: 0, width: 185, height: 220 },
+    }, makeId));
+
+    // Shape starts behind slicer
+    const getZ = () => ({
+      shape: session.active.drawings!.find(d => d.id === shapeId)!.placement.zIndex ?? 0,
+      slicer: session.active.slicers!.find(s => s.id === slicerId)!.zIndex ?? 0,
+    });
+    expect(getZ().shape).toBeLessThan(getZ().slicer);
+
+    // Bring shape forward -> moves in front of slicer
+    session.execute(reorderDrawing(session.capture(), shapeId, 'bringForward'));
+    expect(getZ().shape).toBeGreaterThan(getZ().slicer);
+
+    // Send shape backward -> moves behind slicer
+    session.execute(reorderDrawing(session.capture(), shapeId, 'sendBackward'));
+    expect(getZ().shape).toBeLessThan(getZ().slicer);
+
+    // Bring shape to front -> in front of slicer
+    session.execute(reorderDrawing(session.capture(), shapeId, 'bringToFront'));
+    expect(getZ().shape).toBeGreaterThan(getZ().slicer);
+
+    // Bring slicer to front -> slicer moves back in front of shape
+    session.execute(reorderSlicer(session.capture(), slicerId, 'bringToFront'));
+    expect(getZ().slicer).toBeGreaterThan(getZ().shape);
+
+    // Send slicer to back -> slicer moves behind shape
+    session.execute(reorderSlicer(session.capture(), slicerId, 'sendToBack'));
+    expect(getZ().slicer).toBeLessThan(getZ().shape);
   });
 });

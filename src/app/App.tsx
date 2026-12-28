@@ -125,7 +125,18 @@ import { CreatePivotTableDialog, type PivotPlacement } from '../features/pivot/C
 import { FieldSettingsDialog, type FieldSettingsRequest } from '../features/pivot/FieldSettingsDialog';
 import { CalculatedFieldDialog, ChangePivotSourceDialog, MovePivotTableDialog, PivotAxisFilterDialog, PivotGroupDialog, PivotOptionsDialog, SortByValueDialog } from '../features/pivot/PivotDialogs';
 import { InsertSlicersDialog, ReportConnectionsDialog, SlicerSettingsDialog } from '../features/pivot/SlicerDialogs';
-import { deleteSlicer, insertSlicers, reorderSlicer, setSlicerSelection, updateSlicer } from '../application/slicer-commands';
+import { NewSlicerStyleDialog } from '../features/pivot/NewSlicerStyleDialog';
+import {
+  deleteCustomSlicerStyle,
+  deleteSlicer,
+  insertSlicers,
+  reorderSlicer,
+  saveCustomSlicerStyle,
+  setDefaultSlicerStyle,
+  setSlicerSelection,
+  updateSlicer,
+} from '../application/slicer-commands';
+import { resolveSlicerStyle, type CustomSlicerStyle, type CustomSlicerStyleId, type SlicerStyleId } from '../core/slicer';
 import { PivotFilterDropdown } from '../features/pivot/PivotFilterDropdown';
 import { PivotContextMenu } from '../features/pivot/PivotContextMenu';
 import { PivotTableFieldsPane } from '../features/pivot/PivotTableFieldsPane';
@@ -1212,6 +1223,10 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const [selectedSlicerId, setSelectedSlicerId] = useState<DocumentId | undefined>(undefined);
   const [reportConnectionsSlicerId, setReportConnectionsSlicerId] = useState<DocumentId | undefined>(undefined);
   const [slicerSettingsId, setSlicerSettingsId] = useState<DocumentId | undefined>(undefined);
+  const [slicerStyleModal, setSlicerStyleModal] = useState<{
+    readonly mode: 'new' | 'modify' | 'duplicate';
+    readonly initialStyle?: CustomSlicerStyle;
+  } | undefined>(undefined);
   const [pivotContextMenu, setPivotContextMenu] = useState<{
     readonly x: number;
     readonly y: number;
@@ -5052,7 +5067,9 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     const src = activePivot.source;
     const sourceText = src.kind === 'table'
       ? (snapshot.document.names.find(entry => entry.id === src.tableId)?.name ?? '')
-      : refersTo(snapshot.document, src.area).replace(/^=/u, '');
+      : src.kind === 'consolidation'
+        ? src.rangeSets.map(rs => refersTo(snapshot.document, rs.area).replace(/^=/u, '')).join(', ')
+        : refersTo(snapshot.document, src.area).replace(/^=/u, '');
     setChangePivotSourceDraft({ pivotId: activePivot.id, sourceText });
   }
 
@@ -8346,6 +8363,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     activeSlicer
       ? {
         slicer: activeSlicer,
+        customSlicerStyles: snapshot.document.customSlicerStyles,
+        defaultSlicerStyle: snapshot.document.defaultSlicerStyle,
         selectionPaneOpen,
         onUpdate: (patch: Parameters<typeof updateSlicer>[2]) => {
           const basis = session.capture();
@@ -8353,6 +8372,42 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         },
         onOpenSettings: () => setSlicerSettingsId(activeSlicer.id),
         onOpenConnections: () => setReportConnectionsSlicerId(activeSlicer.id),
+        onOpenNewSlicerStyle: () => setSlicerStyleModal({ mode: 'new' }),
+        onModifyCustomSlicerStyle: (style: CustomSlicerStyle) => setSlicerStyleModal({ mode: 'modify', initialStyle: style }),
+        onDuplicateSlicerStyle: (styleId: SlicerStyleId) => {
+          const existing = snapshot.document.customSlicerStyles?.find(cs => cs.id === styleId);
+          if (existing) {
+            setSlicerStyleModal({ mode: 'duplicate', initialStyle: existing });
+          } else {
+            const spec = resolveSlicerStyle(styleId, snapshot.document.customSlicerStyles);
+            const stripHash = (c?: string) => c && c.startsWith('#') && c.length === 7 ? c.slice(1) : undefined;
+            const wFill = stripHash(spec.cardBg);
+            const hFill = stripHash(spec.headerBg);
+            const sFill = stripHash(spec.selectedBg);
+            const sBorder = stripHash(spec.selectedBorder);
+            const sText = stripHash(spec.selectedText);
+            setSlicerStyleModal({
+              mode: 'duplicate',
+              initialStyle: {
+                id: 'CustomSlicerStyle_Copy',
+                name: spec.label,
+                elements: {
+                  ...(wFill ? { wholeSlicer: { fillRgb: wFill } } : {}),
+                  ...(hFill ? { header: { fillRgb: hFill, bold: true } } : {}),
+                  ...(sFill ? { selectedItemWithData: { fillRgb: sFill, ...(sBorder ? { borderRgb: sBorder } : {}), ...(sText ? { textRgb: sText } : {}) } } : {}),
+                },
+              },
+            });
+          }
+        },
+        onDeleteCustomSlicerStyle: (styleId: CustomSlicerStyleId) => {
+          const basis = session.capture();
+          applyStructure(basis, deleteCustomSlicerStyle(basis, styleId), undefined, false, true);
+        },
+        onSetDefaultSlicerStyle: (styleId: SlicerStyleId) => {
+          const basis = session.capture();
+          applyStructure(basis, setDefaultSlicerStyle(basis, styleId), undefined, false, true);
+        },
         onReorder: (action: Parameters<typeof reorderSlicer>[2]) => {
           const basis = session.capture();
           applyStructure(basis, reorderSlicer(basis, activeSlicer.id, action), undefined, false, true);
@@ -8368,7 +8423,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       }
       : undefined
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  ), [activeSlicer, selectionPaneOpen]);
+  ), [activeSlicer, snapshot.document.customSlicerStyles, snapshot.document.defaultSlicerStyle, selectionPaneOpen]);
   const sheetSlicers = useMemo(
     () => (snapshot.document.slicers ?? []).filter(s => s.sheetId === sheet.id),
     [snapshot.document.slicers, sheet.id],
@@ -9289,6 +9344,16 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             onUpdateSlicer={(slicerId, patch) => {
               const basis = session.capture();
               applyStructure(basis, updateSlicer(basis, slicerId, patch, makeId), undefined, false, patch.pivotIds === undefined);
+            }}
+            onReorderSlicer={(slicerId, action) => {
+              const basis = session.capture();
+              applyStructure(basis, reorderSlicer(basis, slicerId, action), undefined, true, true);
+            }}
+            onRefreshSlicer={slicerId => {
+              const basis = session.capture();
+              const target = basis.document.slicers?.find(s => s.id === slicerId);
+              if (!target) return;
+              applyStructure(basis, setSlicerSelection(basis, slicerId, target.selectedItems, makeId), undefined, true);
             }}
             onDeleteSlicer={slicerId => {
               const basis = session.capture();
@@ -11165,6 +11230,27 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           />
         );
       })()}
+      {slicerStyleModal && (
+        <NewSlicerStyleDialog
+          theme={snapshot.document.theme}
+          existingCount={snapshot.document.customSlicerStyles?.length ?? 0}
+          mode={slicerStyleModal.mode}
+          initialStyle={slicerStyleModal.initialStyle}
+          onSubmit={(style, setAsDefault) => {
+            const basis = session.capture();
+            applyStructure(
+              basis,
+              saveCustomSlicerStyle(basis, style, setAsDefault, activeSlicer?.id),
+              undefined,
+              false,
+              true,
+            );
+            setSlicerStyleModal(undefined);
+            scheduleFocusGrid();
+          }}
+          onCancel={() => { setSlicerStyleModal(undefined); scheduleFocusGrid(); }}
+        />
+      )}
       {calculatedFieldDialogOpen && activePivot && (
         <CalculatedFieldDialog
           pivot={activePivot}

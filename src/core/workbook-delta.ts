@@ -44,7 +44,9 @@ export function sameAuthoredWorkbook(left: WorkbookDocument, right: WorkbookDocu
       !equalDto(left.theme, right.theme) ||
       !equalDto(left.customTableStyles ?? [], right.customTableStyles ?? []) ||
       !equalDto(left.customCellStyles ?? [], right.customCellStyles ?? []) ||
+      !equalDto(left.customSlicerStyles ?? [], right.customSlicerStyles ?? []) ||
       left.defaultTableStyle !== right.defaultTableStyle ||
+      left.defaultSlicerStyle !== right.defaultSlicerStyle ||
       !equalDto(left.defaultShapeStyle, right.defaultShapeStyle) ||
       left.defaultFontFamily !== right.defaultFontFamily ||
       left.defaultFontSize !== right.defaultFontSize ||
@@ -109,13 +111,13 @@ export interface SheetPatch {
 }
 type WorkbookMetaKey =
   | 'names' | 'pivots' | 'slicers' | 'charts' | 'media' | 'drawings'
-  | 'protection' | 'theme' | 'customTableStyles' | 'customCellStyles'
-  | 'defaultTableStyle' | 'defaultShapeStyle' | 'defaultFontFamily' | 'defaultFontSize';
+  | 'protection' | 'theme' | 'customTableStyles' | 'customCellStyles' | 'customSlicerStyles'
+  | 'defaultTableStyle' | 'defaultSlicerStyle' | 'defaultShapeStyle' | 'defaultFontFamily' | 'defaultFontSize';
 
 const workbookMetaKeys: readonly WorkbookMetaKey[] = [
   'names', 'pivots', 'slicers', 'charts', 'media', 'drawings',
-  'protection', 'theme', 'customTableStyles', 'customCellStyles',
-  'defaultTableStyle', 'defaultShapeStyle', 'defaultFontFamily', 'defaultFontSize',
+  'protection', 'theme', 'customTableStyles', 'customCellStyles', 'customSlicerStyles',
+  'defaultTableStyle', 'defaultSlicerStyle', 'defaultShapeStyle', 'defaultFontFamily', 'defaultFontSize',
 ];
 
 export interface WorkbookMetaChange {
@@ -244,14 +246,20 @@ export function applyCellChanges(document: WorkbookDocument, changes: readonly C
       else if (change.after) remainder.push(change.after);
     }
     const cells = new Array<CellDocument>(remainder.length + positioned.length);
+    const overflow: CellDocument[] = [];
     for (const change of positioned) {
       const index = change.afterIndex!;
-      requireDocument(Number.isInteger(index) && index >= 0 && index < cells.length && !cells[index] && change.after,
+      requireDocument(Number.isInteger(index) && index >= 0 && change.after,
         'Invalid cell position in delta.');
-      cells[index] = change.after;
+      if (index < cells.length && !cells[index]) cells[index] = change.after;
+      else overflow.push(change.after);
     }
     let next = 0;
-    for (let i = 0; i < cells.length; i++) cells[i] ??= remainder[next++]!;
+    let nextOverflow = 0;
+    for (let i = 0; i < cells.length; i++) {
+      if (cells[i]) continue;
+      cells[i] = next < remainder.length ? remainder[next++]! : overflow[nextOverflow++]!;
+    }
     return { ...sheet, cells };
   });
   requireDocument(groups.size === 0, 'Cell delta refers to a missing sheet.');
@@ -413,7 +421,9 @@ export function diffWorkbook(before: WorkbookDocument, after: WorkbookDocument):
       !equalDto(before.theme, after.theme) ||
       !equalDto(before.customTableStyles ?? [], after.customTableStyles ?? []) ||
       !equalDto(before.customCellStyles ?? [], after.customCellStyles ?? []) ||
+      !equalDto(before.customSlicerStyles ?? [], after.customSlicerStyles ?? []) ||
       before.defaultTableStyle !== after.defaultTableStyle ||
+      before.defaultSlicerStyle !== after.defaultSlicerStyle ||
       !equalDto(before.defaultShapeStyle, after.defaultShapeStyle) ||
       before.defaultFontFamily !== after.defaultFontFamily ||
       before.defaultFontSize !== after.defaultFontSize ||
@@ -430,7 +440,9 @@ export function diffWorkbook(before: WorkbookDocument, after: WorkbookDocument):
         equalDto(before.theme, after.theme) &&
         equalDto(before.customTableStyles ?? [], after.customTableStyles ?? []) &&
         equalDto(before.customCellStyles ?? [], after.customCellStyles ?? []) &&
+        equalDto(before.customSlicerStyles ?? [], after.customSlicerStyles ?? []) &&
         before.defaultTableStyle === after.defaultTableStyle &&
+        before.defaultSlicerStyle === after.defaultSlicerStyle &&
         equalDto(before.defaultShapeStyle, after.defaultShapeStyle) &&
         before.defaultFontFamily === after.defaultFontFamily &&
         before.defaultFontSize === after.defaultFontSize &&

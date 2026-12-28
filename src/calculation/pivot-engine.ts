@@ -190,6 +190,10 @@ function compareScalars(
 }
 
 export function resolvePivotSourceExtent(document: WorkbookDocument, source: PivotSource): PivotSourceArea | undefined {
+  if (source.kind === 'consolidation') {
+    const first = source.rangeSets.find(rs => !rs.area.invalid);
+    return first?.area;
+  }
   if (source.kind === 'range') {
     return source.area.invalid ? undefined : source.area;
   }
@@ -257,59 +261,111 @@ export function extractPivotRecords(
   readonly records: readonly PivotRecord[];
   readonly fieldFormats: Readonly<Record<string, string>>;
 } {
-  const extent = resolvePivotSourceExtent(document, source);
-  if (!extent) return { fields: [], records: [], fieldFormats: {} };
-  const sheet = document.sheets.find(s => s.id === extent.sheetId);
-  if (!sheet) return { fields: [], records: [], fieldFormats: {} };
-
-  const byKey = new Map<number, CellDocument>(sheet.cells.map(cell => [cellKeyCoord(cell), cell]));
-  const rowFormats = new Map<number, string>();
-  for (const dim of sheet.rows) {
-    if (dim.style?.numberFormat) rowFormats.set(dim.index, dim.style.numberFormat);
-  }
-  const colFormats = new Map<number, string>();
-  for (const dim of sheet.columns) {
-    if (dim.style?.numberFormat) colFormats.set(dim.index, dim.style.numberFormat);
-  }
-
-  const rawFields: string[] = [];
-  const used = new Map<string, number>();
-
-  for (let c = 0; c < extent.columns; c++) {
-    const raw = readCellScalar(byKey.get(cellKeyCoord({ row: extent.row, column: extent.column + c })));
-    const base = raw === null || formatPivotItemLabel(raw) === '(blank)' ? `Column${c + 1}` : formatPivotItemLabel(raw).trim();
-    const upper = base.toUpperCase();
-    const seen = used.get(upper) ?? 0;
-    const unique = seen === 0 ? base : `${base}${seen + 1}`;
-    used.set(upper, seen + 1);
-    rawFields.push(unique);
-  }
-
+  let rawFields: string[];
   const fieldFormats: Record<string, string> = {};
   const records: PivotRecord[] = [];
-  for (let r = 1; r < extent.rows; r++) {
-    const rowIndex = extent.row + r;
-    const record: Record<string, PivotScalar> = {};
-    let hasValue = false;
-    for (let c = 0; c < extent.columns; c++) {
-      const colIndex = extent.column + c;
-      const cell = byKey.get(cellKeyCoord({ row: rowIndex, column: colIndex }));
-      const val = readCellScalar(cell);
-      if (val !== null && val !== '') hasValue = true;
-      const fieldName = rawFields[c]!;
-      record[fieldName] = val;
-      if (fieldFormats[fieldName] === undefined && val !== null && val !== '') {
-        const fmt = cell?.style?.numberFormat ?? rowFormats.get(rowIndex) ?? colFormats.get(colIndex);
-        if (fmt && fmt !== 'General') fieldFormats[fieldName] = fmt;
+
+  if (source.kind === 'consolidation') {
+    const pageCount = Math.max(
+      source.pageFieldNames?.length ?? 0,
+      ...source.rangeSets.map(rs => rs.pageItems?.length ?? 0),
+    );
+    const pageFieldNames = Array.from(
+      { length: pageCount },
+      (_, i) => source.pageFieldNames?.[i] ?? `Page${i + 1}`,
+    );
+    rawFields = ['Row', 'Column', 'Value', ...pageFieldNames];
+    source.rangeSets.forEach((rs, rsIdx) => {
+      if (rs.area.invalid || rs.area.rows < 2 || rs.area.columns < 2) return;
+      const sheet = document.sheets.find(s => s.id === rs.area.sheetId);
+      if (!sheet) return;
+      const byKey = new Map<number, CellDocument>(sheet.cells.map(cell => [cellKeyCoord(cell), cell]));
+      const colHeaders: string[] = [];
+      for (let c = 1; c < rs.area.columns; c++) {
+        const hv = readCellScalar(byKey.get(cellKeyCoord({ row: rs.area.row, column: rs.area.column + c })));
+        const lbl = formatPivotItemLabel(hv);
+        colHeaders.push(lbl === '(blank)' ? `Column${c}` : lbl.trim());
       }
+      const pageEntries: Record<string, PivotScalar> = {};
+      for (let p = 0; p < pageCount; p++) {
+        pageEntries[pageFieldNames[p]!] = rs.pageItems?.[p] ?? `Item${rsIdx + 1}`;
+      }
+      for (let r = 1; r < rs.area.rows; r++) {
+        const rowIndex = rs.area.row + r;
+        const rowCell = byKey.get(cellKeyCoord({ row: rowIndex, column: rs.area.column }));
+        const rowVal = readCellScalar(rowCell);
+        if (fieldFormats.Row === undefined && rowVal !== null && rowVal !== '' && rowCell?.style?.numberFormat && rowCell.style.numberFormat !== 'General') {
+          fieldFormats.Row = rowCell.style.numberFormat;
+        }
+        for (let c = 1; c < rs.area.columns; c++) {
+          const valCell = byKey.get(cellKeyCoord({ row: rowIndex, column: rs.area.column + c }));
+          const val = readCellScalar(valCell);
+          if (fieldFormats.Value === undefined && val !== null && val !== '' && valCell?.style?.numberFormat && valCell.style.numberFormat !== 'General') {
+            fieldFormats.Value = valCell.style.numberFormat;
+          }
+          if (rowVal === null && val === null) continue;
+          records.push({
+            Row: rowVal,
+            Column: colHeaders[c - 1]!,
+            Value: val,
+            ...pageEntries,
+          });
+        }
+      }
+    });
+  } else {
+    const extent = resolvePivotSourceExtent(document, source);
+    if (!extent) return { fields: [], records: [], fieldFormats: {} };
+    const sheet = document.sheets.find(s => s.id === extent.sheetId);
+    if (!sheet) return { fields: [], records: [], fieldFormats: {} };
+
+    const byKey = new Map<number, CellDocument>(sheet.cells.map(cell => [cellKeyCoord(cell), cell]));
+    const rowFormats = new Map<number, string>();
+    for (const dim of sheet.rows) {
+      if (dim.style?.numberFormat) rowFormats.set(dim.index, dim.style.numberFormat);
     }
-    if (hasValue) records.push(record);
-  }
-  for (let c = 0; c < extent.columns; c++) {
-    const fieldName = rawFields[c]!;
-    if (fieldFormats[fieldName] === undefined) {
-      const colFmt = colFormats.get(extent.column + c);
-      if (colFmt && colFmt !== 'General') fieldFormats[fieldName] = colFmt;
+    const colFormats = new Map<number, string>();
+    for (const dim of sheet.columns) {
+      if (dim.style?.numberFormat) colFormats.set(dim.index, dim.style.numberFormat);
+    }
+
+    rawFields = [];
+    const used = new Map<string, number>();
+
+    for (let c = 0; c < extent.columns; c++) {
+      const raw = readCellScalar(byKey.get(cellKeyCoord({ row: extent.row, column: extent.column + c })));
+      const base = raw === null || formatPivotItemLabel(raw) === '(blank)' ? `Column${c + 1}` : formatPivotItemLabel(raw).trim();
+      const upper = base.toUpperCase();
+      const seen = used.get(upper) ?? 0;
+      const unique = seen === 0 ? base : `${base}${seen + 1}`;
+      used.set(upper, seen + 1);
+      rawFields.push(unique);
+    }
+
+    for (let r = 1; r < extent.rows; r++) {
+      const rowIndex = extent.row + r;
+      const record: Record<string, PivotScalar> = {};
+      let hasValue = false;
+      for (let c = 0; c < extent.columns; c++) {
+        const colIndex = extent.column + c;
+        const cell = byKey.get(cellKeyCoord({ row: rowIndex, column: colIndex }));
+        const val = readCellScalar(cell);
+        if (val !== null && val !== '') hasValue = true;
+        const fieldName = rawFields[c]!;
+        record[fieldName] = val;
+        if (fieldFormats[fieldName] === undefined && val !== null && val !== '') {
+          const fmt = cell?.style?.numberFormat ?? rowFormats.get(rowIndex) ?? colFormats.get(colIndex);
+          if (fmt && fmt !== 'General') fieldFormats[fieldName] = fmt;
+        }
+      }
+      if (hasValue) records.push(record);
+    }
+    for (let c = 0; c < extent.columns; c++) {
+      const fieldName = rawFields[c]!;
+      if (fieldFormats[fieldName] === undefined) {
+        const colFmt = colFormats.get(extent.column + c);
+        if (colFmt && colFmt !== 'General') fieldFormats[fieldName] = colFmt;
+      }
     }
   }
   if (!fieldGroups?.length) {
@@ -337,6 +393,19 @@ export function extractPivotRecords(
 
 type RawValue = { readonly kind: 'blank' } | { readonly kind: 'error'; readonly value: Extract<CellCache, { kind: 'error' }>['value'] } | { readonly kind: 'number'; readonly value: number };
 
+function neumaierSum(nums: readonly number[]): number {
+  let sum = 0;
+  let comp = 0;
+  for (let i = 0; i < nums.length; i++) {
+    const x = nums[i]!;
+    const t = sum + x;
+    comp += Math.abs(sum) >= Math.abs(x) ? (sum - t) + x : (x - t) + sum;
+    sum = t;
+  }
+  const total = sum + comp;
+  return Number.isFinite(total) ? Number(total.toPrecision(15)) : total;
+}
+
 function aggregateNumbers(values: readonly PivotScalar[], aggregation: PivotAggregation): RawValue {
   if (values.length === 0) return { kind: 'blank' };
   const nonNull = values.filter(v => v !== null && v !== '');
@@ -358,9 +427,11 @@ function aggregateNumbers(values: readonly PivotScalar[], aggregation: PivotAggr
   }
   switch (aggregation) {
     case 'sum':
-      return { kind: 'number', value: nums.reduce((acc, n) => acc + n, 0) };
-    case 'average':
-      return { kind: 'number', value: nums.reduce((acc, n) => acc + n, 0) / nums.length };
+      return { kind: 'number', value: neumaierSum(nums) };
+    case 'average': {
+      const avg = neumaierSum(nums) / nums.length;
+      return { kind: 'number', value: Number.isFinite(avg) ? Number(avg.toPrecision(15)) : avg };
+    }
     case 'max':
       return { kind: 'number', value: Math.max(...nums) };
     case 'min':
@@ -369,14 +440,14 @@ function aggregateNumbers(values: readonly PivotScalar[], aggregation: PivotAggr
       return { kind: 'number', value: nums.reduce((acc, n) => acc * n, 1) };
     case 'varp':
     case 'stdDevp': {
-      const mean = nums.reduce((acc, n) => acc + n, 0) / nums.length;
+      const mean = neumaierSum(nums) / nums.length;
       const variance = nums.reduce((acc, n) => acc + (n - mean) ** 2, 0) / nums.length;
       return { kind: 'number', value: aggregation === 'stdDevp' ? Math.sqrt(variance) : variance };
     }
     case 'var':
     case 'stdDev': {
       if (nums.length < 2) return { kind: 'error', value: '#DIV/0!' };
-      const mean = nums.reduce((acc, n) => acc + n, 0) / nums.length;
+      const mean = neumaierSum(nums) / nums.length;
       const variance = nums.reduce((acc, n) => acc + (n - mean) ** 2, 0) / (nums.length - 1);
       return { kind: 'number', value: aggregation === 'stdDev' ? Math.sqrt(variance) : variance };
     }
@@ -385,11 +456,17 @@ function aggregateNumbers(values: readonly PivotScalar[], aggregation: PivotAggr
 
 function bucketNumericSum(records: readonly PivotRecord[], fieldName: string): number {
   let sum = 0;
+  let comp = 0;
   for (const r of records) {
     const v = r[fieldName];
-    if (typeof v === 'number' && Number.isFinite(v)) sum += v;
+    if (typeof v === 'number' && Number.isFinite(v)) {
+      const t = sum + v;
+      comp += Math.abs(sum) >= Math.abs(v) ? (sum - t) + v : (v - t) + sum;
+      sum = t;
+    }
   }
-  return sum;
+  const total = sum + comp;
+  return Number.isFinite(total) ? Number(total.toPrecision(15)) : total;
 }
 
 function evaluateCalculatedFieldFormula(
@@ -1419,11 +1496,25 @@ function evaluatePivotInternal(
   const rowCaption = pivot.rowHeaderCaption?.trim() || 'Row Labels';
   const colCaption = pivot.colHeaderCaption?.trim() || 'Column Labels';
 
+  const collectTreeLeafRecords = (nodes: readonly AxisNode[]): PivotRecord[] => {
+    const out: PivotRecord[] = [];
+    for (const node of nodes) {
+      if (node.children.length === 0) {
+        out.push(...node.records);
+      } else {
+        out.push(...collectTreeLeafRecords(node.children));
+      }
+    }
+    return out;
+  };
+  const rowGrandTotalRecords = pivot.rows.length > 0 ? collectTreeLeafRecords(rowTree) : visibleRecords;
+  const colGrandTotalRecords = pivot.columns.length > 0 ? collectTreeLeafRecords(colTree) : visibleRecords;
+
   const rowLines: AxisLine[] = [...expandAxisWithValues(baseRowLines, rowValueCount, valuesInRows && valuesOuter)];
   if (pivot.grandTotals.rows && pivot.rows.length > 0) {
     const gtRows = expandAxisWithValues([{
       kind: 'grandTotal', path: [], valueIndex: 0, label: 'Grand Total', level: 0,
-      hasChildren: false, collapsed: false, records: visibleRecords,
+      hasChildren: false, collapsed: false, records: rowGrandTotalRecords,
     }], rowValueCount, valuesInRows && valuesOuter);
     rowLines.push(...gtRows);
   }
@@ -1432,7 +1523,7 @@ function evaluatePivotInternal(
   if (pivot.grandTotals.columns && pivot.columns.length > 0) {
     const gtCols = expandAxisWithValues([{
       kind: 'grandTotal', path: [], valueIndex: 0, label: 'Grand Total', level: 0,
-      hasChildren: false, collapsed: false, records: visibleRecords,
+      hasChildren: false, collapsed: false, records: colGrandTotalRecords,
     }], colValueCount, !valuesInRows && valuesOuter);
     colLines.push(...gtCols);
   }
@@ -1923,7 +2014,9 @@ function evaluatePivotInternal(
       const effectiveContent: CellContent = isErrorReplaced
         ? { kind: 'text', value: pivot.errorCellText ?? '' }
         : content.kind === 'blank' && !cache && !isParentHeaderOnly && pivot.values.length > 0 && showEmptyCells && pivot.emptyCellText
-          ? { kind: 'text', value: pivot.emptyCellText }
+          ? (/^[+-]?(?:\d+\.?\d*|\.\d+)$/u.test(pivot.emptyCellText.trim())
+            ? { kind: 'number', value: Number(pivot.emptyCellText.trim()) }
+            : { kind: 'text', value: pivot.emptyCellText })
           : content;
       const effectiveCache = isErrorReplaced ? undefined : cache;
       if (pivot.values.length > 0) {

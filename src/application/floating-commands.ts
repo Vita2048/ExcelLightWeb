@@ -260,7 +260,7 @@ export function reorderFloatingObjects(
   const nextDoc = reorderSheetFloating(
     basis.document,
     sheetId,
-    entry => keySet.has(refKey(entry.kind, entry.id)),
+    entry => entry.kind !== 'slicer' && keySet.has(refKey(entry.kind, entry.id)),
     action,
   );
   const label =

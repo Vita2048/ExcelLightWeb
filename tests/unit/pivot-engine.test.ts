@@ -1184,4 +1184,92 @@ describe('pivot engine', () => {
       .map(c => c.content.kind === 'text' ? c.content.value : '');
     expect(buckets).toEqual(['0-150', '150-300', '300-450']);
   });
+
+  it('unpivots multiple consolidation range sets across sheets with Page1 filtering', () => {
+    let next = 0;
+    const base = newWorkbook(() => `mc-${++next}`);
+    const sEast = base.sheets[0]!;
+    const sWestId = '00000000-0000-4000-8000-000000009999';
+    const doc: WorkbookDocument = {
+      ...base,
+      sheets: [
+        {
+          ...sEast,
+          name: 'East',
+          cells: [
+            { id: 'e1', row: 1, column: 1, content: { kind: 'text', value: 'Date' } },
+            { id: 'e2', row: 1, column: 2, content: { kind: 'text', value: 'Sales' } },
+            { id: 'e3', row: 2, column: 1, content: { kind: 'text', value: 'Jan' } },
+            { id: 'e4', row: 2, column: 2, content: { kind: 'number', value: 100 } },
+          ],
+        },
+        {
+          ...sEast,
+          id: sWestId,
+          name: 'West',
+          cells: [
+            { id: 'w1', row: 1, column: 1, content: { kind: 'text', value: 'Date' } },
+            { id: 'w2', row: 1, column: 2, content: { kind: 'text', value: 'Sales' } },
+            { id: 'w3', row: 2, column: 1, content: { kind: 'text', value: 'Jan' } },
+            { id: 'w4', row: 2, column: 2, content: { kind: 'number', value: 250 } },
+          ],
+        },
+      ],
+    };
+    const source: PivotTableDocument['source'] = {
+      kind: 'consolidation',
+      pageFieldNames: ['Page1'],
+      rangeSets: [
+        { area: { sheetId: sEast.id, row: 1, column: 1, rows: 2, columns: 2 }, pageItems: ['Item1'] },
+        { area: { sheetId: sWestId, row: 1, column: 1, rows: 2, columns: 2 }, pageItems: ['Item2'] },
+      ],
+    };
+    const allRes = evaluatePivotTable(doc, makePivot(doc, {
+      source,
+      rows: [{ fieldName: 'Row' }],
+      columns: [{ fieldName: 'Column' }],
+      values: [{ id: 'vs', fieldName: 'Value', aggregation: 'sum' }],
+    }));
+    const totalAll = allRes.cells.find(c => c.role === 'grandTotal' && c.content.kind === 'number');
+    expect(totalAll?.content).toEqual({ kind: 'number', value: 350 });
+
+    const filteredRes = evaluatePivotTable(doc, makePivot(doc, {
+      source,
+      rows: [{ fieldName: 'Row' }],
+      columns: [{ fieldName: 'Column' }],
+      filters: [{ fieldName: 'Page1', hiddenItems: ['Item1'] }],
+      values: [{ id: 'vs', fieldName: 'Value', aggregation: 'sum' }],
+    }));
+    const totalWest = filteredRes.cells.find(c => c.role === 'grandTotal' && c.content.kind === 'number');
+    expect(totalWest?.content).toEqual({ kind: 'number', value: 250 });
+  });
+
+  it('eliminates IEEE-754 float dust when summing many two-decimal values', () => {
+    let n = 0;
+    const makeId = () => `id-dust-${++n}`;
+    const doc0 = newWorkbook(makeId);
+    const sheet = doc0.sheets[0]!;
+    const cells: CellDocument[] = [
+      { id: 'h1', row: 1, column: 1, content: { kind: 'text', value: 'Segment' } },
+      { id: 'h2', row: 1, column: 2, content: { kind: 'text', value: 'Sales' } },
+    ];
+    // 1000 rows of 0.1 and 0.2 — naive sum drifts to 300.000000000004...
+    for (let i = 0; i < 1000; i++) {
+      cells.push(
+        { id: `r${i}a`, row: i + 2, column: 1, content: { kind: 'text', value: 'Corporate' } },
+        { id: `r${i}b`, row: i + 2, column: 2, content: { kind: 'number', value: i % 2 === 0 ? 0.1 : 0.2 } },
+      );
+    }
+    const doc: WorkbookDocument = {
+      ...doc0,
+      sheets: [{ ...sheet, cells }],
+    };
+    const res = evaluatePivotTable(doc, makePivot(doc, {
+      source: { kind: 'range', area: { sheetId: sheet.id, row: 1, column: 1, rows: 1001, columns: 2 } },
+      rows: [{ fieldName: 'Segment' }],
+      values: [{ id: 'vs', fieldName: 'Sales', aggregation: 'sum' }],
+    }));
+    const grandTotal = res.cells.find(c => c.role === 'grandTotal' && c.content.kind === 'number');
+    expect(grandTotal?.content).toEqual({ kind: 'number', value: 150 });
+  });
 });

@@ -48,9 +48,19 @@ export interface PivotSortRule {
   readonly byScope?: readonly PivotSortScopeEntry[];
 }
 
+export interface PivotConsolidationRangeSet {
+  readonly area: PivotSourceArea;
+  readonly pageItems?: readonly string[];
+}
+
 export type PivotSource =
   | { readonly kind: 'range'; readonly area: PivotSourceArea }
-  | { readonly kind: 'table'; readonly tableId: DocumentId };
+  | { readonly kind: 'table'; readonly tableId: DocumentId }
+  | {
+      readonly kind: 'consolidation';
+      readonly rangeSets: readonly PivotConsolidationRangeSet[];
+      readonly pageFieldNames?: readonly string[];
+    };
 
 export type PivotLabelFilterOp =
   | 'equals' | 'notEquals'

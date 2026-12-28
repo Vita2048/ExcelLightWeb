@@ -1,6 +1,6 @@
 import { isValidChartType, type ChartSeries } from './chart';
 import { isValidPivotStyle } from './pivot-style';
-import { isValidSlicerStyle } from './slicer';
+import { isCustomSlicerStyle, isValidSlicerStyle, slicerStyleElementKeys } from './slicer';
 import { isValidTableStyle, tableStyleElementKeys } from './table-style';
 import {
   isThemeColorSlot,
@@ -1575,6 +1575,23 @@ function validatePivots(document: WorkbookDocument, addId: (id: DocumentId) => v
       validateExtent(pivot.source.area);
       requireDocument(pivot.source.area.invalid || sheetIds.has(pivot.source.area.sheetId),
         'PivotTable source refers to a missing sheet.');
+    } else if (pivot.source.kind === 'consolidation') {
+      requireDocument(Array.isArray(pivot.source.rangeSets) && pivot.source.rangeSets.length >= 1 && pivot.source.rangeSets.length <= 64,
+        'PivotTable consolidation source requires 1 to 64 range sets.');
+      for (const rs of pivot.source.rangeSets) {
+        validateExtent(rs.area);
+        requireDocument(rs.area.invalid || sheetIds.has(rs.area.sheetId),
+          'PivotTable consolidation range set refers to a missing sheet.');
+        if (rs.pageItems !== undefined) {
+          requireDocument(Array.isArray(rs.pageItems) && rs.pageItems.length <= 4 && rs.pageItems.every((v: unknown) => typeof v === 'string'),
+            'Invalid consolidation pageItems.');
+        }
+      }
+      if (pivot.source.pageFieldNames !== undefined) {
+        requireDocument(Array.isArray(pivot.source.pageFieldNames) && pivot.source.pageFieldNames.length <= 4 &&
+          pivot.source.pageFieldNames.every((v: unknown) => typeof v === 'string' && v.trim().length > 0),
+          'Invalid consolidation pageFieldNames.');
+      }
     } else {
       validateId(pivot.source.tableId);
     }
@@ -2300,7 +2317,7 @@ function validateSlicers(document: WorkbookDocument, addId: (id: DocumentId) => 
     requireDocument(sheetIds.has(s.sheetId), 'Slicer refers to a missing sheet.');
     requireDocument(typeof s.fieldName === 'string' && s.fieldName.trim().length > 0, 'Invalid slicer fieldName.');
     requireDocument(Array.isArray(s.pivotIds), 'Slicer pivotIds must be an array.');
-    requireDocument(isValidSlicerStyle(s.style), 'Invalid slicer style.');
+    requireDocument(isValidSlicerStyle(s.style, document.customSlicerStyles), 'Invalid slicer style.');
     requireDocument(Number.isInteger(s.columns) && s.columns >= 1 && s.columns <= 8, 'Invalid slicer columns.');
     requireDocument(
       s.anchor && Number.isInteger(s.anchor.row) && s.anchor.row >= 1 &&
@@ -2312,6 +2329,7 @@ function validateSlicers(document: WorkbookDocument, addId: (id: DocumentId) => 
     requireDocument(s.showHeader === undefined || typeof s.showHeader === 'boolean', 'Invalid slicer showHeader.');
     requireDocument(s.sortOrder === undefined || s.sortOrder === 'asc' || s.sortOrder === 'desc', 'Invalid slicer sortOrder.');
     requireDocument(s.buttonHeight === undefined || (Number.isFinite(s.buttonHeight) && s.buttonHeight >= 16 && s.buttonHeight <= 120), 'Invalid slicer buttonHeight.');
+    requireDocument(s.zIndex === undefined || Number.isInteger(s.zIndex), 'Invalid slicer zIndex.');
   }
 }
 
@@ -2356,6 +2374,32 @@ export function validateWorkbook(document: WorkbookDocument): void {
   validateCharts(document, addId);
   validateMediaAndDrawings(document, addId);
   validateWorkbookProtection(document.protection);
+  if (document.customSlicerStyles !== undefined) {
+    requireDocument(Array.isArray(document.customSlicerStyles), 'Custom slicer styles must be an array.');
+    const seenIds = new Set<string>();
+    const hex6 = /^[0-9a-fA-F]{6}$/u;
+    const allowedElements = new Set<string>(slicerStyleElementKeys);
+    for (const cs of document.customSlicerStyles) {
+      requireDocument(cs !== null && typeof cs === 'object' && !Array.isArray(cs), 'Invalid custom slicer style.');
+      requireDocument(typeof cs.id === 'string' && isCustomSlicerStyle(cs.id), 'Invalid custom slicer style ID.');
+      requireDocument(!seenIds.has(cs.id), 'Duplicate custom slicer style ID.');
+      seenIds.add(cs.id);
+      requireDocument(typeof cs.name === 'string' && cs.name.trim().length > 0 && cs.name.length <= 128, 'Invalid custom slicer style name.');
+      requireDocument(cs.elements !== null && typeof cs.elements === 'object' && !Array.isArray(cs.elements), 'Invalid custom slicer style elements.');
+      for (const [k, fmt] of Object.entries(cs.elements)) {
+        requireDocument(allowedElements.has(k), `Invalid slicer style element "${k}".`);
+        if (fmt === undefined) continue;
+        requireDocument(fmt !== null && typeof fmt === 'object' && !Array.isArray(fmt), 'Invalid slicer style element format.');
+        const f = fmt as { fillRgb?: unknown; textRgb?: unknown; borderRgb?: unknown };
+        if (f.fillRgb !== undefined) requireDocument(typeof f.fillRgb === 'string' && hex6.test(f.fillRgb), 'Invalid slicer element fillRgb.');
+        if (f.textRgb !== undefined) requireDocument(typeof f.textRgb === 'string' && hex6.test(f.textRgb), 'Invalid slicer element textRgb.');
+        if (f.borderRgb !== undefined) requireDocument(typeof f.borderRgb === 'string' && hex6.test(f.borderRgb), 'Invalid slicer element borderRgb.');
+      }
+    }
+  }
+  if (document.defaultSlicerStyle !== undefined) {
+    requireDocument(isValidSlicerStyle(document.defaultSlicerStyle, document.customSlicerStyles), 'Invalid default slicer style.');
+  }
   if (document.customTableStyles !== undefined) {
     requireDocument(Array.isArray(document.customTableStyles), 'Custom table styles must be an array.');
     const seenIds = new Set<string>();

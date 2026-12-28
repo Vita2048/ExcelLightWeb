@@ -645,4 +645,87 @@ describe('XLSX export parity: Live PivotTables & PivotCaches', () => {
     expect(rePivot.values[0]!.numberFormat).toBe('_ * #,##0_ ;_ * \\-#,##0_ ;_ * "-"??_ ;_ @_ ');
     expect(rePivot.values[0]!.numberFormat).not.toContain('$');
   });
+
+  it('round-trips <cacheSource type="consolidation"> in OOXML and .exlt v1', async () => {
+    const { loadNativePackage, saveNativePackage } = await import('../../src/persistence/native/native-package');
+    const makeId = makeGuidFactory();
+    const base = newWorkbook(makeId);
+    const sEast = base.sheets[0]!;
+    const sWestId = makeId();
+    const doc: WorkbookDocument = {
+      ...base,
+      sheets: [
+        {
+          ...sEast,
+          name: 'East',
+          cells: [
+            { id: makeId(), row: 1, column: 1, content: { kind: 'text', value: 'Item' } },
+            { id: makeId(), row: 1, column: 2, content: { kind: 'text', value: 'Sales' } },
+            { id: makeId(), row: 2, column: 1, content: { kind: 'text', value: 'A' } },
+            { id: makeId(), row: 2, column: 2, content: { kind: 'number', value: 120 } },
+          ],
+        },
+        {
+          ...sEast,
+          id: sWestId,
+          name: 'West',
+          cells: [
+            { id: makeId(), row: 1, column: 1, content: { kind: 'text', value: 'Item' } },
+            { id: makeId(), row: 1, column: 2, content: { kind: 'text', value: 'Sales' } },
+            { id: makeId(), row: 2, column: 1, content: { kind: 'text', value: 'A' } },
+            { id: makeId(), row: 2, column: 2, content: { kind: 'number', value: 180 } },
+          ],
+        },
+      ],
+    };
+    const consPivot = {
+      id: makeId(),
+      name: 'ConsPivot',
+      source: {
+        kind: 'consolidation' as const,
+        pageFieldNames: ['Page1'],
+        rangeSets: [
+          { area: { sheetId: sEast.id, row: 1, column: 1, rows: 2, columns: 2 }, pageItems: ['Item1'] },
+          { area: { sheetId: sWestId, row: 1, column: 1, rows: 2, columns: 2 }, pageItems: ['Item2'] },
+        ],
+      },
+      target: { sheetId: sEast.id, row: 5, column: 1 },
+      rows: [{ fieldName: 'Row' }],
+      columns: [{ fieldName: 'Column' }],
+      filters: [{ fieldName: 'Page1' }],
+      values: [{ id: makeId(), fieldName: 'Value', aggregation: 'sum' as const }],
+      grandTotals: { rows: true, columns: true },
+      reportLayout: 'compact' as const,
+      subtotals: 'top' as const,
+      repeatLabels: false,
+      blankRows: false,
+      showButtons: true,
+      showFieldHeaders: true,
+      style: 'PivotStyleMedium2' as const,
+      styleOptions: { rowHeaders: true, columnHeaders: true, bandedRows: false, bandedColumns: false },
+    };
+    const withPivot: WorkbookDocument = { ...doc, pivots: [consPivot] };
+
+    // .exlt v1 round-trip
+    const nativeBlob = await saveNativePackage(withPivot);
+    const nativeLoaded = await loadNativePackage(nativeBlob);
+    expect(nativeLoaded.pivots![0]!.source.kind).toBe('consolidation');
+
+    // OOXML round-trip
+    const { blob } = await writeXlsx(withPivot);
+    const parts = await partsOf(blob);
+    const cacheXml = parts.get('xl/pivotCache/pivotCacheDefinition1.xml')!;
+    expect(cacheXml).toContain('<cacheSource type="consolidation">');
+    expect(cacheXml).toContain('sheet="East"');
+    expect(cacheXml).toContain('sheet="West"');
+
+    const reimported = await importXlsx(blob);
+    expect(reimported.report.has('pivots')).toBe(false);
+    const rePivot = reimported.document.pivots![0]!;
+    expect(rePivot.source.kind).toBe('consolidation');
+    if (rePivot.source.kind === 'consolidation') {
+      expect(rePivot.source.rangeSets).toHaveLength(2);
+      expect(rePivot.source.pageFieldNames).toEqual(['Page1']);
+    }
+  });
 });

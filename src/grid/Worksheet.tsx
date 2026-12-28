@@ -211,6 +211,8 @@ interface WorksheetProps {
   readonly onSetSlicerSelection?: (slicerId: string, selectedItems: readonly string[] | undefined) => void;
   readonly onUpdateSlicerAnchor?: (slicerId: string, anchor: SlicerAnchor) => void;
   readonly onUpdateSlicer?: (slicerId: string, patch: import('../application/slicer-commands').SlicerPatch) => void;
+  readonly onReorderSlicer?: (slicerId: string, action: import('../application/slicer-commands').SlicerReorderAction) => void;
+  readonly onRefreshSlicer?: (slicerId: string) => void;
   readonly onDeleteSlicer?: (slicerId: string) => void;
   readonly onOpenSlicerReportConnections?: (slicerId: string) => void;
   readonly onOpenSlicerSettings?: (slicerId: string) => void;
@@ -3343,6 +3345,8 @@ export function Worksheet(props: WorksheetProps) {
                 onSetSelection={(id, items) => props.onSetSlicerSelection?.(id, items)}
                 onUpdateAnchor={(id, anchor) => props.onUpdateSlicerAnchor?.(id, anchor)}
                 {...(props.onUpdateSlicer && { onUpdateSlicer: props.onUpdateSlicer })}
+                {...(props.onReorderSlicer && { onReorderSlicer: props.onReorderSlicer })}
+                {...(props.onRefreshSlicer && { onRefreshSlicer: props.onRefreshSlicer })}
                 onDelete={id => props.onDeleteSlicer?.(id)}
                 {...(props.onOpenSlicerReportConnections && { onOpenReportConnections: props.onOpenSlicerReportConnections })}
                 {...(props.onOpenSlicerSettings && { onOpenSettings: props.onOpenSlicerSettings })}

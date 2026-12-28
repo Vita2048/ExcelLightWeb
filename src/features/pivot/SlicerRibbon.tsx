@@ -1,6 +1,14 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { slicerStyles, type SlicerDocument, type SlicerStyleId, type SlicerStyleSpec } from '../../core/slicer';
+import {
+  slicerStyles,
+  type CustomSlicerStyle,
+  type CustomSlicerStyleId,
+  type SlicerDocument,
+  type SlicerStyleId,
+  type SlicerStyleSpec,
+} from '../../core/slicer';
+import { CustomSlicerStylePreview } from './NewSlicerStyleDialog';
 import { PagerChevronIcon, SelectionPaneIcon } from '../drawings/DrawingRibbonShared';
 import {
   BringForwardIcon,
@@ -14,10 +22,17 @@ import type { SlicerPatch, SlicerReorderAction } from '../../application/slicer-
 
 export interface SlicerRibbonProps {
   readonly slicer: SlicerDocument;
+  readonly customSlicerStyles?: readonly CustomSlicerStyle[] | undefined;
+  readonly defaultSlicerStyle?: SlicerStyleId | undefined;
   readonly selectionPaneOpen?: boolean;
   readonly onUpdate: (patch: SlicerPatch) => void;
   readonly onOpenSettings: () => void;
   readonly onOpenConnections: () => void;
+  readonly onOpenNewSlicerStyle?: (() => void) | undefined;
+  readonly onModifyCustomSlicerStyle?: ((style: CustomSlicerStyle) => void) | undefined;
+  readonly onDuplicateSlicerStyle?: ((styleId: SlicerStyleId) => void) | undefined;
+  readonly onDeleteCustomSlicerStyle?: ((styleId: CustomSlicerStyleId) => void) | undefined;
+  readonly onSetDefaultSlicerStyle?: ((styleId: SlicerStyleId) => void) | undefined;
   readonly onReorder: (action: SlicerReorderAction) => void;
   readonly onToggleSelectionPane?: () => void;
   readonly onDelete: () => void;
@@ -45,10 +60,17 @@ function SlicerStyleSwatch({ spec }: { readonly spec: SlicerStyleSpec }) {
 
 export function SlicerRibbon({
   slicer,
+  customSlicerStyles,
+  defaultSlicerStyle,
   selectionPaneOpen,
   onUpdate,
   onOpenSettings,
   onOpenConnections,
+  onOpenNewSlicerStyle,
+  onModifyCustomSlicerStyle,
+  onDuplicateSlicerStyle,
+  onDeleteCustomSlicerStyle,
+  onSetDefaultSlicerStyle,
   onReorder,
   onToggleSelectionPane,
   onFocusGrid,
@@ -64,10 +86,12 @@ export function SlicerRibbon({
   const [captionDraft, setCaptionDraft] = useState(slicer.caption);
   const [stylePage, setStylePage] = useState(0);
   const [moreStylesOpen, setMoreStylesOpen] = useState(false);
+  const [styleMenu, setStyleMenu] = useState<{ styleId: SlicerStyleId; x: number; y: number } | undefined>(undefined);
 
   const styleBoxRef = useRef<HTMLDivElement>(null);
   const moreStylesBtnRef = useRef<HTMLButtonElement>(null);
   const moreMenuRef = useRef<HTMLDivElement>(null);
+  const styleMenuRef = useRef<HTMLDivElement>(null);
 
   const stylesPerPage = 6;
   const totalStylePages = Math.max(1, Math.ceil(slicerStyles.length / stylesPerPage));
@@ -83,16 +107,22 @@ export function SlicerRibbon({
   }, [moreStylesOpen]);
 
   useEffect(() => {
-    if (!moreStylesOpen) return;
+    if (!moreStylesOpen && !styleMenu) return;
     const onPointerDown = (e: PointerEvent) => {
+      if (styleMenuRef.current?.contains(e.target as Node)) return;
       if (moreMenuRef.current?.contains(e.target as Node)) return;
       if (moreStylesBtnRef.current?.contains(e.target as Node)) return;
+      setStyleMenu(undefined);
       setMoreStylesOpen(false);
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setMoreStylesOpen(false);
-        moreStylesBtnRef.current?.focus();
+        if (styleMenu) {
+          setStyleMenu(undefined);
+        } else {
+          setMoreStylesOpen(false);
+          moreStylesBtnRef.current?.focus();
+        }
       }
     };
     window.addEventListener('pointerdown', onPointerDown, true);
@@ -101,7 +131,7 @@ export function SlicerRibbon({
       window.removeEventListener('pointerdown', onPointerDown, true);
       window.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [moreStylesOpen]);
+  }, [moreStylesOpen, styleMenu]);
 
   const commitCaption = () => {
     if (captionDraft !== slicer.caption) {
@@ -125,6 +155,11 @@ export function SlicerRibbon({
           setMoreStylesOpen(false);
           onUpdate({ style: spec.id as SlicerStyleId });
           onFocusGrid?.();
+        }}
+        onContextMenu={e => {
+          e.preventDefault();
+          e.stopPropagation();
+          setStyleMenu({ styleId: spec.id as SlicerStyleId, x: e.clientX, y: e.clientY });
         }}
       >
         <SlicerStyleSwatch spec={spec} />
@@ -355,6 +390,39 @@ export function SlicerRibbon({
           className="ribbon-flyout table-styles-flyout"
           style={{ position: 'fixed', left: 0, top: 0 }}
         >
+          {customSlicerStyles && customSlicerStyles.length > 0 && (
+            <>
+              <div className="table-styles-section-title">Custom</div>
+              <div className="table-styles-grid">
+                {customSlicerStyles.map(cs => {
+                  const selected = slicer.style === cs.id;
+                  return (
+                    <button
+                      key={cs.id}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={selected}
+                      className={`table-style-preview-btn${selected ? ' selected' : ''}`}
+                      aria-label={`${cs.name} (${cs.id})`}
+                      title={cs.name}
+                      onClick={() => {
+                        setMoreStylesOpen(false);
+                        onUpdate({ style: cs.id });
+                        onFocusGrid?.();
+                      }}
+                      onContextMenu={e => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setStyleMenu({ styleId: cs.id, x: e.clientX, y: e.clientY });
+                      }}
+                    >
+                      <CustomSlicerStylePreview elements={cs.elements} width={42} height={29} />
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
           <div className="table-styles-section-title">Light</div>
           <div className="table-styles-grid">
             {lightStyles.map(spec => renderStyleButton(spec, 'menuitemradio'))}
@@ -363,6 +431,119 @@ export function SlicerRibbon({
           <div className="table-styles-grid">
             {darkStyles.map(spec => renderStyleButton(spec, 'menuitemradio'))}
           </div>
+          {onOpenNewSlicerStyle && (
+            <>
+              <div className="table-styles-flyout-divider" role="separator" />
+              <button
+                type="button"
+                role="menuitem"
+                className="table-styles-new-btn"
+                onClick={() => {
+                  setMoreStylesOpen(false);
+                  onOpenNewSlicerStyle();
+                }}
+              >
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <rect x="1.5" y="1.5" width="10" height="11" rx="1" stroke="currentColor" strokeWidth="1.2" />
+                  <path d="M1.5 4.5h10M4 7h5M4 9.5h4" stroke="currentColor" strokeWidth="1" strokeLinecap="round" />
+                  <path d="M9.5 9.5h5.5l-2.2 2.4v2.6l-1.1-.7v-1.9L9.5 9.5z" fill="var(--accent)" stroke="currentColor" strokeWidth="0.7" strokeLinejoin="round" />
+                </svg>
+                <span>New Slicer Style...</span>
+              </button>
+            </>
+          )}
+        </div>,
+        document.body,
+      )}
+      {styleMenu && createPortal(
+        <div
+          ref={styleMenuRef}
+          role="menu"
+          aria-label="Slicer Style options"
+          className="ribbon-flyout table-style-context-menu"
+          style={{ position: 'fixed', left: styleMenu.x, top: styleMenu.y }}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className="table-style-context-item"
+            onClick={() => {
+              const target = styleMenu.styleId;
+              setStyleMenu(undefined);
+              setMoreStylesOpen(false);
+              onUpdate({ style: target });
+              onFocusGrid?.();
+            }}
+          >
+            Apply
+          </button>
+          <div className="table-style-context-divider" role="separator" />
+          {(() => {
+            const custom = customSlicerStyles?.find(cs => cs.id === styleMenu.styleId);
+            const isDefault = defaultSlicerStyle === styleMenu.styleId;
+            return (
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!custom}
+                  className="table-style-context-item"
+                  onClick={() => {
+                    if (!custom) return;
+                    setStyleMenu(undefined);
+                    setMoreStylesOpen(false);
+                    onModifyCustomSlicerStyle?.(custom);
+                  }}
+                >
+                  Modify...
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="table-style-context-item"
+                  onClick={() => {
+                    const target = styleMenu.styleId;
+                    setStyleMenu(undefined);
+                    setMoreStylesOpen(false);
+                    onDuplicateSlicerStyle?.(target);
+                  }}
+                >
+                  Duplicate...
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!custom}
+                  className="table-style-context-item"
+                  onClick={() => {
+                    if (!custom) return;
+                    setStyleMenu(undefined);
+                    setMoreStylesOpen(false);
+                    onDeleteCustomSlicerStyle?.(custom.id);
+                    onFocusGrid?.();
+                  }}
+                >
+                  Delete
+                </button>
+                <div className="table-style-context-divider" role="separator" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={isDefault}
+                  className="table-style-context-item"
+                  onClick={() => {
+                    const target = styleMenu.styleId;
+                    setStyleMenu(undefined);
+                    setMoreStylesOpen(false);
+                    onSetDefaultSlicerStyle?.(target);
+                    onFocusGrid?.();
+                  }}
+                >
+                  {isDefault ? 'Default Slicer Style' : 'Set as Default'}
+                </button>
+              </>
+            );
+          })()}
         </div>,
         document.body,
       )}

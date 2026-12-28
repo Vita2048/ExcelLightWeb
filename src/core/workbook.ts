@@ -248,7 +248,7 @@ import type { CellHyperlink } from './hyperlink';
 import type { InkStroke } from './ink';
 import type { SheetPageSetup, SheetViewMode } from './page-setup';
 import type { PivotTableDocument } from './pivot';
-import type { SlicerDocument } from './slicer';
+import type { CustomSlicerStyle, SlicerDocument, SlicerStyleId } from './slicer';
 import type { ProtectedRange, SheetProtection, WorkbookProtection } from './protection';
 import type { CellTextRun } from './rich-text';
 import type { SparklineGroup } from './sparkline';
@@ -312,7 +312,9 @@ export interface WorkbookDocument {
   readonly theme?: WorkbookTheme;
   readonly customTableStyles?: readonly CustomTableStyle[];
   readonly customCellStyles?: readonly CustomCellStyle[];
+  readonly customSlicerStyles?: readonly CustomSlicerStyle[];
   readonly defaultTableStyle?: TableStyleId;
+  readonly defaultSlicerStyle?: SlicerStyleId;
   readonly defaultShapeStyle?: DefaultShapeStyle;
   readonly defaultFontFamily?: string;
   readonly defaultFontSize?: number;

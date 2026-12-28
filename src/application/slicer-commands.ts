@@ -1,6 +1,14 @@
-import { nextSlicerName, type SlicerAnchor, type SlicerDocument, type SlicerStyleId } from '../core/slicer';
+import {
+  nextSlicerName,
+  type CustomSlicerStyle,
+  type CustomSlicerStyleId,
+  type SlicerAnchor,
+  type SlicerDocument,
+  type SlicerStyleId,
+} from '../core/slicer';
 import type { DocumentId, IdFactory, WorkbookDocument } from '../core/workbook';
 import { requireDocument } from '../core/workbook-validation';
+import { collectSheetFloatingRefs, reorderSheetFloating } from './drawing-commands';
 import { materializePivotDocument } from './pivot-commands';
 import type { WorkbookSnapshot } from './workbook-protocol';
 import type { StructureCommand } from './workbook-session';
@@ -58,7 +66,8 @@ export function insertSlicers(
         height: 220,
       },
       columns: 1,
-      style: 'SlicerStyleLight1',
+      style: runningDoc.defaultSlicerStyle ?? 'SlicerStyleLight1',
+      zIndex: collectSheetFloatingRefs(runningDoc, pivot.target.sheetId).length + 1,
     };
     added.push(slicer);
     runningDoc = { ...runningDoc, slicers: [...(runningDoc.slicers ?? []), slicer] };
@@ -153,18 +162,14 @@ export function reorderSlicer(
   slicerId: DocumentId,
   direction: SlicerReorderAction,
 ): StructureCommand {
-  const list = [...(basis.document.slicers ?? [])];
-  const idx = list.findIndex(s => s.id === slicerId);
-  requireDocument(idx >= 0, 'Slicer no longer exists.');
-  const target =
-    direction === 'bringToFront' ? list.length - 1
-      : direction === 'sendToBack' ? 0
-        : direction === 'bringForward' ? Math.min(list.length - 1, idx + 1)
-          : Math.max(0, idx - 1);
-  if (target !== idx) {
-    const [moved] = list.splice(idx, 1);
-    list.splice(target, 0, moved!);
-  }
+  const current = (basis.document.slicers ?? []).find(s => s.id === slicerId);
+  requireDocument(current, 'Slicer no longer exists.');
+  const nextDoc = reorderSheetFloating(
+    basis.document,
+    current.sheetId,
+    entry => entry.kind === 'slicer' && entry.id === slicerId,
+    direction,
+  );
   const label =
     direction === 'bringToFront' ? 'Bring Slicer to Front'
       : direction === 'sendToBack' ? 'Send Slicer to Back'
@@ -173,7 +178,7 @@ export function reorderSlicer(
   return {
     kind: 'structure',
     label,
-    document: { ...basis.document, slicers: list },
+    document: nextDoc,
   };
 }
 
@@ -194,5 +199,66 @@ export function deleteSlicer(
     kind: 'structure',
     label: 'Delete Slicer',
     document: rematerializeConnectedPivots(docWithout, current.pivotIds, makeId),
+  };
+}
+
+export function saveCustomSlicerStyle(
+  basis: WorkbookSnapshot,
+  style: CustomSlicerStyle,
+  setAsDefault: boolean,
+  applyToSlicerId?: DocumentId,
+): StructureCommand {
+  const existing = basis.document.customSlicerStyles ?? [];
+  const exists = existing.some(cs => cs.id === style.id);
+  const nextStyles = exists
+    ? existing.map(cs => cs.id === style.id ? style : cs)
+    : [...existing, style];
+  const nextSlicers = applyToSlicerId && basis.document.slicers
+    ? basis.document.slicers.map(s => s.id === applyToSlicerId ? { ...s, style: style.id } : s)
+    : basis.document.slicers;
+  return {
+    kind: 'structure',
+    label: exists ? 'Modify Slicer Style' : 'New Slicer Style',
+    document: {
+      ...basis.document,
+      customSlicerStyles: nextStyles,
+      ...(setAsDefault ? { defaultSlicerStyle: style.id } : {}),
+      ...(nextSlicers ? { slicers: nextSlicers } : {}),
+    },
+  };
+}
+
+export function deleteCustomSlicerStyle(
+  basis: WorkbookSnapshot,
+  styleId: CustomSlicerStyleId,
+): StructureCommand {
+  const remaining = (basis.document.customSlicerStyles ?? []).filter(cs => cs.id !== styleId);
+  const nextSlicers = basis.document.slicers?.map(s =>
+    s.style === styleId ? { ...s, style: 'SlicerStyleLight1' as SlicerStyleId } : s,
+  );
+  const { customSlicerStyles: _cs, defaultSlicerStyle: prevDefault, ...rest } = basis.document;
+  return {
+    kind: 'structure',
+    label: 'Delete Slicer Style',
+    document: {
+      ...rest,
+      ...(remaining.length > 0 ? { customSlicerStyles: remaining } : {}),
+      ...(prevDefault && prevDefault !== styleId ? { defaultSlicerStyle: prevDefault } : {}),
+      ...(nextSlicers ? { slicers: nextSlicers } : {}),
+    },
+  };
+}
+
+export function setDefaultSlicerStyle(
+  basis: WorkbookSnapshot,
+  styleId: SlicerStyleId,
+): StructureCommand {
+  return {
+    kind: 'structure',
+    label: 'Set Default Slicer Style',
+    document: {
+      ...basis.document,
+      defaultSlicerStyle: styleId,
+    },
   };
 }
