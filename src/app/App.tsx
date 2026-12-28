@@ -120,11 +120,12 @@ import {
   expandCollapsePivotField, findPivotAt, movePivotTableWithSheet, parsePivotRangeReference, parsePivotTargetCell,
   refreshAllPivotTables, refreshPivotTable, renamePivotTable, togglePivotCollapse, updatePivotLayout,
 } from '../application/pivot-commands';
-import { computePivotOverlays, resolveActivePivotField } from '../calculation/pivot-engine';
+import { computePivotOverlays, resolveActivePivotField, resolvePivotCellSortContext, type PivotCellSortContext } from '../calculation/pivot-engine';
 import { CreatePivotTableDialog, type PivotPlacement } from '../features/pivot/CreatePivotTableDialog';
 import { FieldSettingsDialog, type FieldSettingsRequest } from '../features/pivot/FieldSettingsDialog';
-import { ChangePivotSourceDialog, MovePivotTableDialog, PivotOptionsDialog } from '../features/pivot/PivotDialogs';
+import { ChangePivotSourceDialog, MovePivotTableDialog, PivotOptionsDialog, SortByValueDialog } from '../features/pivot/PivotDialogs';
 import { PivotFilterDropdown } from '../features/pivot/PivotFilterDropdown';
+import { PivotContextMenu } from '../features/pivot/PivotContextMenu';
 import { PivotTableFieldsPane } from '../features/pivot/PivotTableFieldsPane';
 import type { PivotAxisField, PivotTableDocument, PivotValueField } from '../core/pivot';
 import {
@@ -1183,7 +1184,17 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     readonly pivotId: DocumentId;
     readonly request: FieldSettingsRequest;
   }>();
+  const [sortByValueModal, setSortByValueModal] = useState<{
+    readonly pivotId: DocumentId;
+    readonly context: PivotCellSortContext;
+  }>();
   const [pivotOptionsOpen, setPivotOptionsOpen] = useState(false);
+  const [pivotContextMenu, setPivotContextMenu] = useState<{
+    readonly x: number;
+    readonly y: number;
+    readonly pivotId: DocumentId;
+    readonly coord: Coordinate;
+  }>();
   const [changePivotSourceDraft, setChangePivotSourceDraft] = useState<{
     readonly pivotId: DocumentId;
     readonly sourceText: string;
@@ -1591,6 +1602,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     ));
     setSelections(new Map());
     setMenu(undefined);
+    setPivotContextMenu(undefined);
     setBorderTool(undefined);
     setBrush(undefined);
     setValidationCircleSheets(new Set());
@@ -6540,6 +6552,19 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
 
   function openGridMenu(x: number, y: number, axis?: Axis, index?: number, point?: Coordinate) {
     if (!editing.commit()) return;
+    if (!axis) {
+      const clickCoord = point ?? selection.anchor;
+      const hitPivot = findPivotAt(snapshot.document, { sheetId: sheet.id, row: clickCoord.row, column: clickCoord.column });
+      if (hitPivot) {
+        if (point && !selectionAreas(selection).some(area => includes(area, point))) {
+          setSelection(singleSelection(clickCoord));
+        }
+        setMenu(undefined);
+        setPivotContextMenu({ x, y, pivotId: hitPivot.id, coord: clickCoord });
+        return;
+      }
+    }
+    setPivotContextMenu(undefined);
     const cell = point && (mergeAt(sheet, point.row, point.column) ?? { ...point, rows: 1, columns: 1 });
     const target = axis && index !== undefined ? targetHeader(axis, index) : { id: sheet.id, ranges:
       point && cell && !selectionAreas(selection).some(area => includes(area, point))
@@ -10867,6 +10892,180 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         }}
         onCancel={() => { setPivotOptionsOpen(false); scheduleFocusGrid(); }}
       />}
+      {pivotContextMenu && (() => {
+        const menuPivot = snapshot.document.pivots?.find(p => p.id === pivotContextMenu.pivotId);
+        if (!menuPivot) return null;
+        const targetRef = { sheetId: sheet.id, row: pivotContextMenu.coord.row, column: pivotContextMenu.coord.column };
+        const menuActiveField = resolveActivePivotField(snapshot.document, menuPivot, targetRef);
+        const menuValueField = menuActiveField?.valueField ?? menuPivot.values[0];
+        const isDataCell = Boolean(menuActiveField?.area === 'values' || menuActiveField?.valueField);
+        return (
+          <PivotContextMenu
+            x={pivotContextMenu.x}
+            y={pivotContextMenu.y}
+            pivot={menuPivot}
+            activeField={menuActiveField}
+            activeValueField={menuValueField}
+            isDataCell={isDataCell}
+            fieldListOpen={pivotFieldListOpen}
+            onCopy={() => run({ kind: 'copy' })}
+            onFormatCells={() => openStructure('format-cells', { id: sheet.id, ranges: ranges() })}
+            onNumberFormat={() => openStructure('format-cells', { id: sheet.id, ranges: ranges() }, 'Number')}
+            onRefresh={handlePivotRefresh}
+            onSort={direction => {
+              if (isDataCell) {
+                const sortCtx = resolvePivotCellSortContext(snapshot.document, menuPivot, targetRef);
+                if (sortCtx) {
+                  if (sortCtx.canSortTopToBottom) {
+                    const sortRule = {
+                      direction,
+                      byValueFieldId: sortCtx.valueField.id,
+                      ...(sortCtx.colScope.length > 0 ? { byScope: sortCtx.colScope } : {}),
+                    };
+                    const targetRowField = sortCtx.rowFieldName ?? menuPivot.rows[0]?.fieldName;
+                    handleUpdatePivotLayout(menuPivot.id, {
+                      rows: menuPivot.rows.map(r => r.fieldName === targetRowField ? { ...r, sort: sortRule } : r),
+                    });
+                    return;
+                  }
+                  if (sortCtx.canSortLeftToRight) {
+                    const sortRule = {
+                      direction,
+                      byValueFieldId: sortCtx.valueField.id,
+                      ...(sortCtx.rowScope.length > 0 ? { byScope: sortCtx.rowScope } : {}),
+                    };
+                    const targetColField = sortCtx.colFieldName ?? menuPivot.columns[0]?.fieldName;
+                    handleUpdatePivotLayout(menuPivot.id, {
+                      columns: menuPivot.columns.map(c => c.fieldName === targetColField ? { ...c, sort: sortRule } : c),
+                    });
+                    return;
+                  }
+                }
+              }
+              const sortRule = menuValueField
+                ? { direction, byValueFieldId: menuValueField.id }
+                : { direction };
+              if (menuActiveField?.area === 'columns' && menuActiveField.axisField) {
+                handleUpdatePivotLayout(menuPivot.id, {
+                  columns: menuPivot.columns.map(c => c.fieldName === menuActiveField.axisField!.fieldName ? { ...c, sort: sortRule } : c),
+                });
+              } else if (menuActiveField?.area === 'rows' && menuActiveField.axisField) {
+                handleUpdatePivotLayout(menuPivot.id, {
+                  rows: menuPivot.rows.map(r => r.fieldName === menuActiveField.axisField!.fieldName ? { ...r, sort: sortRule } : r),
+                });
+              } else if (menuPivot.rows.length > 0) {
+                handleUpdatePivotLayout(menuPivot.id, {
+                  rows: menuPivot.rows.map((r, i) => i === 0 ? { ...r, sort: sortRule } : r),
+                });
+              } else if (menuPivot.columns.length > 0) {
+                handleUpdatePivotLayout(menuPivot.id, {
+                  columns: menuPivot.columns.map((c, i) => i === 0 ? { ...c, sort: sortRule } : c),
+                });
+              }
+            }}
+            onMoreSortOptions={() => {
+              if (isDataCell) {
+                const sortCtx = resolvePivotCellSortContext(snapshot.document, menuPivot, targetRef);
+                if (sortCtx && (sortCtx.canSortTopToBottom || sortCtx.canSortLeftToRight)) {
+                  setSortByValueModal({ pivotId: menuPivot.id, context: sortCtx });
+                  return;
+                }
+              }
+              const axisField = menuActiveField?.axisField ?? menuPivot.rows[0] ?? menuPivot.columns[0];
+              if (!axisField) return;
+              const area = menuActiveField?.area === 'columns' || (menuPivot.rows.length === 0 && menuPivot.columns.length > 0)
+                ? 'columns' : 'rows';
+              setFieldSettingsModal({ pivotId: menuPivot.id, request: { mode: 'axis', area, field: axisField } });
+            }}
+            onRemoveField={() => {
+              if (!menuActiveField) return;
+              if (menuActiveField.area === 'values' && menuActiveField.valueField) {
+                handleUpdatePivotLayout(menuPivot.id, {
+                  values: menuPivot.values.filter(v => v.id !== menuActiveField.valueField!.id),
+                });
+              } else if (menuActiveField.area === 'rows') {
+                handleUpdatePivotLayout(menuPivot.id, {
+                  rows: menuPivot.rows.filter(r => r.fieldName !== menuActiveField.fieldName),
+                });
+              } else if (menuActiveField.area === 'columns') {
+                handleUpdatePivotLayout(menuPivot.id, {
+                  columns: menuPivot.columns.filter(c => c.fieldName !== menuActiveField.fieldName),
+                });
+              } else if (menuActiveField.area === 'filters') {
+                handleUpdatePivotLayout(menuPivot.id, {
+                  filters: menuPivot.filters.filter(f => f.fieldName !== menuActiveField.fieldName),
+                });
+              }
+            }}
+            onSummarizeBy={aggregation => {
+              if (!menuValueField) return;
+              handleUpdatePivotLayout(menuPivot.id, {
+                values: menuPivot.values.map(v => v.id === menuValueField.id ? { ...v, aggregation } : v),
+              });
+            }}
+            onShowValuesAs={showValuesAs => {
+              if (!menuValueField) return;
+              handleUpdatePivotLayout(menuPivot.id, {
+                values: menuPivot.values.map(v => {
+                  if (v.id !== menuValueField.id) return v;
+                  const { showValuesAs: _prev, baseField: _bf, baseItem: _bi, ...rest } = v;
+                  return showValuesAs === 'none' ? rest : { ...rest, showValuesAs };
+                }),
+              });
+            }}
+            onShowDetails={() => { handlePivotDrillDown(targetRef); }}
+            onOpenFieldSettings={(mode, initialTab) => {
+              if (mode === 'value' && menuValueField) {
+                setFieldSettingsModal({
+                  pivotId: menuPivot.id,
+                  request: { mode: 'value', field: menuValueField, ...(initialTab ? { initialTab } : {}) },
+                });
+              } else if (mode === 'axis' && menuActiveField?.axisField &&
+                (menuActiveField.area === 'rows' || menuActiveField.area === 'columns')) {
+                setFieldSettingsModal({
+                  pivotId: menuPivot.id,
+                  request: { mode: 'axis', area: menuActiveField.area, field: menuActiveField.axisField },
+                });
+              }
+            }}
+            onOpenPivotOptions={() => setPivotOptionsOpen(true)}
+            onToggleFieldList={() => setPivotFieldListOpen(open => !open)}
+            onClose={() => { setPivotContextMenu(undefined); scheduleFocusGrid(); }}
+          />
+        );
+      })()}
+      {sortByValueModal && (() => {
+        const sortPivot = snapshot.document.pivots?.find(p => p.id === sortByValueModal.pivotId);
+        if (!sortPivot) return null;
+        const { context } = sortByValueModal;
+        return (
+          <SortByValueDialog
+            context={context}
+            onApply={({ direction, axis }) => {
+              const scope = axis === 'rows' ? context.colScope : context.rowScope;
+              const sortRule = {
+                direction,
+                byValueFieldId: context.valueField.id,
+                ...(scope.length > 0 ? { byScope: scope } : {}),
+              };
+              if (axis === 'rows') {
+                const targetRowField = context.rowFieldName ?? sortPivot.rows[0]?.fieldName;
+                handleUpdatePivotLayout(sortPivot.id, {
+                  rows: sortPivot.rows.map(r => r.fieldName === targetRowField ? { ...r, sort: sortRule } : r),
+                });
+              } else {
+                const targetColField = context.colFieldName ?? sortPivot.columns[0]?.fieldName;
+                handleUpdatePivotLayout(sortPivot.id, {
+                  columns: sortPivot.columns.map(c => c.fieldName === targetColField ? { ...c, sort: sortRule } : c),
+                });
+              }
+              setSortByValueModal(undefined);
+              scheduleFocusGrid();
+            }}
+            onCancel={() => { setSortByValueModal(undefined); scheduleFocusGrid(); }}
+          />
+        );
+      })()}
       {changePivotSourceDraft && <ChangePivotSourceDialog
         sourceText={changePivotSourceDraft.sourceText}
         suspended={rangePicker !== undefined}

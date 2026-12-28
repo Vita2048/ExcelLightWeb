@@ -26,6 +26,7 @@ export type PivotShowValuesAs =
   | 'percentOfRowTotal'
   | 'percentOfParentRowTotal'
   | 'percentOfParentColumnTotal'
+  | 'percentOf'
   | 'differenceFrom'
   | 'percentDifferenceFrom'
   | 'runningTotalIn'
@@ -36,9 +37,15 @@ export type PivotShowValuesAs =
 export type PivotReportLayout = 'compact' | 'outline' | 'tabular';
 export type PivotSubtotalPosition = 'top' | 'bottom' | 'off';
 
+export interface PivotSortScopeEntry {
+  readonly fieldName: string;
+  readonly itemLabel: string;
+}
+
 export interface PivotSortRule {
   readonly direction: 'asc' | 'desc';
   readonly byValueFieldId?: DocumentId;
+  readonly byScope?: readonly PivotSortScopeEntry[];
 }
 
 export type PivotSource =
@@ -50,6 +57,7 @@ export interface PivotAxisField {
   readonly subtotal?: 'automatic' | 'none';
   readonly sort?: PivotSortRule;
   readonly hiddenItems?: readonly string[];
+  readonly itemOrder?: readonly string[];
   readonly numberFormat?: string;
 }
 
@@ -81,6 +89,9 @@ export interface PivotTableDocument {
   readonly rows: readonly PivotAxisField[];
   readonly values: readonly PivotValueField[];
   readonly valuesInRows?: boolean;
+  readonly valuesPosition?: number | undefined;
+  readonly rowHeaderCaption?: string;
+  readonly colHeaderCaption?: string;
   readonly reportLayout: PivotReportLayout;
   readonly subtotals: PivotSubtotalPosition;
   readonly grandTotals: { readonly rows: boolean; readonly columns: boolean };
@@ -125,6 +136,7 @@ export const pivotShowValuesAsModes: readonly PivotShowValuesAs[] = [
   'percentOfRowTotal',
   'percentOfParentRowTotal',
   'percentOfParentColumnTotal',
+  'percentOf',
   'differenceFrom',
   'percentDifferenceFrom',
   'runningTotalIn',

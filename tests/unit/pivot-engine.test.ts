@@ -5,7 +5,10 @@ import {
   evaluatePivotTable,
   extractPivotCellDrillDown,
   extractPivotRecords,
+  queryPivotData,
   resolveActivePivotField,
+  resolvePivotCellSortContext,
+  resolvePivotHeaderCaptionTarget,
 } from '../../src/calculation/pivot-engine';
 import { defaultPivotValueLabel, nextPivotName, pivotStyles, type PivotTableDocument } from '../../src/core/pivot';
 import { newWorkbook, type CellDocument, type WorkbookDocument } from '../../src/core/workbook';
@@ -548,5 +551,274 @@ describe('pivot engine', () => {
     const leafGrandCell = withoutRowHdrGt.cells.find(c => c.rowOffset === noHdrLeafRow && c.colOffset === gtColHdr.colOffset);
     expect(leafGrandCell?.style?.fillRgb).toBe(leafDataCell?.style?.fillRgb);
     expect(leafGrandCell?.style?.bold).toBe(true);
+  });
+
+  it('supports percentOf with baseField/baseItem, case-insensitive grouping, itemOrder, and calendar sorting', () => {
+    const base = newWorkbook(() => `p-${Math.random().toString(36).slice(2, 10)}`);
+    const sheet = base.sheets[0]!;
+    const rows = [
+      ['Name', 'Month', 'Orders'],
+      ['Croissant', 'Apr', 150],
+      ['Bearclaw', 'Apr', 134],
+      ['Scone', 'Apr', 135],
+      ['SconE', 'May', 122],
+      ['SCONE', 'Jun', 243],
+      ['Bearclaw', 'May', 184],
+      ['Bearclaw', 'Jun', 124],
+      ['Danish', 'Apr', 394],
+    ];
+    const cells = rows.flatMap((row, r) => row.map((val, c) => ({
+      id: `c-${r}-${c}`,
+      row: r + 1,
+      column: c + 1,
+      content: typeof val === 'number'
+        ? { kind: 'number' as const, value: val }
+        : { kind: 'text' as const, value: val },
+    })));
+    const doc = { ...base, sheets: [{ ...sheet, cells }] };
+    const pivot = makePivot(doc, {
+      source: { kind: 'range', area: { sheetId: sheet.id, row: 1, column: 1, rows: rows.length, columns: 3 } },
+      rows: [{ fieldName: 'Name', itemOrder: ['Croissant', 'Bearclaw', 'Danish', 'Scone'] }],
+      columns: [{ fieldName: 'Month' }],
+      values: [{
+        id: 'v-pct',
+        fieldName: 'Orders',
+        aggregation: 'sum',
+        showValuesAs: 'percentOf',
+        baseField: 'Name',
+        baseItem: 'Bearclaw',
+        numberFormat: '0%',
+      }],
+      grandTotals: { rows: true, columns: true },
+    });
+    const res = evaluatePivotTable(doc, pivot);
+    const cellText = (row: number, col: number) => {
+      const c = res.cells.find(item => item.rowOffset === row && item.colOffset === col);
+      if (!c) return '';
+      if (c.content.kind === 'blank') return '';
+      if (c.content.kind === 'number') return `${Math.round(c.content.value * 100)}%`;
+      if (c.content.kind === 'text') return c.content.value;
+      if (c.cache?.kind === 'error') return c.cache.value;
+      return '';
+    };
+
+    // Chronological month order: Apr, May, Jun (not Apr, Jun, May)
+    expect([cellText(1, 1), cellText(1, 2), cellText(1, 3)]).toEqual(['Apr', 'May', 'Jun']);
+    // Preserved itemOrder + case-insensitive grouping merges Scone / SconE / SCONE -> Scone
+    expect([cellText(2, 0), cellText(3, 0), cellText(4, 0), cellText(5, 0)]).toEqual([
+      'Croissant', 'Bearclaw', 'Danish', 'Scone',
+    ]);
+    // % Of Bearclaw
+    expect(cellText(2, 1)).toBe('112%'); // 150 / 134
+    expect(cellText(3, 1)).toBe('100%'); // 134 / 134
+    expect(cellText(4, 1)).toBe('294%'); // 394 / 134
+    expect(cellText(5, 1)).toBe('101%'); // 135 / 134
+    expect(cellText(5, 2)).toBe('66%');  // 122 / 184
+    expect(cellText(5, 3)).toBe('196%'); // 243 / 124
+    // Grand Total row blanked when baseField is on row axis
+    expect(cellText(6, 0)).toBe('Grand Total');
+    expect([cellText(6, 1), cellText(6, 2), cellText(6, 3), cellText(6, 4)]).toEqual(['', '', '', '']);
+  });
+
+  it('scopes nested percentOf baseItem lookup to the same parent group and matches collapsedKeys/filters case-insensitively', () => {
+    const base = newWorkbook(() => `p-${Math.random().toString(36).slice(2, 10)}`);
+    const sheet = base.sheets[0]!;
+    const rows = [
+      ['Month', 'Name', 'Orders'],
+      ['Apr', 'Bearclaw', 100],
+      ['Apr', 'Croissant', 150],
+      ['May', 'Bearclaw', 200],
+      ['May', 'Croissant', 250],
+    ];
+    const cells = rows.flatMap((row, r) => row.map((val, c) => ({
+      id: `c-${r}-${c}`,
+      row: r + 1,
+      column: c + 1,
+      content: typeof val === 'number'
+        ? { kind: 'number' as const, value: val }
+        : { kind: 'text' as const, value: val },
+    })));
+    const doc = { ...base, sheets: [{ ...sheet, cells }] };
+    const nested = makePivot(doc, {
+      source: { kind: 'range', area: { sheetId: sheet.id, row: 1, column: 1, rows: rows.length, columns: 3 } },
+      rows: [],
+      columns: [{ fieldName: 'Month', itemOrder: ['Apr', 'May'] }, { fieldName: 'Name', itemOrder: ['Bearclaw', 'Croissant'] }],
+      values: [{
+        id: 'v-pct',
+        fieldName: 'Orders',
+        aggregation: 'sum',
+        showValuesAs: 'percentOf',
+        baseField: 'Name',
+        baseItem: 'Bearclaw',
+        numberFormat: '0%',
+      }],
+      grandTotals: { rows: false, columns: false },
+    });
+    const res = evaluatePivotTable(doc, nested);
+    const dataCells = res.cells.filter(c => c.role === 'data').sort((a, b) => a.colOffset - b.colOffset);
+    // Apr: Bearclaw=100%, Croissant=150%
+    expect(dataCells[0]?.content).toEqual({ kind: 'number', value: 1 });
+    expect(dataCells[1]?.content).toEqual({ kind: 'number', value: 1.5 });
+    // May: Bearclaw=100% (200/200), Croissant=125% (250/200, NOT 250/100=250%!)
+    expect(dataCells[2]?.content).toEqual({ kind: 'number', value: 1 });
+    expect(dataCells[3]?.content).toEqual({ kind: 'number', value: 1.25 });
+
+    const collapsedFiltered = makePivot(doc, {
+      source: { kind: 'range', area: { sheetId: sheet.id, row: 1, column: 1, rows: rows.length, columns: 3 } },
+      rows: [{ fieldName: 'Month' }, { fieldName: 'Name' }],
+      columns: [],
+      filters: [{ fieldName: 'Name', hiddenItems: ['bearclaw'] }],
+      collapsedKeys: ['apr'],
+      values: [{ id: 'v-sum', fieldName: 'Orders', aggregation: 'sum' }],
+    });
+    const cfRes = evaluatePivotTable(doc, collapsedFiltered);
+    const rowLabels = cfRes.cells
+      .filter(c => c.colOffset === 0 && (c.role === 'rowLabel' || c.role === 'subtotal'))
+      .map(c => c.content.kind === 'text' ? c.content.value : '');
+    expect(rowLabels).toContain('Apr');
+    expect(rowLabels).toContain('May');
+    // Apr is collapsed so only 1 Apr row appears (no child Croissant under Apr)
+    expect(rowLabels.filter(l => l === 'Croissant').length).toBe(1);
+  });
+
+  it('supports custom rowHeaderCaption/colHeaderCaption and outer Values ordering (valuesPosition: 0)', () => {
+    const base = newWorkbook(() => `p-${Math.random().toString(36).slice(2, 10)}`);
+    const sheet = base.sheets[0]!;
+    const rows = [
+      ['Name', 'Month', 'Orders', 'Quality'],
+      ['Croissant', 'Apr', 150, 60],
+      ['Bearclaw', 'Apr', 134, 50],
+      ['Croissant', 'May', 250, 70],
+      ['Bearclaw', 'May', 184, 80],
+    ];
+    const cells = rows.flatMap((row, r) => row.map((val, c) => ({
+      id: `c-${r}-${c}`,
+      row: r + 1,
+      column: c + 1,
+      content: typeof val === 'number'
+        ? { kind: 'number' as const, value: val }
+        : { kind: 'text' as const, value: val },
+    })));
+    const doc = { ...base, sheets: [{ ...sheet, cells }] };
+    const pivot = makePivot(doc, {
+      source: { kind: 'range', area: { sheetId: sheet.id, row: 1, column: 1, rows: rows.length, columns: 4 } },
+      rows: [{ fieldName: 'Name', itemOrder: ['Croissant', 'Bearclaw'] }],
+      columns: [{ fieldName: 'Month', itemOrder: ['Apr', 'May'] }],
+      values: [
+        { id: 'v-orders', fieldName: 'Orders', customName: 'Total Orders', aggregation: 'sum' },
+        { id: 'v-quality', fieldName: 'Quality', customName: 'Total Quality', aggregation: 'sum' },
+      ],
+      valuesInRows: true,
+      valuesPosition: 0,
+      rowHeaderCaption: 'Pastry name',
+      colHeaderCaption: 'Months',
+      grandTotals: { rows: false, columns: true },
+    });
+    const res = evaluatePivotTable(doc, pivot);
+    const textAt = (r: number, c: number) => {
+      const cell = res.cells.find(item => item.rowOffset === r && item.colOffset === c);
+      return cell?.content.kind === 'text' ? cell.content.value : '';
+    };
+    expect(textAt(0, 1)).toBe('Months');
+    expect(textAt(1, 0)).toBe('Pastry name');
+    // Outer Values groups: Total Orders (Croissant, Bearclaw) then Total Quality (Croissant, Bearclaw)
+    expect([textAt(2, 0), textAt(3, 0), textAt(4, 0), textAt(5, 0), textAt(6, 0), textAt(7, 0)]).toEqual([
+      'Total Orders', 'Croissant', 'Bearclaw', 'Total Quality', 'Croissant', 'Bearclaw',
+    ]);
+    const pivotWithExtent: PivotTableDocument = {
+      ...pivot,
+      extent: { row: pivot.target.row, column: pivot.target.column, rows: res.rows, columns: res.columns },
+    };
+    const docWithPivot: WorkbookDocument = { ...doc, pivots: [pivotWithExtent] };
+    expect(resolvePivotHeaderCaptionTarget(docWithPivot, { sheetId: sheet.id, row: pivot.target.row, column: pivot.target.column + 1 }))
+      .toEqual({ pivotId: pivot.id, axis: 'column' });
+    expect(resolvePivotHeaderCaptionTarget(docWithPivot, { sheetId: sheet.id, row: pivot.target.row + 1, column: pivot.target.column }))
+      .toEqual({ pivotId: pivot.id, axis: 'row' });
+    expect(resolvePivotHeaderCaptionTarget(docWithPivot, { sheetId: sheet.id, row: pivot.target.row + 3, column: pivot.target.column }))
+      .toBeUndefined();
+    expect(queryPivotData(docWithPivot, pivotWithExtent, 'Total Orders', [['Name', 'Croissant'], ['Month', 'Apr']])).toBe(150);
+    expect(queryPivotData(docWithPivot, pivotWithExtent, 'Total Quality', [['Name', 'Bearclaw'], ['Month', 'May']])).toBe(80);
+  });
+
+  it('sorts rows by a scoped column value including negative numbers and places blanks last', () => {
+    let next = 0;
+    const base = newWorkbook(() => `s-${++next}`);
+    const sheet = base.sheets[0]!;
+    const rows: (readonly (string | number)[])[] = [
+      ['Name', 'Month', 'Quality'],
+      ['Doughnut', 'Apr', 89.99],
+      ['Doughnut', 'May', 70.00],
+      ['Croissant', 'Apr', 60.20],
+      ['Croissant', 'May', 50.42],
+      ['Bearclaw', 'Apr', 10.24],
+      ['Bearclaw', 'May', 33.33],
+      ['Danish', 'Apr', -20.24],
+      ['Danish', 'May', 60.00], // Grand Total higher than Scone and Bearclaw
+      ['Scone', 'Apr', 0.00],
+      ['Scone', 'May', 5.19],
+      ['Muffin', 'May', 99.00], // Blank in Apr
+    ];
+    const cells = rows.flatMap((row, r) => row.map((val, c) => ({
+      id: `sc-${r}-${c}`,
+      row: r + 1,
+      column: c + 1,
+      content: typeof val === 'number'
+        ? { kind: 'number' as const, value: val }
+        : { kind: 'text' as const, value: val },
+    })));
+    const doc = { ...base, sheets: [{ ...sheet, cells }] };
+    const area = { sheetId: sheet.id, row: 1, column: 1, rows: rows.length, columns: 3 };
+
+    const makeScopedPivot = (direction: 'asc' | 'desc') => makePivot(doc, {
+      source: { kind: 'range', area },
+      rows: [{
+        fieldName: 'Name',
+        sort: {
+          direction,
+          byValueFieldId: 'v-qual',
+          byScope: [{ fieldName: 'Month', itemLabel: 'Apr' }],
+        },
+      }],
+      columns: [{ fieldName: 'Month', itemOrder: ['Apr', 'May'] }],
+      values: [{ id: 'v-qual', fieldName: 'Quality', customName: 'Average of Quality', aggregation: 'average' }],
+    });
+
+    const rowLabelsOf = (res: ReturnType<typeof evaluatePivotTable>) => res.cells
+      .filter(c => c.colOffset === 0 && c.role === 'rowLabel')
+      .sort((a, b) => a.rowOffset - b.rowOffset)
+      .map(c => c.content.kind === 'text' ? c.content.value : '');
+
+    // Descending by Apr: 89.99, 60.20, 10.24, 0.00, -20.24, (blank) Muffin last
+    expect(rowLabelsOf(evaluatePivotTable(doc, makeScopedPivot('desc')))).toEqual([
+      'Doughnut', 'Croissant', 'Bearclaw', 'Scone', 'Danish', 'Muffin',
+    ]);
+    // Ascending by Apr: -20.24, 0.00, 10.24, 60.20, 89.99, (blank) Muffin last
+    expect(rowLabelsOf(evaluatePivotTable(doc, makeScopedPivot('asc')))).toEqual([
+      'Danish', 'Scone', 'Bearclaw', 'Croissant', 'Doughnut', 'Muffin',
+    ]);
+
+    const descPivot = makeScopedPivot('desc');
+    // Column B (colOffset 1) is Apr; column D (colOffset 3) is Grand Total
+    const aprCtx = resolvePivotCellSortContext(doc, descPivot, {
+      sheetId: sheet.id,
+      row: descPivot.target.row + 2,
+      column: descPivot.target.column + 1,
+    });
+    expect(aprCtx?.rowFieldName).toBe('Name');
+    expect(aprCtx?.colFieldName).toBe('Month');
+    expect(aprCtx?.colScope).toEqual([{ fieldName: 'Month', itemLabel: 'Apr' }]);
+    expect(aprCtx?.colScopeLabel).toBe('Apr');
+    expect(aprCtx?.rowScopeLabel).toBe('Doughnut');
+    expect(aprCtx?.valueLabel).toBe('Average of Quality');
+    expect(aprCtx?.canSortTopToBottom).toBe(true);
+    expect(aprCtx?.canSortLeftToRight).toBe(true);
+
+    const gtCtx = resolvePivotCellSortContext(doc, descPivot, {
+      sheetId: sheet.id,
+      row: descPivot.target.row + 2,
+      column: descPivot.target.column + 3,
+    });
+    expect(gtCtx?.colScope).toEqual([]);
+    expect(gtCtx?.colScopeLabel).toBe('Grand Total');
   });
 });

@@ -59,9 +59,9 @@ import { normalizeStructuredReferencesForImport, stripXlfnPrefixes } from './xls
 const cfbSignature = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 const worksheetPart = /^xl\/worksheets\/[^/]+\.xml$/iu;
 const tablePart = /^xl\/tables\/[^/]+\.xml$/iu;
-const pivotTablePart = /^xl\/pivottables\/[^/]+\.xml$/iu;
-const pivotRelsPart = /^xl\/pivottables\/_rels\/[^/]+\.rels$/iu;
-const pivotCacheDefPart = /^xl\/pivotcache\/pivotcachedefinition[^/]*\.xml$/iu;
+const pivotTablePart = /^(?:xl\/)?pivottables\/[^/]+\.xml$/iu;
+const pivotRelsPart = /^(?:xl\/)?pivottables\/_rels\/[^/]+\.rels$/iu;
+const pivotCacheDefPart = /^(?:xl\/)?pivotcache\/pivotcachedefinition[^/]*\.xml$/iu;
 const drawingPart = /^xl\/drawings\/[^/]+\.xml$/iu;
 const vmlDrawingPart = /^xl\/drawings\/[^/]+\.vml$/iu;
 const commentsPart = /^xl\/comments(?:\/[^/]+|[^/]*)\.xml$/iu;
@@ -1313,6 +1313,7 @@ const ooxmlShowAsMap: Readonly<Record<string, PivotShowValuesAs>> = {
   percentofrow: 'percentOfRowTotal',
   percentofparentrow: 'percentOfParentRowTotal',
   percentofparentcol: 'percentOfParentColumnTotal',
+  percent: 'percentOf',
   difference: 'differenceFrom',
   percentdiff: 'percentDifferenceFrom',
   runtotal: 'runningTotalIn',
@@ -1326,7 +1327,22 @@ function sharedItemLabel(element: Element): string {
   if (tag === 'm') return '(blank)';
   if (tag === 'b') return isTruthyAttribute(element, 'v') ? 'TRUE' : 'FALSE';
   const v = attr(element, 'v');
-  return v === undefined || v === '' ? '(blank)' : v;
+  if (v === undefined || v === '') return '(blank)';
+  if (tag === 'd') {
+    const match = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?)?/u.exec(v);
+    if (match) {
+      const y = Number(match[1]);
+      const m = Number(match[2]);
+      const d = Number(match[3]);
+      const hh = Number(match[4] ?? 0);
+      const mm = Number(match[5] ?? 0);
+      const ss = Number(match[6] ?? 0);
+      const frac = match[7] ? Number(`0.${match[7]}`) * 1000 : 0;
+      const serial = (Date.UTC(y, m - 1, d, hh, mm, ss) + frac) / 86_400_000 + 25_569;
+      return String(Math.abs(serial - Math.round(serial)) < 1e-9 ? Math.round(serial) : serial);
+    }
+  }
+  return v;
 }
 
 function importPivotTables(
@@ -1407,12 +1423,20 @@ function importPivotTables(
           const numFmtId = numFmtIdText !== undefined && /^\d+$/u.test(numFmtIdText) ? Number(numFmtIdText) : undefined;
           const numberFormat = styles.numberFormatForId(numFmtId);
           const hiddenSet = new Set<string>();
+          const collapsedItems: string[] = [];
+          const itemOrder: string[] = [];
+          const seenOrder = new Set<string>();
           for (const itemEl of childElements(firstChild(pf, 'items'), 'item')) {
-            if (!isTruthyAttribute(itemEl, 'h')) continue;
             const xText = attr(itemEl, 'x');
-            if (xText !== undefined && /^\d+$/u.test(xText)) {
-              const label = cf.sharedItems[Number(xText)];
-              if (label !== undefined) hiddenSet.add(label);
+            if (xText === undefined || !/^\d+$/u.test(xText)) continue;
+            const label = cf.sharedItems[Number(xText)];
+            if (label === undefined) continue;
+            if (isTruthyAttribute(itemEl, 'h')) hiddenSet.add(label);
+            if (attr(itemEl, 'sd') === '0') collapsedItems.push(label);
+            const lower = label.toLowerCase();
+            if (!seenOrder.has(lower)) {
+              seenOrder.add(lower);
+              itemOrder.push(label);
             }
           }
           return {
@@ -1423,14 +1447,17 @@ function importPivotTables(
             subtotalBottom,
             numberFormat,
             hiddenItems: hiddenSet.size > 0 ? [...hiddenSet] : undefined,
+            collapsedItems: collapsedItems.length > 0 ? collapsedItems : undefined,
+            itemOrder: itemOrder.length > 0 ? itemOrder : undefined,
           };
         });
 
         let valuesInRows = false;
+        let valuesRowPos: number | undefined;
         const rows: PivotAxisField[] = [];
         for (const f of childElements(firstChild(root, 'rowFields'), 'field')) {
           const idx = Number(attr(f, 'x'));
-          if (idx === -2) { valuesInRows = true; continue; }
+          if (idx === -2) { valuesInRows = true; valuesRowPos = rows.length; continue; }
           const pf = parsedFields[idx];
           if (!pf?.fieldName) continue;
           rows.push({
@@ -1438,13 +1465,16 @@ function importPivotTables(
             ...(pf.subtotal && { subtotal: pf.subtotal }),
             ...(pf.sort && { sort: pf.sort }),
             ...(pf.hiddenItems && { hiddenItems: pf.hiddenItems }),
+            ...(pf.itemOrder?.length && !pf.sort && { itemOrder: pf.itemOrder }),
             ...(pf.numberFormat && { numberFormat: pf.numberFormat }),
           });
         }
 
+        let valuesColPos: number | undefined;
         const columns: PivotAxisField[] = [];
         for (const f of childElements(firstChild(root, 'colFields'), 'field')) {
           const idx = Number(attr(f, 'x'));
+          if (idx === -2) { valuesColPos = columns.length; continue; }
           if (idx < 0) continue;
           const pf = parsedFields[idx];
           if (!pf?.fieldName) continue;
@@ -1453,6 +1483,7 @@ function importPivotTables(
             ...(pf.subtotal && { subtotal: pf.subtotal }),
             ...(pf.sort && { sort: pf.sort }),
             ...(pf.hiddenItems && { hiddenItems: pf.hiddenItems }),
+            ...(pf.itemOrder?.length && !pf.sort && { itemOrder: pf.itemOrder }),
             ...(pf.numberFormat && { numberFormat: pf.numberFormat }),
           });
         }
@@ -1487,6 +1518,11 @@ function importPivotTables(
           const baseFieldIdxText = attr(dfEl, 'baseField');
           const baseFieldIdx = baseFieldIdxText !== undefined && /^-?\d+$/u.test(baseFieldIdxText) ? Number(baseFieldIdxText) : -1;
           const baseFieldName = baseFieldIdx >= 0 ? parsedFields[baseFieldIdx]?.fieldName : undefined;
+          const baseItemIdxText = attr(dfEl, 'baseItem');
+          const baseItemIdx = baseItemIdxText !== undefined && /^\d+$/u.test(baseItemIdxText) ? Number(baseItemIdxText) : -1;
+          const baseItemName = baseItemIdx === 1048832 ? '(previous)'
+            : baseItemIdx === 1048833 ? '(next)'
+            : (baseFieldIdx >= 0 && baseItemIdx >= 0 ? parsedFields[baseFieldIdx]?.sharedItems[baseItemIdx] : undefined);
           const numFmtText = attr(dfEl, 'numFmtId');
           const numFmtId = numFmtText !== undefined && /^\d+$/u.test(numFmtText) ? Number(numFmtText) : undefined;
           const numberFormat = styles.numberFormatForId(numFmtId);
@@ -1499,6 +1535,7 @@ function importPivotTables(
             aggregation: agg,
             ...(showValuesAs && showValuesAs !== 'none' && { showValuesAs }),
             ...(showValuesAs && showValuesAs !== 'none' && baseFieldName && { baseField: baseFieldName }),
+            ...(showValuesAs && showValuesAs !== 'none' && baseItemName && { baseItem: baseItemName }),
             ...(numberFormat && { numberFormat }),
           });
         }
@@ -1519,6 +1556,23 @@ function importPivotTables(
           ? rawPivotName
           : nextPivotName(document);
         const emptyCellText = attr(root, 'emptyCellText');
+        const rowHeaderCaption = attr(root, 'rowHeaderCaption')?.trim();
+        const colHeaderCaption = attr(root, 'colHeaderCaption')?.trim();
+        const valuesPosition = valuesInRows && valuesRowPos !== undefined && valuesRowPos < rows.length
+          ? valuesRowPos
+          : (!valuesInRows && valuesColPos !== undefined && valuesColPos < columns.length
+            ? valuesColPos
+            : undefined);
+
+        const collapsedKeys: string[] = [];
+        if (rows.length > 1) {
+          const topRowPf = parsedFields.find(f => f.fieldName === rows[0]!.fieldName);
+          if (topRowPf?.collapsedItems) collapsedKeys.push(...topRowPf.collapsedItems);
+        }
+        if (columns.length > 1) {
+          const topColPf = parsedFields.find(f => f.fieldName === columns[0]!.fieldName);
+          if (topColPf?.collapsedItems) collapsedKeys.push(...topColPf.collapsedItems);
+        }
 
         const pivotDoc: PivotTableDocument = {
           id: makeId(),
@@ -1530,6 +1584,10 @@ function importPivotTables(
           rows,
           values,
           ...(valuesInRows && { valuesInRows: true }),
+          ...(valuesPosition !== undefined && { valuesPosition }),
+          ...(rowHeaderCaption && { rowHeaderCaption }),
+          ...(colHeaderCaption && { colHeaderCaption }),
+          ...(collapsedKeys.length > 0 && { collapsedKeys: [...new Set(collapsedKeys)] }),
           reportLayout,
           subtotals,
           grandTotals: {
@@ -1901,7 +1959,7 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
     report.add(exchangeCodes.tables, 'Tables were not imported.');
   }
   const hasUnimportedPivot = entries.some(name => pivotTablePart.test(name) && !importedPivotParts.has(name.toLowerCase()));
-  const hasOrphanedCache = importedPivotParts.size === 0 && entries.some(name => name.toLowerCase().startsWith('xl/pivotcache/'));
+  const hasOrphanedCache = importedPivotParts.size === 0 && entries.some(name => /^(?:xl\/)?pivotcache\//iu.test(name));
   if (hasUnimportedPivot || hasOrphanedCache) {
     report.add(exchangeCodes.pivots,
       'PivotTable definitions (pivotTableDefinition/pivotCache) were not imported; materialized worksheet cell values and number formats remain.');

@@ -85,6 +85,7 @@ const ooxmlShowAsMap: Readonly<Record<PivotShowValuesAs, string | undefined>> = 
   percentOfRowTotal: 'percentOfRow',
   percentOfParentRowTotal: 'percentOfParentRow',
   percentOfParentColumnTotal: 'percentOfParentCol',
+  percentOf: 'percent',
   differenceFrom: 'difference',
   percentDifferenceFrom: 'percentDiff',
   runningTotalIn: 'runTotal',
@@ -572,7 +573,8 @@ export function buildWorkbookPivotsExport(
       if (idx !== undefined) rowFieldEntries.push(`<field x="${idx}"/>`);
     }
     if (pivot.valuesInRows && pivot.values.length > 1) {
-      rowFieldEntries.push('<field x="-2"/>');
+      const insertAt = Math.max(0, Math.min(rowFieldEntries.length, pivot.valuesPosition ?? rowFieldEntries.length));
+      rowFieldEntries.splice(insertAt, 0, '<field x="-2"/>');
     }
     const rowFieldsXml = rowFieldEntries.length > 0
       ? `<rowFields count="${rowFieldEntries.length}">${rowFieldEntries.join('')}</rowFields>`
@@ -584,7 +586,8 @@ export function buildWorkbookPivotsExport(
       if (idx !== undefined) colFieldEntries.push(`<field x="${idx}"/>`);
     }
     if (!pivot.valuesInRows && pivot.values.length > 1) {
-      colFieldEntries.push('<field x="-2"/>');
+      const insertAt = Math.max(0, Math.min(colFieldEntries.length, pivot.valuesPosition ?? colFieldEntries.length));
+      colFieldEntries.splice(insertAt, 0, '<field x="-2"/>');
     }
     const colFieldsXml = colFieldEntries.length > 0
       ? `<colFields count="${colFieldEntries.length}">${colFieldEntries.join('')}</colFields>`
@@ -621,6 +624,19 @@ export function buildWorkbookPivotsExport(
       if (v.baseField) {
         const baseIdx = fieldIndexByName.get(v.baseField);
         if (baseIdx !== undefined) attrs.push(`baseField="${baseIdx}"`);
+      }
+      if (v.baseItem) {
+        if (v.baseItem === '(previous)') attrs.push('baseItem="1048832"');
+        else if (v.baseItem === '(next)') attrs.push('baseItem="1048833"');
+        else if (v.baseField) {
+          const baseIdx = fieldIndexByName.get(v.baseField);
+          const baseItems = baseIdx !== undefined ? fieldSharedItems[baseIdx] : undefined;
+          if (baseItems) {
+            const lower = v.baseItem.toLowerCase();
+            const itemIdx = baseItems.findIndex(item => sharedItemKey(item).toLowerCase() === lower);
+            if (itemIdx >= 0) attrs.push(`baseItem="${itemIdx}"`);
+          }
+        }
       }
       if (v.numberFormat) {
         const nfId = numberFormatIdOf(v.numberFormat);
@@ -661,6 +677,12 @@ export function buildWorkbookPivotsExport(
     ];
     if (pivot.emptyCellText) {
       defAttrs.push(`emptyCellText="${escapeAttribute(pivot.emptyCellText)}"`);
+    }
+    if (pivot.rowHeaderCaption?.trim()) {
+      defAttrs.push(`rowHeaderCaption="${escapeAttribute(pivot.rowHeaderCaption.trim())}"`);
+    }
+    if (pivot.colHeaderCaption?.trim()) {
+      defAttrs.push(`colHeaderCaption="${escapeAttribute(pivot.colHeaderCaption.trim())}"`);
     }
 
     const styleName = toOoxmlPivotStyleName(pivot.style, document.customTableStyles);

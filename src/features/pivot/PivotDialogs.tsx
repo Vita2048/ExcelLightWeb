@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
+import type { PivotCellSortContext } from '../../calculation/pivot-engine';
 import type { PivotTableDocument } from '../../core/pivot';
 import { DialogActions, ModalDialog } from '../dialogs';
 import type { PivotPlacement } from './CreatePivotTableDialog';
@@ -246,6 +247,102 @@ export function MovePivotTableDialog({
         </fieldset>
 
         {error && <p className="dialog-error" role="alert">{error}</p>}
+    </ModalDialog>
+  );
+}
+
+export function SortByValueDialog({
+  context,
+  onApply,
+  onCancel,
+}: {
+  readonly context: PivotCellSortContext;
+  readonly onApply: (result: { readonly direction: 'asc' | 'desc'; readonly axis: 'rows' | 'columns' }) => void;
+  readonly onCancel: () => void;
+}) {
+  const ascId = useId();
+  const descId = useId();
+  const topToBottomId = useId();
+  const leftToRightId = useId();
+  const [direction, setDirection] = useState<'asc' | 'desc'>('asc');
+  const [axis, setAxis] = useState<'rows' | 'columns'>(context.canSortTopToBottom ? 'rows' : 'columns');
+
+  const dirWord = direction === 'asc' ? 'ascending' : 'descending';
+  const summaryHeader = axis === 'rows'
+    ? `Sort ${context.rowFieldName ?? 'Row Labels'} by ${context.valueLabel} in ${dirWord} order using values in this column:`
+    : `Sort ${context.colFieldName ?? 'Column Labels'} by ${context.valueLabel} in ${dirWord} order using values in this row:`;
+  const summaryTarget = axis === 'rows' ? context.colScopeLabel : context.rowScopeLabel;
+
+  return (
+    <ModalDialog
+      title="Sort By Value"
+      ariaLabel="Sort By Value"
+      className="pivot-sort-by-value-dialog"
+      onSubmit={event => {
+        event.preventDefault();
+        onApply({ direction, axis });
+      }}
+      onCancel={onCancel}
+      footer={<DialogActions confirmLabel="OK" onCancel={onCancel} />}
+    >
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+        <fieldset className="pivot-dialog-group">
+          <legend>Sort options</legend>
+          <label className="pivot-options-check" htmlFor={ascId}>
+            <input
+              id={ascId}
+              type="radio"
+              name="pivot-sort-order"
+              checked={direction === 'asc'}
+              onChange={() => setDirection('asc')}
+            />
+            <span>Smallest to Largest</span>
+          </label>
+          <label className="pivot-options-check" htmlFor={descId}>
+            <input
+              id={descId}
+              type="radio"
+              name="pivot-sort-order"
+              checked={direction === 'desc'}
+              onChange={() => setDirection('desc')}
+            />
+            <span>Largest to Smallest</span>
+          </label>
+        </fieldset>
+
+        <fieldset className="pivot-dialog-group">
+          <legend>Sort direction</legend>
+          <label className="pivot-options-check" htmlFor={topToBottomId}>
+            <input
+              id={topToBottomId}
+              type="radio"
+              name="pivot-sort-direction"
+              disabled={!context.canSortTopToBottom}
+              checked={axis === 'rows'}
+              onChange={() => setAxis('rows')}
+            />
+            <span>Top to Bottom</span>
+          </label>
+          <label className="pivot-options-check" htmlFor={leftToRightId}>
+            <input
+              id={leftToRightId}
+              type="radio"
+              name="pivot-sort-direction"
+              disabled={!context.canSortLeftToRight}
+              checked={axis === 'columns'}
+              onChange={() => setAxis('columns')}
+            />
+            <span>Left to Right</span>
+          </label>
+        </fieldset>
+      </div>
+
+      <fieldset className="pivot-dialog-group">
+        <legend>Summary</legend>
+        <p style={{ margin: 0, whiteSpace: 'pre-line', lineHeight: 1.45 }}>
+          {`${summaryHeader}\n${summaryTarget}`}
+        </p>
+      </fieldset>
     </ModalDialog>
   );
 }

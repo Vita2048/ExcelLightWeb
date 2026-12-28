@@ -283,4 +283,59 @@ describe('XLSX export parity: Live PivotTables & PivotCaches', () => {
     expect(stylesXml).not.toContain('1F3A52');
     expect(stylesXml).not.toContain('15293A');
   });
+
+  it('round-trips rowHeaderCaption, colHeaderCaption, and outer valuesPosition (x="-2" first)', async () => {
+    let nextId = 1;
+    const makeId = () => `id-${nextId++}`;
+    const base = newWorkbook(makeId);
+    const sheetId = base.sheets[0]!.id;
+    const doc: WorkbookDocument = {
+      ...base,
+      sheets: [{
+        ...base.sheets[0]!,
+        name: 'Orders',
+        cells: [
+          { id: makeId(), row: 1, column: 1, content: { kind: 'text', value: 'Category' } },
+          { id: makeId(), row: 1, column: 2, content: { kind: 'text', value: 'Region' } },
+          { id: makeId(), row: 1, column: 3, content: { kind: 'text', value: 'Amount' } },
+          { id: makeId(), row: 2, column: 1, content: { kind: 'text', value: 'Stationery' } },
+          { id: makeId(), row: 2, column: 2, content: { kind: 'text', value: 'West' } },
+          { id: makeId(), row: 2, column: 3, content: { kind: 'number', value: 100 } },
+          { id: makeId(), row: 3, column: 1, content: { kind: 'text', value: 'Furniture' } },
+          { id: makeId(), row: 3, column: 2, content: { kind: 'text', value: 'East' } },
+          { id: makeId(), row: 3, column: 3, content: { kind: 'number', value: 200 } },
+        ],
+      }],
+    };
+    const session = new WorkbookSession(doc, { makeId });
+    session.execute(createPivotTable(session.capture(), {
+      source: { kind: 'range', area: { sheetId, row: 1, column: 1, rows: 3, columns: 3 } },
+      target: { sheetId, row: 1, column: 6 },
+      rows: [{ fieldName: 'Category' }],
+      columns: [{ fieldName: 'Region' }],
+      values: [
+        { id: makeId(), fieldName: 'Amount', aggregation: 'sum' },
+        { id: makeId(), fieldName: 'Amount', customName: 'Count Amount', aggregation: 'count' },
+      ],
+      valuesInRows: true,
+      valuesPosition: 0,
+      rowHeaderCaption: 'Cat Caption',
+      colHeaderCaption: 'Reg Caption',
+    }, makeId));
+
+    const { blob } = await writeXlsx(session.active);
+    const parts = await partsOf(blob);
+    const ptXml = parts.get('xl/pivotTables/pivotTable1.xml')!;
+    expect(ptXml).toContain('rowHeaderCaption="Cat Caption"');
+    expect(ptXml).toContain('colHeaderCaption="Reg Caption"');
+    expect(ptXml).toMatch(/<rowFields count="2"><field x="-2"\/>/);
+
+    const reimported = await importXlsx(blob);
+    expect(reimported.report.has('pivots')).toBe(false);
+    const rePivot = reimported.document.pivots![0]!;
+    expect(rePivot.rowHeaderCaption).toBe('Cat Caption');
+    expect(rePivot.colHeaderCaption).toBe('Reg Caption');
+    expect(rePivot.valuesInRows).toBe(true);
+    expect(rePivot.valuesPosition).toBe(0);
+  });
 });

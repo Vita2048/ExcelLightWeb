@@ -580,7 +580,7 @@ function readPivotStringList(raw: unknown, prop: string): readonly string[] {
 
 function readPivotAxisField(raw: unknown): PivotAxisField {
   const obj = requireObject(raw, 'axisField');
-  rejectUnknown(obj, 'fieldName', 'subtotal', 'sort', 'hiddenItems', 'numberFormat');
+  rejectUnknown(obj, 'fieldName', 'subtotal', 'sort', 'hiddenItems', 'itemOrder', 'numberFormat');
   const fieldName = requireString(requireProperty(obj, 'fieldName'), 'fieldName');
   let subtotal: PivotAxisField['subtotal'];
   if (Object.hasOwn(obj, 'subtotal')) {
@@ -591,12 +591,26 @@ function readPivotAxisField(raw: unknown): PivotAxisField {
   let sort: PivotSortRule | undefined;
   if (Object.hasOwn(obj, 'sort')) {
     const sObj = requireObject(obj.sort, 'sort');
-    rejectUnknown(sObj, 'direction', 'byValueFieldId');
+    rejectUnknown(sObj, 'direction', 'byValueFieldId', 'byScope');
     const dir = requireString(requireProperty(sObj, 'direction'), 'direction');
     if (dir !== 'asc' && dir !== 'desc') throw new PackageException('Invalid pivot sort direction.');
+    let byScope: PivotSortRule['byScope'];
+    if (Object.hasOwn(sObj, 'byScope')) {
+      const rawScope = sObj.byScope;
+      if (!Array.isArray(rawScope)) throw new PackageException('Invalid pivot sort byScope.');
+      byScope = rawScope.map(item => {
+        const eObj = requireObject(item, 'byScope entry');
+        rejectUnknown(eObj, 'fieldName', 'itemLabel');
+        return {
+          fieldName: requireString(requireProperty(eObj, 'fieldName'), 'fieldName'),
+          itemLabel: requireString(requireProperty(eObj, 'itemLabel'), 'itemLabel'),
+        };
+      });
+    }
     sort = {
       direction: dir,
       ...(Object.hasOwn(sObj, 'byValueFieldId') ? { byValueFieldId: requireGuid(sObj.byValueFieldId, 'byValueFieldId') } : {}),
+      ...(byScope && byScope.length > 0 ? { byScope } : {}),
     };
   }
   return {
@@ -604,6 +618,7 @@ function readPivotAxisField(raw: unknown): PivotAxisField {
     ...(subtotal !== undefined ? { subtotal } : {}),
     ...(sort !== undefined ? { sort } : {}),
     ...(Object.hasOwn(obj, 'hiddenItems') ? { hiddenItems: readPivotStringList(obj.hiddenItems, 'hiddenItems') } : {}),
+    ...(Object.hasOwn(obj, 'itemOrder') ? { itemOrder: readPivotStringList(obj.itemOrder, 'itemOrder') } : {}),
     ...(Object.hasOwn(obj, 'numberFormat') ? { numberFormat: requireString(obj.numberFormat, 'numberFormat') } : {}),
   };
 }
@@ -649,7 +664,8 @@ function readPivotTable(raw: unknown): PivotTableDocument {
   rejectUnknown(
     obj,
     'id', 'name', 'source', 'target', 'extent', 'filters', 'columns', 'rows', 'values',
-    'valuesInRows', 'reportLayout', 'subtotals', 'grandTotals', 'repeatLabels', 'blankRows',
+    'valuesInRows', 'valuesPosition', 'rowHeaderCaption', 'colHeaderCaption',
+    'reportLayout', 'subtotals', 'grandTotals', 'repeatLabels', 'blankRows',
     'showButtons', 'showFieldHeaders', 'emptyCellText', 'autoFitColumns', 'style', 'styleOptions', 'collapsedKeys',
   );
   const srcObj = requireObject(requireProperty(obj, 'source'), 'source');
@@ -707,6 +723,15 @@ function readPivotTable(raw: unknown): PivotTableDocument {
     rows: rowsRaw.map(readPivotAxisField),
     values: valuesRaw.map(readPivotValueField),
     ...(Object.hasOwn(obj, 'valuesInRows') ? { valuesInRows: requireBool(obj.valuesInRows, 'valuesInRows') } : {}),
+    ...(Object.hasOwn(obj, 'valuesPosition') ? {
+      valuesPosition: (() => {
+        const pos = requireInt(obj.valuesPosition, 'valuesPosition');
+        if (pos < 0) throw new PackageException('Invalid pivot valuesPosition.');
+        return pos;
+      })(),
+    } : {}),
+    ...(Object.hasOwn(obj, 'rowHeaderCaption') ? { rowHeaderCaption: requireString(obj.rowHeaderCaption, 'rowHeaderCaption') } : {}),
+    ...(Object.hasOwn(obj, 'colHeaderCaption') ? { colHeaderCaption: requireString(obj.colHeaderCaption, 'colHeaderCaption') } : {}),
     reportLayout: requireString(requireProperty(obj, 'reportLayout'), 'reportLayout') as PivotReportLayout,
     subtotals: requireString(requireProperty(obj, 'subtotals'), 'subtotals') as PivotSubtotalPosition,
     grandTotals: {

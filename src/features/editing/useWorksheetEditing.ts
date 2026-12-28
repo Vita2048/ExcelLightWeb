@@ -4,6 +4,8 @@ import {
   validatePendingCellEdit,
   type PendingValidationOutcome,
 } from '../../application/data-validation-commands';
+import { updatePivotLayout } from '../../application/pivot-commands';
+import { resolvePivotHeaderCaptionTarget } from '../../calculation/pivot-engine';
 import { autoSum, captureClipboard, clear, clipboardText, commitCseArrayFormula, editorEntryText, expandMerges, fill, parseEntry, pasteBlock, pasteText,
   type Aggregate, type ClearMode, type ClipboardBlock, type EditRange, type FillDirection, type PasteMode, type PasteOperation, type PasteSpecialOptions,
 } from '../../application/editing-commands';
@@ -539,6 +541,21 @@ export function useWorksheetEditing(
       const originalRuns = current.original?.content.kind === 'text' ? current.original.richText : undefined;
       const runsChanged = !equalDto(nextRuns, originalRuns);
       if (current.text !== editorText(current.original, current.originalStyle) || runsChanged) {
+        const captionTarget = resolvePivotHeaderCaptionTarget(basis.document, current.target);
+        if (captionTarget) {
+          const outcome = session.execute(updatePivotLayout(
+            basis,
+            captionTarget.pivotId,
+            captionTarget.axis === 'row'
+              ? { rowHeaderCaption: current.text.trim() }
+              : { colHeaderCaption: current.text.trim() },
+            makeId,
+          ));
+          showDraft(null);
+          setStatus('');
+          if (outcome.changed) changed(true);
+          return true;
+        }
         requireDocument(current.sessionId === basis.sessionId && actual?.id === current.original?.id &&
           equalDto(actual?.content, current.original?.content) && equalDto(actual?.style, current.original?.style) &&
           equalDto(actualStyle, current.originalStyle),

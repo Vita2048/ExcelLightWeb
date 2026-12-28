@@ -1495,3 +1495,113 @@ it('imports unparenthesized multi-area union defined names without warning, eval
     ],
   });
 });
+
+it('imports PivotTables referencing a root-level /pivotCache/pivotCacheDefinition1.xml without pivots warnings', async () => {
+  const pkg = await packageOf({
+    '[Content_Types].xml': contentTypes.replace('</Types>',
+      '<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+      '<Override PartName="/xl/pivotTables/pivotTable1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.pivotTable+xml"/>' +
+      '<Override PartName="/pivotCache/pivotCacheDefinition1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheDefinition+xml"/>' +
+      '</Types>'),
+    'xl/workbook.xml': workbookXml(
+      '<sheet name="Data" sheetId="1" r:id="rId1"/><sheet name="Pivot" sheetId="2" r:id="rId2"/>',
+    ),
+    'xl/_rels/workbook.xml.rels': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+      '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>' +
+      '</Relationships>',
+    'xl/worksheets/sheet1.xml': worksheetXml(
+      '<row r="1"><c r="A1" t="inlineStr"><is><t>Category</t></is></c><c r="B1" t="inlineStr"><is><t>Amount</t></is></c></row>' +
+      '<row r="2"><c r="A2" t="inlineStr"><is><t>A</t></is></c><c r="B2"><v>10</v></c></row>' +
+      '<row r="3"><c r="A3" t="inlineStr"><is><t>B</t></is></c><c r="B3"><v>20</v></c></row>',
+    ),
+    'xl/worksheets/sheet2.xml': worksheetXml('<row r="1"><c r="A1" t="inlineStr"><is><t>Summary</t></is></c></row>'),
+    'xl/worksheets/_rels/sheet2.xml.rels': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotTable" Target="../pivotTables/pivotTable1.xml"/>' +
+      '</Relationships>',
+    'xl/pivotTables/pivotTable1.xml': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<pivotTableDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" name="RootCachePivot" cacheId="0">' +
+      '<location ref="A1" firstHeaderRow="0" firstDataRow="0" firstDataCol="0"/>' +
+      '<pivotFields count="2"><pivotField axis="axisRow"/><pivotField dataField="1"/></pivotFields>' +
+      '<rowFields count="1"><field x="0"/></rowFields>' +
+      '<dataFields count="1"><dataField name="Sum of Amount" fld="1"/></dataFields>' +
+      '</pivotTableDefinition>',
+    'xl/pivotTables/_rels/pivotTable1.xml.rels': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotCacheDefinition" Target="/pivotCache/pivotCacheDefinition1.xml"/>' +
+      '</Relationships>',
+    'pivotCache/pivotCacheDefinition1.xml': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" recordCount="2">' +
+      '<cacheSource type="worksheet"><worksheetSource sheet="Data" ref="A1:B3"/></cacheSource>' +
+      '<cacheFields count="2">' +
+      '<cacheField name="Category" numFmtId="0"><sharedItems count="2"><s v="A"/><s v="B"/></sharedItems></cacheField>' +
+      '<cacheField name="Amount" numFmtId="0"><sharedItems/></cacheField>' +
+      '</cacheFields></pivotCacheDefinition>',
+  });
+
+  const { document, report } = await importXlsx(pkg);
+  expect(report.has('pivots')).toBe(false);
+  expect(document.pivots?.length).toBe(1);
+  expect(document.pivots![0]!.name).toBe('RootCachePivot');
+  expect(document.pivots![0]!.rows.map(r => r.fieldName)).toEqual(['Category']);
+  expect(document.pivots![0]!.values.map(v => v.fieldName)).toEqual(['Amount']);
+});
+
+it('imports PivotTable collapsed items (sd="0") and ISO date sharedItems (<d>) as Excel serials', async () => {
+  const pkg = await packageOf({
+    '[Content_Types].xml': contentTypes.replace('</Types>',
+      '<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+      '<Override PartName="/xl/pivotTables/pivotTable1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.pivotTable+xml"/>' +
+      '<Override PartName="/pivotCache/pivotCacheDefinition1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheDefinition+xml"/>' +
+      '</Types>'),
+    'xl/workbook.xml': workbookXml(
+      '<sheet name="Data" sheetId="1" r:id="rId1"/><sheet name="Pivot" sheetId="2" r:id="rId2"/>',
+    ),
+    'xl/_rels/workbook.xml.rels': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+      '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>' +
+      '</Relationships>',
+    'xl/worksheets/sheet1.xml': worksheetXml(
+      '<row r="1"><c r="A1" t="inlineStr"><is><t>Name</t></is></c><c r="B1" t="inlineStr"><is><t>BakeDate</t></is></c><c r="C1" t="inlineStr"><is><t>Orders</t></is></c></row>' +
+      '<row r="2"><c r="A2" t="inlineStr"><is><t>Croissant</t></is></c><c r="B2"><v>42863</v></c><c r="C2"><v>10</v></c></row>' +
+      '<row r="3"><c r="A3" t="inlineStr"><is><t>Scone</t></is></c><c r="B3"><v>42864</v></c><c r="C3"><v>20</v></c></row>',
+    ),
+    'xl/worksheets/sheet2.xml': worksheetXml('<row r="1"/>'),
+    'xl/worksheets/_rels/sheet2.xml.rels': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotTable" Target="../pivotTables/pivotTable1.xml"/>' +
+      '</Relationships>',
+    'xl/pivotTables/pivotTable1.xml': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<pivotTableDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" name="CollapsedDatePivot" cacheId="0">' +
+      '<location ref="A1" firstHeaderRow="0" firstDataRow="0" firstDataCol="0"/>' +
+      '<pivotFields count="3">' +
+      '<pivotField axis="axisRow"><items count="2"><item sd="0" x="0"/><item x="1"/></items></pivotField>' +
+      '<pivotField axis="axisPage"><items count="2"><item x="0"/><item x="1"/></items></pivotField>' +
+      '<pivotField axis="axisRow"><items count="1"><item x="0"/></items></pivotField>' +
+      '</pivotFields>' +
+      '<rowFields count="2"><field x="0"/><field x="2"/></rowFields>' +
+      '<colFields count="0"/>' +
+      '<pageFields count="1"><pageField fld="1" item="0"/></pageFields>' +
+      '<dataFields count="1"><dataField name="Orders" fld="2"/></dataFields>' +
+      '</pivotTableDefinition>',
+    'xl/pivotTables/_rels/pivotTable1.xml.rels': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotCacheDefinition" Target="/pivotCache/pivotCacheDefinition1.xml"/>' +
+      '</Relationships>',
+    'pivotCache/pivotCacheDefinition1.xml': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" recordCount="2">' +
+      '<cacheSource type="worksheet"><worksheetSource sheet="Data" ref="A1:C3"/></cacheSource>' +
+      '<cacheFields count="3">' +
+      '<cacheField name="Name" numFmtId="0"><sharedItems count="2"><s v="Croissant"/><s v="Scone"/></sharedItems></cacheField>' +
+      '<cacheField name="BakeDate" numFmtId="0"><sharedItems count="2"><d v="2017-05-08T00:00:00"/><d v="2017-05-09T00:00:00"/></sharedItems></cacheField>' +
+      '<cacheField name="Orders" numFmtId="0"><sharedItems/></cacheField>' +
+      '</cacheFields></pivotCacheDefinition>',
+  });
+  const { document } = await importXlsx(pkg);
+  const pvt = document.pivots![0]!;
+  expect(pvt.filters[0]!.hiddenItems).toEqual(['42864']);
+  expect(pvt.collapsedKeys).toEqual(['Croissant']);
+});

@@ -4,19 +4,14 @@ Excel functional parity roadmap for `ExcelLightWeb`. Prior completed work (Condi
 
 ## 1. Tier Overview
 
-Tiers 1–4 are complete. Tier 5 is scheduled in Sprints 5.1–5.7 below.
+Tiers 1–5 are complete. Tier 6 is scheduled in Sprints 6.1–6.5 below.
 
 1. **Tier 1 — Everyday Worksheet & Editing Parity** *(Completed; Sprints 1.1–1.5)*: Multi-level Sort & AutoFilter enhancements, native Cell Hyperlinks, Paste Special, Formula Auditing, and Row/Column Grouping & Outlining.
 2. **Tier 2 — Visual Objects: Illustrations & Draw** *(Completed; Sprints 2.1–2.5)*: Shared floating-layer Pictures, Shapes & Text Boxes, multi-object selection/alignment/grouping/`Shape Format`/`Selection Pane`, OOXML `xl/drawings/` + `xl/media/*` import/export, and `Draw` freehand ink tab.
 3. **Tier 3 — Data Analysis & Cell Content** *(Completed; Sprints 3.1–3.4)*: Four sprints covering the `Data → Data Tools → Text to Columns` delimited/fixed-width wizard, Cell Rich Text model/commands/`.exlt` v1 persistence & Canvas 2D rendering, Inline & Formula Bar rich-text editing with Ribbon/`Format Cells` sub-range formatting, and OOXML `<r>`/`<rPr>` `sharedStrings.xml` + `inlineStr` import/export.
 4. **Tier 4 — Print & Protection** *(Completed; Sprints 4.1–4.5)*: Page Layout ribbon & Page Setup, Page Break Preview, Print Preview & browser Print/PDF, Cell/Sheet/Workbook Protection (`Review → Protect`), and OOXML page-setup & protection round-trip.
-5. **Tier 5 — Interchange & Visual Completeness** *(Scheduled; Sprints 5.1–5.7)*:
-   - **Allow Edit Ranges (`<protectedRanges>`)**: Per-range editable exceptions on protected sheets with optional password unlock (`Review → Protect → Allow Edit Ranges`) and OOXML `<protectedRanges>` round-trip.
-   - **Formula & Spill-Range Defined Names (`WorkbookName.formula`)**: Named constants, `=OFFSET(...)`, `=LAMBDA(...)`, and spill-range names (`=Sheet!$B$5#` / OOXML `_xlfn.ANCHORARRAY(...)`) across calculation, Data Validation lists, structural rewrites, Name Manager, `.exlt` v1, and XLSX import.
-   - **XLSX Export Parity for Live Native Objects**: OOXML write-back for Excel Tables (`xl/tables/*.xml`), user-defined `<definedNames>`, 2D Charts (`xl/drawings/` + `xl/charts/*.xml`), and PivotTables (`xl/pivotTables/*.xml` + `xl/pivotCache/*.xml`).
-   - **CSV / TSV Import & Export**: Delimiter/encoding/locale wizard and active-sheet export (`F54`).
-   - **True 3D Drawing Effects & Extrusion Rendering**: Parametric 3D shape/picture model (`extrusionH`, top/bottom bevel dimensions, contour, 11 materials, 17 light rigs, camera FOV/X-Y-Z rotation), 2D-to-3D mesh/bevel extrusion, shared WebGL2 shading/compositing renderer, full `3-D Format` / `3-D Rotation` Format-pane controls, and full `<a:scene3d>` / `<a:sp3d>` OOXML parity.
-   - **Workbook Themes & Live Re-Theming (`Page Layout → Themes`: `Themes`, `Colors`, `Fonts`, `Effects`)**: Workbook-level `WorkbookTheme` (12-slot color scheme, major/minor font pair, and `<a:fmtScheme>` effect style matrix) with semantic theme-color (`slot` + `tint`) and font-scheme (`major`/`minor`) references alongside RGB/font values across cells, rich text, borders, conditional formatting, sparklines, tables, pivots, charts, and drawings; live re-theming across Canvas, Print, Chart, and Drawing renderers; `.exlt` v1 persistence; and full `xl/theme/theme1.xml` + `theme`/`tint`/`<a:schemeClr>` OOXML import/export *(document content themes only; app shell stays dark-only)*.
+5. **Tier 5 — Interchange & Visual Completeness** *(Completed; Sprints 5.1–5.7)*: Allow Edit Ranges (`<protectedRanges>`), Formula & Spill-Range Defined Names, XLSX export parity for live Tables/Defined Names/2D Charts/PivotTables, CSV/TSV Import & Export (`F54`), True 3D Drawing Effects & Extrusion Rendering, and Workbook Themes & Live Re-Theming (`F55`).
+6. **Tier 6 — PivotTable Interaction, Options & Layout Parity** *(Scheduled; Sprints 6.1–6.5)*: Direct caption editing (`rowHeaderCaption` / `colHeaderCaption`), outer `Values` ordering with a draggable `Σ Values` chip in `PivotTableFieldsPane`, Excel-style PivotTable context menu with submenus, the 6-tab PivotTable Options dialog (with only real, working browser-applicable controls including `Merge and center cells with labels`, omitting OLAP/non-applicable options and Classic grid-dragging), logical `Preserve cell formatting on update` (`preserveFormatting`), and PivotTable visual style polish.
 
 ### Permanently Out of Scope
 - **VBA Macros (`.xlsm`), ActiveX & COM Add-ins** *(automation is covered by `=PY`)*.
@@ -37,67 +32,45 @@ Tiers 1–4 are complete. Tier 5 is scheduled in Sprints 5.1–5.7 below.
 - Update [ExpansionPlanStatus.md](ExpansionPlanStatus.md) every sprint with exact pass/fail/skipped counts.
 - Update [Features.md](Features.md) on user-visible behavior changes; [Architecture.md](Architecture.md) only on contract/schema changes; [Development.md](Development.md) only on command/workflow changes; [Known-Issues.md](Known-Issues.md) when limitations change; [Deployment.md](Deployment.md)/[dependencies.md](dependencies.md) only on build/dependency changes.
 
-## 4. Tier 5 Detailed Sprints: Interchange & Visual Completeness
+## 4. Tier 6 Detailed Sprints: PivotTable Interaction, Options & Layout Parity
 
-### Sprint 5.1 — Allow Edit Ranges (`Review → Protect` & OOXML `<protectedRanges>`)
-- **Model, Commands & Persistence (`src/core/protection.ts`, `src/core/workbook.ts`, `src/core/workbook-validation.ts`, `src/core/workbook-delta.ts`, `src/application/protection-commands.ts`, `src/persistence/native/native-package.ts`)**:
-  - Additive optional `protectedRanges?: readonly ProtectedRange[]` on `SheetDocument` (title, `sqref` cell ranges, optional `ProtectionPassword` verifier).
-  - Session-scoped unlocked range tracking (view/session state that never advances `authoredRevision` or adds undo entries).
-  - Command-layer edit gating allowing edits inside protected sheets when the target falls within an unlocked or password-unlocked range.
-  - Lossless optional `.exlt` v1 persistence.
-- **UI (`src/features/protection/AllowEditRangesDialog.tsx`, `src/features/protection/UnlockRangePasswordDialog.tsx`, `src/features/protection/ReviewProtectRibbon.tsx`, `src/features/shell/Ribbon.tsx`, `src/app/App.tsx`)**:
-  - `Review → Protect → Allow Edit Ranges` button & range CRUD dialog (New/Modify/Delete, range picker, optional password) plus password prompt on protected-sheet edit.
-  - Register new modal dialogs in `tests/unit/dialog-consistency.test.ts` and preserve worksheet grid focus on non-dialog ribbon clicks.
-- **OOXML (`src/persistence/xlsx/xlsx-protection.ts`, `src/persistence/xlsx/xlsx-import.ts`, `src/persistence/xlsx/xlsx-export.ts`, `src/persistence/xlsx/xlsx-report.ts`)**:
-  - Import and export `<protectedRanges><protectedRange .../></protectedRanges>` with `SHA-512`/`SHA-256`/legacy XOR hashes.
-  - Retain explicit `protection` notice only for unsupported Windows/AD `securityDescriptor` ACLs (and `<fileSharing>` / `lockWindows`).
-- **Verification**: Unit tests (`tests/unit/protection.test.ts`), command & `.exlt` round-trip tests (`tests/integration/protection-commands.test.ts`), XLSX round-trip tests (`tests/integration/xlsx-protection.test.ts`), Playwright E2E (`tests/e2e/protection.spec.ts` + `dialog-consistency`), `npm run typecheck`, Vitest, `npm run build`.
+### Sprint 6.1 — Direct Caption Editing (`rowHeaderCaption` / `colHeaderCaption`) & Outer `Values` Ordering (`Σ Values` chip)
+- **Model, Commands & Persistence (`src/core/pivot.ts`, `src/application/pivot-commands.ts`, `src/persistence/native/native-package.ts`, `src/persistence/xlsx/xlsx-import.ts`, `src/persistence/xlsx/xlsx-pivots.ts`)**:
+  - Additive optional `rowHeaderCaption?: string`, `colHeaderCaption?: string`, and `valuesPosition?: number` on `PivotTableDocument` with `.exlt` v1 and OOXML (`rowHeaderCaption`, `colHeaderCaption`, `<rowFields>`/`<colFields>` `<field x="-2"/>` ordering) import/export round-trip.
+  - Undoable caption-update command and `valuesPosition` placement support across `evaluatePivotInternal`, overlays, and `GETPIVOTDATA`.
+- **UI (`src/app/App.tsx`, `src/features/pivot/PivotTableFieldsPane.tsx`)**:
+  - Allow direct cell / Formula Bar typing specifically on `"Row Labels"` / `"Column Labels"` banner cells, routing edits to the undoable caption-update command (other generated pivot cells remain protected).
+  - Render a draggable `Σ Values` chip inside `Rows` / `Columns` in `PivotTableFieldsPane` when multiple value fields are present so users can move `Values` above or below axis fields (`pvt2` parity).
+- **Verification**: Unit tests (`tests/unit/pivot-engine.test.ts`), command & XLSX round-trip tests (`tests/integration/pivot-commands.test.ts`, `tests/integration/xlsx-pivots-export.test.ts`), Playwright E2E (`tests/e2e/pivot-tables.spec.ts`), `npm run typecheck`, Vitest, `npm run build`.
 
-### Sprint 5.2 — Formula & Spill-Range Defined Names
-- **Model, Helpers & Validation (`src/core/workbook.ts`, `src/core/workbook-names.ts`, `src/core/workbook-validation.ts`)**:
-  - Additive optional `formula?: string` on `WorkbookName` alongside `findWorkbookName`, `nameRefersTo`, and `normalizeAnchorArrayFormula`.
-- **Calculation & Data Validation (`src/calculation/native-calculator.ts`, `src/calculation/data-validation.ts`)**:
-  - Evaluate formula-based names (constants, dynamic ranges, relative references, spill-range `#` references, named `LAMBDA` invocation) with recursion cycle guards (`#REF!`) and Data Validation list resolution.
-- **Persistence, Structural Rewrites & UI (`src/persistence/native/native-package.ts`, `src/persistence/xlsx/xlsx-import.ts`, `src/application/structure-commands.ts`, `src/features/tables/TableDialogs.tsx`, `src/app/App.tsx`)**:
-  - `.exlt` v1 `Formula` serialization, OOXML `_xlfn.ANCHORARRAY(...)`/formula `<definedName>` import, sheet-rename & axis-shift formula rewrites, and Name Manager / Define Name editing.
-- **Verification**: `tests/unit/formula-defined-names.test.ts`, `tests/e2e/formula-defined-names.spec.ts`, `npm run typecheck`, Vitest, `npm run build`.
+### Sprint 6.2 — Excel PivotTable Context Menu
+- **UI & Commands (`src/app/App.tsx`, `src/grid/Worksheet.tsx`, `src/features/pivot/`)**:
+  - Context-aware right-click menu on PivotTable cells matching Excel: `Copy`, `Format Cells...`, `Number Format...`, `Refresh`, `Sort` submenu (`Sort Smallest to Largest`, `Sort Largest to Smallest`, `More Sort Options...`), `Remove "<Field>"`, `Summarize Values By` submenu, `Show Values As` submenu, `Show Details`, `Value Field Settings...`, `PivotTable Options...`, and `Show/Hide Field List`.
+  - Reuse existing pivot commands and dialogs, preserving dark-only styling, forced-colors contrast, keyboard navigation, and worksheet grid focus restoration.
+- **Verification**: Playwright E2E additions in `tests/e2e/pivot-tables.spec.ts`, `npm run typecheck`, Vitest, `npm run build`.
 
-### Sprint 5.3 — XLSX Export Parity: Excel Tables, User Defined Names & Live 2D Charts
-- **Tables & Defined Names (`src/persistence/xlsx/xlsx-tables.ts`, `src/persistence/xlsx/xlsx-export.ts`, `src/persistence/xlsx/xlsx-page-setup.ts`, `src/persistence/xlsx/xlsx-report.ts`)**:
-  - Write `xl/tables/table*.xml` (name, `ref`, header/totals rows, `<tableColumns>`, `<autoFilter>`, `<tableStyleInfo>`), worksheet `<tableParts>`, sheet `.rels`, `[Content_Types].xml` overrides, and user-defined workbook/sheet `<definedNames>` alongside print names.
-- **Live 2D Charts (`src/persistence/xlsx/xlsx-charts.ts`, `src/persistence/xlsx/xlsx-drawings.ts`, `src/persistence/xlsx/xlsx-export.ts`)**:
-  - Write `xl/charts/chart*.xml` (`<c:chartSpace>`, plot area, series formulas & cached values, axes, title, legend, styles), embed `<xdr:graphicFrame>` chart anchors into `xl/drawings/drawing*.xml` (merging cleanly with pictures/shapes/ink on the same sheet), drawing `.rels` to `../charts/chart*.xml`, and `[Content_Types].xml` overrides.
-  - Update `inspectXlsxExport` to remove `tables`, `definedNames`, and `charts` omission warnings for supported constructs.
-- **Verification**: XLSX round-trip integration tests (`tests/integration/xlsx-tables-export.test.ts`, `tests/integration/xlsx-charts-export.test.ts`), Playwright E2E additions in `tests/e2e/xlsx-files.spec.ts`, `npm run typecheck`, Vitest, `npm run build`.
+### Sprint 6.3 — 6-Tab PivotTable Options Dialog
+- **Model, Engine & Persistence (`src/core/pivot.ts`, `src/calculation/pivot-engine.ts`, `src/application/pivot-commands.ts`, `src/persistence/native/native-package.ts`, `src/persistence/xlsx/xlsx-import.ts`, `src/persistence/xlsx/xlsx-pivots.ts`)**:
+  - Add real, working browser-applicable options only (omitting OLAP What-If Analysis, OLAP tooltip properties, `Save source data with file`, `Retain items deleted from the data source`, and `Classic PivotTable layout` grid-dragging).
+  - `Layout & Format`: `Merge and center cells with labels` (`mergeLabels` / OOXML `mergeItem`, managing pivot-owned merges on refresh), `When in compact form indent row labels` (`compactIndent`), `Display fields in report filter area` (`Down, Then Over` / `Over, Then Down`) + `Report filter fields per column`, `For error values show` checkbox + text (`errorCellText`), `For empty cells show` checkbox + text (`emptyCellText`), `Autofit column widths on update`.
+  - `Totals & Filters`: `Show grand totals for rows`, `Show grand totals for columns`, `Use Custom Lists when sorting` (`useCustomLists`, wiring built-in calendar lists + `preferences.customSortLists`).
+  - `Display`: `Show expand/collapse buttons`, `Show contextual tooltips`, `Display field captions and filter drop downs`, `Show the Values row` (`hideValuesRow`), `Display item labels when no fields are in the values area`, `Field List` sort radio (`Sort A to Z` / `Sort in data source order`).
+  - `Printing`: `Print expand/collapse buttons when displayed on PivotTable`, `Repeat row labels on each printed page`, `Set print titles`.
+  - `Data`: `Enable show details`, `Refresh data when opening the file`.
+  - `Alt Text`: `Title` and `Description` (accessibility metadata + `.exlt`/`.xlsx` round-trip).
+- **UI (`src/features/pivot/PivotDialogs.tsx`)**:
+  - Upgrade `PivotOptionsDialog` to the 6-tab Excel layout with `PivotTable Name` at the top; verify dialog conventions in `tests/unit/dialog-consistency.test.ts`.
+- **Verification**: Unit tests (`tests/unit/pivot-engine.test.ts`, `tests/unit/dialog-consistency.test.ts`), command & XLSX round-trip tests (`tests/integration/pivot-commands.test.ts`, `tests/integration/xlsx-pivots-export.test.ts`), Playwright E2E (`tests/e2e/pivot-tables.spec.ts`), `npm run typecheck`, Vitest, `npm run build`.
 
-### Sprint 5.4 — XLSX Export Parity: Live PivotTables & PivotCaches
-- **PivotTables & Caches (`src/persistence/xlsx/xlsx-pivots.ts`, `src/persistence/xlsx/xlsx-export.ts`, `src/persistence/xlsx/xlsx-report.ts`)**:
-  - Write `xl/pivotCache/pivotCacheDefinition*.xml`, `xl/pivotCache/pivotCacheRecords*.xml`, `xl/pivotTables/pivotTable*.xml` (location, row/column/page/data fields, aggregations, number formats, filters, layout & style info), `<pivotCaches>` in `xl/workbook.xml`, worksheet/cache `.rels`, and `[Content_Types].xml` overrides alongside materialized output cells.
-  - Remove the `pivots` omission warning for supported PivotTables.
-- **Verification**: XLSX round-trip integration tests (`tests/integration/xlsx-pivots-export.test.ts`), Playwright E2E additions in `tests/e2e/xlsx-files.spec.ts`, `npm run typecheck`, Vitest, `npm run build`.
+### Sprint 6.4 — Preserve Cell Formatting on Update (`preserveFormatting`)
+- **Model, Engine & Persistence (`src/core/pivot.ts`, `src/calculation/pivot-engine.ts`, `src/application/pivot-commands.ts`, `src/persistence/native/native-package.ts`, `src/persistence/xlsx/xlsx-import.ts`, `src/persistence/xlsx/xlsx-pivots.ts`)**:
+  - Add `preserveFormatting?: boolean` (default `true`) and logical pivot-coordinate style overrides (keyed by cell role + row/column item path + `valueFieldId`, analogous to OOXML `<formats>` / `<pivotArea>`).
+  - Replay matching overrides during `materializePivotDocument` when enabled (so manual fills/fonts/borders/alignments follow items across sort/expand/refresh) and reset manual overrides when unchecked.
+  - Expose the `Preserve cell formatting on update` checkbox on `Layout & Format` in `PivotOptionsDialog` and round-trip in `.exlt` v1 and OOXML where supported.
+- **Verification**: Unit & command tests covering sort/refresh/expand preservation and reset when unchecked, XLSX/`.exlt` round-trip tests, Playwright E2E (`tests/e2e/pivot-tables.spec.ts`), `npm run typecheck`, Vitest, `npm run build`.
 
-### Sprint 5.5 — CSV / TSV Import & Export
-- **Codec (`src/persistence/csv/csv-codec.ts`)**:
-  - Pure RFC 4180 parser/serializer supporting delimiter detection/selection (comma, tab, semicolon, custom), encoding (UTF-8, UTF-8 BOM, UTF-16LE, Windows-1252), decimal/thousands locale & date parsing, and bounded-size / formula-text safeguards.
-- **UI (`src/features/files/CsvImportDialog.tsx`, `src/features/files/CsvExportDialog.tsx`, `src/features/files/FileBackstage.tsx`, `src/app/App.tsx`)**:
-  - `File → Open / Import CSV/TSV` preview wizard and `File → Export → CSV / TSV` (active sheet) dialog.
-  - Register dialogs in `tests/unit/dialog-consistency.test.ts`; CSV exclusion explicitly lifted in [Features.md](Features.md) and [Known-Issues.md](Known-Issues.md).
-- **Verification**: Unit tests (`tests/unit/csv-codec.test.ts`), Playwright E2E (`tests/e2e/csv-files.spec.ts`), `npm run typecheck`, Vitest, `npm run build`.
-
-### Sprint 5.6 — True 3D Drawing Effects & Extrusion Rendering
-- **Model, Commands & Persistence (`src/core/drawing-3d.ts`, `src/core/drawing.ts`, `src/core/workbook-validation.ts`, `src/application/drawing-commands.ts`, `src/persistence/native/native-package.ts`)**:
-  - Parametric 3D shape/picture model (`extrusionH`, top/bottom bevel presets & dimensions, contour, 11 materials, 17 light rigs, camera FOV and X/Y/Z rotation) with `.exlt` v1 persistence.
-- **Renderer & UI (`src/features/drawings/drawing-3d-mesh.ts`, `src/features/drawings/drawing-3d-renderer.ts`, `src/features/drawings/DrawingOverlay.tsx`, `src/features/drawings/FormatEffectsSections.tsx`, `src/features/drawings/FormatShapePane.tsx`, `src/features/drawings/FormatPicturePane.tsx`, `src/features/page-layout/print-renderer.ts`)**:
-  - 2D-to-3D mesh/bevel extrusion, shared WebGL2 shading/compositing renderer with deterministic fallback, and full `3-D Format` / `3-D Rotation` Format-pane controls.
-- **OOXML (`src/persistence/xlsx/xlsx-drawings.ts`)**:
-  - Full `<a:scene3d>` and `<a:sp3d>` import/export, removing the 3D extrusion/materials/camera omission notice for supported constructs.
-- **Verification**: Unit tests (`tests/unit/drawing-3d.test.ts`), XLSX round-trip tests (`tests/integration/xlsx-drawings-3d.test.ts`), Playwright E2E (`tests/e2e/drawings-3d.spec.ts`), `npm run typecheck`, Vitest, `npm run build`.
-
-### Sprint 5.7 — Workbook Themes & Live Re-Theming (`Page Layout → Themes`) + Tier 5 Completion Gate
-- **Model, Commands & Persistence (`src/core/theme.ts`, `src/core/workbook.ts`, `src/core/workbook-validation.ts`, `src/core/workbook-delta.ts`, `src/application/theme-commands.ts`, `src/persistence/native/native-package.ts`)**:
-  - Workbook-level `WorkbookTheme` (12-slot color scheme, major/minor font pair, `<a:fmtScheme>` effect style matrix) with semantic theme-color (`slot` + `tint`) and font-scheme (`major`/`minor`) references alongside RGB/font values across cells, rich text, borders, conditional formatting, sparklines, tables, pivots, charts, and drawings; `.exlt` v1 persistence.
-- **UI & Live Re-Theming (`src/features/page-layout/ThemesRibbonGroup.tsx`, `src/features/page-layout/PageLayoutRibbon.tsx`, Canvas/Print/Chart/Drawing renderers)**:
-  - `Page Layout → Themes` (`Themes`, `Colors`, `Fonts`, `Effects`) galleries and live document-content re-theming (app shell remains dark-only).
-- **OOXML (`src/persistence/xlsx/xlsx-theme.ts`, `src/persistence/xlsx/xlsx-colors.ts`, `src/persistence/xlsx/xlsx-styles.ts`, `src/persistence/xlsx/xlsx-sparklines.ts`, `src/persistence/xlsx/xlsx-drawings.ts`, `src/persistence/xlsx/xlsx-import.ts`, `src/persistence/xlsx/xlsx-export.ts`)**:
-  - Full `xl/theme/theme1.xml` + `theme`/`tint`/`<a:schemeClr>` import/export across styles, sparklines, charts, and drawings.
-- **Tier 5 Completion Gate**: `npm run typecheck`, full Vitest suite (`node C:/Temp/ExcelLightWeb/node_modules/vitest/vitest.mjs run`), `npm run build`, `npm run test:performance`, `npm run test:worksheet`, Playwright E2E suites covering all Tier 5 areas, and doc sync ([Features.md](Features.md), [Architecture.md](Architecture.md), [Known-Issues.md](Known-Issues.md), [ExpansionPlanStatus.md](ExpansionPlanStatus.md)).
+### Sprint 6.5 — PivotTable Visual Style Polish & Tier 6 Completion Gate
+- **Rendering & Engine (`src/calculation/pivot-engine.ts`, `src/grid/draw-worksheet.ts`, `src/grid/cell-overflow.ts`)**:
+  - Refine `PivotStyleLight16` body borders (header bottom + Grand Total top borders instead of full body cell outlines) and dark-canvas overflow legibility (e.g. `Grand Total` header text).
+  - Fix the 4 `pvtHideSubTotals` column-hierarchy layout bugs in `src/calculation/pivot-engine.ts`: (1) stop emitting empty parent-header-only columns when `subtotal: 'none'` on nested column fields (place `Apr`/`May`/`Jun` directly above their first child column without `#NULL!`), (2) omit duplicate row `Grand Total` rows when `pivot.rows` is empty (`valuesInRows: true`), (3) render clean `Values` / value field names in column A when `pivot.rows` is empty (without leading space/parentheses), and (4) apply canonical field casing from `itemOrder` across child groups (`Scone` instead of `SconE` in May).
+- **Tier 6 Completion Gate**: `npm run typecheck`, full Vitest suite (`node C:/Temp/ExcelLightWeb/node_modules/vitest/vitest.mjs run`), `npm run build`, Playwright E2E `tests/e2e/pivot-tables.spec.ts` + `tests/e2e/xlsx-files.spec.ts`, direct verification across all 10 PivotTable tabs in `PivotTables.xlsx`, and doc sync ([Features.md](Features.md), [Architecture.md](Architecture.md), [ExpansionPlanStatus.md](ExpansionPlanStatus.md)).

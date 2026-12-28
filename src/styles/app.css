@@ -5241,9 +5241,26 @@ button.cell-style-tile {
 .context-menu-submenu {
   z-index: 46;
 }
+.pivot-menu-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 16px;
+  flex: none;
+  margin-inline-end: 8px;
+}
 @media (forced-colors: active) {
   .context-menu-split-row > .context-menu-split-arrow {
     border-color: CanvasText;
+  }
+  .pivot-menu-icon svg * {
+    stroke: CanvasText;
+    fill: none;
+  }
+  .pivot-menu-icon svg text {
+    fill: CanvasText;
+    stroke: none;
   }
 }
 

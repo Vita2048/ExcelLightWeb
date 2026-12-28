@@ -435,4 +435,87 @@ describe('pivot session commands and native persistence', () => {
     expect(gtCell.style?.fillRgb).toBe('22384F');
     expect(gtCell.style?.textRgb).toBe('FFFFFF');
   });
+
+  it('updates and clears rowHeaderCaption/colHeaderCaption and valuesPosition with Undo/Redo and native round-trip', async () => {
+    const { doc, makeId } = buildSalesWorkbook();
+    const sheetId = doc.sheets[0]!.id;
+    const session = new WorkbookSession(doc, { makeId });
+    session.execute(createPivotTable(session.capture(), {
+      source: { kind: 'range', area: { sheetId, row: 1, column: 1, rows: 4, columns: 3 } },
+      target: { sheetId, row: 1, column: 5 },
+      rows: [{ fieldName: 'Region' }],
+      columns: [{ fieldName: 'Product' }],
+      values: [
+        { id: makeId(), fieldName: 'Sales', customName: 'Total Sales', aggregation: 'sum' },
+        { id: makeId(), fieldName: 'Sales', customName: 'Count Sales', aggregation: 'count' },
+      ],
+      valuesInRows: true,
+    }, makeId));
+    const pivotId = session.active.pivots![0]!.id;
+
+    session.execute(updatePivotLayout(session.capture(), pivotId, {
+      rowHeaderCaption: 'Territory',
+      colHeaderCaption: 'Items',
+      valuesPosition: 0,
+    }, makeId));
+    expect(session.active.pivots![0]!.rowHeaderCaption).toBe('Territory');
+    expect(session.active.pivots![0]!.colHeaderCaption).toBe('Items');
+    expect(session.active.pivots![0]!.valuesPosition).toBe(0);
+
+    const saved = await saveNativePackage(session.active);
+    const loaded = await loadNativePackage(saved);
+    expect(loaded.pivots![0]!.rowHeaderCaption).toBe('Territory');
+    expect(loaded.pivots![0]!.colHeaderCaption).toBe('Items');
+    expect(loaded.pivots![0]!.valuesPosition).toBe(0);
+
+    session.execute(updatePivotLayout(session.capture(), pivotId, {
+      rowHeaderCaption: '',
+      colHeaderCaption: '  ',
+      valuesPosition: undefined,
+    }, makeId));
+    expect(session.active.pivots![0]!.rowHeaderCaption).toBeUndefined();
+    expect(session.active.pivots![0]!.colHeaderCaption).toBeUndefined();
+    expect(session.active.pivots![0]!.valuesPosition).toBeUndefined();
+
+    session.undo();
+    expect(session.active.pivots![0]!.rowHeaderCaption).toBe('Territory');
+    expect(session.active.pivots![0]!.valuesPosition).toBe(0);
+  });
+
+  it('preserves source column number/date formatting on Show Details drill-down sheets', () => {
+    let next = 0;
+    const makeId = () => `d-${++next}`;
+    const base = newWorkbook(makeId);
+    const sheet = base.sheets[0]!;
+    const sheetId = sheet.id;
+    const cells: CellDocument[] = [
+      { id: makeId(), row: 1, column: 1, content: { kind: 'text', value: 'Name' } },
+      { id: makeId(), row: 1, column: 2, content: { kind: 'text', value: 'Amount' } },
+      { id: makeId(), row: 1, column: 3, content: { kind: 'text', value: 'BakeDate' } },
+      { id: makeId(), row: 2, column: 1, content: { kind: 'text', value: 'Scone' } },
+      { id: makeId(), row: 2, column: 2, content: { kind: 'number', value: 135 }, style: { numberFormat: '$#,##0.00' } },
+      { id: makeId(), row: 2, column: 3, content: { kind: 'number', value: 42847 }, style: { numberFormat: 'yyyy-mm-dd' } },
+    ];
+    const doc = { ...base, sheets: [{ ...sheet, cells }] };
+    const session = new WorkbookSession(doc, { makeId });
+    session.execute(createPivotTable(session.capture(), {
+      source: { kind: 'range', area: { sheetId, row: 1, column: 1, rows: 2, columns: 3 } },
+      target: { sheetId, row: 1, column: 5 },
+      rows: [{ fieldName: 'Name' }],
+      values: [{ id: makeId(), fieldName: 'Amount', aggregation: 'sum' }],
+    }, makeId));
+
+    const pivot = session.active.pivots![0]!;
+    const drill = drillDownPivotCell(session.capture(), pivot.id, { sheetId, row: 2, column: 6 }, makeId);
+    expect(drill).toBeDefined();
+    session.execute(drill!.command);
+
+    const drillSheet = session.active.sheets.find(s => s.id === drill!.sheetId)!;
+    const amountCell = drillSheet.cells.find(c => c.row === 2 && c.column === 2);
+    const dateCell = drillSheet.cells.find(c => c.row === 2 && c.column === 3);
+    expect(amountCell?.content).toEqual({ kind: 'number', value: 135 });
+    expect(amountCell?.style?.numberFormat).toBe('$#,##0.00');
+    expect(dateCell?.content).toEqual({ kind: 'number', value: 42847 });
+    expect(dateCell?.style?.numberFormat).toBe('yyyy-mm-dd');
+  });
 });

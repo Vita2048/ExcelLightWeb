@@ -34,6 +34,7 @@ const showValuesAsChoices: readonly { readonly id: PivotShowValuesAs; readonly l
   { id: 'percentOfRowTotal', label: '% of Row Total' },
   { id: 'percentOfParentRowTotal', label: '% of Parent Row Total' },
   { id: 'percentOfParentColumnTotal', label: '% of Parent Column Total' },
+  { id: 'percentOf', label: '% Of' },
   { id: 'differenceFrom', label: 'Difference From' },
   { id: 'percentDifferenceFrom', label: '% Difference From' },
   { id: 'runningTotalIn', label: 'Running Total In' },
@@ -43,7 +44,7 @@ const showValuesAsChoices: readonly { readonly id: PivotShowValuesAs; readonly l
 ];
 
 export type FieldSettingsRequest =
-  | { readonly mode: 'value'; readonly field: PivotValueField }
+  | { readonly mode: 'value'; readonly field: PivotValueField; readonly initialTab?: 'summarize' | 'showAs' }
   | { readonly mode: 'axis'; readonly area: 'rows' | 'columns'; readonly field: PivotAxisField };
 
 export function FieldSettingsDialog({
@@ -76,7 +77,9 @@ export function FieldSettingsDialog({
   const initialValue = request.mode === 'value' ? request.field : undefined;
   const initialAxis = request.mode === 'axis' ? request.field : undefined;
 
-  const [tab, setTab] = useState<'summarize' | 'showAs'>('summarize');
+  const [tab, setTab] = useState<'summarize' | 'showAs'>(
+    request.mode === 'value' ? (request.initialTab ?? 'summarize') : 'summarize',
+  );
   const [aggregation, setAggregation] = useState<PivotAggregation>(initialValue?.aggregation ?? 'sum');
   const [customName, setCustomName] = useState(
     initialValue?.customName ?? (initialValue ? defaultPivotValueLabel(initialValue.fieldName, initialValue.aggregation) : ''),
@@ -155,10 +158,10 @@ export function FieldSettingsDialog({
   }, [records, baseField]);
 
   const title = request.mode === 'value' ? 'Value Field Settings' : 'Field Settings';
-  const needsBaseField = showValuesAs === 'differenceFrom' || showValuesAs === 'percentDifferenceFrom'
+  const needsBaseField = showValuesAs === 'percentOf' || showValuesAs === 'differenceFrom' || showValuesAs === 'percentDifferenceFrom'
     || showValuesAs === 'runningTotalIn' || showValuesAs === 'percentOfParentRowTotal'
     || showValuesAs === 'percentOfParentColumnTotal';
-  const needsBaseItem = showValuesAs === 'differenceFrom' || showValuesAs === 'percentDifferenceFrom';
+  const needsBaseItem = showValuesAs === 'percentOf' || showValuesAs === 'differenceFrom' || showValuesAs === 'percentDifferenceFrom';
 
   function handleConfirm() {
     if (request.mode === 'value') {

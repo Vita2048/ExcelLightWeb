@@ -583,3 +583,70 @@ test('supports Ribbon Field Settings single-tab Number Format and deleting whole
   await expect(page.getByRole('gridcell', { name: 'E2, $50.00' })).toBeAttached();
   await expect(pane).toBeVisible();
 });
+
+test('opens Excel-style PivotTable context menu with submenus, options, and field list toggle', async ({ page }) => {
+  await page.goto(path);
+  await seedSalesData(page);
+  await go(page, 'A1');
+
+  const createDialog = await openCreatePivotDialog(page);
+  await createDialog.getByRole('radio', { name: 'Existing Worksheet' }).check();
+  await createDialog.getByLabel('Location:').fill("='Sheet1'!$E$1");
+  await createDialog.getByRole('button', { name: 'OK' }).click();
+
+  const pane = page.getByRole('complementary', { name: 'PivotTable Fields' });
+  await pane.getByRole('checkbox', { name: 'Region' }).check();
+  await pane.getByRole('checkbox', { name: 'Sales' }).check();
+  await go(page, 'F2');
+
+  const grid = page.getByRole('grid', { name: 'Sheet1' });
+  await grid.press('Shift+F10');
+  const menu = page.getByRole('menu', { name: 'PivotTable options' });
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Refresh' })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Show Details' })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Value Field Settings...' })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'PivotTable Options...' })).toBeVisible();
+
+  // Switch Summarize Values By -> Average
+  await menu.getByRole('menuitem', { name: 'Summarize Values By' }).click();
+  const summarizeSub = page.getByRole('menu', { name: 'Summarize Values By' });
+  await summarizeSub.getByRole('menuitem', { name: 'Average' }).click();
+  await expect(menu).toBeHidden();
+  await expect(page.getByRole('gridcell', { name: /F1, Average of Sales/ })).toBeAttached();
+
+  // Switch Show Values As -> % of Grand Total
+  await grid.press('Shift+F10');
+  await expect(menu).toBeVisible();
+  await menu.getByRole('menuitem', { name: 'Show Values As' }).click();
+  const showAsSub = page.getByRole('menu', { name: 'Show Values As' });
+  await showAsSub.getByRole('menuitem', { name: '% of Grand Total' }).click();
+  await expect(page.getByRole('gridcell', { name: /F2, .*%/ })).toBeAttached();
+
+  // Undo twice restores Sum of Sales
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+z');
+  await expect(page.getByRole('gridcell', { name: /F1, Sum of Sales/ })).toBeAttached();
+
+  // Hide / Show Field List via context menu
+  await grid.press('Shift+F10');
+  await menu.getByRole('menuitem', { name: 'Hide Field List' }).click();
+  await expect(pane).toHaveCount(0);
+  await grid.press('Shift+F10');
+  await menu.getByRole('menuitem', { name: 'Show Field List' }).click();
+  await expect(pane).toBeVisible();
+
+  // Open PivotTable Options dialog from context menu
+  await grid.press('Shift+F10');
+  await menu.getByRole('menuitem', { name: 'PivotTable Options...' }).click();
+  const optionsDialog = page.getByRole('dialog', { name: 'PivotTable Options' });
+  await expect(optionsDialog).toBeVisible();
+  await optionsDialog.getByRole('button', { name: 'Cancel' }).click();
+
+  // Escape dismisses context menu and keeps focus on worksheet grid
+  await grid.press('Shift+F10');
+  await expect(menu).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  await expect(grid).toBeFocused();
+});

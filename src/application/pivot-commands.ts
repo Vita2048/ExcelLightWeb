@@ -36,6 +36,9 @@ export interface CreatePivotInput {
   readonly rows?: readonly PivotAxisField[];
   readonly values?: readonly PivotValueField[];
   readonly valuesInRows?: boolean;
+  readonly valuesPosition?: number | undefined;
+  readonly rowHeaderCaption?: string;
+  readonly colHeaderCaption?: string;
   readonly reportLayout?: PivotReportLayout;
   readonly subtotals?: PivotSubtotalPosition;
   readonly grandTotals?: { readonly rows: boolean; readonly columns: boolean };
@@ -217,6 +220,9 @@ export function createPivotTable(
     rows: input.rows ?? [],
     values: input.values ?? [],
     ...(input.valuesInRows !== undefined && { valuesInRows: input.valuesInRows }),
+    ...(input.valuesPosition !== undefined && { valuesPosition: input.valuesPosition }),
+    ...(input.rowHeaderCaption?.trim() && { rowHeaderCaption: input.rowHeaderCaption.trim() }),
+    ...(input.colHeaderCaption?.trim() && { colHeaderCaption: input.colHeaderCaption.trim() }),
     reportLayout: input.reportLayout ?? 'compact',
     subtotals: input.subtotals ?? 'top',
     grandTotals: input.grandTotals ?? { rows: true, columns: true },
@@ -253,10 +259,20 @@ export function updatePivotLayout(
   const targetSheet = basis.document.sheets.find(s => s.id === current.target.sheetId);
   if (targetSheet) assertSheetPermission(targetSheet, 'pivotTables');
   const updated: PivotTableDocument = { ...current, ...patch, id: current.id };
+  const cleaned = { ...updated } as { -readonly [K in keyof PivotTableDocument]: PivotTableDocument[K] };
+  if (cleaned.rowHeaderCaption !== undefined && cleaned.rowHeaderCaption.trim() === '') {
+    delete cleaned.rowHeaderCaption;
+  }
+  if (cleaned.colHeaderCaption !== undefined && cleaned.colHeaderCaption.trim() === '') {
+    delete cleaned.colHeaderCaption;
+  }
+  if (Object.hasOwn(patch, 'valuesPosition') && patch.valuesPosition === undefined) {
+    delete cleaned.valuesPosition;
+  }
   return {
     kind: 'structure',
     label: 'Update PivotTable',
-    document: materializePivotDocument(basis.document, updated, makeId),
+    document: materializePivotDocument(basis.document, cleaned, makeId),
   };
 }
 
@@ -681,7 +697,14 @@ export function drillDownPivotCell(
       const scalar = rec[drill.fields[c]!] ?? null;
       if (scalar === null || scalar === '') continue;
       if (typeof scalar === 'number') {
-        cells.push({ id: makeId(), row: r + 2, column: c + 1, content: { kind: 'number', value: scalar } });
+        const fmt = drill.fieldFormats[drill.fields[c]!];
+        cells.push({
+          id: makeId(),
+          row: r + 2,
+          column: c + 1,
+          content: { kind: 'number', value: scalar },
+          ...(fmt && !/^general$/iu.test(fmt) && { style: { numberFormat: fmt } }),
+        });
       } else if (typeof scalar === 'boolean') {
         cells.push({ id: makeId(), row: r + 2, column: c + 1, content: { kind: 'boolean', value: scalar } });
       } else if (typeof scalar === 'object') {

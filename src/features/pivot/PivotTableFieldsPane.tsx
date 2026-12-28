@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { extractPivotRecords } from '../../calculation/pivot-engine';
 import {
   defaultPivotValueLabel,
@@ -17,6 +17,7 @@ interface OpenChipMenu {
   readonly area: PivotArea;
   readonly index: number;
   readonly label: string;
+  readonly isValuesMarker?: boolean;
   readonly entry: PivotAxisField | PivotValueField | PivotFilterField;
   readonly anchor: { readonly left: number; readonly right: number; readonly top: number; readonly bottom: number };
 }
@@ -26,10 +27,12 @@ interface StagedLayout {
   readonly columns: readonly PivotAxisField[];
   readonly rows: readonly PivotAxisField[];
   readonly values: readonly PivotValueField[];
+  readonly valuesInRows?: boolean;
+  readonly valuesPosition?: number | undefined;
 }
 
 interface DragState {
-  readonly kind: 'field' | 'chip';
+  readonly kind: 'field' | 'chip' | 'valuesMarker';
   readonly fieldName: string;
   readonly label: string;
   readonly fromArea?: PivotArea;
@@ -92,6 +95,8 @@ export function PivotTableFieldsPane({
     columns: pivot.columns,
     rows: pivot.rows,
     values: pivot.values,
+    ...(pivot.valuesInRows !== undefined && { valuesInRows: pivot.valuesInRows }),
+    ...(pivot.valuesPosition !== undefined && { valuesPosition: pivot.valuesPosition }),
   });
   const [drag, setDrag] = useState<DragState>();
   const [dropTarget, setDropTarget] = useState<DropTarget>();
@@ -111,10 +116,12 @@ export function PivotTableFieldsPane({
       columns: pivot.columns,
       rows: pivot.rows,
       values: pivot.values,
+      ...(pivot.valuesInRows !== undefined && { valuesInRows: pivot.valuesInRows }),
+      ...(pivot.valuesPosition !== undefined && { valuesPosition: pivot.valuesPosition }),
     });
     setDirty(false);
     setOpenMenu(undefined);
-  }, [pivot.id, pivot.filters, pivot.columns, pivot.rows, pivot.values]);
+  }, [pivot.id, pivot.filters, pivot.columns, pivot.rows, pivot.values, pivot.valuesInRows, pivot.valuesPosition]);
 
   useLayoutEffect(() => {
     const menu = menuRef.current;
@@ -346,6 +353,16 @@ export function PivotTableFieldsPane({
         if (cur.kind === 'chip' && cur.fromArea !== undefined && cur.fromIndex !== undefined) {
           removeAt(cur.fromArea, cur.fromIndex);
         }
+      } else if (cur.kind === 'valuesMarker') {
+        if (target.area === 'rows' || target.area === 'columns') {
+          const targetLen = stagedRef.current[target.area].length;
+          const pos = target.index <= 0 ? 0 : (target.index >= targetLen ? undefined : target.index);
+          commitLayout({
+            ...stagedRef.current,
+            valuesInRows: target.area === 'rows',
+            valuesPosition: pos,
+          });
+        }
       } else if (cur.kind === 'field') {
         placeFieldInArea(cur.fieldName, target.area, target.index);
       } else if (cur.kind === 'chip' && cur.fromArea !== undefined && cur.fromIndex !== undefined) {
@@ -471,53 +488,116 @@ export function PivotTableFieldsPane({
               >
                 <div className="pivot-area-title">{title}</div>
                 <div className="pivot-area-items">
-                  {list.map((entry, idx) => {
-                    const chipKey = `${key}-${idx}-${entry.fieldName}`;
-                    const label = key === 'values'
-                      ? (entry as PivotValueField).customName ?? defaultPivotValueLabel(entry.fieldName, (entry as PivotValueField).aggregation)
-                      : entry.fieldName;
-                    const menuOpen = openMenu?.key === chipKey;
-                    const dropBefore = areaHover && dropTarget?.index === idx;
-                    const dropAfter = areaHover && idx === list.length - 1 && dropTarget?.index === list.length;
-                    const isDragged = drag?.active && drag.kind === 'chip' && drag.fromArea === key && drag.fromIndex === idx;
-                    return (
-                      <div
-                        key={chipKey}
-                        data-pivot-chip-index={idx}
-                        className={'pivot-chip-wrap' + (dropBefore ? ' drop-before' : '') + (dropAfter ? ' drop-after' : '')}
-                      >
-                        <div
-                          className={'pivot-chip' + (isDragged ? ' dragging' : '')}
-                          onPointerDown={event => startPointerDrag(event, {
-                            kind: 'chip', fieldName: entry.fieldName, label, fromArea: key, fromIndex: idx,
-                          })}
-                        >
-                          <span className="pivot-chip-label">{label}</span>
-                          <button
-                            type="button"
-                            className="pivot-chip-trigger"
-                            aria-label={`${label} options`}
-                            aria-haspopup="menu"
-                            aria-expanded={menuOpen}
-                            onPointerDown={event => event.stopPropagation()}
-                            onClick={event => {
-                              const rect = event.currentTarget.getBoundingClientRect();
-                              setOpenMenu(menuOpen ? undefined : {
-                                key: chipKey,
-                                area: key,
-                                index: idx,
-                                label,
-                                entry,
-                                anchor: { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom },
-                              });
-                            }}
-                          >
-                            ▾
-                          </button>
-                        </div>
-                      </div>
+                  {(() => {
+                    const showValuesMarker = staged.values.length > 1 && (
+                      (key === 'rows' && Boolean(staged.valuesInRows)) ||
+                      (key === 'columns' && !staged.valuesInRows)
                     );
-                  })}
+                    const markerPos = showValuesMarker
+                      ? clampIndex(staged.valuesPosition ?? list.length, list.length)
+                      : -1;
+                    const renderValuesMarker = (displayIdx: number) => {
+                      const chipKey = `${key}-__values__`;
+                      const menuOpen = openMenu?.key === chipKey;
+                      const isDragged = drag?.active && drag.kind === 'valuesMarker';
+                      return (
+                        <div
+                          key={chipKey}
+                          data-pivot-chip-index={displayIdx}
+                          className="pivot-chip-wrap"
+                        >
+                          <div
+                            className={'pivot-chip' + (isDragged ? ' dragging' : '')}
+                            onPointerDown={event => startPointerDrag(event, {
+                              kind: 'valuesMarker', fieldName: '__values__', label: 'Σ Values', fromArea: key, fromIndex: displayIdx,
+                            })}
+                          >
+                            <span className="pivot-chip-label">Σ Values</span>
+                            <button
+                              type="button"
+                              className="pivot-chip-trigger"
+                              aria-label="Values options"
+                              aria-haspopup="menu"
+                              aria-expanded={menuOpen}
+                              onPointerDown={event => event.stopPropagation()}
+                              onClick={event => {
+                                const rect = event.currentTarget.getBoundingClientRect();
+                                setOpenMenu(menuOpen ? undefined : {
+                                  key: chipKey,
+                                  area: key,
+                                  index: markerPos,
+                                  label: 'Σ Values',
+                                  isValuesMarker: true,
+                                  entry: { fieldName: '__values__' },
+                                  anchor: { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom },
+                                });
+                              }}
+                            >
+                              ▾
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    };
+                    const items: ReactNode[] = [];
+                    let displayIdx = 0;
+                    for (let idx = 0; idx < list.length; idx++) {
+                      if (showValuesMarker && idx === markerPos) {
+                        items.push(renderValuesMarker(displayIdx++));
+                      }
+                      const entry = list[idx]!;
+                      const chipKey = `${key}-${idx}-${entry.fieldName}`;
+                      const label = key === 'values'
+                        ? (entry as PivotValueField).customName ?? defaultPivotValueLabel(entry.fieldName, (entry as PivotValueField).aggregation)
+                        : entry.fieldName;
+                      const menuOpen = openMenu?.key === chipKey;
+                      const dropBefore = areaHover && dropTarget?.index === displayIdx;
+                      const dropAfter = areaHover && idx === list.length - 1 && dropTarget?.index === displayIdx + 1;
+                      const isDragged = drag?.active && drag.kind === 'chip' && drag.fromArea === key && drag.fromIndex === idx;
+                      items.push(
+                        <div
+                          key={chipKey}
+                          data-pivot-chip-index={displayIdx}
+                          className={'pivot-chip-wrap' + (dropBefore ? ' drop-before' : '') + (dropAfter ? ' drop-after' : '')}
+                        >
+                          <div
+                            className={'pivot-chip' + (isDragged ? ' dragging' : '')}
+                            onPointerDown={event => startPointerDrag(event, {
+                              kind: 'chip', fieldName: entry.fieldName, label, fromArea: key, fromIndex: idx,
+                            })}
+                          >
+                            <span className="pivot-chip-label">{label}</span>
+                            <button
+                              type="button"
+                              className="pivot-chip-trigger"
+                              aria-label={`${label} options`}
+                              aria-haspopup="menu"
+                              aria-expanded={menuOpen}
+                              onPointerDown={event => event.stopPropagation()}
+                              onClick={event => {
+                                const rect = event.currentTarget.getBoundingClientRect();
+                                setOpenMenu(menuOpen ? undefined : {
+                                  key: chipKey,
+                                  area: key,
+                                  index: idx,
+                                  label,
+                                  entry,
+                                  anchor: { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom },
+                                });
+                              }}
+                            >
+                              ▾
+                            </button>
+                          </div>
+                        </div>,
+                      );
+                      displayIdx++;
+                    }
+                    if (showValuesMarker && markerPos === list.length) {
+                      items.push(renderValuesMarker(displayIdx));
+                    }
+                    return items;
+                  })()}
                 </div>
               </section>
             );
@@ -535,7 +615,34 @@ export function PivotTableFieldsPane({
         </div>
       )}
 
-      {openMenu && (
+      {openMenu && openMenu.isValuesMarker ? (
+        <div ref={menuRef} className="pivot-chip-menu" role="menu" aria-label="Values actions">
+          <button type="button" role="menuitem" disabled={openMenu.index === 0}
+            onClick={() => {
+              setOpenMenu(undefined);
+              commitLayout({ ...stagedRef.current, valuesPosition: Math.max(0, openMenu.index - 1) });
+            }}>Move Up</button>
+          <button type="button" role="menuitem" disabled={openMenu.index >= staged[openMenu.area].length}
+            onClick={() => {
+              setOpenMenu(undefined);
+              const nextPos = openMenu.index + 1;
+              commitLayout({
+                ...stagedRef.current,
+                valuesPosition: nextPos >= stagedRef.current[openMenu.area].length ? undefined : nextPos,
+              });
+            }}>Move Down</button>
+          {openMenu.area === 'columns' && <button type="button" role="menuitem"
+            onClick={() => {
+              setOpenMenu(undefined);
+              commitLayout({ ...stagedRef.current, valuesInRows: true, valuesPosition: undefined });
+            }}>Move to Row Labels</button>}
+          {openMenu.area === 'rows' && <button type="button" role="menuitem"
+            onClick={() => {
+              setOpenMenu(undefined);
+              commitLayout({ ...stagedRef.current, valuesInRows: false, valuesPosition: undefined });
+            }}>Move to Column Labels</button>}
+        </div>
+      ) : openMenu && (
         <div ref={menuRef} className="pivot-chip-menu" role="menu" aria-label={`${openMenu.label} actions`}>
           <button type="button" role="menuitem" disabled={openMenu.index === 0}
             onClick={() => { setOpenMenu(undefined); moveWithinArea(openMenu.area, openMenu.index, openMenu.index - 1); }}>Move Up</button>
