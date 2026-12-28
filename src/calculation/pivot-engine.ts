@@ -69,12 +69,25 @@ export interface PivotCellOutput {
   readonly collapsed?: boolean;
   readonly fieldName?: string;
   readonly valueFieldId?: string;
+  readonly formatKey?: string;
+}
+
+export interface PivotMergeRange {
+  readonly rowOffset: number;
+  readonly colOffset: number;
+  readonly rows: number;
+  readonly columns: number;
+}
+
+export interface PivotEvaluationOptions {
+  readonly customSortLists?: readonly (readonly string[])[];
 }
 
 export interface PivotEvaluationResult {
   readonly rows: number;
   readonly columns: number;
   readonly cells: readonly PivotCellOutput[];
+  readonly merges?: readonly PivotMergeRange[];
   readonly fields: readonly string[];
   readonly recordCount: number;
 }
@@ -143,7 +156,12 @@ const calendarCustomLists: readonly (readonly string[])[] = [
   ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'],
 ];
 
-function compareScalars(left: PivotScalar, right: PivotScalar): number {
+function compareScalars(
+  left: PivotScalar,
+  right: PivotScalar,
+  useCustomLists = true,
+  customSortLists?: readonly (readonly string[])[],
+): number {
   if (left === null && right === null) return 0;
   if (left === null) return 1;
   if (right === null) return -1;
@@ -151,12 +169,17 @@ function compareScalars(left: PivotScalar, right: PivotScalar): number {
   if (typeof left === 'boolean' && typeof right === 'boolean') return Number(left) - Number(right);
   const leftLabel = formatPivotItemLabel(left);
   const rightLabel = formatPivotItemLabel(right);
-  const leftLower = leftLabel.toLowerCase();
-  const rightLower = rightLabel.toLowerCase();
-  for (const list of calendarCustomLists) {
-    const li = list.indexOf(leftLower);
-    const ri = list.indexOf(rightLower);
-    if (li >= 0 && ri >= 0) return li - ri;
+  if (useCustomLists) {
+    const leftLower = leftLabel.toLowerCase();
+    const rightLower = rightLabel.toLowerCase();
+    const allLists = customSortLists?.length
+      ? [...calendarCustomLists, ...customSortLists.map(l => l.map(item => item.toLowerCase()))]
+      : calendarCustomLists;
+    for (const list of allLists) {
+      const li = list.indexOf(leftLower);
+      const ri = list.indexOf(rightLower);
+      if (li >= 0 && ri >= 0) return li - ri;
+    }
   }
   return leftLabel.localeCompare(rightLabel, undefined, { numeric: true, sensitivity: 'base' });
 }
@@ -304,6 +327,8 @@ function buildAxisTree(
   fieldFormats: Readonly<Record<string, string>>,
   level = 0,
   parentKey = '',
+  useCustomLists = true,
+  customSortLists?: readonly (readonly string[])[],
 ): readonly AxisNode[] {
   if (level >= fields.length) return [];
   const field = fields[level]!;
@@ -312,12 +337,18 @@ function buildAxisTree(
     ? (/^general$/iu.test(explicitAxisFmt) ? undefined : explicitAxisFmt)
     : fieldFormats[field.fieldName];
   const hidden = new Set((field.hiddenItems ?? []).map(h => h.toLowerCase()));
+  const canonicalLabelMap = field.itemOrder?.length
+    ? new Map(field.itemOrder.map(l => [l.toLowerCase(), l]))
+    : undefined;
   const groups = new Map<string, { item: ItemEntry; records: PivotRecord[] }>();
   for (const record of records) {
     const raw = record[field.fieldName] ?? null;
-    const label = formatPivotItemLabel(raw);
-    if (hidden.has(label.toLowerCase())) continue;
-    const groupKey = typeof raw === 'string' ? label.toLowerCase() : label;
+    const rawLabel = formatPivotItemLabel(raw);
+    if (hidden.has(rawLabel.toLowerCase())) continue;
+    const label = typeof raw === 'string'
+      ? (canonicalLabelMap?.get(rawLabel.toLowerCase()) ?? rawLabel)
+      : rawLabel;
+    const groupKey = typeof raw === 'string' ? rawLabel.toLowerCase() : label;
     let bucket = groups.get(groupKey);
     if (!bucket) {
       const displayLabel = typeof raw === 'number' && axisFmt && !/^general$/iu.test(axisFmt)
@@ -349,17 +380,17 @@ function buildAxisTree(
         const lv = summarizeBucket(scopeRecords(left.records), sortField);
         const rv = summarizeBucket(scopeRecords(right.records), sortField);
         if (lv.kind !== 'number' && rv.kind !== 'number') {
-          const tie = compareScalars(left.item.raw, right.item.raw);
+          const tie = compareScalars(left.item.raw, right.item.raw, useCustomLists, customSortLists);
           return field.sort.direction === 'desc' ? -tie : tie;
         }
         if (lv.kind !== 'number') return 1;
         if (rv.kind !== 'number') return -1;
         const cmp = lv.value - rv.value;
         if (cmp !== 0) return field.sort.direction === 'desc' ? -cmp : cmp;
-        const tie = compareScalars(left.item.raw, right.item.raw);
+        const tie = compareScalars(left.item.raw, right.item.raw, useCustomLists, customSortLists);
         return field.sort.direction === 'desc' ? -tie : tie;
       }
-      const cmp = compareScalars(left.item.raw, right.item.raw);
+      const cmp = compareScalars(left.item.raw, right.item.raw, useCustomLists, customSortLists);
       return field.sort.direction === 'desc' ? -cmp : cmp;
     }
     if (orderMap) {
@@ -367,7 +398,7 @@ function buildAxisTree(
       const ri = orderMap.get(right.item.label.toLowerCase()) ?? Number.POSITIVE_INFINITY;
       if (li !== ri) return li - ri;
     }
-    return compareScalars(left.item.raw, right.item.raw);
+    return compareScalars(left.item.raw, right.item.raw, useCustomLists, customSortLists);
   });
 
   return entries.map(({ item, records: groupRecords }) => {
@@ -379,7 +410,7 @@ function buildAxisTree(
       key,
       parentKey,
       records: groupRecords,
-      children: buildAxisTree(groupRecords, fields, values, fieldFormats, level + 1, key),
+      children: buildAxisTree(groupRecords, fields, values, fieldFormats, level + 1, key, useCustomLists, customSortLists),
       subtotal: field.subtotal ?? 'automatic',
     };
   });
@@ -750,7 +781,11 @@ interface InternalPivotResult {
 
 export type PivotEvaluationCache = Map<string, InternalPivotResult>;
 
-function evaluatePivotInternal(document: WorkbookDocument, pivot: PivotTableDocument): InternalPivotResult {
+function evaluatePivotInternal(
+  document: WorkbookDocument,
+  pivot: PivotTableDocument,
+  evalOptions?: PivotEvaluationOptions,
+): InternalPivotResult {
   const { fields, records: allRecords, fieldFormats } = extractPivotRecords(document, pivot.source);
   const filteredRecords = allRecords.filter(record => pivot.filters.every(filter => {
     if (!filter.hiddenItems?.length) return true;
@@ -826,17 +861,33 @@ function evaluatePivotInternal(document: WorkbookDocument, pivot: PivotTableDocu
   };
 
   const cells: PivotCellOutput[] = [];
+  const merges: PivotMergeRange[] = [];
   const dataBuckets = new Map<string, readonly PivotRecord[]>();
+  const useCustomLists = pivot.useCustomLists !== false;
+  const compactIndent = Math.max(0, Math.min(127, Math.floor(pivot.compactIndent ?? 1)));
+  const mergeLabels = pivot.mergeLabels === true;
+  const showErrorCells = pivot.showErrorCells === true;
+  const showEmptyCells = pivot.showEmptyCells !== false;
+  const hideValuesRow = pivot.hideValuesRow === true;
+  const showEmptyLabels = pivot.showEmptyLabels !== false;
   let rowCursor = 0;
 
   if (pivot.filters.length > 0) {
-    for (const filter of pivot.filters) {
+    const wrapRaw = Math.max(0, Math.floor(pivot.filterFieldsPerColumn ?? 0));
+    const overThenDown = pivot.filterLayout === 'overThenDown';
+    const wrap = wrapRaw > 0 ? wrapRaw : pivot.filters.length;
+    let maxFilterRow = 0;
+    for (let i = 0; i < pivot.filters.length; i++) {
+      const filter = pivot.filters[i]!;
       const hidden = new Set((filter.hiddenItems ?? []).map(h => h.toLowerCase()));
       const distinct = [...new Set(allRecords.map(r => formatPivotItemLabel(r[filter.fieldName] ?? null)))];
       const visible = distinct.filter(item => !hidden.has(item.toLowerCase()));
       const summary = visible.length === distinct.length ? '(All)' : visible.length === 1 ? visible[0]! : '(Multiple Items)';
+      const fRow = overThenDown ? Math.floor(i / wrap) : (i % wrap);
+      const fCol = (overThenDown ? (i % wrap) : Math.floor(i / wrap)) * 3;
+      if (fRow > maxFilterRow) maxFilterRow = fRow;
       cells.push({
-        rowOffset: rowCursor, colOffset: 0,
+        rowOffset: fRow, colOffset: fCol,
         content: { kind: 'text', value: filter.fieldName },
         style: {
           bold: true,
@@ -844,19 +895,20 @@ function evaluatePivotInternal(document: WorkbookDocument, pivot: PivotTableDocu
           ...(palette.filterText && { textRgb: palette.filterText }),
         },
         role: 'filter', fieldName: filter.fieldName,
+        formatKey: `filter:${filter.fieldName}:lbl`,
       });
       cells.push({
-        rowOffset: rowCursor, colOffset: 1,
+        rowOffset: fRow, colOffset: fCol + 1,
         content: { kind: 'text', value: summary },
         style: {
           ...(palette.filterFill && { fillRgb: palette.filterFill }),
           ...(palette.filterText && { textRgb: palette.filterText }),
         },
         role: 'filter', fieldName: filter.fieldName,
+        formatKey: `filter:${filter.fieldName}:val`,
       });
-      rowCursor++;
     }
-    rowCursor++; // Blank row between Report Filters and PivotTable body.
+    rowCursor = maxFilterRow + 2; // Blank row between Report Filters and PivotTable body.
   }
 
   if (pivot.rows.length === 0 && pivot.columns.length === 0 && pivot.values.length === 0) {
@@ -887,14 +939,18 @@ function evaluatePivotInternal(document: WorkbookDocument, pivot: PivotTableDocu
     pivot.columns.every(cf => !cf.hiddenItems?.includes(formatPivotItemLabel(record[cf.fieldName] ?? null))),
   );
 
-  const rowTree = buildAxisTree(visibleRecords, pivot.rows, pivot.values, fieldFormats);
-  const colTree = buildAxisTree(visibleRecords, pivot.columns, pivot.values, fieldFormats);
+  const rowTree = (pivot.values.length === 0 && !showEmptyLabels)
+    ? []
+    : buildAxisTree(visibleRecords, pivot.rows, pivot.values, fieldFormats, 0, '', useCustomLists, evalOptions?.customSortLists);
+  const colTree = (pivot.values.length === 0 && !showEmptyLabels)
+    ? []
+    : buildAxisTree(visibleRecords, pivot.columns, pivot.values, fieldFormats, 0, '', useCustomLists, evalOptions?.customSortLists);
 
   const baseRowLines = pivot.rows.length > 0
     ? flattenAxis(rowTree, pivot.rows, pivot.subtotals, collapsed, repeatLabels, pivot.reportLayout)
     : [{ kind: 'item' as const, path: [] as AxisNode[], valueIndex: 0, label: '', level: 0, hasChildren: false, collapsed: false, records: visibleRecords }];
   const baseColLines = pivot.columns.length > 0
-    ? flattenAxis(colTree, pivot.columns, pivot.subtotals, collapsed, true, 'compact')
+    ? flattenAxis(colTree, pivot.columns, pivot.subtotals, collapsed, true, 'tabular')
     : [{ kind: 'item' as const, path: [] as AxisNode[], valueIndex: 0, label: '', level: 0, hasChildren: false, collapsed: false, records: visibleRecords }];
 
   const rowValueCount = valuesInRows && hasMultipleValues ? pivot.values.length : 1;
@@ -905,7 +961,7 @@ function evaluatePivotInternal(document: WorkbookDocument, pivot: PivotTableDocu
   const colCaption = pivot.colHeaderCaption?.trim() || 'Column Labels';
 
   const rowLines: AxisLine[] = [...expandAxisWithValues(baseRowLines, rowValueCount, valuesInRows && valuesOuter)];
-  if (pivot.grandTotals.rows && (pivot.rows.length > 0 || (valuesInRows && hasMultipleValues))) {
+  if (pivot.grandTotals.rows && pivot.rows.length > 0) {
     const gtRows = expandAxisWithValues([{
       kind: 'grandTotal', path: [], valueIndex: 0, label: 'Grand Total', level: 0,
       hasChildren: false, collapsed: false, records: visibleRecords,
@@ -1016,7 +1072,11 @@ function evaluatePivotInternal(document: WorkbookDocument, pivot: PivotTableDocu
       if (!skipTopLeftSingleValue) {
         const vf0 = pivot.rows.length === 0 ? pivot.values[0] : undefined;
         const text = showFieldHeaders
-          ? (pivot.rows.length > 0 ? rowCaption : (pivot.values[0]?.customName ?? pivot.name))
+          ? (pivot.rows.length > 0
+            ? rowCaption
+            : (valuesInRows && hasMultipleValues
+              ? (pivot.rowHeaderCaption?.trim() || 'Values')
+              : (pivot.values[0]?.customName ?? pivot.name)))
           : '';
         cells.push({
           rowOffset: rowHeaderRowOffset, colOffset: 0,
@@ -1031,7 +1091,7 @@ function evaluatePivotInternal(document: WorkbookDocument, pivot: PivotTableDocu
       if (valuesInRows && hasMultipleValues && valuesOuter) {
         cells.push({
           rowOffset: rowHeaderRowOffset, colOffset: valueColOffset,
-          content: { kind: 'text', value: showFieldHeaders ? 'Values' : '' },
+          content: { kind: 'text', value: showFieldHeaders && !hideValuesRow ? 'Values' : '' },
           style: headerStyle, role: 'header',
         });
       }
@@ -1046,7 +1106,7 @@ function evaluatePivotInternal(document: WorkbookDocument, pivot: PivotTableDocu
       if (valuesInRows && hasMultipleValues && !valuesOuter) {
         cells.push({
           rowOffset: rowHeaderRowOffset, colOffset: valueColOffset,
-          content: { kind: 'text', value: showFieldHeaders ? 'Values' : '' },
+          content: { kind: 'text', value: showFieldHeaders && !hideValuesRow ? 'Values' : '' },
           style: headerStyle, role: 'header',
         });
       }
@@ -1054,6 +1114,12 @@ function evaluatePivotInternal(document: WorkbookDocument, pivot: PivotTableDocu
   }
 
   const colLabelStartRow = hasColumnHierarchy ? (showFieldHeaders ? rowCursor + 1 : rowCursor) : rowHeaderRowOffset;
+  const axisPathKey = (line: AxisLine): string => {
+    if (line.kind === 'grandTotal') return '$GT';
+    const base = line.path.map(n => `${n.fieldName}=${n.item.label.toLowerCase()}`).join('|');
+    return line.kind === 'subtotal' ? `${base}|#SUB` : base;
+  };
+  const seenColParents = new Set<string>();
   for (let c = 0; c < colLines.length; c++) {
     const colLine = colLines[c]!;
     const colIndex = dataStartCol + c;
@@ -1068,10 +1134,28 @@ function evaluatePivotInternal(document: WorkbookDocument, pivot: PivotTableDocu
         content: { kind: 'text', value: text },
         style: headerStyle, role: 'grandTotal',
         ...(gtVf && { fieldName: gtVf.fieldName, valueFieldId: gtVf.id }),
+        formatKey: `colLabel:${colLine.kind}:${colLine.level ?? 0}:${axisPathKey(colLine)}:${colLine.valueIndex}`,
       });
       continue;
     }
     if (hasColumnHierarchy) {
+      if (pivot.columns.length > 1 && colLine.path.length > 1) {
+        for (let lvl = 0; lvl < colLine.path.length - 1; lvl++) {
+          const anc = colLine.path[lvl]!;
+          const parentRow = Math.min(rowHeaderRowOffset, colLabelStartRow + lvl);
+          const firstSeen = !seenColParents.has(anc.key);
+          if (firstSeen) seenColParents.add(anc.key);
+          cells.push({
+            rowOffset: parentRow,
+            colOffset: colIndex,
+            content: firstSeen ? { kind: 'text', value: anc.item.displayLabel } : { kind: 'blank' },
+            style: headerStyle,
+            role: 'colLabel',
+            fieldName: anc.fieldName,
+            formatKey: `colLabel:parent:${lvl}:${anc.key}:${colLine.valueIndex}`,
+          });
+        }
+      }
       const topLabel = colLine.node ? colLine.label : '';
       const rowPos = Math.min(rowHeaderRowOffset, colLabelStartRow + (colLine.level ?? 0));
       const cfName = colLine.node?.fieldName ?? pivot.columns[colLine.level ?? 0]?.fieldName;
@@ -1085,6 +1169,7 @@ function evaluatePivotInternal(document: WorkbookDocument, pivot: PivotTableDocu
         style: headerStyle, role: 'colLabel',
         ...(cfName && { fieldName: cfName }),
         ...(colVf && { valueFieldId: colVf.id }),
+        formatKey: `colLabel:${colLine.kind}:${colLine.level ?? 0}:${axisPathKey(colLine)}:${colLine.valueIndex}`,
       });
     } else if (hasMultipleValues && !valuesInRows) {
       const vf = pivot.values[colLine.valueIndex]!;
@@ -1092,14 +1177,51 @@ function evaluatePivotInternal(document: WorkbookDocument, pivot: PivotTableDocu
         rowOffset: rowHeaderRowOffset, colOffset: colIndex,
         content: { kind: 'text', value: vf.customName ?? defaultPivotValueLabel(vf.fieldName, vf.aggregation) },
         style: headerStyle, role: 'colLabel', fieldName: vf.fieldName, valueFieldId: vf.id,
+        formatKey: `header:${colIndex}:${vf.id}`,
       });
-    } else if (pivot.values.length === 1) {
+    } else if (pivot.values.length === 1 && !hideValuesRow) {
       const vf = pivot.values[0]!;
       cells.push({
         rowOffset: rowHeaderRowOffset, colOffset: colIndex,
         content: { kind: 'text', value: vf.customName ?? defaultPivotValueLabel(vf.fieldName, vf.aggregation) },
         style: headerStyle, role: 'header', fieldName: vf.fieldName, valueFieldId: vf.id,
+        formatKey: `header:${colIndex}:${vf.id}`,
       });
+    }
+  }
+  if (mergeLabels && hasColumnHierarchy && colLines.length > 1) {
+    for (let lvl = 0; lvl < Math.max(0, pivot.columns.length - 1); lvl++) {
+      let runStart = 0;
+      while (runStart < colLines.length) {
+        const key = colLines[runStart]!.path[lvl]?.key;
+        if (!key || colLines[runStart]!.kind === 'grandTotal') {
+          runStart++;
+          continue;
+        }
+        let runEnd = runStart + 1;
+        while (
+          runEnd < colLines.length &&
+          colLines[runEnd]!.kind !== 'grandTotal' &&
+          colLines[runEnd]!.path[lvl]?.key === key
+        ) {
+          runEnd++;
+        }
+        if (runEnd - runStart > 1) {
+          const mergeRow = Math.min(rowHeaderRowOffset, colLabelStartRow + lvl);
+          merges.push({
+            rowOffset: mergeRow,
+            colOffset: dataStartCol + runStart,
+            rows: 1,
+            columns: runEnd - runStart,
+          });
+          const anchorCell = cells.find(c => c.rowOffset === mergeRow && c.colOffset === dataStartCol + runStart);
+          if (anchorCell) {
+            const idx = cells.indexOf(anchorCell);
+            cells[idx] = { ...anchorCell, style: { ...anchorCell.style, alignment: 'center' } };
+          }
+        }
+        runStart = runEnd;
+      }
     }
   }
 
@@ -1140,6 +1262,7 @@ function evaluatePivotInternal(document: WorkbookDocument, pivot: PivotTableDocu
             role: 'rowLabel',
             fieldName: groupVf.fieldName,
             valueFieldId: groupVf.id,
+            formatKey: `rowLabel:valuesOuter:${groupVf.id}`,
           });
           for (let c = 0; c < colLines.length; c++) {
             cells.push({
@@ -1155,13 +1278,14 @@ function evaluatePivotInternal(document: WorkbookDocument, pivot: PivotTableDocu
     }
     const isOuterCompactChild = valuesInRows && valuesOuter && pivot.reportLayout === 'compact' && rLine.kind !== 'grandTotal';
     const isOuterGrandTotal = valuesInRows && valuesOuter && rLine.kind === 'grandTotal';
-    const valueSuffix = valuesInRows && hasMultipleValues && !isOuterCompactChild && pivot.values[rLine.valueIndex]
+    const isValuesOnlyRow = pivot.rows.length === 0 && valuesInRows && hasMultipleValues && rLine.kind !== 'grandTotal';
+    const valueSuffix = valuesInRows && hasMultipleValues && !isOuterCompactChild && !isValuesOnlyRow && pivot.values[rLine.valueIndex]
       ? ` (${pivot.values[rLine.valueIndex]!.customName ?? pivot.values[rLine.valueIndex]!.fieldName})`
       : '';
     if (labelColCount > 0) {
       if (pivot.reportLayout === 'compact') {
         const hasHierarchyButtons = showButtons && pivot.rows.length > 1;
-        const indent = rLine.kind === 'grandTotal' ? 0 : rLine.level + (hasHierarchyButtons ? 1 : 0) + (isOuterCompactChild ? 1 : 0);
+        const indent = rLine.kind === 'grandTotal' ? 0 : rLine.level * compactIndent + (hasHierarchyButtons ? 1 : 0) + (isOuterCompactChild ? 1 : 0);
         const rowBold = isTotalRow || (styleOptions.rowHeaders && (rLine.level === 0 && pivot.rows.length > 1 || rLine.hasChildren));
         const visual = resolveBodyVisual(
           isGrandTotalRow
@@ -1185,9 +1309,12 @@ function evaluatePivotInternal(document: WorkbookDocument, pivot: PivotTableDocu
           ? (rLine.node?.fieldName ?? rLine.path[rLine.level]?.fieldName ?? pivot.rows[rLine.level]?.fieldName)
           : undefined;
         const gtVf = isOuterGrandTotal ? pivot.values[rLine.valueIndex] : undefined;
+        const valOnlyVf = isValuesOnlyRow ? pivot.values[rLine.valueIndex] : undefined;
         const text = gtVf
           ? `Total ${gtVf.customName ?? defaultPivotValueLabel(gtVf.fieldName, gtVf.aggregation)}`
-          : `${rLine.label}${valueSuffix}`;
+          : valOnlyVf
+            ? (valOnlyVf.customName ?? defaultPivotValueLabel(valOnlyVf.fieldName, valOnlyVf.aggregation))
+            : `${rLine.label}${valueSuffix}`;
         cells.push({
           rowOffset: dataRowCursor, colOffset: 0,
           content: { kind: 'text', value: text },
@@ -1196,6 +1323,7 @@ function evaluatePivotInternal(document: WorkbookDocument, pivot: PivotTableDocu
           indent: rLine.level,
           ...(rLine.collapsibleKey !== undefined && { collapsibleKey: rLine.collapsibleKey, collapsed: rLine.collapsed }),
           ...(compactFieldName && { fieldName: compactFieldName }),
+          formatKey: `rowLabel:${rLine.kind}:${rLine.level}:${axisPathKey(rLine)}:${rLine.valueIndex}`,
         });
       } else {
         const rowColStart = valuesInRows && valuesOuter ? 1 : 0;
@@ -1277,6 +1405,7 @@ function evaluatePivotInternal(document: WorkbookDocument, pivot: PivotTableDocu
               role: rLine.kind === 'grandTotal' ? 'grandTotal' : rLine.kind === 'subtotal' ? 'subtotal' : 'rowLabel',
               ...attachCollapse,
               ...(rowFieldAtLevel && { fieldName: rowFieldAtLevel }),
+              formatKey: `rowLabel:${rLine.kind}:${lvl}:${axisPathKey(rLine)}:${rLine.valueIndex}`,
             });
           }
         }
@@ -1331,19 +1460,24 @@ function evaluatePivotInternal(document: WorkbookDocument, pivot: PivotTableDocu
         }
         : undefined;
       const { content, cache } = contentAndCache(cellVal);
-      const effectiveContent: CellContent = content.kind === 'blank' && !cache && !isParentHeaderOnly && pivot.values.length > 0 && pivot.emptyCellText
-        ? { kind: 'text', value: pivot.emptyCellText }
-        : content;
+      const isErrorReplaced = cache?.kind === 'error' && showErrorCells && !isParentHeaderOnly;
+      const effectiveContent: CellContent = isErrorReplaced
+        ? { kind: 'text', value: pivot.errorCellText ?? '' }
+        : content.kind === 'blank' && !cache && !isParentHeaderOnly && pivot.values.length > 0 && showEmptyCells && pivot.emptyCellText
+          ? { kind: 'text', value: pivot.emptyCellText }
+          : content;
+      const effectiveCache = isErrorReplaced ? undefined : cache;
       if (pivot.values.length > 0) {
         dataBuckets.set(`${dataRowCursor}:${dataStartCol + c}`, bucketMatrix[r]![c]!);
       }
-      if (effectiveContent.kind !== 'blank' || cache || style) {
+      if (effectiveContent.kind !== 'blank' || effectiveCache || style) {
         cells.push({
           rowOffset: dataRowCursor, colOffset: dataStartCol + c,
-          content: effectiveContent, ...(cache && { cache }), ...(style && { style }),
+          content: effectiveContent, ...(effectiveCache && { cache: effectiveCache }), ...(style && { style }),
           role: rLine.kind === 'grandTotal' || cLine.kind === 'grandTotal' ? 'grandTotal'
             : rLine.kind === 'subtotal' || cLine.kind === 'subtotal' ? 'subtotal' : 'data',
           ...(vf && { fieldName: vf.fieldName, valueFieldId: vf.id }),
+          formatKey: `data:${axisPathKey(rLine)}::${axisPathKey(cLine)}::${vf?.id ?? ''}`,
         });
       }
     }
@@ -1356,11 +1490,56 @@ function evaluatePivotInternal(document: WorkbookDocument, pivot: PivotTableDocu
     }
   }
 
+  if (mergeLabels && pivot.reportLayout !== 'compact' && pivot.rows.length > 1 && rowLines.length > 1) {
+    const rowColStart = valuesInRows && valuesOuter ? 1 : 0;
+    const rowOffsetFor = (idx: number): number | undefined => {
+      for (const [ro, li] of dataRowLineIndex) {
+        if (li === idx) return ro;
+      }
+      return undefined;
+    };
+    for (let lvl = 0; lvl < pivot.rows.length - 1; lvl++) {
+      let runStart = 0;
+      while (runStart < rowLines.length) {
+        const key = rowLines[runStart]!.path[lvl]?.key;
+        if (!key || rowLines[runStart]!.kind !== 'item') {
+          runStart++;
+          continue;
+        }
+        let runEnd = runStart + 1;
+        while (
+          runEnd < rowLines.length &&
+          rowLines[runEnd]!.kind === 'item' &&
+          rowLines[runEnd]!.path[lvl]?.key === key
+        ) {
+          runEnd++;
+        }
+        const startRow = rowOffsetFor(runStart);
+        const endRow = rowOffsetFor(runEnd - 1);
+        if (runEnd - runStart > 1 && startRow !== undefined && endRow !== undefined && endRow >= startRow) {
+          merges.push({
+            rowOffset: startRow,
+            colOffset: rowColStart + lvl,
+            rows: endRow - startRow + 1,
+            columns: 1,
+          });
+          const anchorIdx = cells.findIndex(c => c.rowOffset === startRow && c.colOffset === rowColStart + lvl);
+          if (anchorIdx >= 0) {
+            const anchorCell = cells[anchorIdx]!;
+            cells[anchorIdx] = { ...anchorCell, style: { ...anchorCell.style, alignment: 'center' } };
+          }
+        }
+        runStart = runEnd;
+      }
+    }
+  }
+
   return {
     evaluation: {
       rows: Math.max(1, dataRowCursor),
       columns: Math.max(1, maxColCount),
       cells,
+      ...(merges.length > 0 && { merges }),
       fields,
       recordCount: filteredRecords.length,
     },
@@ -1379,8 +1558,12 @@ function evaluatePivotInternal(document: WorkbookDocument, pivot: PivotTableDocu
   };
 }
 
-export function evaluatePivotTable(document: WorkbookDocument, pivot: PivotTableDocument): PivotEvaluationResult {
-  return evaluatePivotInternal(document, pivot).evaluation;
+export function evaluatePivotTable(
+  document: WorkbookDocument,
+  pivot: PivotTableDocument,
+  options?: PivotEvaluationOptions,
+): PivotEvaluationResult {
+  return evaluatePivotInternal(document, pivot, options).evaluation;
 }
 
 export function resolvePivotHeaderCaptionTarget(
@@ -1438,7 +1621,7 @@ export function computePivotOverlays(
 
     if (pivot.showFieldHeaders !== false) {
       for (const cell of cells) {
-        if (cell.role === 'filter' && cell.colOffset === 1 && cell.fieldName) {
+        if (cell.role === 'filter' && cell.fieldName && (cell.colOffset % 3 === 1)) {
           const cfg = pivot.filters.find(f => f.fieldName === cell.fieldName);
           filters.push({
             row: pivot.target.row + cell.rowOffset,

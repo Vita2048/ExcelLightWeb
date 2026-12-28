@@ -8,9 +8,9 @@ Live status tracker for [ExpansionPlan.md](ExpansionPlan.md). Update after every
 | --- | --- | --- | --- | --- |
 | **6.1** | Direct Caption Editing (`rowHeaderCaption` / `colHeaderCaption`) & Outer `Values` Ordering (`Σ Values` chip) | Completed | Typecheck: exit 0; Vitest: `129/129` files (`3063` passed, `2` skipped, `0` failed); Build: exit 0 (`47.59 MiB` / `34.54 MiB` gzip, `78` files); Chromium E2E `pivot-tables.spec.ts`: `7/7` passed (`performance.spec.ts`: `2/2` passed) | 2026-12-28 |
 | **6.2** | Excel PivotTable Context Menu (submenus + existing commands/dialogs) | Completed | Typecheck: exit 0; Vitest: `129/129` files (`3063` passed, `2` skipped, `0` failed); Build: exit 0 (`47.60 MiB` / `34.54 MiB` gzip, `78` files); Chromium E2E `pivot-tables.spec.ts`: `8/8` passed (`performance.spec.ts`: `2/2` passed) | 2026-12-28 |
-| **6.3** | 6-Tab PivotTable Options Dialog (working options incl. `Merge and center cells with labels`) | Planned | — | — |
-| **6.4** | Preserve Cell Formatting on Update (`preserveFormatting` logical style overrides) | Planned | — | — |
-| **6.5** | PivotTable Visual Style Polish & Tier 6 Completion Gate | Planned | — | — |
+| **6.3** | 6-Tab PivotTable Options Dialog (working options incl. `Merge and center cells with labels`) | Completed | Typecheck: exit 0; Vitest: `129/129` files (`3068` passed, `2` skipped, `0` failed); Build: exit 0 (`47.63 MiB` / `34.55 MiB` gzip, `78` files); Chromium E2E `pivot-tables.spec.ts`: `8/8` passed (`7/8` initial + fixed selector retry `1/1`) | 2026-12-28 |
+| **6.4** | Preserve Cell Formatting on Update (`preserveFormatting` logical style overrides) | Completed | Typecheck: exit 0; Vitest: `129/129` files (`128/129` initial + `pivot-engine.test.ts` `17/17` after fixing duplicate-label assertion -> `3071` passed, `2` skipped, `0` failed); Build: exit 0 (`47.64 MiB` / `34.55 MiB` gzip, `78` files); Chromium E2E `pivot-tables.spec.ts`: `8/8` passed | 2026-12-28 |
+| **6.5** | PivotTable Visual Style Polish & Tier 6 Completion Gate | Completed | Typecheck: exit 0; Vitest: `129/129` files (`3072` passed, `2` skipped, `0` failed); Build: exit 0 (`47.64 MiB` / `34.55 MiB` gzip, `78` files); Chromium E2E: `16/16` passed (`8/8` `pivot-tables.spec.ts` + `8/8` `xlsx-files.spec.ts`); `PivotTables.xlsx`: `0` pivot warnings, `10/10` tabs evaluated cleanly | 2026-12-28 |
 
 ## Current Baseline
 

@@ -145,8 +145,19 @@ describe('Dialog design system consistency', () => {
     for (const absPath of featureFiles) {
       const relPath = relative(root, absPath).replace(/\\/gu, '/');
       const source = readFileSync(absPath, 'utf8');
-      if (/<DialogTabs\b/u.test(source) && !source.includes('el-dialog-tabpane')) {
-        tabPaneViolations.push(relPath);
+      const dialogTabsMatches = [...source.matchAll(/<DialogTabs(?:\s*<[^>]*>)?([\s\S]*?)\/>/gu)];
+      if (dialogTabsMatches.length > 0) {
+        const isValid = dialogTabsMatches.every(match => {
+          const attrs = match[1] ?? '';
+          const isInline = /\binline\b/u.test(attrs);
+          if (isInline) {
+            return source.includes('el-dialog-tabpane-inline');
+          }
+          return /\brawBody\b/u.test(source) && /\bsubHeader\s*=/u.test(source) && source.includes('el-dialog-tabpane');
+        });
+        if (!isValid) {
+          tabPaneViolations.push(relPath);
+        }
       }
       const rangePickMatches = source.matchAll(/<button\b(?:=>|[^>=]|=(?!>))*?className=["'][^"']*\brange-pick-trigger\b[^"']*["'](?:=>|[^>=]|=(?!>))*?>([\s\S]*?)<\/button>/gu);
       for (const match of rangePickMatches) {

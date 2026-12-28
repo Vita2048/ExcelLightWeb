@@ -15,7 +15,7 @@ import {
   updatePivotLayout,
 } from '../../src/application/pivot-commands';
 import { WorkbookSession } from '../../src/application/workbook-session';
-import { findCell, newWorkbook, type CellDocument, type WorkbookDocument } from '../../src/core/workbook';
+import { emptySheet, findCell, newWorkbook, type CellDocument, type WorkbookDocument } from '../../src/core/workbook';
 import { defaultWorkbookTheme } from '../../src/core/theme';
 import { createCustomTableStyle } from '../../src/application/table-commands';
 import { loadNativePackage, saveNativePackage } from '../../src/persistence/native/native-package';
@@ -517,5 +517,193 @@ describe('pivot session commands and native persistence', () => {
     expect(amountCell?.style?.numberFormat).toBe('$#,##0.00');
     expect(dateCell?.content).toEqual({ kind: 'number', value: 42847 });
     expect(dateCell?.style?.numberFormat).toBe('yyyy-mm-dd');
+  });
+
+  it('manages ownedMerges for mergeLabels, enforces enableShowDetails, renames via updatePivotLayout, and round-trips Sprint 6.3 options', async () => {
+    const { doc, makeId } = buildSalesWorkbook();
+    const sheetId = doc.sheets[0]!.id;
+    const userMerge = { row: 20, column: 1, rows: 1, columns: 2 };
+    const docWithMerge: WorkbookDocument = {
+      ...doc,
+      sheets: doc.sheets.map(s => s.id === sheetId ? { ...s, merges: [userMerge] } : s),
+    };
+    const session = new WorkbookSession(docWithMerge, { makeId });
+    session.execute(createPivotTable(session.capture(), {
+      source: { kind: 'range', area: { sheetId, row: 1, column: 1, rows: 4, columns: 3 } },
+      target: { sheetId, row: 1, column: 5 },
+      rows: [{ fieldName: 'Region' }, { fieldName: 'Product' }],
+      values: [{ id: makeId(), fieldName: 'Sales', aggregation: 'sum' }],
+      reportLayout: 'outline',
+      subtotals: 'bottom',
+    }, makeId));
+    const pivotId = session.active.pivots![0]!.id;
+
+    // Enable mergeLabels + Sprint 6.3 options + rename
+    session.execute(updatePivotLayout(session.capture(), pivotId, {
+      name: 'SalesSummary',
+      mergeLabels: true,
+      compactIndent: 2,
+      filterLayout: 'overThenDown',
+      filterFieldsPerColumn: 2,
+      showErrorCells: true,
+      errorCellText: 'N/A',
+      showEmptyCells: false,
+      useCustomLists: false,
+      showTooltips: false,
+      hideValuesRow: true,
+      showEmptyLabels: false,
+      fieldListSort: 'alpha',
+      printExpandCollapseButtons: true,
+      repeatRowLabelsOnPrint: true,
+      setPrintTitles: true,
+      enableShowDetails: false,
+      refreshOnOpen: true,
+      altTextTitle: 'Sales Title',
+      altTextDescription: 'Sales Desc',
+    }, makeId));
+
+    const updated = session.active.pivots![0]!;
+    expect(updated.name).toBe('SalesSummary');
+    expect(updated.ownedMerges?.length).toBeGreaterThan(0);
+    // User merge is preserved alongside pivot-owned merges
+    expect(session.active.sheets[0]!.merges).toContainEqual(userMerge);
+    expect(session.active.sheets[0]!.merges.length).toBe(1 + updated.ownedMerges!.length);
+
+    // enableShowDetails: false blocks drillDownPivotCell
+    expect(() => drillDownPivotCell(session.capture(), pivotId, { sheetId, row: 3, column: 7 }, makeId))
+      .toThrow(/Show Details is disabled/u);
+
+    // .exlt v1 round-trip
+    const saved = await saveNativePackage(session.active);
+    const loaded = await loadNativePackage(saved);
+    const loadedPivot = loaded.pivots![0]!;
+    expect(loadedPivot.mergeLabels).toBe(true);
+    expect(loadedPivot.compactIndent).toBe(2);
+    expect(loadedPivot.filterLayout).toBe('overThenDown');
+    expect(loadedPivot.filterFieldsPerColumn).toBe(2);
+    expect(loadedPivot.showErrorCells).toBe(true);
+    expect(loadedPivot.errorCellText).toBe('N/A');
+    expect(loadedPivot.showEmptyCells).toBe(false);
+    expect(loadedPivot.useCustomLists).toBe(false);
+    expect(loadedPivot.showTooltips).toBe(false);
+    expect(loadedPivot.hideValuesRow).toBe(true);
+    expect(loadedPivot.showEmptyLabels).toBe(false);
+    expect(loadedPivot.fieldListSort).toBe('alpha');
+    expect(loadedPivot.printExpandCollapseButtons).toBe(true);
+    expect(loadedPivot.repeatRowLabelsOnPrint).toBe(true);
+    expect(loadedPivot.setPrintTitles).toBe(true);
+    expect(loadedPivot.enableShowDetails).toBe(false);
+    expect(loadedPivot.refreshOnOpen).toBe(true);
+    expect(loadedPivot.altTextTitle).toBe('Sales Title');
+    expect(loadedPivot.altTextDescription).toBe('Sales Desc');
+
+    // Disabling mergeLabels removes pivot-owned merges while keeping user merge
+    session.execute(updatePivotLayout(session.capture(), pivotId, { mergeLabels: false }, makeId));
+    expect(session.active.pivots![0]!.ownedMerges).toBeUndefined();
+    expect(session.active.sheets[0]!.merges).toEqual([userMerge]);
+  });
+
+  it('scopes PivotTable name uniqueness per worksheet (Excel parity)', () => {
+    const { doc, makeId } = buildSalesWorkbook();
+    const sheet1 = doc.sheets[0]!;
+    const sheet2 = emptySheet(makeId(), 'Sheet2');
+    const twoSheetDoc: WorkbookDocument = { ...doc, sheets: [sheet1, sheet2] };
+    const session = new WorkbookSession(twoSheetDoc, { makeId });
+    const source = { kind: 'range' as const, area: { sheetId: sheet1.id, row: 1, column: 1, rows: 4, columns: 3 } };
+
+    // Same name 'pvt' allowed on different worksheets
+    session.execute(createPivotTable(session.capture(), {
+      name: 'pvt',
+      source,
+      target: { sheetId: sheet1.id, row: 1, column: 5 },
+      rows: [{ fieldName: 'Region' }],
+      values: [{ id: makeId(), fieldName: 'Sales', aggregation: 'sum' }],
+    }, makeId));
+    session.execute(createPivotTable(session.capture(), {
+      name: 'pvt',
+      source,
+      target: { sheetId: sheet2.id, row: 1, column: 1 },
+      rows: [{ fieldName: 'Region' }],
+      values: [{ id: makeId(), fieldName: 'Sales', aggregation: 'sum' }],
+    }, makeId));
+    expect(session.active.pivots!.map(p => p.name)).toEqual(['pvt', 'pvt']);
+
+    // Duplicate name on the same worksheet is rejected
+    expect(() => createPivotTable(session.capture(), {
+      name: 'PVT',
+      source,
+      target: { sheetId: sheet1.id, row: 10, column: 5 },
+      rows: [{ fieldName: 'Region' }],
+      values: [{ id: makeId(), fieldName: 'Sales', aggregation: 'sum' }],
+    }, makeId)).toThrow(/already exists on this worksheet/u);
+  });
+
+  it('preserves manual cell formatting across sort/collapse/refresh/.exlt and resets when preserveFormatting is false', async () => {
+    const { doc, makeId } = buildSalesWorkbook();
+    const sheetId = doc.sheets[0]!.id;
+    const session = new WorkbookSession(doc, { makeId });
+    session.execute(createPivotTable(session.capture(), {
+      source: { kind: 'range', area: { sheetId, row: 1, column: 1, rows: 4, columns: 3 } },
+      target: { sheetId, row: 1, column: 5 },
+      rows: [{ fieldName: 'Region' }, { fieldName: 'Product' }],
+      values: [{ id: makeId(), fieldName: 'Sales', aggregation: 'sum' }],
+    }, makeId));
+    const pivotId = session.active.pivots![0]!.id;
+
+    // Locate 'East' -> 'Widget' data cell and manually style it yellow fill + centered
+    const findRowOfText = (text: string) => session.active.sheets[0]!.cells.find(
+      c => c.spillOwner === pivotId && c.content.kind === 'text' && c.content.value === text,
+    )!.row;
+    const eastRow = findRowOfText('East');
+    const applyManualStyle = (row: number, column: number) => {
+      const sheet = session.active.sheets[0]!;
+      const nextCells = sheet.cells.map(c => (
+        c.row === row && c.column === column
+          ? { ...c, style: { ...c.style, fillRgb: 'FFFF00', alignment: 'center' as const, bold: true } }
+          : c
+      ));
+      const updatedDoc: WorkbookDocument = {
+        ...session.active,
+        sheets: [{ ...sheet, cells: nextCells }],
+      };
+      return updatedDoc;
+    };
+
+    const styledDoc = applyManualStyle(eastRow, 6);
+    const styledSession = new WorkbookSession(styledDoc, { makeId });
+
+    // Sort Region descending: East moves below West, but its manual formatting follows it!
+    styledSession.execute(updatePivotLayout(styledSession.capture(), pivotId, {
+      rows: [
+        { fieldName: 'Region', sort: { direction: 'desc' } },
+        { fieldName: 'Product' },
+      ],
+    }, makeId));
+    const movedEastRow = styledSession.active.sheets[0]!.cells.find(
+      c => c.spillOwner === pivotId && c.content.kind === 'text' && c.content.value === 'East',
+    )!.row;
+    expect(movedEastRow).not.toBe(eastRow);
+    const movedCell = styledSession.active.sheets[0]!.cells.find(c => c.row === movedEastRow && c.column === 6);
+    expect(movedCell?.style?.fillRgb).toBe('FFFF00');
+    expect(movedCell?.style?.alignment).toBe('center');
+    expect(styledSession.active.pivots![0]!.formatOverrides).toBeDefined();
+
+    // Refresh keeps overrides
+    styledSession.execute(refreshPivotTable(styledSession.capture(), pivotId, makeId));
+    const afterRefresh = styledSession.active.sheets[0]!.cells.find(c => c.row === movedEastRow && c.column === 6);
+    expect(afterRefresh?.style?.fillRgb).toBe('FFFF00');
+
+    // .exlt v1 round-trip preserves formatOverrides and preserveFormatting
+    const saved = await saveNativePackage(styledSession.active);
+    const loaded = await loadNativePackage(saved);
+    expect(loaded.pivots![0]!.formatOverrides).toBeDefined();
+    expect(Object.values(loaded.pivots![0]!.formatOverrides!)[0]?.fillRgb).toBe('FFFF00');
+
+    // Unchecking preserveFormatting resets manual overrides back to PivotTable default style
+    styledSession.execute(updatePivotLayout(styledSession.capture(), pivotId, { preserveFormatting: false }, makeId));
+    expect(styledSession.active.pivots![0]!.preserveFormatting).toBe(false);
+    expect(styledSession.active.pivots![0]!.formatOverrides).toBeUndefined();
+    const resetCell = styledSession.active.sheets[0]!.cells.find(c => c.row === movedEastRow && c.column === 6);
+    expect(resetCell?.style?.fillRgb).not.toBe('FFFF00');
   });
 });

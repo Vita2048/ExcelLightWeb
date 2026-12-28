@@ -666,7 +666,14 @@ function readPivotTable(raw: unknown): PivotTableDocument {
     'id', 'name', 'source', 'target', 'extent', 'filters', 'columns', 'rows', 'values',
     'valuesInRows', 'valuesPosition', 'rowHeaderCaption', 'colHeaderCaption',
     'reportLayout', 'subtotals', 'grandTotals', 'repeatLabels', 'blankRows',
-    'showButtons', 'showFieldHeaders', 'emptyCellText', 'autoFitColumns', 'style', 'styleOptions', 'collapsedKeys',
+    'showButtons', 'showFieldHeaders', 'emptyCellText', 'autoFitColumns',
+    'preserveFormatting', 'formatOverrides',
+    'mergeLabels', 'ownedMerges', 'compactIndent', 'filterLayout', 'filterFieldsPerColumn',
+    'showErrorCells', 'errorCellText', 'showEmptyCells', 'useCustomLists',
+    'showTooltips', 'hideValuesRow', 'showEmptyLabels', 'fieldListSort',
+    'printExpandCollapseButtons', 'repeatRowLabelsOnPrint', 'setPrintTitles',
+    'enableShowDetails', 'refreshOnOpen', 'altTextTitle', 'altTextDescription',
+    'style', 'styleOptions', 'collapsedKeys',
   );
   const srcObj = requireObject(requireProperty(obj, 'source'), 'source');
   const srcKind = requireString(requireProperty(srcObj, 'kind'), 'source.kind');
@@ -744,6 +751,67 @@ function readPivotTable(raw: unknown): PivotTableDocument {
     ...(Object.hasOwn(obj, 'showFieldHeaders') ? { showFieldHeaders: requireBool(obj.showFieldHeaders, 'showFieldHeaders') } : {}),
     ...(Object.hasOwn(obj, 'emptyCellText') ? { emptyCellText: requireString(obj.emptyCellText, 'emptyCellText') } : {}),
     ...(Object.hasOwn(obj, 'autoFitColumns') ? { autoFitColumns: requireBool(obj.autoFitColumns, 'autoFitColumns') } : {}),
+    ...(Object.hasOwn(obj, 'preserveFormatting') ? { preserveFormatting: requireBool(obj.preserveFormatting, 'preserveFormatting') } : {}),
+    ...(Object.hasOwn(obj, 'formatOverrides') ? {
+      formatOverrides: (() => {
+        const foObj = requireObject(obj.formatOverrides, 'formatOverrides');
+        const out: Record<string, CellStyle> = {};
+        for (const [k, rawStyle] of Object.entries(foObj)) {
+          const parsed = readStyle(requireObject(rawStyle, `formatOverrides.${k}`), false);
+          if (parsed) out[k] = parsed;
+        }
+        return out;
+      })(),
+    } : {}),
+    ...(Object.hasOwn(obj, 'mergeLabels') ? { mergeLabels: requireBool(obj.mergeLabels, 'mergeLabels') } : {}),
+    ...(Object.hasOwn(obj, 'ownedMerges') ? {
+      ownedMerges: (() => {
+        if (!Array.isArray(obj.ownedMerges)) throw new PackageException('Invalid pivot ownedMerges.');
+        return obj.ownedMerges.map((item, idx) => readPivotExtent(item, `ownedMerges[${idx}]`));
+      })(),
+    } : {}),
+    ...(Object.hasOwn(obj, 'compactIndent') ? {
+      compactIndent: (() => {
+        const indent = requireInt(obj.compactIndent, 'compactIndent');
+        if (indent < 0 || indent > 127) throw new PackageException('Invalid pivot compactIndent.');
+        return indent;
+      })(),
+    } : {}),
+    ...(Object.hasOwn(obj, 'filterLayout') ? {
+      filterLayout: (() => {
+        const val = requireString(obj.filterLayout, 'filterLayout');
+        if (val !== 'downThenOver' && val !== 'overThenDown') throw new PackageException('Invalid pivot filterLayout.');
+        return val;
+      })(),
+    } : {}),
+    ...(Object.hasOwn(obj, 'filterFieldsPerColumn') ? {
+      filterFieldsPerColumn: (() => {
+        const wrap = requireInt(obj.filterFieldsPerColumn, 'filterFieldsPerColumn');
+        if (wrap < 0) throw new PackageException('Invalid pivot filterFieldsPerColumn.');
+        return wrap;
+      })(),
+    } : {}),
+    ...(Object.hasOwn(obj, 'showErrorCells') ? { showErrorCells: requireBool(obj.showErrorCells, 'showErrorCells') } : {}),
+    ...(Object.hasOwn(obj, 'errorCellText') ? { errorCellText: requireString(obj.errorCellText, 'errorCellText') } : {}),
+    ...(Object.hasOwn(obj, 'showEmptyCells') ? { showEmptyCells: requireBool(obj.showEmptyCells, 'showEmptyCells') } : {}),
+    ...(Object.hasOwn(obj, 'useCustomLists') ? { useCustomLists: requireBool(obj.useCustomLists, 'useCustomLists') } : {}),
+    ...(Object.hasOwn(obj, 'showTooltips') ? { showTooltips: requireBool(obj.showTooltips, 'showTooltips') } : {}),
+    ...(Object.hasOwn(obj, 'hideValuesRow') ? { hideValuesRow: requireBool(obj.hideValuesRow, 'hideValuesRow') } : {}),
+    ...(Object.hasOwn(obj, 'showEmptyLabels') ? { showEmptyLabels: requireBool(obj.showEmptyLabels, 'showEmptyLabels') } : {}),
+    ...(Object.hasOwn(obj, 'fieldListSort') ? {
+      fieldListSort: (() => {
+        const val = requireString(obj.fieldListSort, 'fieldListSort');
+        if (val !== 'source' && val !== 'alpha') throw new PackageException('Invalid pivot fieldListSort.');
+        return val;
+      })(),
+    } : {}),
+    ...(Object.hasOwn(obj, 'printExpandCollapseButtons') ? { printExpandCollapseButtons: requireBool(obj.printExpandCollapseButtons, 'printExpandCollapseButtons') } : {}),
+    ...(Object.hasOwn(obj, 'repeatRowLabelsOnPrint') ? { repeatRowLabelsOnPrint: requireBool(obj.repeatRowLabelsOnPrint, 'repeatRowLabelsOnPrint') } : {}),
+    ...(Object.hasOwn(obj, 'setPrintTitles') ? { setPrintTitles: requireBool(obj.setPrintTitles, 'setPrintTitles') } : {}),
+    ...(Object.hasOwn(obj, 'enableShowDetails') ? { enableShowDetails: requireBool(obj.enableShowDetails, 'enableShowDetails') } : {}),
+    ...(Object.hasOwn(obj, 'refreshOnOpen') ? { refreshOnOpen: requireBool(obj.refreshOnOpen, 'refreshOnOpen') } : {}),
+    ...(Object.hasOwn(obj, 'altTextTitle') ? { altTextTitle: requireString(obj.altTextTitle, 'altTextTitle') } : {}),
+    ...(Object.hasOwn(obj, 'altTextDescription') ? { altTextDescription: requireString(obj.altTextDescription, 'altTextDescription') } : {}),
     style: requireString(requireProperty(obj, 'style'), 'style') as PivotStyleId,
     styleOptions: {
       rowHeaders: requireBool(requireProperty(soObj, 'rowHeaders'), 'styleOptions.rowHeaders'),
@@ -2707,7 +2775,14 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
       }));
     }
     if (owned.pivots && owned.pivots.length > 0) {
-      workbookObj.pivots = owned.pivots;
+      workbookObj.pivots = owned.pivots.map(pivot => {
+        if (!pivot.formatOverrides) return pivot;
+        const serializedOverrides: Record<string, Record<string, unknown>> = {};
+        for (const [k, st] of Object.entries(pivot.formatOverrides)) {
+          serializedOverrides[k] = serializeStyle(st);
+        }
+        return { ...pivot, formatOverrides: serializedOverrides };
+      });
     }
     if (owned.charts && owned.charts.length > 0) {
       workbookObj.charts = owned.charts;

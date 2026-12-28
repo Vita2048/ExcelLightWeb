@@ -1513,8 +1513,8 @@ function validatePivots(document: WorkbookDocument, addId: (id: DocumentId) => v
     addId(pivot.id);
     requireDocument(typeof pivot.name === 'string' && pivot.name.trim().length > 0 && validText(pivot.name, 255),
       'PivotTable requires a valid name.');
-    const nameKey = ordinalNameKey(pivot.name.trim());
-    requireDocument(!pivotNames.has(nameKey), 'Duplicate PivotTable name.');
+    const nameKey = `${pivot.target.sheetId}\u0000${ordinalNameKey(pivot.name.trim())}`;
+    requireDocument(!pivotNames.has(nameKey), 'Duplicate PivotTable name on this worksheet.');
     pivotNames.add(nameKey);
 
     validateTarget(pivot.target, sheetIds);
@@ -1535,8 +1535,11 @@ function validatePivots(document: WorkbookDocument, addId: (id: DocumentId) => v
         pivot.target.column >= pivot.extent.column &&
         pivot.target.column < pivot.extent.column + pivot.extent.columns,
       'PivotTable target must lie inside its extent.');
-      requireDocument(!sheet.merges.some(merge => overlaps(merge, pivot.extent!)),
-        'PivotTable cannot overlap merged cells.');
+      const ownedMergeKeys = new Set((pivot.ownedMerges ?? []).map((m: CellExtent) => `${m.row}:${m.column}:${m.rows}:${m.columns}`));
+      requireDocument(
+        !sheet.merges.some(merge => !ownedMergeKeys.has(`${merge.row}:${merge.column}:${merge.rows}:${merge.columns}`) && overlaps(merge, pivot.extent!)),
+        'PivotTable cannot overlap merged cells.',
+      );
       for (const name of document.names) {
         if (name.isTable && !name.area.invalid && name.area.sheetId === sheet.id) {
           requireDocument(!overlaps(name.area, pivot.extent), 'PivotTable cannot overlap a workbook table.');

@@ -425,9 +425,24 @@ test('supports PivotTable Analyze and Design ribbon actions, options, change sou
   await pane.getByRole('button', { name: 'Product options' }).click();
   await pane.getByRole('menuitem', { name: 'Move to Row Labels' }).click();
 
-  // PivotTable Options dialog: checkboxes sit inline left of label text and toggle reliably on repeated clicks.
+  // PivotTable Options dialog: 6 tabs, fixed height across all tabs, checkboxes sit inline left of label text and toggle reliably.
   await page.getByRole('button', { name: 'Options', exact: true }).click();
   const optsDialog = page.getByRole('dialog', { name: 'PivotTable Options' });
+  await expect(optsDialog.getByRole('tab', { name: 'Layout & Format' })).toBeVisible();
+  await expect(optsDialog.getByRole('tab', { name: 'Totals & Filters' })).toBeVisible();
+  await expect(optsDialog.getByRole('tab', { name: 'Display' })).toBeVisible();
+  await expect(optsDialog.getByRole('tab', { name: 'Printing' })).toBeVisible();
+  await expect(optsDialog.getByRole('tab', { name: 'Data' })).toBeVisible();
+  await expect(optsDialog.getByRole('tab', { name: 'Alt Text' })).toBeVisible();
+  await expect(optsDialog.getByLabel('Preserve cell formatting on update')).toBeChecked();
+  const initialHeight = (await optsDialog.boundingBox())!.height;
+  for (const tabName of ['Totals & Filters', 'Display', 'Printing', 'Data', 'Alt Text', 'Layout & Format']) {
+    await optsDialog.getByRole('tab', { name: tabName }).click();
+    const h = (await optsDialog.boundingBox())!.height;
+    expect(Math.abs(h - initialHeight)).toBeLessThanOrEqual(1);
+  }
+  await optsDialog.getByRole('textbox', { name: 'For empty cells show:' }).fill('--');
+  await optsDialog.getByRole('tab', { name: 'Totals & Filters' }).click();
   const gtRowCheck = optsDialog.getByLabel('Show grand totals for rows');
   const gtRowLabel = optsDialog.locator('label.pivot-options-check', { hasText: 'Show grand totals for rows' });
   const inputBox = (await gtRowCheck.boundingBox())!;
@@ -440,7 +455,6 @@ test('supports PivotTable Analyze and Design ribbon actions, options, change sou
   await expect(gtRowCheck).toBeChecked();
   await gtRowCheck.click();
   await expect(gtRowCheck).not.toBeChecked();
-  await optsDialog.getByLabel('For empty cells show:').fill('--');
   await optsDialog.getByRole('button', { name: 'OK' }).click();
   await expect(page.getByRole('gridcell', { name: /Grand Total/ })).toHaveCount(0);
 
@@ -636,16 +650,25 @@ test('opens Excel-style PivotTable context menu with submenus, options, and fiel
   await menu.getByRole('menuitem', { name: 'Show Field List' }).click();
   await expect(pane).toBeVisible();
 
-  // Open PivotTable Options dialog from context menu
+  // Open PivotTable Options dialog from context menu, rename, sort Field List A-Z, and disable Show Details
   await grid.press('Shift+F10');
   await menu.getByRole('menuitem', { name: 'PivotTable Options...' }).click();
   const optionsDialog = page.getByRole('dialog', { name: 'PivotTable Options' });
   await expect(optionsDialog).toBeVisible();
-  await optionsDialog.getByRole('button', { name: 'Cancel' }).click();
+  await optionsDialog.getByLabel('PivotTable Name:').fill('SalesPivot');
+  await optionsDialog.getByRole('tab', { name: 'Display' }).click();
+  await optionsDialog.getByRole('radio', { name: 'Sort A to Z' }).check();
+  await optionsDialog.getByRole('tab', { name: 'Data' }).click();
+  await optionsDialog.getByLabel('Enable show details').uncheck();
+  await optionsDialog.getByRole('button', { name: 'OK' }).click();
 
-  // Escape dismisses context menu and keeps focus on worksheet grid
+  // Verify Field List sorted A to Z: Product, Region, Sales
+  const fieldLabels = pane.locator('.pivot-field-check span');
+  await expect(fieldLabels.first()).toHaveText('Product');
+
+  // Verify Show Details is disabled in context menu
   await grid.press('Shift+F10');
-  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Show Details' })).toBeDisabled();
   await page.keyboard.press('Escape');
   await expect(menu).toBeHidden();
   await expect(grid).toBeFocused();

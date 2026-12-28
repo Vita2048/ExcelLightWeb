@@ -18,6 +18,7 @@ import {
   type CellDocument,
   type CellExtent,
   type CellReference,
+  type CellStyle,
   type DocumentId,
   type IdFactory,
   type WorkbookDocument,
@@ -57,13 +58,29 @@ export interface CreatePivotInput {
   };
 }
 
+function mergeKey(merge: CellExtent): string {
+  return `${merge.row}:${merge.column}:${merge.rows}:${merge.columns}`;
+}
+
+function stripOwnedMerges(merges: readonly CellExtent[], owned: readonly CellExtent[] | undefined): CellExtent[] {
+  if (!owned?.length) return [...merges];
+  const ownedSet = new Set(owned.map(mergeKey));
+  return merges.filter(m => !ownedSet.has(mergeKey(m)));
+}
+
 function revertPivotCellsOnSheet(document: WorkbookDocument, pivotId: DocumentId): WorkbookDocument {
+  const removedPivot = (document.pivots ?? []).find(item => item.id === pivotId);
   const pivots = (document.pivots ?? []).filter(item => item.id !== pivotId);
   const charts = (document.charts ?? []).filter(chart => !(chart.source.kind === 'pivot' && chart.source.pivotId === pivotId));
   const { pivots: _prev, charts: _prevCharts, ...restDoc } = document;
   const sheets = document.sheets.map(sheet => {
     const cells = sheet.cells.filter(cell => !(cell.spillKind === 'pivot' && cell.spillOwner === pivotId));
-    return cells.length === sheet.cells.length ? sheet : { ...sheet, cells };
+    const merges = removedPivot && sheet.id === removedPivot.target.sheetId
+      ? stripOwnedMerges(sheet.merges, removedPivot.ownedMerges)
+      : sheet.merges;
+    return cells.length === sheet.cells.length && merges.length === sheet.merges.length
+      ? sheet
+      : { ...sheet, cells, merges };
   });
   return {
     ...restDoc,
@@ -73,15 +90,40 @@ function revertPivotCellsOnSheet(document: WorkbookDocument, pivotId: DocumentId
   };
 }
 
+function styleValuesEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a === 'object' && a !== null && typeof b === 'object' && b !== null) {
+    return JSON.stringify(a) === JSON.stringify(b);
+  }
+  return false;
+}
+
+function diffCellStyle(base: CellStyle | undefined, actual: CellStyle | undefined): CellStyle | undefined {
+  if (!actual) return undefined;
+  const diff: Record<string, unknown> = {};
+  for (const [k, val] of Object.entries(actual)) {
+    if (val === undefined) continue;
+    const baseVal = base ? (base as Record<string, unknown>)[k] : undefined;
+    if (!styleValuesEqual(baseVal, val)) {
+      diff[k] = val;
+    }
+  }
+  return Object.keys(diff).length > 0 ? (diff as CellStyle) : undefined;
+}
+
 export function materializePivotDocument(
   document: WorkbookDocument,
   pivot: PivotTableDocument,
   makeId: IdFactory,
-  options?: { readonly preserveColumnWidths?: boolean },
+  options?: { readonly preserveColumnWidths?: boolean; readonly customSortLists?: readonly (readonly string[])[] },
 ): WorkbookDocument {
   const sheetIndex = document.sheets.findIndex(sheet => sheet.id === pivot.target.sheetId);
   requireDocument(sheetIndex >= 0, 'PivotTable target worksheet no longer exists.');
-  const evaluated = evaluatePivotTable(document, pivot);
+  const evaluated = evaluatePivotTable(
+    document,
+    pivot,
+    options?.customSortLists ? { customSortLists: options.customSortLists } : undefined,
+  );
   const extent: CellExtent = {
     row: pivot.target.row,
     column: pivot.target.column,
@@ -96,7 +138,9 @@ export function materializePivotDocument(
   );
 
   const sheet = document.sheets[sheetIndex]!;
-  requireDocument(!sheet.merges.some(merge => overlaps(merge, extent)), 'PivotTable cannot overlap merged cells.');
+  const previousPivot = (document.pivots ?? []).find(item => item.id === pivot.id);
+  const userMerges = stripOwnedMerges(sheet.merges, previousPivot?.ownedMerges ?? pivot.ownedMerges);
+  requireDocument(!userMerges.some(merge => overlaps(merge, extent)), 'PivotTable cannot overlap merged cells.');
   requireDocument(
     !document.names.some(name => name.isTable && !name.area.invalid && name.area.sheetId === sheet.id && overlaps(name.area, extent)),
     'PivotTable cannot overlap a workbook table.',
@@ -127,6 +171,37 @@ export function materializePivotDocument(
     }
   }
 
+  const preserve = pivot.preserveFormatting !== false;
+  const nextOverrides: Record<string, CellStyle> = {};
+  if (preserve) {
+    const seed = previousPivot?.formatOverrides ?? pivot.formatOverrides;
+    if (seed) {
+      for (const [fk, st] of Object.entries(seed)) nextOverrides[fk] = st;
+    }
+    if (previousPivot && oldOwned.size > 0) {
+      try {
+        const prevEval = evaluatePivotTable(
+          document,
+          previousPivot,
+          options?.customSortLists ? { customSortLists: options.customSortLists } : undefined,
+        );
+        for (const prevItem of prevEval.cells) {
+          if (!prevItem.formatKey) continue;
+          const oldCell = oldOwned.get(cellKey({
+            row: previousPivot.target.row + prevItem.rowOffset,
+            column: previousPivot.target.column + prevItem.colOffset,
+          }));
+          if (!oldCell) continue;
+          const diff = diffCellStyle(prevItem.style, oldCell.style);
+          if (diff) nextOverrides[prevItem.formatKey] = diff;
+          else delete nextOverrides[prevItem.formatKey];
+        }
+      } catch {
+        // Keep existing overrides if previous layout cannot be re-evaluated.
+      }
+    }
+  }
+
   const desiredWidths = new Map<number, number>();
   for (const item of evaluated.cells) {
     const row = extent.row + item.rowOffset;
@@ -134,7 +209,10 @@ export function materializePivotDocument(
     const key = cellKey({ row, column });
     const existing = retained.get(key);
     const oldCell = oldOwned.get(key);
-    const mergedStyle = existing?.style || item.style ? { ...existing?.style, ...item.style } : undefined;
+    const override = preserve && item.formatKey ? nextOverrides[item.formatKey] : undefined;
+    const mergedStyle = existing?.style || item.style || override
+      ? { ...existing?.style, ...item.style, ...override }
+      : undefined;
     retained.set(key, {
       id: oldCell?.id ?? existing?.id ?? makeId(),
       row,
@@ -177,9 +255,25 @@ export function materializePivotDocument(
     nextColumns.sort((a, b) => a.index - b.index);
   }
 
+  const ownedMerges: CellExtent[] = (evaluated.merges ?? []).map(m => ({
+    row: extent.row + m.rowOffset,
+    column: extent.column + m.colOffset,
+    rows: m.rows,
+    columns: m.columns,
+  }));
+  const nextMerges = [...userMerges, ...ownedMerges];
   const nextCells = [...retained.values()].sort((a, b) => cellKey(a) - cellKey(b));
-  const nextSheets = document.sheets.map((item, idx) => (idx === sheetIndex ? { ...item, cells: nextCells, columns: nextColumns } : item));
-  const nextPivot: PivotTableDocument = { ...pivot, extent };
+  const nextSheets = document.sheets.map((item, idx) => (
+    idx === sheetIndex ? { ...item, cells: nextCells, columns: nextColumns, merges: nextMerges } : item
+  ));
+  const { ownedMerges: _prevOwned, formatOverrides: _prevOverrides, ...pivotBase } = pivot;
+  const hasOverrides = preserve && Object.keys(nextOverrides).length > 0;
+  const nextPivot: PivotTableDocument = {
+    ...pivotBase,
+    extent,
+    ...(ownedMerges.length > 0 && { ownedMerges }),
+    ...(hasOverrides && { formatOverrides: nextOverrides }),
+  };
   const existingPivots = document.pivots ?? [];
   const exists = existingPivots.some(item => item.id === pivot.id);
   const nextPivots = exists
@@ -206,8 +300,10 @@ export function createPivotTable(
   requireDocument(name.length > 0 && name.length <= 255, 'PivotTable requires a valid name.');
   const nameKey = ordinalNameKey(name);
   requireDocument(
-    !(basis.document.pivots ?? []).some(item => ordinalNameKey(item.name) === nameKey),
-    'A PivotTable with this name already exists.',
+    !(basis.document.pivots ?? []).some(
+      item => item.target.sheetId === input.target.sheetId && ordinalNameKey(item.name) === nameKey,
+    ),
+    'A PivotTable with this name already exists on this worksheet.',
   );
 
   const pivot: PivotTableDocument = {
@@ -253,6 +349,7 @@ export function updatePivotLayout(
   pivotId: DocumentId,
   patch: Partial<Omit<PivotTableDocument, 'id' | 'extent'>>,
   makeId: IdFactory,
+  options?: { readonly customSortLists?: readonly (readonly string[])[] },
 ): StructureCommand {
   const current = (basis.document.pivots ?? []).find(item => item.id === pivotId);
   requireDocument(current, 'PivotTable no longer exists.');
@@ -260,11 +357,32 @@ export function updatePivotLayout(
   if (targetSheet) assertSheetPermission(targetSheet, 'pivotTables');
   const updated: PivotTableDocument = { ...current, ...patch, id: current.id };
   const cleaned = { ...updated } as { -readonly [K in keyof PivotTableDocument]: PivotTableDocument[K] };
+  if (patch.name !== undefined) {
+    const trimmed = patch.name.trim();
+    requireDocument(trimmed.length > 0 && trimmed.length <= 255, 'PivotTable requires a valid name.');
+    const key = ordinalNameKey(trimmed);
+    requireDocument(
+      !(basis.document.pivots ?? []).some(
+        item => item.id !== pivotId && item.target.sheetId === current.target.sheetId && ordinalNameKey(item.name) === key,
+      ),
+      'A PivotTable with this name already exists on this worksheet.',
+    );
+    cleaned.name = trimmed;
+  }
   if (cleaned.rowHeaderCaption !== undefined && cleaned.rowHeaderCaption.trim() === '') {
     delete cleaned.rowHeaderCaption;
   }
   if (cleaned.colHeaderCaption !== undefined && cleaned.colHeaderCaption.trim() === '') {
     delete cleaned.colHeaderCaption;
+  }
+  if (cleaned.altTextTitle !== undefined && cleaned.altTextTitle.trim() === '') {
+    delete cleaned.altTextTitle;
+  }
+  if (cleaned.altTextDescription !== undefined && cleaned.altTextDescription.trim() === '') {
+    delete cleaned.altTextDescription;
+  }
+  if (cleaned.showErrorCells === false) {
+    delete cleaned.errorCellText;
   }
   if (Object.hasOwn(patch, 'valuesPosition') && patch.valuesPosition === undefined) {
     delete cleaned.valuesPosition;
@@ -272,7 +390,12 @@ export function updatePivotLayout(
   return {
     kind: 'structure',
     label: 'Update PivotTable',
-    document: materializePivotDocument(basis.document, cleaned, makeId),
+    document: materializePivotDocument(
+      basis.document,
+      cleaned,
+      makeId,
+      options?.customSortLists ? { customSortLists: options.customSortLists } : undefined,
+    ),
   };
 }
 
@@ -460,8 +583,10 @@ export function renamePivotTable(
   requireDocument(trimmed.length > 0 && trimmed.length <= 255, 'PivotTable requires a valid name.');
   const nameKey = ordinalNameKey(trimmed);
   requireDocument(
-    !(basis.document.pivots ?? []).some(item => item.id !== pivotId && ordinalNameKey(item.name) === nameKey),
-    'A PivotTable with this name already exists.',
+    !(basis.document.pivots ?? []).some(
+      item => item.id !== pivotId && item.target.sheetId === current.target.sheetId && ordinalNameKey(item.name) === nameKey,
+    ),
+    'A PivotTable with this name already exists on this worksheet.',
   );
   return {
     kind: 'structure',
@@ -674,6 +799,7 @@ export function drillDownPivotCell(
 ): { readonly command: StructureCommand; readonly sheetId: DocumentId } | undefined {
   const pivot = (basis.document.pivots ?? []).find(item => item.id === pivotId);
   if (!pivot) return undefined;
+  requireDocument(pivot.enableShowDetails !== false, 'Show Details is disabled for this PivotTable.');
   const drill = extractPivotCellDrillDown(basis.document, pivot, target);
   if (!drill || drill.fields.length === 0) return undefined;
 

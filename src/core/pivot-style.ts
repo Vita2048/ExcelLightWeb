@@ -212,7 +212,6 @@ export function resolvePivotStylePalette(
         accentBorder: slot,
         filterFill: hdrFill,
         filterText: '172B4D',
-        hasInnerGrid: true,
       };
     }
     // Light 22..28: solid accent header, white body with crisp grid

@@ -357,7 +357,9 @@ export function buildWorkbookPivotsExport(
     const hasCustomPivotRowHeights = targetSheet.rows.some(
       r => r.size !== undefined && r.index >= locArea.row && r.index <= pivotEndRow,
     );
-    const refreshOnLoadAttr = hasCustomPivotRowHeights ? '' : ' refreshOnLoad="1"';
+    const refreshOnLoadAttr = pivot.refreshOnOpen !== undefined
+      ? (pivot.refreshOnOpen ? ' refreshOnLoad="1"' : '')
+      : (hasCustomPivotRowHeights ? '' : ' refreshOnLoad="1"');
 
     const cacheDefXml =
       '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
@@ -677,12 +679,69 @@ export function buildWorkbookPivotsExport(
     ];
     if (pivot.emptyCellText) {
       defAttrs.push(`emptyCellText="${escapeAttribute(pivot.emptyCellText)}"`);
+      defAttrs.push(`missingCaption="${escapeAttribute(pivot.emptyCellText)}"`);
     }
     if (pivot.rowHeaderCaption?.trim()) {
       defAttrs.push(`rowHeaderCaption="${escapeAttribute(pivot.rowHeaderCaption.trim())}"`);
     }
     if (pivot.colHeaderCaption?.trim()) {
       defAttrs.push(`colHeaderCaption="${escapeAttribute(pivot.colHeaderCaption.trim())}"`);
+    }
+    defAttrs.push(`preserveFormatting="${pivot.preserveFormatting === false ? '0' : '1'}"`);
+    if (pivot.mergeLabels) {
+      defAttrs.push('mergeItem="1"');
+    }
+    if (pivot.compactIndent !== undefined) {
+      defAttrs.push(`indent="${Math.max(0, Math.min(127, Math.floor(pivot.compactIndent)))}"`);
+    }
+    if (pivot.filterLayout === 'overThenDown') {
+      defAttrs.push('pageOverThenDown="1"');
+    }
+    if (pivot.filterFieldsPerColumn !== undefined && pivot.filterFieldsPerColumn > 0) {
+      defAttrs.push(`pageWrap="${Math.floor(pivot.filterFieldsPerColumn)}"`);
+    }
+    if (pivot.showErrorCells !== undefined) {
+      defAttrs.push(`showError="${pivot.showErrorCells ? '1' : '0'}"`);
+    }
+    if (pivot.errorCellText) {
+      defAttrs.push(`errorCaption="${escapeAttribute(pivot.errorCellText)}"`);
+    }
+    if (pivot.showEmptyCells !== undefined) {
+      defAttrs.push(`showMissing="${pivot.showEmptyCells ? '1' : '0'}"`);
+    }
+    if (pivot.useCustomLists === false) {
+      defAttrs.push('useCustomLists="0"');
+    }
+    if (pivot.showTooltips === false) {
+      defAttrs.push('showDataTips="0"');
+    }
+    if (pivot.hideValuesRow) {
+      defAttrs.push('hideValuesRow="1"');
+    }
+    if (pivot.showEmptyLabels === false) {
+      defAttrs.push('showEmptyRow="0"');
+      defAttrs.push('showEmptyCol="0"');
+    }
+    if (pivot.fieldListSort === 'alpha') {
+      defAttrs.push('fieldListSortAscending="1"');
+    }
+    if (pivot.printExpandCollapseButtons) {
+      defAttrs.push('printDrill="1"');
+    }
+    if (pivot.repeatRowLabelsOnPrint) {
+      defAttrs.push('fieldPrintTitles="1"');
+    }
+    if (pivot.setPrintTitles) {
+      defAttrs.push('itemPrintTitles="1"');
+    }
+    if (pivot.enableShowDetails === false) {
+      defAttrs.push('enableDrill="0"');
+    }
+    if (pivot.altTextTitle?.trim()) {
+      defAttrs.push(`altTextTitle="${escapeAttribute(pivot.altTextTitle.trim())}"`);
+    }
+    if (pivot.altTextDescription?.trim()) {
+      defAttrs.push(`altTextDescription="${escapeAttribute(pivot.altTextDescription.trim())}"`);
     }
 
     const styleName = toOoxmlPivotStyleName(pivot.style, document.customTableStyles);

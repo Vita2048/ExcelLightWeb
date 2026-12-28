@@ -378,4 +378,30 @@ describe('drawWorksheet static body cache', () => {
     expect(texts).not.toContain('R3C1');
     expect(texts).not.toContain('R4C1');
   });
+
+  it('keeps canvas save/restore balanced when drawing light-filled overflowing cells', () => {
+    installDomStubs();
+    const main = makeMockCanvas();
+    const base = emptySheet('sheet-overflow', 'Sheet1');
+    const sheet = ownDto({
+      ...base,
+      cells: [{
+        id: 'c-overflow',
+        row: 1,
+        column: 1,
+        content: { kind: 'text' as const, value: 'VeryLongPivotHeaderThatOverflows' },
+        style: { fillRgb: 'D9E1F2', textRgb: '172B4D' },
+      }],
+    });
+    const rowAxis = new GridAxis(100, gridMetrics.row, sheet.rows, 1, 0);
+    const columnAxis = new GridAxis(26, gridMetrics.column, sheet.columns, 1, 0);
+    drawWorksheet(main.canvas, makeFrame(sheet, { row: 1, column: 1 }, {
+      rowAxis,
+      columnAxis,
+      staleCells: new Set<string>(),
+      calculatingCells: new Set<string>(),
+    }));
+    expect(main.ctx.save).toHaveBeenCalled();
+    expect(main.ctx.save.mock.calls.length).toBe(main.ctx.restore.mock.calls.length);
+  });
 });

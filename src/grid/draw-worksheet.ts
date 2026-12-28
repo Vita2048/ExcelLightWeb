@@ -667,15 +667,44 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
         const textBox = cf?.icon && iconSize >= 4
           ? { x: cellX + iconSize + 4 * scale, y: cellY, width: Math.max(0, width - iconSize - 4 * scale), height }
           : { x: cellX, y: cellY, width, height };
-        target.fillStyle = fillColor;
-        if (renderStyle?.textRotation) {
-          target.save();
+        const overflowsLightPaper = Boolean(
+          direction && !forced && usesLightPaper(renderStyle) &&
+          (clipX < cellX || clipX + clipWidth > cellX + width),
+        );
+        if (overflowsLightPaper) {
+          // Draw in-cell portion with dark ink on light fill, overflowing tail(s) with light ink on dark canvas.
+          clip(target, cellX, cellY, width, height);
+          target.fillStyle = fillColor;
           drawAlignedText(target, label, renderStyle, fontFamily, scale,
             textBox, value?.kind ?? 'blank', defaultFont, 'ltr', richOptions, frame.defaultFont);
           target.restore();
+          const rightTailWidth = (clipX + clipWidth) - (cellX + width);
+          if (rightTailWidth > 0) {
+            clip(target, cellX + width, cellY, rightTailWidth, height);
+            target.fillStyle = textColor;
+            drawAlignedText(target, label, renderStyle, fontFamily, scale,
+              textBox, value?.kind ?? 'blank', defaultFont, 'ltr', richOptions, frame.defaultFont);
+            target.restore();
+          }
+          const leftTailWidth = cellX - clipX;
+          if (leftTailWidth > 0) {
+            clip(target, clipX, cellY, leftTailWidth, height);
+            target.fillStyle = textColor;
+            drawAlignedText(target, label, renderStyle, fontFamily, scale,
+              textBox, value?.kind ?? 'blank', defaultFont, 'ltr', richOptions, frame.defaultFont);
+            target.restore();
+          }
         } else {
-          drawAlignedText(target, label, renderStyle, fontFamily, scale,
-            textBox, value?.kind ?? 'blank', defaultFont, 'ltr', richOptions, frame.defaultFont);
+          target.fillStyle = fillColor;
+          if (renderStyle?.textRotation) {
+            target.save();
+            drawAlignedText(target, label, renderStyle, fontFamily, scale,
+              textBox, value?.kind ?? 'blank', defaultFont, 'ltr', richOptions, frame.defaultFont);
+            target.restore();
+          } else {
+            drawAlignedText(target, label, renderStyle, fontFamily, scale,
+              textBox, value?.kind ?? 'blank', defaultFont, 'ltr', richOptions, frame.defaultFont);
+          }
         }
       }
       if (isCalculating) {

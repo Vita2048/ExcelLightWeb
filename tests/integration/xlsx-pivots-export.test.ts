@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createPivotTable } from '../../src/application/pivot-commands';
+import { createPivotTable, updatePivotLayout } from '../../src/application/pivot-commands';
 import { WorkbookSession } from '../../src/application/workbook-session';
 import { newWorkbook, type WorkbookDocument } from '../../src/core/workbook';
 import { readProbeParts } from '../../src/persistence/bounded-zip';
@@ -337,5 +337,105 @@ describe('XLSX export parity: Live PivotTables & PivotCaches', () => {
     expect(rePivot.colHeaderCaption).toBe('Reg Caption');
     expect(rePivot.valuesInRows).toBe(true);
     expect(rePivot.valuesPosition).toBe(0);
+  });
+
+  it('round-trips Sprint 6.3 PivotTable Options attributes in OOXML', async () => {
+    let nextId = 1;
+    const makeId = () => `opt-${nextId++}`;
+    const base = newWorkbook(makeId);
+    const sheetId = base.sheets[0]!.id;
+    const doc: WorkbookDocument = {
+      ...base,
+      sheets: [{
+        ...base.sheets[0]!,
+        name: 'Orders',
+        cells: [
+          { id: makeId(), row: 1, column: 1, content: { kind: 'text', value: 'Category' } },
+          { id: makeId(), row: 1, column: 2, content: { kind: 'text', value: 'Amount' } },
+          { id: makeId(), row: 2, column: 1, content: { kind: 'text', value: 'Books' } },
+          { id: makeId(), row: 2, column: 2, content: { kind: 'number', value: 42 } },
+        ],
+      }],
+    };
+    const session = new WorkbookSession(doc, { makeId });
+    session.execute(createPivotTable(session.capture(), {
+      source: { kind: 'range', area: { sheetId, row: 1, column: 1, rows: 2, columns: 2 } },
+      target: { sheetId, row: 1, column: 4 },
+      rows: [{ fieldName: 'Category' }],
+      values: [{ id: makeId(), fieldName: 'Amount', aggregation: 'sum' }],
+    }, makeId));
+    const pivotId = session.active.pivots![0]!.id;
+    session.execute(updatePivotLayout(session.capture(), pivotId, {
+      mergeLabels: true,
+      compactIndent: 3,
+      filterLayout: 'overThenDown',
+      filterFieldsPerColumn: 2,
+      showErrorCells: true,
+      errorCellText: 'ERR',
+      showEmptyCells: false,
+      emptyCellText: '--',
+      useCustomLists: false,
+      showTooltips: false,
+      hideValuesRow: true,
+      showEmptyLabels: false,
+      fieldListSort: 'alpha',
+      printExpandCollapseButtons: true,
+      repeatRowLabelsOnPrint: true,
+      setPrintTitles: true,
+      enableShowDetails: false,
+      refreshOnOpen: false,
+      altTextTitle: 'Pivot Alt',
+      altTextDescription: 'Pivot Alt Desc',
+    }, makeId));
+
+    const { blob } = await writeXlsx(session.active);
+    const parts = await partsOf(blob);
+    const ptXml = parts.get('xl/pivotTables/pivotTable1.xml')!;
+    expect(ptXml).toContain('mergeItem="1"');
+    expect(ptXml).toContain('indent="3"');
+    expect(ptXml).toContain('pageOverThenDown="1"');
+    expect(ptXml).toContain('pageWrap="2"');
+    expect(ptXml).toContain('showError="1"');
+    expect(ptXml).toContain('errorCaption="ERR"');
+    expect(ptXml).toContain('showMissing="0"');
+    expect(ptXml).toContain('useCustomLists="0"');
+    expect(ptXml).toContain('fieldListSortAscending="1"');
+    expect(ptXml).toContain('enableDrill="0"');
+    expect(ptXml).toContain('printDrill="1"');
+    expect(ptXml).toContain('fieldPrintTitles="1"');
+    expect(ptXml).toContain('itemPrintTitles="1"');
+    expect(ptXml).toContain('altTextTitle="Pivot Alt"');
+    expect(ptXml).toContain('altTextDescription="Pivot Alt Desc"');
+
+    const reimported = await importXlsx(blob);
+    const rePivot = reimported.document.pivots![0]!;
+    expect(rePivot.mergeLabels).toBe(true);
+    expect(rePivot.compactIndent).toBe(3);
+    expect(rePivot.filterLayout).toBe('overThenDown');
+    expect(rePivot.filterFieldsPerColumn).toBe(2);
+    expect(rePivot.showErrorCells).toBe(true);
+    expect(rePivot.errorCellText).toBe('ERR');
+    expect(rePivot.showEmptyCells).toBe(false);
+    expect(rePivot.emptyCellText).toBe('--');
+    expect(rePivot.useCustomLists).toBe(false);
+    expect(rePivot.showTooltips).toBe(false);
+    expect(rePivot.hideValuesRow).toBe(true);
+    expect(rePivot.showEmptyLabels).toBe(false);
+    expect(rePivot.fieldListSort).toBe('alpha');
+    expect(rePivot.printExpandCollapseButtons).toBe(true);
+    expect(rePivot.repeatRowLabelsOnPrint).toBe(true);
+    expect(rePivot.setPrintTitles).toBe(true);
+    expect(rePivot.enableShowDetails).toBe(false);
+    expect(rePivot.altTextTitle).toBe('Pivot Alt');
+    expect(rePivot.altTextDescription).toBe('Pivot Alt Desc');
+    expect(ptXml).toContain('preserveFormatting="1"');
+
+    // Verify preserveFormatting="0" round-trips cleanly
+    session.execute(updatePivotLayout(session.capture(), pivotId, { preserveFormatting: false }, makeId));
+    const { blob: blobOff } = await writeXlsx(session.active);
+    const partsOff = await partsOf(blobOff);
+    expect(partsOff.get('xl/pivotTables/pivotTable1.xml')!).toContain('preserveFormatting="0"');
+    const reimportedOff = await importXlsx(blobOff);
+    expect(reimportedOff.document.pivots![0]!.preserveFormatting).toBe(false);
   });
 });

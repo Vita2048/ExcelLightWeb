@@ -1551,13 +1551,27 @@ function importPivotTables(
         const styleInfo = firstChild(root, 'pivotTableStyleInfo');
         const style = mapOoxmlPivotStyle(attr(styleInfo, 'name') ?? '', styles.customTableStyles);
         const rawPivotName = attr(root, 'name')?.trim();
-        const usedPivotNames = new Set((document.pivots ?? []).map(p => ordinalNameKey(p.name)));
+        const usedPivotNames = new Set((document.pivots ?? [])
+          .filter(p => p.target.sheetId === sheetMeta.id)
+          .map(p => ordinalNameKey(p.name)));
         const pivotName = rawPivotName && !usedPivotNames.has(ordinalNameKey(rawPivotName))
           ? rawPivotName
           : nextPivotName(document);
-        const emptyCellText = attr(root, 'emptyCellText');
+        const emptyCellText = attr(root, 'emptyCellText') ?? attr(root, 'missingCaption');
         const rowHeaderCaption = attr(root, 'rowHeaderCaption')?.trim();
         const colHeaderCaption = attr(root, 'colHeaderCaption')?.trim();
+        const rawIndent = attr(root, 'indent');
+        const compactIndent = rawIndent !== undefined && /^\d+$/u.test(rawIndent)
+          ? Math.max(0, Math.min(127, Number(rawIndent)))
+          : undefined;
+        const rawPageWrap = attr(root, 'pageWrap');
+        const filterFieldsPerColumn = rawPageWrap !== undefined && /^\d+$/u.test(rawPageWrap) && Number(rawPageWrap) > 0
+          ? Number(rawPageWrap)
+          : undefined;
+        const errorCellText = attr(root, 'errorCaption');
+        const altTextTitle = attr(root, 'altTextTitle')?.trim();
+        const altTextDescription = attr(root, 'altTextDescription')?.trim();
+        const refreshOnLoadAttr = attr(cacheRoot, 'refreshOnLoad');
         const valuesPosition = valuesInRows && valuesRowPos !== undefined && valuesRowPos < rows.length
           ? valuesRowPos
           : (!valuesInRows && valuesColPos !== undefined && valuesColPos < columns.length
@@ -1598,6 +1612,26 @@ function importPivotTables(
           showFieldHeaders: attr(root, 'showDropZones') !== '0' && attr(root, 'showHeaders') !== '0',
           ...(emptyCellText && { emptyCellText }),
           autoFitColumns: attr(root, 'useAutoFormatting') !== '0',
+          ...(attr(root, 'preserveFormatting') === '0' && { preserveFormatting: false }),
+          ...(attr(root, 'mergeItem') === '1' && { mergeLabels: true }),
+          ...(compactIndent !== undefined && { compactIndent }),
+          ...(attr(root, 'pageOverThenDown') === '1' && { filterLayout: 'overThenDown' as const }),
+          ...(filterFieldsPerColumn !== undefined && { filterFieldsPerColumn }),
+          ...(attr(root, 'showError') === '1' && { showErrorCells: true }),
+          ...(errorCellText && { errorCellText }),
+          ...(attr(root, 'showMissing') === '0' && { showEmptyCells: false }),
+          ...(attr(root, 'useCustomLists') === '0' && { useCustomLists: false }),
+          ...(attr(root, 'showDataTips') === '0' && { showTooltips: false }),
+          ...(attr(root, 'hideValuesRow') === '1' && { hideValuesRow: true }),
+          ...((attr(root, 'showEmptyRow') === '0' || attr(root, 'showEmptyCol') === '0') && { showEmptyLabels: false }),
+          ...(attr(root, 'fieldListSortAscending') === '1' && { fieldListSort: 'alpha' as const }),
+          ...(attr(root, 'printDrill') === '1' && { printExpandCollapseButtons: true }),
+          ...(attr(root, 'fieldPrintTitles') === '1' && { repeatRowLabelsOnPrint: true }),
+          ...(attr(root, 'itemPrintTitles') === '1' && { setPrintTitles: true }),
+          ...(attr(root, 'enableDrill') === '0' && { enableShowDetails: false }),
+          ...(refreshOnLoadAttr !== undefined && { refreshOnOpen: refreshOnLoadAttr === '1' || refreshOnLoadAttr === 'true' }),
+          ...(altTextTitle && { altTextTitle }),
+          ...(altTextDescription && { altTextDescription }),
           style,
           styleOptions: {
             rowHeaders: styleInfo ? attr(styleInfo, 'showRowHeaders') !== '0' : true,

@@ -348,7 +348,14 @@ export function PivotContextMenu({
         )}
         <hr className="name-manager-filter-divider" />
         {isDataCell && (
-          <button type="button" role="menuitem" onClick={runAction(onShowDetails)}><MenuIcon icon="showDetails" />Show Details</button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={pivot.enableShowDetails === false}
+            onClick={runAction(onShowDetails)}
+          >
+            <MenuIcon icon="showDetails" />Show Details
+          </button>
         )}
         {activeValueField && isDataCell ? (
           <button type="button" role="menuitem" onClick={runAction(() => onOpenFieldSettings('value'))}>

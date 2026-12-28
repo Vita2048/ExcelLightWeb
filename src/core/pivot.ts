@@ -1,7 +1,7 @@
 import type { PivotStyleId } from './pivot-style';
 export type { PivotStyleId };
 import type {
-  CellExtent, CellReference, DocumentId, WorkbookDocument, WorkbookName,
+  CellExtent, CellReference, CellStyle, DocumentId, WorkbookDocument, WorkbookName,
 } from './workbook';
 
 export type PivotSourceArea = WorkbookName['area'];
@@ -101,6 +101,28 @@ export interface PivotTableDocument {
   readonly showFieldHeaders?: boolean;
   readonly emptyCellText?: string;
   readonly autoFitColumns?: boolean;
+  readonly preserveFormatting?: boolean;
+  readonly formatOverrides?: Readonly<Record<string, CellStyle>>;
+  readonly mergeLabels?: boolean;
+  readonly ownedMerges?: readonly CellExtent[];
+  readonly compactIndent?: number;
+  readonly filterLayout?: 'downThenOver' | 'overThenDown';
+  readonly filterFieldsPerColumn?: number;
+  readonly showErrorCells?: boolean;
+  readonly errorCellText?: string;
+  readonly showEmptyCells?: boolean;
+  readonly useCustomLists?: boolean;
+  readonly showTooltips?: boolean;
+  readonly hideValuesRow?: boolean;
+  readonly showEmptyLabels?: boolean;
+  readonly fieldListSort?: 'source' | 'alpha';
+  readonly printExpandCollapseButtons?: boolean;
+  readonly repeatRowLabelsOnPrint?: boolean;
+  readonly setPrintTitles?: boolean;
+  readonly enableShowDetails?: boolean;
+  readonly refreshOnOpen?: boolean;
+  readonly altTextTitle?: string;
+  readonly altTextDescription?: string;
   readonly style: PivotStyleId;
   readonly styleOptions: {
     readonly rowHeaders: boolean;

@@ -821,4 +821,170 @@ describe('pivot engine', () => {
     expect(gtCtx?.colScope).toEqual([]);
     expect(gtCtx?.colScopeLabel).toBe('Grand Total');
   });
+
+  it('applies Sprint 6.3 options: mergeLabels, compactIndent, filterLayout, errorCellText, useCustomLists, hideValuesRow, showEmptyLabels', () => {
+    const doc = sampleWorkbook();
+
+    // 1. useCustomLists: true (calendar order) vs false (alphabetical order)
+    let next = 0;
+    const base = newWorkbook(() => `cl-${++next}`);
+    const s0 = base.sheets[0]!;
+    const monthCells = [
+      ['Month', 'Val'],
+      ['May', 1],
+      ['Apr', 2],
+      ['Jun', 3],
+    ].flatMap((row, r) => row.map((v, c) => ({
+      id: `mc-${r}-${c}`,
+      row: r + 1,
+      column: c + 1,
+      content: typeof v === 'number' ? { kind: 'number' as const, value: v } : { kind: 'text' as const, value: v },
+    })));
+    const monthDoc = { ...base, sheets: [{ ...s0, cells: monthCells }] };
+    const monthArea = { sheetId: s0.id, row: 1, column: 1, rows: 4, columns: 2 };
+    const monthLabels = (useCustomLists: boolean) => evaluatePivotTable(monthDoc, makePivot(monthDoc, {
+      source: { kind: 'range', area: monthArea },
+      rows: [{ fieldName: 'Month' }],
+      values: [{ id: 'vm', fieldName: 'Val', aggregation: 'sum' }],
+      useCustomLists,
+    })).cells.filter(c => c.colOffset === 0 && c.role === 'rowLabel').map(c => c.content.kind === 'text' ? c.content.value : '');
+    expect(monthLabels(true)).toEqual(['Apr', 'May', 'Jun']);
+    expect(monthLabels(false)).toEqual(['Apr', 'Jun', 'May']);
+
+    // 2. mergeLabels in outline layout merges repeated outer row labels vertically and centers them
+    const mergedRes = evaluatePivotTable(doc, makePivot(doc, {
+      rows: [{ fieldName: 'Region' }, { fieldName: 'Category' }],
+      reportLayout: 'outline',
+      subtotals: 'bottom',
+      mergeLabels: true,
+    }));
+    expect(mergedRes.merges && mergedRes.merges.length > 0).toBe(true);
+    const firstMerge = mergedRes.merges![0]!;
+    const anchor = mergedRes.cells.find(c => c.rowOffset === firstMerge.rowOffset && c.colOffset === firstMerge.colOffset);
+    expect(anchor?.style?.alignment).toBe('center');
+
+    // 3. compactIndent scales indent level in compact layout
+    const indentRes = evaluatePivotTable(doc, makePivot(doc, {
+      rows: [{ fieldName: 'Region' }, { fieldName: 'Product' }],
+      reportLayout: 'compact',
+      showButtons: false,
+      compactIndent: 3,
+    }));
+    const childRow = indentRes.cells.find(c => c.role === 'rowLabel' && c.content.kind === 'text' && c.content.value === 'Laptop');
+    expect(childRow?.style?.indent).toBe(3);
+
+    // 4. filterLayout: overThenDown + filterFieldsPerColumn: 2
+    const filterRes = evaluatePivotTable(doc, makePivot(doc, {
+      filters: [{ fieldName: 'Region' }, { fieldName: 'Category' }, { fieldName: 'Product' }],
+      filterLayout: 'overThenDown',
+      filterFieldsPerColumn: 2,
+    }));
+    const filterLabelPos = (name: string) => {
+      const cell = filterRes.cells.find(c => c.role === 'filter' && c.content.kind === 'text' && c.content.value === name);
+      return cell ? [cell.rowOffset, cell.colOffset] : undefined;
+    };
+    expect(filterLabelPos('Region')).toEqual([0, 0]);
+    expect(filterLabelPos('Category')).toEqual([0, 3]);
+    expect(filterLabelPos('Product')).toEqual([1, 0]);
+
+    // 5. showEmptyLabels: false omits row/col items when no values are assigned
+    const emptyRes = evaluatePivotTable(doc, makePivot(doc, {
+      rows: [{ fieldName: 'Region' }],
+      values: [],
+      showEmptyLabels: false,
+    }));
+    expect(emptyRes.cells.some(c => c.role === 'rowLabel')).toBe(false);
+
+    // 6. hideValuesRow suppresses standalone Values banner text
+    const hideValRes = evaluatePivotTable(doc, makePivot(doc, {
+      rows: [{ fieldName: 'Region' }],
+      values: [
+        { id: 'v1', fieldName: 'Amount', aggregation: 'sum' },
+        { id: 'v2', fieldName: 'Amount', aggregation: 'count' },
+      ],
+      valuesInRows: true,
+      reportLayout: 'tabular',
+      hideValuesRow: true,
+    }));
+    expect(hideValRes.cells.some(c => c.role === 'header' && c.content.kind === 'text' && c.content.value === 'Values')).toBe(false);
+  });
+
+  it('produces stable logical formatKey values across sorting and expand/collapse', () => {
+    const doc = sampleWorkbook();
+    const asc = evaluatePivotTable(doc, makePivot(doc, {
+      rows: [{ fieldName: 'Region', sort: { direction: 'asc' } }, { fieldName: 'Product' }],
+      values: [{ id: 'v-amt', fieldName: 'Amount', aggregation: 'sum' }],
+    }));
+    const desc = evaluatePivotTable(doc, makePivot(doc, {
+      rows: [{ fieldName: 'Region', sort: { direction: 'desc' } }, { fieldName: 'Product' }],
+      values: [{ id: 'v-amt', fieldName: 'Amount', aggregation: 'sum' }],
+    }));
+    const ascMonitor = asc.cells.find(c => c.role === 'rowLabel' && c.content.kind === 'text' && c.content.value === 'Monitor');
+    const descMonitor = desc.cells.find(c => c.role === 'rowLabel' && c.content.kind === 'text' && c.content.value === 'Monitor');
+    expect(ascMonitor?.formatKey).toBeDefined();
+    expect(descMonitor?.formatKey).toBe(ascMonitor?.formatKey);
+
+    const ascData = asc.cells.find(c => c.rowOffset === ascMonitor!.rowOffset && c.role === 'data');
+    const descData = desc.cells.find(c => c.rowOffset === descMonitor!.rowOffset && c.role === 'data');
+    expect(ascData?.formatKey).toBeDefined();
+    expect(descData?.formatKey).toBe(ascData?.formatKey);
+    expect(ascMonitor!.rowOffset).not.toBe(descMonitor!.rowOffset);
+  });
+
+  it('fixes pvtHideSubTotals column hierarchy layout, empty-row Values labels, canonical itemOrder casing, and PivotStyleLight16 inner borders', async () => {
+    const { resolvePivotStylePalette } = await import('../../src/core/pivot-style');
+    expect(resolvePivotStylePalette('PivotStyleLight16').hasInnerGrid).toBeUndefined();
+
+    let next = 0;
+    const base = newWorkbook(() => `hs-${++next}`);
+    const sheet = base.sheets[0]!;
+    const rows: (readonly (string | number)[])[] = [
+      ['Month', 'Name', 'Orders', 'Quality'],
+      ['Apr', 'Scone', 135, 0],
+      ['May', 'SconE', 122, 10],
+    ];
+    const cells = rows.flatMap((row, r) => row.map((v, c) => ({
+      id: `hc-${r}-${c}`,
+      row: r + 1,
+      column: c + 1,
+      content: typeof v === 'number' ? { kind: 'number' as const, value: v } : { kind: 'text' as const, value: v },
+    })));
+    const doc = { ...base, sheets: [{ ...sheet, cells }] };
+    const area = { sheetId: sheet.id, row: 1, column: 1, rows: rows.length, columns: 4 };
+
+    const res = evaluatePivotTable(doc, makePivot(doc, {
+      source: { kind: 'range', area },
+      rows: [],
+      columns: [
+        { fieldName: 'Month', subtotal: 'none', itemOrder: ['Apr', 'May'] },
+        { fieldName: 'Name', itemOrder: ['Scone'] },
+      ],
+      values: [
+        { id: 'v1', fieldName: 'Orders', customName: 'Sum of Orders', aggregation: 'sum' },
+        { id: 'v2', fieldName: 'Quality', customName: 'Sum of Quality', aggregation: 'sum' },
+      ],
+      valuesInRows: true,
+      subtotals: 'off',
+      grandTotals: { rows: true, columns: true },
+    }));
+
+    // 1. No empty parent-header-only columns: Apr sits directly above its first child column (colOffset 1)
+    const aprCell = res.cells.find(c => c.role === 'colLabel' && c.content.kind === 'text' && c.content.value === 'Apr');
+    const mayCell = res.cells.find(c => c.role === 'colLabel' && c.content.kind === 'text' && c.content.value === 'May');
+    expect(aprCell?.colOffset).toBe(1);
+    expect(mayCell?.colOffset).toBe(2);
+
+    // 2. Canonical casing from itemOrder: 'SconE' in May renders as 'Scone'
+    const childLabels = res.cells
+      .filter(c => c.role === 'colLabel' && c.fieldName === 'Name' && c.content.kind === 'text')
+      .map(c => c.content.kind === 'text' ? c.content.value : '');
+    expect(childLabels).toEqual(['Scone', 'Scone']);
+
+    // 3. Clean 'Values' header and value field names without parentheses or duplicate Grand Total rows
+    const col0Texts = res.cells
+      .filter(c => c.colOffset === 0 && c.content.kind === 'text')
+      .sort((a, b) => a.rowOffset - b.rowOffset)
+      .map(c => c.content.kind === 'text' ? c.content.value : '');
+    expect(col0Texts).toEqual(['Values', 'Sum of Orders', 'Sum of Quality']);
+  });
 });

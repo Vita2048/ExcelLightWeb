@@ -117,7 +117,7 @@ import {
 } from '../application/table-commands';
 import {
   changePivotSource, clearPivotTable, createPivotTableWithSheet, deletePivotSelection, drillDownPivotCell,
-  expandCollapsePivotField, findPivotAt, movePivotTableWithSheet, parsePivotRangeReference, parsePivotTargetCell,
+  expandCollapsePivotField, findPivotAt, materializePivotDocument, movePivotTableWithSheet, parsePivotRangeReference, parsePivotTargetCell,
   refreshAllPivotTables, refreshPivotTable, renamePivotTable, togglePivotCollapse, updatePivotLayout,
 } from '../application/pivot-commands';
 import { computePivotOverlays, resolveActivePivotField, resolvePivotCellSortContext, type PivotCellSortContext } from '../calculation/pivot-engine';
@@ -1857,7 +1857,19 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       throw new LocalWorkspaceError('Open an .exlt, .xlsx, .csv, or .tsv file.');
     }
     setFileStatus('Opening ' + chosen.file.name + '…');
-    const document = await loadNativePackage(chosen.file);
+    let document = await loadNativePackage(chosen.file);
+    for (const pivot of document.pivots ?? []) {
+      if (pivot.refreshOnOpen) {
+        const latest = (document.pivots ?? []).find(p => p.id === pivot.id) ?? pivot;
+        try {
+          document = materializePivotDocument(document, latest, makeId, {
+            ...(preferences.customSortLists?.length && { customSortLists: preferences.customSortLists }),
+          });
+        } catch {
+          // Keep existing workbook cells if refreshOnOpen fails on open.
+        }
+      }
+    }
     const version = fileVersion(chosen.file);
     const record: LocalWorkspaceRecord = {
       id: document.id,
@@ -1873,7 +1885,20 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
 
   async function openXlsxWorkbook(chosen: OpenedNativeFile) {
     setFileStatus('Opening ' + chosen.file.name + '…');
-    const { document, report } = await importXlsx(chosen.file);
+    const { document: rawDoc, report } = await importXlsx(chosen.file);
+    let document = rawDoc;
+    for (const pivot of document.pivots ?? []) {
+      if (pivot.refreshOnOpen) {
+        const latest = (document.pivots ?? []).find(p => p.id === pivot.id) ?? pivot;
+        try {
+          document = materializePivotDocument(document, latest, makeId, {
+            ...(preferences.customSortLists?.length && { customSortLists: preferences.customSortLists }),
+          });
+        } catch {
+          // Keep imported cells if refreshOnOpen fails on open.
+        }
+      }
+    }
     if (report.issues.length > 0) {
       const choice = await askXlsxReport('XLSX import report', report.issues);
       if (choice === 'cancel') {
@@ -4447,7 +4472,13 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   ) {
     try {
       const basis = session.capture();
-      applyStructure(basis, updatePivotLayout(basis, pivotId, patch, makeId));
+      applyStructure(basis, updatePivotLayout(
+        basis,
+        pivotId,
+        patch,
+        makeId,
+        preferences.customSortLists?.length ? { customSortLists: preferences.customSortLists } : undefined,
+      ));
     } catch (err: unknown) {
       editing.reject(err instanceof Error ? err : new Error(String(err)));
     }
@@ -10885,6 +10916,9 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       />}
       {optionsPivot && <PivotOptionsDialog
         pivot={optionsPivot}
+        existingNames={(snapshot.document.pivots ?? [])
+          .filter(p => p.id !== optionsPivot.id && p.target.sheetId === optionsPivot.target.sheetId)
+          .map(p => p.name)}
         onSave={patch => {
           handleUpdatePivotLayout(optionsPivot.id, patch);
           setPivotOptionsOpen(false);

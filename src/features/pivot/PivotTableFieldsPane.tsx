@@ -169,8 +169,11 @@ export function PivotTableFieldsPane({
 
   const visibleFields = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return q ? fields.filter(f => f.toLowerCase().includes(q)) : fields;
-  }, [fields, search]);
+    const filtered = q ? fields.filter(f => f.toLowerCase().includes(q)) : fields;
+    return pivot.fieldListSort === 'alpha'
+      ? [...filtered].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
+      : filtered;
+  }, [fields, search, pivot.fieldListSort]);
 
   const activeFieldSet = useMemo(() => {
     const set = new Set<string>();
