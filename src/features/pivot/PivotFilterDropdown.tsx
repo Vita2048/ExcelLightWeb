@@ -12,6 +12,7 @@ export interface PivotFilterDropdownProps {
   readonly onApplyFilter: (fieldName: string, hiddenItems: readonly string[]) => void;
   readonly onSort?: (fieldName: string, direction: 'asc' | 'desc') => void;
   readonly onMoreSortOptions?: (fieldName: string) => void;
+  readonly onOpenAxisFilter?: (fieldName: string, mode: 'topN' | 'value' | 'label') => void;
   readonly onCancel: () => void;
 }
 
@@ -24,6 +25,7 @@ export function PivotFilterDropdown({
   onApplyFilter,
   onSort,
   onMoreSortOptions,
+  onOpenAxisFilter,
   onCancel,
 }: PivotFilterDropdownProps) {
   const panel = useRef<HTMLDivElement>(null);
@@ -145,6 +147,13 @@ export function PivotFilterDropdown({
     onApplyFilter(selectedField, hidden);
   }
 
+  const activeAxisConfig = kind === 'rowLabel'
+    ? pivot.rows.find(r => r.fieldName === selectedField)
+    : kind === 'colLabel'
+      ? pivot.columns.find(c => c.fieldName === selectedField)
+      : undefined;
+  const hasAnyFilter = currentHidden.size > 0 || Boolean(activeAxisConfig?.labelFilter) || Boolean(activeAxisConfig?.valueFilter);
+
   const labelTitle = kind === 'reportFilter'
     ? `Filter ${selectedField}`
     : kind === 'rowLabel'
@@ -199,11 +208,41 @@ export function PivotFilterDropdown({
         <button
           type="button"
           className="filter-action"
-          disabled={currentHidden.size === 0}
+          disabled={!hasAnyFilter}
           onClick={() => onApplyFilter(selectedField, [])}
         >
           Clear Filter From &quot;{selectedField}&quot;
         </button>
+        {kind !== 'reportFilter' && onOpenAxisFilter && (
+          <div style={{ display: 'flex', gap: '4px', marginTop: '2px' }}>
+            <button
+              type="button"
+              className="filter-action"
+              style={{ flex: 1, fontSize: '11px', padding: '3px 4px', textAlign: 'center', whiteSpace: 'nowrap' }}
+              onClick={() => onOpenAxisFilter(selectedField, 'label')}
+            >
+              Label Filters...
+            </button>
+            <button
+              type="button"
+              className="filter-action"
+              style={{ flex: 1, fontSize: '11px', padding: '3px 4px', textAlign: 'center', whiteSpace: 'nowrap' }}
+              disabled={pivot.values.length === 0}
+              onClick={() => onOpenAxisFilter(selectedField, 'value')}
+            >
+              Value Filters...
+            </button>
+            <button
+              type="button"
+              className="filter-action"
+              style={{ flex: 'none', fontSize: '11px', padding: '3px 6px', textAlign: 'center', whiteSpace: 'nowrap' }}
+              disabled={pivot.values.length === 0}
+              onClick={() => onOpenAxisFilter(selectedField, 'topN')}
+            >
+              Top 10...
+            </button>
+          </div>
+        )}
         <hr />
 
         <input

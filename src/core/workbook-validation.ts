@@ -1,5 +1,6 @@
 import { isValidChartType, type ChartSeries } from './chart';
 import { isValidPivotStyle } from './pivot-style';
+import { isValidSlicerStyle } from './slicer';
 import { isValidTableStyle, tableStyleElementKeys } from './table-style';
 import {
   isThemeColorSlot,
@@ -1063,14 +1064,52 @@ function validateDataValidations(
   }
 }
 
-function validateSheets(document: WorkbookDocument, addId: (id: DocumentId) => void): void {
+interface ValidatedSheetSummary {
+  readonly normalizedName: string;
+  readonly ids: readonly DocumentId[];
+  readonly blockIds: readonly DocumentId[];
+  readonly cellCount: number;
+  readonly formulaCount: number;
+}
+
+const validatedSheetCache = new WeakMap<SheetDocument, ValidatedSheetSummary>();
+
+function validateSheets(
+  document: WorkbookDocument,
+  addId: (id: DocumentId) => void,
+  addKnownId: (id: DocumentId) => void,
+): void {
   const sheetNames = new Set<string>();
   const blocks = new Set<DocumentId>();
   let cells = 0;
   let formulas = 0;
   for (const sheet of document.sheets) {
     requireDocument(sheet, 'Sheet is missing.');
-    addId(sheet.id);
+    if (Object.isFrozen(sheet)) {
+      const cached = validatedSheetCache.get(sheet);
+      if (cached) {
+        requireDocument(!sheetNames.has(cached.normalizedName), 'Duplicate sheet name.');
+        sheetNames.add(cached.normalizedName);
+        cells += cached.cellCount;
+        requireDocument(cells <= limits.cells, 'A workbook may contain at most 200,000 populated cells.');
+        formulas += cached.formulaCount;
+        requireDocument(formulas <= limits.formulas, 'A workbook may contain at most 10,000 formulas.');
+        for (const blockId of cached.blockIds) {
+          requireDocument(!blocks.has(blockId), 'Duplicate Python block identity.');
+          blocks.add(blockId);
+        }
+        for (const id of cached.ids) addKnownId(id);
+        continue;
+      }
+    }
+    const localIds: DocumentId[] = [];
+    const localBlockIds: DocumentId[] = [];
+    let localFormulas = 0;
+    const recordId = (id: DocumentId) => {
+      addId(id);
+      localIds.push(id);
+    };
+    recordId(sheet.id);
     requireDocument(validText(sheet.name, limits.sheetNameLength) && sheet.name.trim() &&
       !/^'|'$|[\u0000-\u001f:\\/?*\[\]]/u.test(sheet.name), 'Invalid sheet name.');
     requireDocument(sheet.hidden === undefined || typeof sheet.hidden === 'boolean', 'Invalid sheet visibility.');
@@ -1081,15 +1120,15 @@ function validateSheets(document: WorkbookDocument, addId: (id: DocumentId) => v
     validateDimensions(sheet.columns, limits.columns);
     validateFilter(sheet.filter);
     validateSortState(sheet.sortState);
-    validateConditionalFormats(sheet.conditionalFormats, addId);
-    validateSparklineGroups(sheet.sparklineGroups, addId);
-    validateDataValidations(sheet.dataValidations, addId);
+    validateConditionalFormats(sheet.conditionalFormats, recordId);
+    validateSparklineGroups(sheet.sparklineGroups, recordId);
+    validateDataValidations(sheet.dataValidations, recordId);
     validateComments(sheet.comments);
     validateHyperlinks(sheet.hyperlinks);
-    validateInkStrokes(sheet.inkStrokes, addId);
+    validateInkStrokes(sheet.inkStrokes, recordId);
     validatePageSetup(sheet.pageSetup);
     validateSheetProtection(sheet.protection);
-    validateProtectedRanges(sheet.protectedRanges, addId);
+    validateProtectedRanges(sheet.protectedRanges, recordId);
     if (sheet.defaultRowHeight !== undefined) {
       requireDocument(Number.isFinite(sheet.defaultRowHeight) && sheet.defaultRowHeight >= 4 && sheet.defaultRowHeight <= 4096,
         'Default row height must be between 4 and 4096.');
@@ -1130,6 +1169,7 @@ function validateSheets(document: WorkbookDocument, addId: (id: DocumentId) => v
       requireDocument(!addresses.has(key), 'Duplicate cell coordinate.');
       addresses.add(key);
       addId(cell.id);
+      localIds.push(cell.id);
       if (cell.spillOwner !== undefined) {
         validateId(cell.spillOwner);
       }
@@ -1144,6 +1184,7 @@ function validateSheets(document: WorkbookDocument, addId: (id: DocumentId) => v
       }
       validateCellValue(cell.content);
       if (cell.content.kind === 'formula') {
+        localFormulas++;
         requireDocument(++formulas <= limits.formulas, 'A workbook may contain at most 10,000 formulas.');
         if (cell.content.arrayExtent !== undefined) {
           const ext: CellExtent = {
@@ -1168,6 +1209,7 @@ function validateSheets(document: WorkbookDocument, addId: (id: DocumentId) => v
       if (cell.content.kind === 'python') {
         requireDocument(!blocks.has(cell.content.blockId), 'Duplicate Python block identity.');
         blocks.add(cell.content.blockId);
+        localBlockIds.push(cell.content.blockId);
       }
       const merged = mergeRole(sheet.merges, cell);
       requireDocument(!(merged && cell.content.kind === 'python'),
@@ -1184,6 +1226,15 @@ function validateSheets(document: WorkbookDocument, addId: (id: DocumentId) => v
       for (let other = index + 1; other < cseBoxes.length; other++) {
         requireDocument(!overlaps(cseBoxes[index]!, cseBoxes[other]!), 'CSE array formulas cannot overlap.');
       }
+    }
+    if (Object.isFrozen(sheet)) {
+      validatedSheetCache.set(sheet, {
+        normalizedName,
+        ids: localIds,
+        blockIds: localBlockIds,
+        cellCount: sheet.cells.length,
+        formulaCount: localFormulas,
+      });
     }
   }
 }
@@ -2236,21 +2287,72 @@ function validateWorkbookTheme(theme: WorkbookTheme | undefined): void {
   void isThemeColorSlot;
 }
 
+function validateSlicers(document: WorkbookDocument, addId: (id: DocumentId) => void): void {
+  const slicers = document.slicers;
+  if (slicers === undefined) return;
+  requireDocument(Array.isArray(slicers), 'Workbook slicers must be an array.');
+  const sheetIds = new Set(document.sheets.map(s => s.id));
+  for (const s of slicers) {
+    requireDocument(s && typeof s === 'object', 'Invalid slicer.');
+    addId(s.id);
+    requireDocument(typeof s.name === 'string' && s.name.trim().length > 0 && s.name.length <= 255, 'Invalid slicer name.');
+    requireDocument(typeof s.caption === 'string' && s.caption.length <= 255, 'Invalid slicer caption.');
+    requireDocument(sheetIds.has(s.sheetId), 'Slicer refers to a missing sheet.');
+    requireDocument(typeof s.fieldName === 'string' && s.fieldName.trim().length > 0, 'Invalid slicer fieldName.');
+    requireDocument(Array.isArray(s.pivotIds), 'Slicer pivotIds must be an array.');
+    requireDocument(isValidSlicerStyle(s.style), 'Invalid slicer style.');
+    requireDocument(Number.isInteger(s.columns) && s.columns >= 1 && s.columns <= 8, 'Invalid slicer columns.');
+    requireDocument(
+      s.anchor && Number.isInteger(s.anchor.row) && s.anchor.row >= 1 &&
+      Number.isInteger(s.anchor.column) && s.anchor.column >= 1 &&
+      Number.isFinite(s.anchor.width) && s.anchor.width > 0 &&
+      Number.isFinite(s.anchor.height) && s.anchor.height > 0,
+      'Invalid slicer anchor.',
+    );
+    requireDocument(s.showHeader === undefined || typeof s.showHeader === 'boolean', 'Invalid slicer showHeader.');
+    requireDocument(s.sortOrder === undefined || s.sortOrder === 'asc' || s.sortOrder === 'desc', 'Invalid slicer sortOrder.');
+    requireDocument(s.buttonHeight === undefined || (Number.isFinite(s.buttonHeight) && s.buttonHeight >= 16 && s.buttonHeight <= 120), 'Invalid slicer buttonHeight.');
+  }
+}
+
+const validatedSheetsArrayCache = new WeakMap<readonly SheetDocument[], ReadonlySet<DocumentId>>();
+
 export function validateWorkbook(document: WorkbookDocument): void {
   requireDocument(document?.formatVersion === 1 && document.dateSystem === '1900', 'Unsupported document version or date system.');
   requireDocument(Array.isArray(document.sheets) && inRange(document.sheets.length, 1, limits.sheets),
     `A workbook requires 1 to ${limits.sheets} sheets.`);
+  const cachedSheetIds = Object.isFrozen(document.sheets) ? validatedSheetsArrayCache.get(document.sheets) : undefined;
   const ids = new Set<DocumentId>();
   function addId(id: DocumentId): void {
     validateId(id);
+    requireDocument(!ids.has(id) && !(cachedSheetIds && cachedSheetIds.has(id)),
+      'Workbook, sheet, cell and name identities must be unique.');
+    ids.add(id);
+  }
+  function addKnownId(id: DocumentId): void {
     requireDocument(!ids.has(id), 'Workbook, sheet, cell and name identities must be unique.');
     ids.add(id);
   }
   addId(document.id);
   requireDocument(document.sheets.some(sheet => !sheet.hidden), 'A workbook must retain at least one visible worksheet.');
-  validateSheets(document, addId);
+  if (!cachedSheetIds) {
+    const sheetIdsOnly = new Set<DocumentId>();
+    const addSheetId = (id: DocumentId): void => {
+      addId(id);
+      sheetIdsOnly.add(id);
+    };
+    const addKnownSheetId = (id: DocumentId): void => {
+      addKnownId(id);
+      sheetIdsOnly.add(id);
+    };
+    validateSheets(document, addSheetId, addKnownSheetId);
+    if (Object.isFrozen(document.sheets) && document.sheets.every(sheet => Object.isFrozen(sheet))) {
+      validatedSheetsArrayCache.set(document.sheets, sheetIdsOnly);
+    }
+  }
   validateNames(document, addId);
   validatePivots(document, addId);
+  validateSlicers(document, addId);
   validateCharts(document, addId);
   validateMediaAndDrawings(document, addId);
   validateWorkbookProtection(document.protection);

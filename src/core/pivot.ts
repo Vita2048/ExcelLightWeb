@@ -52,6 +52,43 @@ export type PivotSource =
   | { readonly kind: 'range'; readonly area: PivotSourceArea }
   | { readonly kind: 'table'; readonly tableId: DocumentId };
 
+export type PivotLabelFilterOp =
+  | 'equals' | 'notEquals'
+  | 'beginsWith' | 'notBeginsWith'
+  | 'endsWith' | 'notEndsWith'
+  | 'contains' | 'notContains'
+  | 'greaterThan' | 'greaterThanOrEqual'
+  | 'lessThan' | 'lessThanOrEqual'
+  | 'between' | 'notBetween';
+
+export interface PivotLabelFilter {
+  readonly op: PivotLabelFilterOp;
+  readonly value: string;
+  readonly value2?: string;
+}
+
+export type PivotValueFilterOp =
+  | 'equals' | 'notEquals'
+  | 'greaterThan' | 'greaterThanOrEqual'
+  | 'lessThan' | 'lessThanOrEqual'
+  | 'between' | 'notBetween';
+
+export type PivotValueFilter =
+  | {
+    readonly kind: 'comparison';
+    readonly op: PivotValueFilterOp;
+    readonly valueFieldId: DocumentId;
+    readonly value: number;
+    readonly value2?: number;
+  }
+  | {
+    readonly kind: 'topN';
+    readonly direction: 'top' | 'bottom';
+    readonly count: number;
+    readonly mode: 'items' | 'percent' | 'sum';
+    readonly valueFieldId: DocumentId;
+  };
+
 export interface PivotAxisField {
   readonly fieldName: string;
   readonly subtotal?: 'automatic' | 'none';
@@ -59,6 +96,8 @@ export interface PivotAxisField {
   readonly hiddenItems?: readonly string[];
   readonly itemOrder?: readonly string[];
   readonly numberFormat?: string;
+  readonly labelFilter?: PivotLabelFilter;
+  readonly valueFilter?: PivotValueFilter;
 }
 
 export interface PivotValueField {
@@ -78,6 +117,22 @@ export interface PivotFilterField {
   readonly multiSelect?: boolean;
 }
 
+export interface PivotCalculatedField {
+  readonly name: string;
+  readonly formula: string;
+}
+
+export type PivotGroupBy = 'years' | 'quarters' | 'months' | 'days' | 'hours' | 'minutes' | 'seconds' | 'range';
+
+export interface PivotFieldGroup {
+  readonly name: string;
+  readonly baseField: string;
+  readonly groupBy: PivotGroupBy;
+  readonly start?: number;
+  readonly end?: number;
+  readonly step?: number;
+}
+
 export interface PivotTableDocument {
   readonly id: DocumentId;
   readonly name: string;
@@ -88,6 +143,8 @@ export interface PivotTableDocument {
   readonly columns: readonly PivotAxisField[];
   readonly rows: readonly PivotAxisField[];
   readonly values: readonly PivotValueField[];
+  readonly calculatedFields?: readonly PivotCalculatedField[];
+  readonly fieldGroups?: readonly PivotFieldGroup[];
   readonly valuesInRows?: boolean;
   readonly valuesPosition?: number | undefined;
   readonly rowHeaderCaption?: string;

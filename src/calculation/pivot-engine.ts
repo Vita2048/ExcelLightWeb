@@ -4,11 +4,15 @@ import {
   defaultPivotValueLabel,
   type PivotAggregation,
   type PivotAxisField,
+  type PivotCalculatedField,
+  type PivotFieldGroup,
+  type PivotLabelFilter,
   type PivotShowValuesAs,
   type PivotSource,
   type PivotSourceArea,
   type PivotTableDocument,
   type PivotValueField,
+  type PivotValueFilter,
 } from '../core/pivot';
 import type {
   CellCache,
@@ -152,6 +156,7 @@ export function formatPivotItemLabel(value: PivotScalar): string {
 const calendarCustomLists: readonly (readonly string[])[] = [
   ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'],
   ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'],
+  ['qtr1', 'qtr2', 'qtr3', 'qtr4'],
   ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'],
   ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'],
 ];
@@ -201,9 +206,52 @@ function cellKeyCoord(coord: { readonly row: number; readonly column: number }):
   return (coord.row - 1) * 16_384 + (coord.column - 1);
 }
 
+const monthShortLabels = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
+
+function excelSerialToUtcDate(serial: number): Date {
+  return new Date(Math.round((serial - 25_569) * 86_400_000));
+}
+
+function formatDateSerialShort(serial: number): string {
+  const dt = excelSerialToUtcDate(serial);
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const yyyy = dt.getUTCFullYear();
+  return `${dd}-${mm}-${yyyy}`;
+}
+
+function computeGroupedValue(raw: PivotScalar, group: PivotFieldGroup): PivotScalar {
+  if (raw === null || raw === '') return null;
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return raw;
+  if (group.groupBy === 'range') {
+    const step = group.step && group.step > 0 ? group.step : 10;
+    const start = group.start ?? 0;
+    if (group.start !== undefined && raw < group.start) return `<${group.start}`;
+    if (group.end !== undefined && raw > group.end) return `>${group.end}`;
+    const bucketIdx = Math.floor((raw - start) / step);
+    const lo = start + bucketIdx * step;
+    const hi = lo + step;
+    const fmtBound = (n: number) => Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100);
+    return `${fmtBound(lo)}-${fmtBound(hi)}`;
+  }
+  if (group.start !== undefined && raw < group.start) return `<${formatDateSerialShort(group.start)}`;
+  if (group.end !== undefined && raw > group.end) return `>${formatDateSerialShort(group.end)}`;
+  const dt = excelSerialToUtcDate(raw);
+  switch (group.groupBy) {
+    case 'years': return String(dt.getUTCFullYear());
+    case 'quarters': return `Qtr${Math.floor(dt.getUTCMonth() / 3) + 1}`;
+    case 'months': return monthShortLabels[dt.getUTCMonth()]!;
+    case 'days': return `${dt.getUTCDate()}-${monthShortLabels[dt.getUTCMonth()]!}`;
+    case 'hours': return String(dt.getUTCHours()).padStart(2, '0');
+    case 'minutes': return `:${String(dt.getUTCMinutes()).padStart(2, '0')}`;
+    case 'seconds': return `:${String(dt.getUTCSeconds()).padStart(2, '0')}`;
+  }
+}
+
 export function extractPivotRecords(
   document: WorkbookDocument,
   source: PivotSource,
+  fieldGroups?: readonly PivotFieldGroup[],
 ): {
   readonly fields: readonly string[];
   readonly records: readonly PivotRecord[];
@@ -264,7 +312,27 @@ export function extractPivotRecords(
       if (colFmt && colFmt !== 'General') fieldFormats[fieldName] = colFmt;
     }
   }
-  return { fields: rawFields, records, fieldFormats };
+  if (!fieldGroups?.length) {
+    return { fields: rawFields, records, fieldFormats };
+  }
+  const fieldsOut = [...rawFields];
+  const existingSet = new Set(fieldsOut.map(f => f.toLowerCase()));
+  for (const group of fieldGroups) {
+    if (!existingSet.has(group.name.toLowerCase())) {
+      fieldsOut.push(group.name);
+      existingSet.add(group.name.toLowerCase());
+    }
+    delete fieldFormats[group.name];
+  }
+  const groupedRecords = records.map(rec => {
+    const nextRec: Record<string, PivotScalar> = { ...rec };
+    for (const group of fieldGroups) {
+      const original = rec[group.baseField] ?? null;
+      nextRec[group.name] = computeGroupedValue(original, group);
+    }
+    return nextRec;
+  });
+  return { fields: fieldsOut, records: groupedRecords, fieldFormats };
 }
 
 type RawValue = { readonly kind: 'blank' } | { readonly kind: 'error'; readonly value: Extract<CellCache, { kind: 'error' }>['value'] } | { readonly kind: 'number'; readonly value: number };
@@ -315,9 +383,382 @@ function aggregateNumbers(values: readonly PivotScalar[], aggregation: PivotAggr
   }
 }
 
-function summarizeBucket(records: readonly PivotRecord[], field: PivotValueField): RawValue {
+function bucketNumericSum(records: readonly PivotRecord[], fieldName: string): number {
+  let sum = 0;
+  for (const r of records) {
+    const v = r[fieldName];
+    if (typeof v === 'number' && Number.isFinite(v)) sum += v;
+  }
+  return sum;
+}
+
+function evaluateCalculatedFieldFormula(
+  formula: string,
+  records: readonly PivotRecord[],
+  fieldNames: readonly string[],
+  calculatedFields: readonly PivotCalculatedField[],
+  visited: ReadonlySet<string> = new Set(),
+): RawValue {
+  const src = formula.trim().replace(/^=/u, '').trim();
+  if (!src) return { kind: 'number', value: 0 };
+
+  const sourceMap = new Map(fieldNames.map(n => [n.toLowerCase(), n]));
+  const calcMap = new Map(calculatedFields.map(cf => [cf.name.toLowerCase(), cf]));
+  const allNames = [...new Set([...fieldNames, ...calculatedFields.map(cf => cf.name)])]
+    .sort((a, b) => b.length - a.length);
+
+  let pos = 0;
+  const skipWs = () => {
+    while (pos < src.length && /\s/u.test(src[pos]!)) pos++;
+  };
+
+  const resolveFieldValue = (rawName: string): RawValue => {
+    const lower = rawName.toLowerCase();
+    const calc = calcMap.get(lower);
+    if (calc) {
+      if (visited.has(lower)) return { kind: 'error', value: '#NAME?' };
+      const nextVisited = new Set(visited);
+      nextVisited.add(lower);
+      return evaluateCalculatedFieldFormula(calc.formula, records, fieldNames, calculatedFields, nextVisited);
+    }
+    const actual = sourceMap.get(lower);
+    if (actual !== undefined) {
+      return { kind: 'number', value: bucketNumericSum(records, actual) };
+    }
+    return { kind: 'error', value: '#NAME?' };
+  };
+
+  const parseComparison = (): RawValue => {
+    let left = parseAdditive();
+    while (true) {
+      skipWs();
+      let op: string | undefined;
+      for (const cand of ['<>', '<=', '>=', '=', '<', '>']) {
+        if (src.startsWith(cand, pos)) { op = cand; pos += cand.length; break; }
+      }
+      if (!op) break;
+      const right = parseAdditive();
+      if (left.kind === 'error') return left;
+      if (right.kind === 'error') return right;
+      const lv = left.kind === 'number' ? left.value : 0;
+      const rv = right.kind === 'number' ? right.value : 0;
+      const matched =
+        op === '=' ? lv === rv :
+        op === '<>' ? lv !== rv :
+        op === '<' ? lv < rv :
+        op === '<=' ? lv <= rv :
+        op === '>' ? lv > rv :
+        lv >= rv;
+      left = { kind: 'number', value: matched ? 1 : 0 };
+    }
+    return left;
+  };
+
+  const parseAdditive = (): RawValue => {
+    let left = parseMultiplicative();
+    while (true) {
+      skipWs();
+      const ch = src[pos];
+      if (ch !== '+' && ch !== '-') break;
+      pos++;
+      const right = parseMultiplicative();
+      if (left.kind === 'error') return left;
+      if (right.kind === 'error') return right;
+      const lv = left.kind === 'number' ? left.value : 0;
+      const rv = right.kind === 'number' ? right.value : 0;
+      left = { kind: 'number', value: ch === '+' ? lv + rv : lv - rv };
+    }
+    return left;
+  };
+
+  const parseMultiplicative = (): RawValue => {
+    let left = parsePower();
+    while (true) {
+      skipWs();
+      const ch = src[pos];
+      if (ch !== '*' && ch !== '/') break;
+      pos++;
+      const right = parsePower();
+      if (left.kind === 'error') return left;
+      if (right.kind === 'error') return right;
+      const lv = left.kind === 'number' ? left.value : 0;
+      const rv = right.kind === 'number' ? right.value : 0;
+      if (ch === '/') {
+        if (rv === 0) return { kind: 'error', value: '#DIV/0!' };
+        left = { kind: 'number', value: lv / rv };
+      } else {
+        left = { kind: 'number', value: lv * rv };
+      }
+    }
+    return left;
+  };
+
+  const parsePower = (): RawValue => {
+    const left = parseUnary();
+    skipWs();
+    if (src[pos] === '^') {
+      pos++;
+      const right = parsePower();
+      if (left.kind === 'error') return left;
+      if (right.kind === 'error') return right;
+      const lv = left.kind === 'number' ? left.value : 0;
+      const rv = right.kind === 'number' ? right.value : 0;
+      const res = lv ** rv;
+      return Number.isFinite(res) ? { kind: 'number', value: res } : { kind: 'error', value: '#NUM!' };
+    }
+    return left;
+  };
+
+  const parseUnary = (): RawValue => {
+    skipWs();
+    const ch = src[pos];
+    if (ch === '+') { pos++; return parseUnary(); }
+    if (ch === '-') {
+      pos++;
+      const inner = parseUnary();
+      if (inner.kind === 'error') return inner;
+      return { kind: 'number', value: inner.kind === 'number' ? -inner.value : 0 };
+    }
+    return parsePrimary();
+  };
+
+  const parsePrimary = (): RawValue => {
+    skipWs();
+    if (pos >= src.length) return { kind: 'error', value: '#VALUE!' };
+    const ch = src[pos]!;
+    if (ch === '(') {
+      pos++;
+      const val = parseComparison();
+      skipWs();
+      if (src[pos] !== ')') return { kind: 'error', value: '#VALUE!' };
+      pos++;
+      return val;
+    }
+    if (ch === '\'') {
+      pos++;
+      let name = '';
+      while (pos < src.length) {
+        if (src[pos] === '\'') {
+          if (src[pos + 1] === '\'') { name += '\''; pos += 2; continue; }
+          pos++;
+          break;
+        }
+        name += src[pos++];
+      }
+      return resolveFieldValue(name);
+    }
+    if (/[0-9.]/u.test(ch)) {
+      const m = /^[0-9]*\.?[0-9]+(?:[eE][+-]?[0-9]+)?/u.exec(src.slice(pos));
+      if (!m) return { kind: 'error', value: '#VALUE!' };
+      pos += m[0].length;
+      const num = Number(m[0]);
+      if (!Number.isFinite(num)) return { kind: 'error', value: '#NUM!' };
+      return { kind: 'number', value: num };
+    }
+    // Check function call: IDENT(...)
+    const fnMatch = /^([A-Za-z_][A-Za-z0-9_.]*)\s*\(/u.exec(src.slice(pos));
+    if (fnMatch) {
+      const fnName = fnMatch[1]!.toUpperCase();
+      pos += fnMatch[0].length;
+      const args: RawValue[] = [];
+      skipWs();
+      if (src[pos] !== ')') {
+        while (true) {
+          args.push(parseComparison());
+          skipWs();
+          if (src[pos] === ',') { pos++; continue; }
+          break;
+        }
+      }
+      if (src[pos] !== ')') return { kind: 'error', value: '#VALUE!' };
+      pos++;
+      return applyCalcFunc(fnName, args);
+    }
+    // Try longest-prefix match against known field names (handles unquoted spaces/symbols like Profit% or Total Price)
+    const sliceLower = src.slice(pos).toLowerCase();
+    for (const candidate of allNames) {
+      const cl = candidate.toLowerCase();
+      if (sliceLower.startsWith(cl)) {
+        const nextChar = src[pos + candidate.length];
+        if (nextChar === undefined || /[\s+\-*/^(),=<>]/u.test(nextChar)) {
+          pos += candidate.length;
+          return resolveFieldValue(candidate);
+        }
+      }
+    }
+    // Unknown identifier
+    const idMatch = /^[A-Za-z_][A-Za-z0-9_.%]*/u.exec(src.slice(pos));
+    if (idMatch) {
+      pos += idMatch[0].length;
+      return { kind: 'error', value: '#NAME?' };
+    }
+    return { kind: 'error', value: '#VALUE!' };
+  };
+
+  const applyCalcFunc = (name: string, args: readonly RawValue[]): RawValue => {
+    if (name === 'IF') {
+      const cond = args[0];
+      if (!cond) return { kind: 'error', value: '#VALUE!' };
+      if (cond.kind === 'error') return cond;
+      const truthy = cond.kind === 'number' && cond.value !== 0;
+      return truthy ? (args[1] ?? { kind: 'number', value: 0 }) : (args[2] ?? { kind: 'number', value: 0 });
+    }
+    if (name === 'IFERROR') {
+      const first = args[0];
+      if (!first) return { kind: 'error', value: '#VALUE!' };
+      return first.kind === 'error' ? (args[1] ?? { kind: 'number', value: 0 }) : first;
+    }
+    const nums: number[] = [];
+    for (const a of args) {
+      if (a.kind === 'error') return a;
+      nums.push(a.kind === 'number' ? a.value : 0);
+    }
+    switch (name) {
+      case 'ABS': return { kind: 'number', value: Math.abs(nums[0] ?? 0) };
+      case 'INT': return { kind: 'number', value: Math.floor(nums[0] ?? 0) };
+      case 'SQRT': {
+        const x = nums[0] ?? 0;
+        return x < 0 ? { kind: 'error', value: '#NUM!' } : { kind: 'number', value: Math.sqrt(x) };
+      }
+      case 'ROUND': {
+        const x = nums[0] ?? 0;
+        const d = Math.trunc(nums[1] ?? 0);
+        const f = 10 ** d;
+        return { kind: 'number', value: Math.round(x * f) / f };
+      }
+      case 'MOD': {
+        const a = nums[0] ?? 0;
+        const b = nums[1] ?? 0;
+        return b === 0 ? { kind: 'error', value: '#DIV/0!' } : { kind: 'number', value: a - b * Math.floor(a / b) };
+      }
+      case 'SUM': return { kind: 'number', value: nums.reduce((acc, v) => acc + v, 0) };
+      case 'AVERAGE': return nums.length === 0 ? { kind: 'error', value: '#DIV/0!' } : { kind: 'number', value: nums.reduce((acc, v) => acc + v, 0) / nums.length };
+      case 'MIN': return { kind: 'number', value: nums.length === 0 ? 0 : Math.min(...nums) };
+      case 'MAX': return { kind: 'number', value: nums.length === 0 ? 0 : Math.max(...nums) };
+      default: return { kind: 'error', value: '#NAME?' };
+    }
+  };
+
+  const result = parseComparison();
+  skipWs();
+  if (pos !== src.length) return { kind: 'error', value: '#VALUE!' };
+  return result;
+}
+
+function summarizeBucket(
+  records: readonly PivotRecord[],
+  field: PivotValueField,
+  fieldNames?: readonly string[],
+  calculatedFields?: readonly PivotCalculatedField[],
+): RawValue {
   if (records.length === 0) return { kind: 'blank' };
+  if (calculatedFields?.length && fieldNames) {
+    const lower = field.fieldName.toLowerCase();
+    const calc = calculatedFields.find(cf => cf.name.toLowerCase() === lower);
+    if (calc) {
+      return evaluateCalculatedFieldFormula(calc.formula, records, fieldNames, calculatedFields, new Set([lower]));
+    }
+  }
   return aggregateNumbers(records.map(r => r[field.fieldName] ?? null), field.aggregation);
+}
+
+function matchesLabelFilter(item: ItemEntry, filter: PivotLabelFilter, useCustomLists: boolean, customSortLists?: readonly (readonly string[])[]): boolean {
+  const label = item.label.toLowerCase();
+  const v1 = filter.value.toLowerCase();
+  switch (filter.op) {
+    case 'equals': return label === v1;
+    case 'notEquals': return label !== v1;
+    case 'beginsWith': return label.startsWith(v1);
+    case 'notBeginsWith': return !label.startsWith(v1);
+    case 'endsWith': return label.endsWith(v1);
+    case 'notEndsWith': return !label.endsWith(v1);
+    case 'contains': return label.includes(v1);
+    case 'notContains': return !label.includes(v1);
+    case 'greaterThan': return compareScalars(item.raw, filter.value, useCustomLists, customSortLists) > 0;
+    case 'greaterThanOrEqual': return compareScalars(item.raw, filter.value, useCustomLists, customSortLists) >= 0;
+    case 'lessThan': return compareScalars(item.raw, filter.value, useCustomLists, customSortLists) < 0;
+    case 'lessThanOrEqual': return compareScalars(item.raw, filter.value, useCustomLists, customSortLists) <= 0;
+    case 'between': {
+      const hi = filter.value2 ?? filter.value;
+      return compareScalars(item.raw, filter.value, useCustomLists, customSortLists) >= 0 &&
+        compareScalars(item.raw, hi, useCustomLists, customSortLists) <= 0;
+    }
+    case 'notBetween': {
+      const hi = filter.value2 ?? filter.value;
+      return compareScalars(item.raw, filter.value, useCustomLists, customSortLists) < 0 ||
+        compareScalars(item.raw, hi, useCustomLists, customSortLists) > 0;
+    }
+  }
+}
+
+function applyValueFilter<T extends { readonly item: ItemEntry; readonly records: PivotRecord[] }>(
+  entries: T[],
+  filter: PivotValueFilter,
+  values: readonly PivotValueField[],
+  sourceFieldNames?: readonly string[],
+  calculatedFields?: readonly PivotCalculatedField[],
+): T[] {
+  const vf = values.find(v => v.id === filter.valueFieldId) ?? values[0];
+  if (!vf) return entries;
+  if (filter.kind === 'comparison') {
+    return entries.filter(entry => {
+      const rv = summarizeBucket(entry.records, vf, sourceFieldNames, calculatedFields);
+      if (rv.kind !== 'number') return false;
+      const num = rv.value;
+      switch (filter.op) {
+        case 'equals': return num === filter.value;
+        case 'notEquals': return num !== filter.value;
+        case 'greaterThan': return num > filter.value;
+        case 'greaterThanOrEqual': return num >= filter.value;
+        case 'lessThan': return num < filter.value;
+        case 'lessThanOrEqual': return num <= filter.value;
+        case 'between': {
+          const lo = Math.min(filter.value, filter.value2 ?? filter.value);
+          const hi = Math.max(filter.value, filter.value2 ?? filter.value);
+          return num >= lo && num <= hi;
+        }
+        case 'notBetween': {
+          const lo = Math.min(filter.value, filter.value2 ?? filter.value);
+          const hi = Math.max(filter.value, filter.value2 ?? filter.value);
+          return num < lo || num > hi;
+        }
+      }
+    });
+  }
+  const scored: { entry: T; value: number }[] = [];
+  for (const entry of entries) {
+    const rv = summarizeBucket(entry.records, vf, sourceFieldNames, calculatedFields);
+    if (rv.kind === 'number') scored.push({ entry, value: rv.value });
+  }
+  scored.sort((a, b) => filter.direction === 'top' ? (b.value - a.value) : (a.value - b.value));
+  const keep = new Set<T>();
+  if (filter.mode === 'items') {
+    const count = Math.max(0, Math.floor(filter.count));
+    if (count > 0 && scored.length > 0) {
+      const threshold = scored[Math.min(count, scored.length) - 1]!.value;
+      for (const s of scored) {
+        if (keep.size < count || s.value === threshold) keep.add(s.entry);
+      }
+    }
+  } else if (filter.mode === 'percent') {
+    const totalAbs = scored.reduce((acc, s) => acc + Math.abs(s.value), 0);
+    const target = (Math.max(0, filter.count) / 100) * totalAbs;
+    let running = 0;
+    for (const s of scored) {
+      if (keep.size > 0 && running >= target) break;
+      keep.add(s.entry);
+      running += Math.abs(s.value);
+    }
+  } else {
+    const target = Math.max(0, filter.count);
+    let running = 0;
+    for (const s of scored) {
+      if (keep.size > 0 && running >= target) break;
+      keep.add(s.entry);
+      running += Math.abs(s.value);
+    }
+  }
+  return entries.filter(e => keep.has(e));
 }
 
 function buildAxisTree(
@@ -329,6 +770,8 @@ function buildAxisTree(
   parentKey = '',
   useCustomLists = true,
   customSortLists?: readonly (readonly string[])[],
+  sourceFieldNames?: readonly string[],
+  calculatedFields?: readonly PivotCalculatedField[],
 ): readonly AxisNode[] {
   if (level >= fields.length) return [];
   const field = fields[level]!;
@@ -373,12 +816,19 @@ function buildAxisTree(
   const orderMap = !field.sort && field.itemOrder?.length
     ? new Map(field.itemOrder.map((label, idx) => [label.toLowerCase(), idx]))
     : undefined;
-  const entries = [...groups.values()];
+  let entries = [...groups.values()];
+  if (field.labelFilter) {
+    const lf = field.labelFilter;
+    entries = entries.filter(e => matchesLabelFilter(e.item, lf, useCustomLists, customSortLists));
+  }
+  if (field.valueFilter) {
+    entries = applyValueFilter(entries, field.valueFilter, values, sourceFieldNames, calculatedFields);
+  }
   entries.sort((left, right) => {
     if (field.sort) {
       if (sortField) {
-        const lv = summarizeBucket(scopeRecords(left.records), sortField);
-        const rv = summarizeBucket(scopeRecords(right.records), sortField);
+        const lv = summarizeBucket(scopeRecords(left.records), sortField, sourceFieldNames, calculatedFields);
+        const rv = summarizeBucket(scopeRecords(right.records), sortField, sourceFieldNames, calculatedFields);
         if (lv.kind !== 'number' && rv.kind !== 'number') {
           const tie = compareScalars(left.item.raw, right.item.raw, useCustomLists, customSortLists);
           return field.sort.direction === 'desc' ? -tie : tie;
@@ -410,7 +860,7 @@ function buildAxisTree(
       key,
       parentKey,
       records: groupRecords,
-      children: buildAxisTree(groupRecords, fields, values, fieldFormats, level + 1, key, useCustomLists, customSortLists),
+      children: buildAxisTree(groupRecords, fields, values, fieldFormats, level + 1, key, useCustomLists, customSortLists, sourceFieldNames, calculatedFields),
       subtotal: field.subtotal ?? 'automatic',
     };
   });
@@ -786,12 +1236,21 @@ function evaluatePivotInternal(
   pivot: PivotTableDocument,
   evalOptions?: PivotEvaluationOptions,
 ): InternalPivotResult {
-  const { fields, records: allRecords, fieldFormats } = extractPivotRecords(document, pivot.source);
-  const filteredRecords = allRecords.filter(record => pivot.filters.every(filter => {
-    if (!filter.hiddenItems?.length) return true;
-    const target = formatPivotItemLabel(record[filter.fieldName] ?? null).toLowerCase();
-    return !filter.hiddenItems.some(h => h.toLowerCase() === target);
-  }));
+  const { fields, records: allRecords, fieldFormats } = extractPivotRecords(document, pivot.source, pivot.fieldGroups);
+  const connectedSlicers = (document.slicers ?? []).filter(
+    s => s.pivotIds.includes(pivot.id) && s.selectedItems && s.selectedItems.length > 0,
+  );
+  const filteredRecords = allRecords.filter(record =>
+    pivot.filters.every(filter => {
+      if (!filter.hiddenItems?.length) return true;
+      const target = formatPivotItemLabel(record[filter.fieldName] ?? null).toLowerCase();
+      return !filter.hiddenItems.some(h => h.toLowerCase() === target);
+    }) &&
+    connectedSlicers.every(slicer => {
+      const target = formatPivotItemLabel(record[slicer.fieldName] ?? null).toLowerCase();
+      return slicer.selectedItems!.some(item => item.toLowerCase() === target);
+    }),
+  );
 
   const collapsed = new Set((pivot.collapsedKeys ?? []).map(k => k.toLowerCase()));
   const valuesInRows = Boolean(pivot.valuesInRows);
@@ -941,10 +1400,10 @@ function evaluatePivotInternal(
 
   const rowTree = (pivot.values.length === 0 && !showEmptyLabels)
     ? []
-    : buildAxisTree(visibleRecords, pivot.rows, pivot.values, fieldFormats, 0, '', useCustomLists, evalOptions?.customSortLists);
+    : buildAxisTree(visibleRecords, pivot.rows, pivot.values, fieldFormats, 0, '', useCustomLists, evalOptions?.customSortLists, fields, pivot.calculatedFields);
   const colTree = (pivot.values.length === 0 && !showEmptyLabels)
     ? []
-    : buildAxisTree(visibleRecords, pivot.columns, pivot.values, fieldFormats, 0, '', useCustomLists, evalOptions?.customSortLists);
+    : buildAxisTree(visibleRecords, pivot.columns, pivot.values, fieldFormats, 0, '', useCustomLists, evalOptions?.customSortLists, fields, pivot.calculatedFields);
 
   const baseRowLines = pivot.rows.length > 0
     ? flattenAxis(rowTree, pivot.rows, pivot.subtotals, collapsed, repeatLabels, pivot.reportLayout)
@@ -1002,7 +1461,7 @@ function evaluatePivotInternal(
       const valueIndex = valuesInRows ? rLine.valueIndex : cLine.valueIndex;
       const valueField = pivot.values[valueIndex];
       if (!valueField) return { kind: 'blank' };
-      return summarizeBucket(bucket, valueField);
+      return summarizeBucket(bucket, valueField, fields, pivot.calculatedFields);
     }),
   );
 
@@ -1642,7 +2101,7 @@ export function computePivotOverlays(
             column: pivot.target.column,
             kind: 'rowLabel',
             fieldNames: pivot.rows.map(r => r.fieldName),
-            active: pivot.rows.some(r => Boolean(r.hiddenItems?.length)),
+            active: pivot.rows.some(r => Boolean(r.hiddenItems?.length || r.labelFilter || r.valueFilter)),
             ...(primary.sort && { sort: primary.sort.direction }),
             label: pivot.rowHeaderCaption?.trim() || 'Row Labels',
           });
@@ -1654,7 +2113,7 @@ export function computePivotOverlays(
               column: pivot.target.column + i,
               kind: 'rowLabel',
               fieldNames: [rf.fieldName],
-              active: Boolean(rf.hiddenItems?.length),
+              active: Boolean(rf.hiddenItems?.length || rf.labelFilter || rf.valueFilter),
               ...(rf.sort && { sort: rf.sort.direction }),
               label: rf.fieldName,
             });
@@ -1669,7 +2128,7 @@ export function computePivotOverlays(
           column: pivot.target.column + internal.dataStartCol,
           kind: 'colLabel',
           fieldNames: pivot.columns.map(c => c.fieldName),
-          active: pivot.columns.some(c => Boolean(c.hiddenItems?.length)),
+          active: pivot.columns.some(c => Boolean(c.hiddenItems?.length || c.labelFilter || c.valueFilter)),
           ...(primary.sort && { sort: primary.sort.direction }),
           label: pivot.colHeaderCaption?.trim() || 'Column Labels',
         });
@@ -1762,7 +2221,7 @@ export function collectFieldCollapsibleKeys(
 ): readonly string[] {
   const fieldIndex = pivot.rows.findIndex(rf => rf.fieldName === fieldName);
   if (fieldIndex < 0 || fieldIndex >= pivot.rows.length - 1) return [];
-  const { records: allRecords, fieldFormats } = extractPivotRecords(document, pivot.source);
+  const { records: allRecords, fieldFormats } = extractPivotRecords(document, pivot.source, pivot.fieldGroups);
   const visibleRecords = allRecords.filter(record =>
     pivot.filters.every(filter => !filter.hiddenItems?.length || !filter.hiddenItems.includes(formatPivotItemLabel(record[filter.fieldName] ?? null))) &&
     pivot.rows.every(rf => !rf.hiddenItems?.length || !rf.hiddenItems.includes(formatPivotItemLabel(record[rf.fieldName] ?? null))) &&

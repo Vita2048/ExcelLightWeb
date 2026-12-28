@@ -8,7 +8,7 @@ import type {
   PivotValueField,
 } from '../../core/pivot';
 
-type SubmenuId = 'sort' | 'summarize' | 'showAs';
+type SubmenuId = 'sort' | 'filter' | 'summarize' | 'showAs';
 type MenuIconId =
   | 'copy'
   | 'formatCells'
@@ -111,6 +111,10 @@ export interface PivotContextMenuProps {
   readonly onRefresh: () => void;
   readonly onSort: (direction: 'asc' | 'desc') => void;
   readonly onMoreSortOptions: () => void;
+  readonly onOpenAxisFilter?: (mode: 'topN' | 'value' | 'label') => void;
+  readonly onClearAxisFilter?: () => void;
+  readonly onOpenGroup?: () => void;
+  readonly onUngroup?: () => void;
   readonly onRemoveField: () => void;
   readonly onSummarizeBy: (aggregation: PivotAggregation) => void;
   readonly onShowValuesAs: (mode: PivotShowValuesAs) => void;
@@ -164,6 +168,10 @@ export function PivotContextMenu({
   onRefresh,
   onSort,
   onMoreSortOptions,
+  onOpenAxisFilter,
+  onClearAxisFilter,
+  onOpenGroup,
+  onUngroup,
   onRemoveField,
   onSummarizeBy,
   onShowValuesAs,
@@ -307,6 +315,37 @@ export function PivotContextMenu({
           <span>Sort</span>
           <span className="context-menu-arrow-slot" aria-hidden="true">▸</span>
         </button>
+        {activeField?.axisField && (activeField.area === 'rows' || activeField.area === 'columns') && onOpenAxisFilter && (
+          <button
+            type="button"
+            role="menuitem"
+            data-pivot-submenu="filter"
+            className="context-menu-submenu-item"
+            aria-haspopup="menu"
+            aria-expanded={openSubmenu?.id === 'filter'}
+            onMouseEnter={e => openSub('filter', e.currentTarget)}
+            onClick={e => openSub('filter', e.currentTarget)}
+          >
+            <MenuIcon />
+            <span>Filter</span>
+            <span className="context-menu-arrow-slot" aria-hidden="true">▸</span>
+          </button>
+        )}
+        {activeField?.axisField && (activeField.area === 'rows' || activeField.area === 'columns') && onOpenGroup && (
+          <>
+            <button type="button" role="menuitem" onClick={runAction(onOpenGroup)}><MenuIcon />Group...</button>
+            {onUngroup && (
+              <button
+                type="button"
+                role="menuitem"
+                disabled={!(pivot.fieldGroups ?? []).some(fg => fg.baseField === activeField.fieldName || fg.name === activeField.fieldName)}
+                onClick={runAction(onUngroup)}
+              >
+                <MenuIcon />Ungroup
+              </button>
+            )}
+          </>
+        )}
         {removeLabel && (
           <>
             <hr className="name-manager-filter-divider" />
@@ -384,9 +423,11 @@ export function PivotContextMenu({
           aria-label={
             openSubmenu.id === 'sort'
               ? 'Sort'
-              : openSubmenu.id === 'summarize'
-                ? 'Summarize Values By'
-                : 'Show Values As'
+              : openSubmenu.id === 'filter'
+                ? 'Filter'
+                : openSubmenu.id === 'summarize'
+                  ? 'Summarize Values By'
+                  : 'Show Values As'
           }
           style={{ position: 'fixed', left: subPos.left, top: subPos.top, zIndex: 46 }}
           onKeyDown={handleSubKeyDown}
@@ -397,6 +438,26 @@ export function PivotContextMenu({
               <button type="button" role="menuitem" onClick={runAction(() => onSort('desc'))}><MenuIcon icon="sortDesc" />{sortDescLabel}</button>
               <hr className="name-manager-filter-divider" />
               <button type="button" role="menuitem" onClick={runAction(onMoreSortOptions)}><MenuIcon />More Sort Options...</button>
+            </>
+          )}
+          {openSubmenu.id === 'filter' && activeField?.axisField && onOpenAxisFilter && (
+            <>
+              <button type="button" role="menuitem" onClick={runAction(() => onOpenAxisFilter('label'))}>Label Filters...</button>
+              <button type="button" role="menuitem" disabled={pivot.values.length === 0} onClick={runAction(() => onOpenAxisFilter('value'))}>Value Filters...</button>
+              <button type="button" role="menuitem" disabled={pivot.values.length === 0} onClick={runAction(() => onOpenAxisFilter('topN'))}>Top 10...</button>
+              {onClearAxisFilter && (
+                <>
+                  <hr className="name-manager-filter-divider" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={!activeField.axisField.hiddenItems?.length && !activeField.axisField.labelFilter && !activeField.axisField.valueFilter}
+                    onClick={runAction(onClearAxisFilter)}
+                  >
+                    Clear Filter From &quot;{activeField.fieldName}&quot;
+                  </button>
+                </>
+              )}
             </>
           )}
           {openSubmenu.id === 'summarize' && activeValueField && (

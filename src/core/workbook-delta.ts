@@ -36,6 +36,7 @@ export function sameAuthoredWorkbook(left: WorkbookDocument, right: WorkbookDocu
   if (left === right) return true;
   if (left.id !== right.id || left.formatVersion !== right.formatVersion || left.dateSystem !== right.dateSystem ||
       !equalDto(left.names, right.names) || !equalDto(left.pivots ?? [], right.pivots ?? []) ||
+      !equalDto(left.slicers ?? [], right.slicers ?? []) ||
       !equalDto(left.charts ?? [], right.charts ?? []) ||
       !equalDto(left.media ?? [], right.media ?? []) ||
       !equalDto(left.drawings ?? [], right.drawings ?? []) ||
@@ -106,9 +107,32 @@ export interface SheetPatch {
   readonly beforeOther?: unknown;
   readonly afterOther?: unknown;
 }
+type WorkbookMetaKey =
+  | 'names' | 'pivots' | 'slicers' | 'charts' | 'media' | 'drawings'
+  | 'protection' | 'theme' | 'customTableStyles' | 'customCellStyles'
+  | 'defaultTableStyle' | 'defaultShapeStyle' | 'defaultFontFamily' | 'defaultFontSize';
+
+const workbookMetaKeys: readonly WorkbookMetaKey[] = [
+  'names', 'pivots', 'slicers', 'charts', 'media', 'drawings',
+  'protection', 'theme', 'customTableStyles', 'customCellStyles',
+  'defaultTableStyle', 'defaultShapeStyle', 'defaultFontFamily', 'defaultFontSize',
+];
+
+export interface WorkbookMetaChange {
+  readonly key: WorkbookMetaKey;
+  readonly before?: unknown;
+  readonly after?: unknown;
+}
+
 export type WorkbookDelta =
   | { readonly kind: 'cells'; readonly changes: readonly CellChange[] }
   | { readonly kind: 'sheets'; readonly patches: readonly SheetPatch[] }
+  | {
+      readonly kind: 'workbook';
+      readonly meta: readonly WorkbookMetaChange[];
+      readonly patches: readonly SheetPatch[];
+      readonly changes: readonly CellChange[];
+    }
   | { readonly kind: 'structure'; readonly before: WorkbookDocument; readonly after: WorkbookDocument };
 
 function dimensionChanges(before: readonly AxisDimension[], after: readonly AxisDimension[]): DimensionChange[] {
@@ -237,11 +261,46 @@ export function applyCellChanges(document: WorkbookDocument, changes: readonly C
 export function applyDelta(document: WorkbookDocument, delta: WorkbookDelta): WorkbookDocument {
   if (delta.kind === 'structure') return delta.after;
   if (delta.kind === 'sheets') return applySheetPatches(document, delta.patches, true);
+  if (delta.kind === 'workbook') {
+    const withPatches = delta.patches.length > 0 ? applySheetPatches(document, delta.patches, true) : document;
+    const withCells = delta.changes.length > 0 ? applyCellChanges(withPatches, delta.changes) : withPatches;
+    const next = { ...withCells } as Record<string, unknown>;
+    for (const entry of delta.meta) {
+      if (entry.after === undefined) delete next[entry.key];
+      else next[entry.key] = entry.after;
+    }
+    return ownDto(next as unknown as WorkbookDocument);
+  }
   return applyCellChanges(document, delta.changes);
 }
 
 export function invertDelta(delta: WorkbookDelta): WorkbookDelta {
   if (delta.kind === 'structure') return ownDto({ kind: 'structure', before: delta.after, after: delta.before });
+  if (delta.kind === 'workbook') {
+    return ownDto({
+      kind: 'workbook',
+      meta: delta.meta.map(({ key, before, after }) => ({
+        key,
+        ...(after !== undefined ? { before: after } : {}),
+        ...(before !== undefined ? { after: before } : {}),
+      })),
+      patches: delta.patches.map(patch => ({
+        sheetId: patch.sheetId,
+        rows: patch.rows.map(({ index, before, after }) => ({
+          index, ...(after && { before: after }), ...(before && { after: before }),
+        })),
+        columns: patch.columns.map(({ index, before, after }) => ({
+          index, ...(after && { before: after }), ...(before && { after: before }),
+        })),
+        ...(patch.afterOther !== undefined && { beforeOther: patch.afterOther }),
+        ...(patch.beforeOther !== undefined && { afterOther: patch.beforeOther }),
+      })),
+      changes: delta.changes.map(({ target, before, after, beforeIndex, afterIndex }) => ({
+        target, ...(after && { before: after }), ...(afterIndex !== undefined && { beforeIndex: afterIndex }),
+        ...(before && { after: before }), ...(beforeIndex !== undefined && { afterIndex: beforeIndex }),
+      })),
+    });
+  }
   if (delta.kind === 'sheets') {
     return ownDto({
       kind: 'sheets',
@@ -268,8 +327,85 @@ export function invertDelta(delta: WorkbookDelta): WorkbookDelta {
 }
 
 export function diffWorkbook(before: WorkbookDocument, after: WorkbookDocument): WorkbookDelta {
+  if (before.id === after.id && before.dateSystem === after.dateSystem && before.formatVersion === after.formatVersion &&
+      before.sheets.length === after.sheets.length &&
+      before.sheets.every((s, i) => s.id === after.sheets[i]!.id)) {
+    const meta: WorkbookMetaChange[] = [];
+    for (const key of workbookMetaKeys) {
+      const bVal = before[key];
+      const aVal = after[key];
+      if (!equalDto(bVal, aVal)) {
+        meta.push({
+          key,
+          ...(bVal !== undefined ? { before: bVal } : {}),
+          ...(aVal !== undefined ? { after: aVal } : {}),
+        });
+      }
+    }
+    if (meta.length > 0) {
+      const patches: SheetPatch[] = [];
+      for (let i = 0; i < before.sheets.length; i++) {
+        const sheet = before.sheets[i]!;
+        const other = after.sheets[i]!;
+        if (sheet === other) continue;
+        const beforeOther = otherSheetState(sheet);
+        const afterOther = otherSheetState(other);
+        const rows = dimensionChanges(sheet.rows, other.rows);
+        const columns = dimensionChanges(sheet.columns, other.columns);
+        const otherChanged = !equalDto(beforeOther, afterOther);
+        if (rows.length === 0 && columns.length === 0 && !otherChanged) continue;
+        patches.push({
+          sheetId: sheet.id, rows, columns,
+          ...(otherChanged && { beforeOther, afterOther }),
+        });
+      }
+      const changes: CellChange[] = [];
+      before.sheets.forEach((sheet, i) => {
+        const other = after.sheets[i]!;
+        if (sheet.cells === other.cells) return;
+        const nextIndexes = new Map(other.cells.map((cell, index) => [cellKey(cell), index]));
+        const oldKeys = new Set<number>();
+        let previous = -1;
+        let reordered = false;
+        const changed = new Set<number>();
+        sheet.cells.forEach((cell, index) => {
+          const key = cellKey(cell);
+          oldKeys.add(key);
+          const afterIndex = nextIndexes.get(key);
+          const next = afterIndex === undefined ? undefined : other.cells[afterIndex]!;
+          if (!equalDto(cell, next)) {
+            changed.add(key);
+            changes.push({
+              target: { sheetId: sheet.id, row: cell.row, column: cell.column },
+              before: cell, beforeIndex: index, ...(next && { after: next, afterIndex: afterIndex! }),
+            });
+          } else {
+            reordered ||= afterIndex! < previous;
+            previous = afterIndex!;
+          }
+        });
+        if (reordered) sheet.cells.forEach((cell, index) => {
+          const key = cellKey(cell);
+          if (changed.has(key)) return;
+          const afterIndex = nextIndexes.get(key)!;
+          changes.push({
+            target: { sheetId: sheet.id, row: cell.row, column: cell.column },
+            before: cell, beforeIndex: index, after: other.cells[afterIndex]!, afterIndex,
+          });
+        });
+        other.cells.forEach((cell, index) => {
+          if (!oldKeys.has(cellKey(cell))) changes.push({
+            target: { sheetId: sheet.id, row: cell.row, column: cell.column }, after: cell, afterIndex: index,
+          });
+        });
+      });
+      return ownDto({ kind: 'workbook', meta, patches, changes });
+    }
+  }
+
   if (before.id !== after.id || before.dateSystem !== after.dateSystem || before.formatVersion !== after.formatVersion ||
       !equalDto(before.names, after.names) || !equalDto(before.pivots ?? [], after.pivots ?? []) ||
+      !equalDto(before.slicers ?? [], after.slicers ?? []) ||
       !equalDto(before.charts ?? [], after.charts ?? []) ||
       !equalDto(before.media ?? [], after.media ?? []) ||
       !equalDto(before.drawings ?? [], after.drawings ?? []) ||
@@ -286,6 +422,7 @@ export function diffWorkbook(before: WorkbookDocument, after: WorkbookDocument):
         !equalDto(exactSheetState(sheet), exactSheetState(after.sheets[i]!)))) {
     if (before.id === after.id && before.dateSystem === after.dateSystem && before.formatVersion === after.formatVersion &&
         equalDto(before.names, after.names) && equalDto(before.pivots ?? [], after.pivots ?? []) &&
+        equalDto(before.slicers ?? [], after.slicers ?? []) &&
         equalDto(before.charts ?? [], after.charts ?? []) &&
         equalDto(before.media ?? [], after.media ?? []) &&
         equalDto(before.drawings ?? [], after.drawings ?? []) &&

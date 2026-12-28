@@ -73,6 +73,8 @@ import type { DrawingAlignAction, DrawingRotateAction } from '../features/drawin
 import type { FormatPictureCategory, FormatPictureSection } from '../features/drawings/FormatPicturePane';
 import type { FormatShapeCategory, FormatShapeSection } from '../features/drawings/FormatShapePane';
 import { ConnectorArrowMarker, DrawingOverlay } from '../features/drawings/DrawingOverlay';
+import { SlicerOverlayItem } from '../features/pivot/SlicerOverlay';
+import type { SlicerAnchor, SlicerDocument } from '../core/slicer';
 import type { FigurePlacement, PythonFigure } from '../core/workbook';
 import {
   ChartOverlay,
@@ -203,6 +205,15 @@ interface WorksheetProps {
   readonly onFigureDelete?: (placementId: string) => void;
   readonly onFigureCancel?: () => void;
   readonly charts?: readonly WorksheetChartItem[];
+  readonly slicers?: readonly SlicerDocument[];
+  readonly selectedSlicerId?: string | undefined;
+  readonly onSelectSlicer?: (slicerId: string | undefined) => void;
+  readonly onSetSlicerSelection?: (slicerId: string, selectedItems: readonly string[] | undefined) => void;
+  readonly onUpdateSlicerAnchor?: (slicerId: string, anchor: SlicerAnchor) => void;
+  readonly onUpdateSlicer?: (slicerId: string, patch: import('../application/slicer-commands').SlicerPatch) => void;
+  readonly onDeleteSlicer?: (slicerId: string) => void;
+  readonly onOpenSlicerReportConnections?: (slicerId: string) => void;
+  readonly onOpenSlicerSettings?: (slicerId: string) => void;
   readonly selectedChartIds?: readonly DocumentId[];
   readonly selectedChartElement?: ChartSelectedElement;
   readonly isMixedSelection?: boolean;
@@ -3301,7 +3312,7 @@ export function Worksheet(props: WorksheetProps) {
           </>;
         })()}
       </div>
-      {((props.charts && props.charts.length > 0) || props.chartRangeHandle || (props.drawings && props.drawings.length > 0) || drawPreview || marqueePreview || (props.inkActiveTool !== undefined && props.inkActiveTool !== 'select') || (props.inkStrokes !== undefined && props.inkStrokes.length > 0)) && (
+      {((props.charts && props.charts.length > 0) || props.chartRangeHandle || (props.drawings && props.drawings.length > 0) || (props.slicers && props.slicers.length > 0) || drawPreview || marqueePreview || (props.inkActiveTool !== undefined && props.inkActiveTool !== 'select') || (props.inkStrokes !== undefined && props.inkStrokes.length > 0)) && (
         <div
           ref={floatingLayerRef}
           className="worksheet-floating-layer"
@@ -3313,6 +3324,31 @@ export function Worksheet(props: WorksheetProps) {
             ...(top > 0 || left > 0 ? { clipPath: `inset(${top}px 0px 0px ${left}px)` } : {}),
           }}
         >
+          {props.document && props.slicers && props.slicers.length > 0 && props.slicers.map(slicer => {
+            const trackRow = rows.trackAtOrAfter(slicer.anchor.row);
+            const trackCol = columns.trackAtOrAfter(slicer.anchor.column);
+            if (!trackRow || !trackCol) return null;
+            const sLeft = left + (trackCol.start - view.x) + (slicer.anchor.offsetX ?? 0) * scale;
+            const sTop = top + (trackRow.start - view.y) + (slicer.anchor.offsetY ?? 0) * scale;
+            return (
+              <SlicerOverlayItem
+                key={slicer.id}
+                slicer={slicer}
+                document={props.document!}
+                left={sLeft}
+                top={sTop}
+                scale={scale}
+                selected={props.selectedSlicerId === slicer.id}
+                onSelect={id => props.onSelectSlicer?.(id)}
+                onSetSelection={(id, items) => props.onSetSlicerSelection?.(id, items)}
+                onUpdateAnchor={(id, anchor) => props.onUpdateSlicerAnchor?.(id, anchor)}
+                {...(props.onUpdateSlicer && { onUpdateSlicer: props.onUpdateSlicer })}
+                onDelete={id => props.onDeleteSlicer?.(id)}
+                {...(props.onOpenSlicerReportConnections && { onOpenReportConnections: props.onOpenSlicerReportConnections })}
+                {...(props.onOpenSlicerSettings && { onOpenSettings: props.onOpenSlicerSettings })}
+              />
+            );
+          })}
           {((props.charts && props.charts.length > 0) || props.chartRangeHandle) && (
             <ChartOverlay
               workbook={props.document}

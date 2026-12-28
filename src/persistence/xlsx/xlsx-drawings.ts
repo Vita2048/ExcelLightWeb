@@ -2165,6 +2165,11 @@ export function importDrawings(
                 continue;
               }
             }
+            const graphicData = descendantElements(choiceEl ?? child, 'graphicData')[0];
+            const uri = (attr(graphicData, 'uri') ?? '').toLowerCase();
+            if (uri.includes('/slicer')) {
+              continue;
+            }
             allNonChartImported = false;
             hasUnsupportedDrawings = true;
             continue;
@@ -2172,7 +2177,7 @@ export function importDrawings(
           if (child.localName === 'graphicFrame') {
             const graphicData = descendantElements(child, 'graphicData')[0];
             const uri = (attr(graphicData, 'uri') ?? '').toLowerCase();
-            if (uri.includes('/chart')) {
+            if (uri.includes('/chart') || uri.includes('/slicer')) {
               continue;
             }
             allNonChartImported = false;

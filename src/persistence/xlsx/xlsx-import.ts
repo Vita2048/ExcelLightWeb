@@ -3,12 +3,15 @@ import { BlobReader, ZipReader } from '@zip.js/zip.js';
 import { parseFormula, copyReferences, UnsupportedFormulaReference } from '../../core/formula-references';
 import { normalizeOoxmlPivotStyle } from '../../core/pivot-style';
 import { normalizeOoxmlTableStyle, type CustomTableStyle } from '../../core/table-style';
+import { isValidSlicerStyle, nextSlicerName, type SlicerDocument, type SlicerStyleId } from '../../core/slicer';
 import {
   defaultPivotValueLabel,
   nextPivotName,
   type PivotAggregation,
   type PivotAxisField,
+  type PivotFieldGroup,
   type PivotFilterField,
+  type PivotGroupBy,
   type PivotReportLayout,
   type PivotShowValuesAs,
   type PivotSource,
@@ -71,6 +74,8 @@ const chartPart = /^xl\/charts\/chart[^/]*\.xml$/iu;
 const metadataPart = /^xl\/metadata[^/]*\.xml$/iu;
 const themePart = /^xl\/theme\/[^/]+\.xml$/iu;
 const themeRelsPart = /^xl\/theme\/_rels\/[^/]+\.rels$/iu;
+const slicerPart = /^xl\/slicers\/[^/]+\.xml$/iu;
+const slicerCachePart = /^xl\/slicercaches\/[^/]+\.xml$/iu;
 const themeRelType = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme';
 const maxReportedNames = 12;
 
@@ -90,6 +95,7 @@ function isWantedPart(name: string): boolean {
     lower === 'xl/_rels/workbook.xml.rels' || lower === 'xl/sharedstrings.xml' ||
     lower === 'xl/styles.xml' || themePart.test(name) || themeRelsPart.test(name) || metadataPart.test(name) || worksheetPart.test(name) ||
     tablePart.test(name) || pivotTablePart.test(name) || pivotRelsPart.test(name) || pivotCacheDefPart.test(name) ||
+    slicerPart.test(name) || slicerCachePart.test(name) ||
     drawingPart.test(name) || vmlDrawingPart.test(name) || commentsPart.test(name) || drawingRelsPart.test(name) || inkPart.test(name) || chartPart.test(name) ||
     lower.startsWith('xl/media/') ||
     lower.endsWith('.rels') && lower.startsWith('xl/worksheets/_rels/');
@@ -1405,18 +1411,85 @@ function importPivotTables(
         }
         if (!source) continue;
 
-        const cacheFields = childElements(firstChild(cacheRoot, 'cacheFields'), 'cacheField').map(cf => ({
+        const isoDateToSerial = (iso: string | undefined): number | undefined => {
+          if (!iso) return undefined;
+          const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?)?/u.exec(iso);
+          if (!m) return undefined;
+          const frac = m[7] ? Number(`0.${m[7]}`) * 1000 : 0;
+          const serial = (Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4] ?? 0), Number(m[5] ?? 0), Number(m[6] ?? 0)) + frac) / 86_400_000 + 25_569;
+          return Math.abs(serial - Math.round(serial)) < 1e-9 ? Math.round(serial) : serial;
+        };
+        const cacheFieldEls = childElements(firstChild(cacheRoot, 'cacheFields'), 'cacheField');
+        const cacheFields = cacheFieldEls.map(cf => ({
           name: (attr(cf, 'name') ?? '').trim(),
+          formula: attr(cf, 'formula')?.trim(),
           sharedItems: childElements(firstChild(cf, 'sharedItems')).map(sharedItemLabel),
         }));
         if (cacheFields.length === 0) continue;
+        const calculatedFields = cacheFields
+          .filter(cf => cf.name && cf.formula)
+          .map(cf => ({ name: cf.name, formula: cf.formula! }));
+        const validGroupBy = new Set<PivotGroupBy>(['years', 'quarters', 'months', 'days', 'hours', 'minutes', 'seconds', 'range']);
+        const fieldGroups: PivotFieldGroup[] = [];
+        for (let ci = 0; ci < cacheFieldEls.length; ci++) {
+          const cfEl = cacheFieldEls[ci]!;
+          const name = cacheFields[ci]!.name;
+          const fgEl = firstChild(cfEl, 'fieldGroup');
+          if (!fgEl || !name) continue;
+          const rangePr = firstChild(fgEl, 'rangePr');
+          if (!rangePr) continue;
+          const baseIdxText = attr(fgEl, 'base');
+          const baseIdx = baseIdxText !== undefined && /^\d+$/u.test(baseIdxText) ? Number(baseIdxText) : -1;
+          const baseField = baseIdx >= 0 ? cacheFields[baseIdx]?.name : name;
+          if (!baseField) continue;
+          const rawGroupBy = (attr(rangePr, 'groupBy') ?? 'range').toLowerCase() as PivotGroupBy;
+          const groupBy: PivotGroupBy = validGroupBy.has(rawGroupBy) ? rawGroupBy : 'range';
+          const startNum = attr(rangePr, 'startNum');
+          const endNum = attr(rangePr, 'endNum');
+          const interval = attr(rangePr, 'groupInterval');
+          const start = groupBy === 'range'
+            ? (startNum !== undefined && Number.isFinite(Number(startNum)) ? Number(startNum) : undefined)
+            : isoDateToSerial(attr(rangePr, 'startDate'));
+          const end = groupBy === 'range'
+            ? (endNum !== undefined && Number.isFinite(Number(endNum)) ? Number(endNum) : undefined)
+            : isoDateToSerial(attr(rangePr, 'endDate'));
+          const step = interval !== undefined && Number.isFinite(Number(interval)) ? Number(interval) : undefined;
+          fieldGroups.push({
+            name,
+            baseField,
+            groupBy,
+            ...(start !== undefined && { start }),
+            ...(end !== undefined && { end }),
+            ...(step !== undefined && { step }),
+          });
+        }
 
         const pivotFieldEls = childElements(firstChild(root, 'pivotFields'), 'pivotField');
         const parsedFields = cacheFields.map((cf, index) => {
           const pf = pivotFieldEls[index];
           const sortType = attr(pf, 'sortType');
-          const sort = sortType === 'descending' ? ({ direction: 'desc' } as const)
-            : sortType === 'ascending' ? ({ direction: 'asc' } as const) : undefined;
+          const sortDir = sortType === 'descending' ? ('desc' as const)
+            : sortType === 'ascending' ? ('asc' as const) : undefined;
+          let sortByValueIndex: number | undefined;
+          const sortScopeRefs: { readonly fieldIndex: number; readonly itemIndex: number }[] = [];
+          const autoSortEl = firstChild(pf, 'autoSortScope');
+          if (autoSortEl) {
+            const pivotArea = firstChild(autoSortEl, 'pivotArea');
+            for (const refEl of childElements(firstChild(pivotArea, 'references'), 'reference')) {
+              const refFldText = attr(refEl, 'field');
+              if (refFldText === undefined) continue;
+              const refFld = Number(refFldText);
+              const xEl = firstChild(refEl, 'x');
+              const xValText = attr(xEl, 'v');
+              const xVal = xValText !== undefined && /^\d+$/u.test(xValText) ? Number(xValText) : 0;
+              if (refFld === 4294967294 || refFld === -2) {
+                sortByValueIndex = xVal;
+              } else if (refFld >= 0) {
+                sortScopeRefs.push({ fieldIndex: refFld, itemIndex: xVal });
+              }
+            }
+          }
+          const sort = sortDir ? ({ direction: sortDir } as const) : undefined;
           const subtotal = attr(pf, 'defaultSubtotal') === '0' ? ('none' as const) : undefined;
           const subtotalBottom = attr(pf, 'subtotalTop') === '0';
           const numFmtIdText = attr(pf, 'numFmtId');
@@ -1443,6 +1516,8 @@ function importPivotTables(
             fieldName: cf.name,
             sharedItems: cf.sharedItems,
             sort,
+            sortByValueIndex,
+            sortScopeRefs: sortScopeRefs.length > 0 ? sortScopeRefs : undefined,
             subtotal,
             subtotalBottom,
             numberFormat,
@@ -1452,63 +1527,9 @@ function importPivotTables(
           };
         });
 
-        let valuesInRows = false;
-        let valuesRowPos: number | undefined;
-        const rows: PivotAxisField[] = [];
-        for (const f of childElements(firstChild(root, 'rowFields'), 'field')) {
-          const idx = Number(attr(f, 'x'));
-          if (idx === -2) { valuesInRows = true; valuesRowPos = rows.length; continue; }
-          const pf = parsedFields[idx];
-          if (!pf?.fieldName) continue;
-          rows.push({
-            fieldName: pf.fieldName,
-            ...(pf.subtotal && { subtotal: pf.subtotal }),
-            ...(pf.sort && { sort: pf.sort }),
-            ...(pf.hiddenItems && { hiddenItems: pf.hiddenItems }),
-            ...(pf.itemOrder?.length && !pf.sort && { itemOrder: pf.itemOrder }),
-            ...(pf.numberFormat && { numberFormat: pf.numberFormat }),
-          });
-        }
-
-        let valuesColPos: number | undefined;
-        const columns: PivotAxisField[] = [];
-        for (const f of childElements(firstChild(root, 'colFields'), 'field')) {
-          const idx = Number(attr(f, 'x'));
-          if (idx === -2) { valuesColPos = columns.length; continue; }
-          if (idx < 0) continue;
-          const pf = parsedFields[idx];
-          if (!pf?.fieldName) continue;
-          columns.push({
-            fieldName: pf.fieldName,
-            ...(pf.subtotal && { subtotal: pf.subtotal }),
-            ...(pf.sort && { sort: pf.sort }),
-            ...(pf.hiddenItems && { hiddenItems: pf.hiddenItems }),
-            ...(pf.itemOrder?.length && !pf.sort && { itemOrder: pf.itemOrder }),
-            ...(pf.numberFormat && { numberFormat: pf.numberFormat }),
-          });
-        }
-
-        const filters: PivotFilterField[] = [];
-        for (const pfEl of childElements(firstChild(root, 'pageFields'), 'pageField')) {
-          const fld = Number(attr(pfEl, 'fld'));
-          const pf = parsedFields[fld];
-          if (!pf?.fieldName) continue;
-          const itemAttr = attr(pfEl, 'item');
-          let hiddenItems = pf.hiddenItems;
-          if (itemAttr !== undefined && /^\d+$/u.test(itemAttr) && pf.sharedItems.length > 0) {
-            const selected = pf.sharedItems[Number(itemAttr)];
-            if (selected !== undefined) {
-              hiddenItems = [...new Set(pf.sharedItems.filter(item => item !== selected))];
-            }
-          }
-          filters.push({
-            fieldName: pf.fieldName,
-            ...(hiddenItems && hiddenItems.length > 0 && { hiddenItems }),
-          });
-        }
-
         const values: PivotValueField[] = [];
-        for (const dfEl of childElements(firstChild(root, 'dataFields'), 'dataField')) {
+        const dataFieldEls = childElements(firstChild(root, 'dataFields'), 'dataField');
+        for (const dfEl of dataFieldEls) {
           const fld = Number(attr(dfEl, 'fld'));
           const pf = parsedFields[fld];
           if (!pf?.fieldName) continue;
@@ -1537,6 +1558,182 @@ function importPivotTables(
             ...(showValuesAs && showValuesAs !== 'none' && baseFieldName && { baseField: baseFieldName }),
             ...(showValuesAs && showValuesAs !== 'none' && baseItemName && { baseItem: baseItemName }),
             ...(numberFormat && { numberFormat }),
+          });
+        }
+
+        // Apply PivotTable <formats><format dxfId="..."> data-area number format overrides
+        let dataAreaNumberFormat: string | undefined;
+        for (const fmtEl of childElements(firstChild(root, 'formats'), 'format')) {
+          const dxfIdAttr = attr(fmtEl, 'dxfId');
+          const dxfId = dxfIdAttr !== undefined && /^\d+$/u.test(dxfIdAttr) ? Number(dxfIdAttr) : undefined;
+          if (dxfId === undefined) continue;
+          const pa = firstChild(fmtEl, 'pivotArea');
+          if (!pa) continue;
+          if (
+            attr(pa, 'dataOnly') === '0' ||
+            attr(pa, 'labelOnly') === '1' ||
+            attr(pa, 'grandRow') === '1' ||
+            attr(pa, 'grandCol') === '1' ||
+            childElements(firstChild(pa, 'references')).length > 0
+          ) {
+            continue;
+          }
+          const dxf = styles.dxfStyle(dxfId);
+          if (dxf?.numberFormat) {
+            dataAreaNumberFormat = dxf.numberFormat;
+          }
+        }
+        if (dataAreaNumberFormat) {
+          for (let i = 0; i < values.length; i++) {
+            values[i] = { ...values[i]!, numberFormat: dataAreaNumberFormat };
+          }
+        }
+
+        const labelFiltersByField = new Map<string, PivotAxisField['labelFilter']>();
+        const valueFiltersByField = new Map<string, PivotAxisField['valueFilter']>();
+        const ooxmlLabelOpMap: Readonly<Record<string, NonNullable<PivotAxisField['labelFilter']>['op']>> = {
+          captionequal: 'equals',
+          captionnotequal: 'notEquals',
+          captionbeginswith: 'beginsWith',
+          captionnotbeginswith: 'notBeginsWith',
+          captionendswith: 'endsWith',
+          captionnotendswith: 'notEndsWith',
+          captioncontains: 'contains',
+          captionnotcontains: 'notContains',
+          captiongreaterthan: 'greaterThan',
+          captiongreaterthanorequal: 'greaterThanOrEqual',
+          captionlessthan: 'lessThan',
+          captionlessthanorequal: 'lessThanOrEqual',
+          captionbetween: 'between',
+          captionnotbetween: 'notBetween',
+        };
+        const ooxmlValueOpMap: Readonly<Record<string, Extract<NonNullable<PivotAxisField['valueFilter']>, { kind: 'comparison' }>['op']>> = {
+          valueequal: 'equals',
+          valuenotequal: 'notEquals',
+          valuegreaterthan: 'greaterThan',
+          valuegreaterthanorequal: 'greaterThanOrEqual',
+          valuelessthan: 'lessThan',
+          valuelessthanorequal: 'lessThanOrEqual',
+          valuebetween: 'between',
+          valuenotbetween: 'notBetween',
+        };
+        for (const fEl of childElements(firstChild(root, 'filters'), 'filter')) {
+          const fldIdx = Number(attr(fEl, 'fld'));
+          const pf = parsedFields[fldIdx];
+          if (!pf?.fieldName) continue;
+          const fType = (attr(fEl, 'type') ?? '').toLowerCase();
+          const iMeasureFld = Number(attr(fEl, 'iMeasureFld') ?? '0');
+          const vf = values[iMeasureFld] ?? values[0];
+          const fCol = firstChild(firstChild(fEl, 'autoFilter'), 'filterColumn');
+          if (fType === 'count' || fType === 'percent' || fType === 'sum') {
+            const top10 = firstChild(fCol, 'top10');
+            if (!top10 || !vf) continue;
+            const rawVal = Number(attr(top10, 'val') ?? attr(top10, 'filterVal') ?? '10');
+            const isBottom = attr(top10, 'top') === '0';
+            const mode = fType === 'percent' ? 'percent' : fType === 'sum' ? 'sum' : 'items';
+            valueFiltersByField.set(pf.fieldName, {
+              kind: 'topN',
+              direction: isBottom ? 'bottom' : 'top',
+              count: Number.isFinite(rawVal) ? rawVal : 10,
+              mode,
+              valueFieldId: vf.id,
+            });
+          } else if (fType in ooxmlValueOpMap && vf) {
+            const customFilters = childElements(firstChild(fCol, 'customFilters'), 'customFilter');
+            const v1 = Number(attr(customFilters[0], 'val') ?? '0');
+            const v2Raw = attr(customFilters[1], 'val');
+            const v2 = v2Raw !== undefined ? Number(v2Raw) : undefined;
+            if (!Number.isFinite(v1)) continue;
+            valueFiltersByField.set(pf.fieldName, {
+              kind: 'comparison',
+              op: ooxmlValueOpMap[fType]!,
+              valueFieldId: vf.id,
+              value: v1,
+              ...(v2 !== undefined && Number.isFinite(v2) && { value2: v2 }),
+            });
+          } else if (fType in ooxmlLabelOpMap) {
+            const customFilters = childElements(firstChild(fCol, 'customFilters'), 'customFilter');
+            const stripWildcards = (s: string) => s.replace(/^\*|\*$/gu, '');
+            const s1 = stripWildcards(attr(customFilters[0], 'val') ?? attr(fEl, 'stringValue1') ?? '');
+            const s2Raw = attr(customFilters[1], 'val') ?? attr(fEl, 'stringValue2');
+            labelFiltersByField.set(pf.fieldName, {
+              op: ooxmlLabelOpMap[fType]!,
+              value: s1,
+              ...(s2Raw !== undefined && { value2: stripWildcards(s2Raw) }),
+            });
+          }
+        }
+
+        const buildAxisField = (pf: (typeof parsedFields)[number]): PivotAxisField => {
+          const byValueField = pf.sortByValueIndex !== undefined ? values[pf.sortByValueIndex] : undefined;
+          const byScope = pf.sortScopeRefs
+            ?.map(sr => {
+              const scopePf = parsedFields[sr.fieldIndex];
+              const itemLabel = scopePf?.sharedItems[sr.itemIndex];
+              return scopePf?.fieldName && itemLabel !== undefined
+                ? { fieldName: scopePf.fieldName, itemLabel }
+                : undefined;
+            })
+            .filter((x): x is { readonly fieldName: string; readonly itemLabel: string } => x !== undefined);
+          const sort: PivotAxisField['sort'] = pf.sort
+            ? {
+              direction: pf.sort.direction,
+              ...(byValueField && { byValueFieldId: byValueField.id }),
+              ...(byScope && byScope.length > 0 && { byScope }),
+            }
+            : undefined;
+          const labelFilter = labelFiltersByField.get(pf.fieldName);
+          const valueFilter = valueFiltersByField.get(pf.fieldName);
+          return {
+            fieldName: pf.fieldName,
+            ...(pf.subtotal && { subtotal: pf.subtotal }),
+            ...(sort && { sort }),
+            ...(pf.hiddenItems && { hiddenItems: pf.hiddenItems }),
+            ...(pf.itemOrder?.length && !sort && { itemOrder: pf.itemOrder }),
+            ...(pf.numberFormat && { numberFormat: pf.numberFormat }),
+            ...(labelFilter && { labelFilter }),
+            ...(valueFilter && { valueFilter }),
+          };
+        };
+
+        let valuesInRows = false;
+        let valuesRowPos: number | undefined;
+        const rows: PivotAxisField[] = [];
+        for (const f of childElements(firstChild(root, 'rowFields'), 'field')) {
+          const idx = Number(attr(f, 'x'));
+          if (idx === -2) { valuesInRows = true; valuesRowPos = rows.length; continue; }
+          const pf = parsedFields[idx];
+          if (!pf?.fieldName) continue;
+          rows.push(buildAxisField(pf));
+        }
+
+        let valuesColPos: number | undefined;
+        const columns: PivotAxisField[] = [];
+        for (const f of childElements(firstChild(root, 'colFields'), 'field')) {
+          const idx = Number(attr(f, 'x'));
+          if (idx === -2) { valuesColPos = columns.length; continue; }
+          if (idx < 0) continue;
+          const pf = parsedFields[idx];
+          if (!pf?.fieldName) continue;
+          columns.push(buildAxisField(pf));
+        }
+
+        const filters: PivotFilterField[] = [];
+        for (const pfEl of childElements(firstChild(root, 'pageFields'), 'pageField')) {
+          const fld = Number(attr(pfEl, 'fld'));
+          const pf = parsedFields[fld];
+          if (!pf?.fieldName) continue;
+          const itemAttr = attr(pfEl, 'item');
+          let hiddenItems = pf.hiddenItems;
+          if (itemAttr !== undefined && /^\d+$/u.test(itemAttr) && pf.sharedItems.length > 0) {
+            const selected = pf.sharedItems[Number(itemAttr)];
+            if (selected !== undefined) {
+              hiddenItems = [...new Set(pf.sharedItems.filter(item => item !== selected))];
+            }
+          }
+          filters.push({
+            fieldName: pf.fieldName,
+            ...(hiddenItems && hiddenItems.length > 0 && { hiddenItems }),
           });
         }
 
@@ -1597,6 +1794,8 @@ function importPivotTables(
           columns,
           rows,
           values,
+          ...(calculatedFields.length > 0 && { calculatedFields }),
+          ...(fieldGroups.length > 0 && { fieldGroups }),
           ...(valuesInRows && { valuesInRows: true }),
           ...(valuesPosition !== undefined && { valuesPosition }),
           ...(rowHeaderCaption && { rowHeaderCaption }),
@@ -1659,6 +1858,167 @@ function importPivotTables(
         importedPivotParts.add(pivotPartKey);
       } catch {
         // Preserve static worksheet cells untouched if live PivotTable materialization fails; caller will report pivots omission.
+      }
+    }
+  }
+  const importedSlicers: SlicerDocument[] = [];
+  const slicerCaches = new Map<string, {
+    readonly sourceName: string;
+    readonly pivotNames: readonly string[];
+    readonly selectedItems: readonly string[];
+  }>();
+  // Map pivotName -> cache field shared items for resolving slicer <i x=".." s="1"/>
+  const pivotSharedItemsByName = new Map<string, ReadonlyMap<string, readonly string[]>>();
+  for (const sheetMeta of sheetMetas) {
+    const sheetRels = readRelationships(parts, sheetMeta.targetPath);
+    for (const rel of sheetRels) {
+      if (!rel.type.toLowerCase().endsWith('/pivottable')) continue;
+      const ptBytes = parts.get(rel.target.toLowerCase());
+      if (!ptBytes) continue;
+      try {
+        const ptRoot = parseXmlPart(ptBytes, `PivotTable ${rel.target}`).root;
+        const ptName = attr(ptRoot, 'name')?.trim();
+        if (!ptName) continue;
+        const ptRels = readRelationships(parts, rel.target);
+        const cacheRel = ptRels.find(r => r.type.toLowerCase().endsWith('/pivotcachedefinition'));
+        if (!cacheRel) continue;
+        const cacheBytes = parts.get(cacheRel.target.toLowerCase());
+        if (!cacheBytes) continue;
+        const cacheRoot = parseXmlPart(cacheBytes, `PivotCache ${cacheRel.target}`).root;
+        const map = new Map<string, readonly string[]>();
+        for (const cf of childElements(firstChild(cacheRoot, 'cacheFields'), 'cacheField')) {
+          const cfName = (attr(cf, 'name') ?? '').trim();
+          if (cfName) map.set(cfName.toLowerCase(), childElements(firstChild(cf, 'sharedItems')).map(sharedItemLabel));
+        }
+        pivotSharedItemsByName.set(ptName.toLowerCase(), map);
+      } catch {
+        // Ignore unparseable pivot cache during slicer lookup.
+      }
+    }
+  }
+  for (const [partKey, bytes] of parts) {
+    if (!partKey.includes('slicercaches/') || !partKey.endsWith('.xml') || partKey.includes('_rels/')) continue;
+    try {
+      const scRoot = parseXmlPart(bytes, `SlicerCache ${partKey}`).root;
+      const cacheName = attr(scRoot, 'name')?.trim();
+      const sourceName = attr(scRoot, 'sourceName')?.trim();
+      if (!cacheName || !sourceName) continue;
+      const ptNames = childElements(firstChild(scRoot, 'pivotTables'), 'pivotTable')
+        .map(el => attr(el, 'name')?.trim())
+        .filter((n): n is string => Boolean(n));
+      const sharedItems = ptNames.map(n => pivotSharedItemsByName.get(n.toLowerCase())?.get(sourceName.toLowerCase())).find(Boolean) ?? [];
+      const dataEl = firstChild(scRoot, 'data');
+      const tabularEl = firstChild(dataEl, 'tabular');
+      const selected: string[] = [];
+      for (const itemEl of childElements(firstChild(tabularEl, 'items'), 'i')) {
+        if (isTruthyAttribute(itemEl, 's')) {
+          const xText = attr(itemEl, 'x');
+          const idx = xText !== undefined && /^\d+$/u.test(xText) ? Number(xText) : -1;
+          const label = sharedItems[idx];
+          if (label !== undefined) selected.push(label);
+        }
+      }
+      slicerCaches.set(cacheName.toLowerCase(), { sourceName, pivotNames: ptNames, selectedItems: selected });
+    } catch {
+      // Ignore malformed slicer cache.
+    }
+  }
+  const slicerDefsByName = new Map<string, {
+    readonly name: string;
+    readonly caption: string;
+    readonly cacheName: string;
+    readonly columns: number;
+    readonly style: SlicerStyleId;
+  }>();
+  for (const [partKey, bytes] of parts) {
+    if (!partKey.includes('slicers/') || !partKey.endsWith('.xml') || partKey.includes('_rels/')) continue;
+    try {
+      const sRoot = parseXmlPart(bytes, `Slicer ${partKey}`).root;
+      for (const sEl of childElements(sRoot, 'slicer')) {
+        const name = attr(sEl, 'name')?.trim();
+        const cacheName = attr(sEl, 'cache')?.trim();
+        if (!name || !cacheName) continue;
+        const caption = attr(sEl, 'caption')?.trim() || name;
+        const colsRaw = Number(attr(sEl, 'columnCount') ?? '1');
+        const columns = Number.isFinite(colsRaw) ? Math.max(1, Math.min(8, Math.round(colsRaw))) : 1;
+        const styleRaw = attr(sEl, 'styleName')?.trim() ?? '';
+        const style: SlicerStyleId = isValidSlicerStyle(styleRaw) ? styleRaw : 'SlicerStyleLight1';
+        slicerDefsByName.set(name.toLowerCase(), { name, caption, cacheName, columns, style });
+      }
+    } catch {
+      // Ignore malformed slicer XML.
+    }
+  }
+  if (slicerDefsByName.size > 0 && slicerCaches.size > 0) {
+    for (const sheetMeta of sheetMetas) {
+      const sheetRels = readRelationships(parts, sheetMeta.targetPath);
+      for (const rel of sheetRels) {
+        if (!rel.type.toLowerCase().endsWith('/drawing')) continue;
+        const drwBytes = parts.get(rel.target.toLowerCase());
+        if (!drwBytes) continue;
+        try {
+          const drwRoot = parseXmlPart(drwBytes, `Drawing ${rel.target}`).root;
+          for (const anchorEl of childElements(drwRoot, 'twoCellAnchor')) {
+            const cNvPrs = childElements(anchorEl, 'AlternateContent').flatMap(ac => {
+              const choice = firstChild(ac, 'Choice');
+              const gf = firstChild(choice, 'graphicFrame');
+              const nv = firstChild(gf, 'nvGraphicFramePr');
+              return nv ? childElements(nv, 'cNvPr') : [];
+            });
+            for (const cNvPr of cNvPrs) {
+              const sName = attr(cNvPr, 'name')?.trim();
+              if (!sName) continue;
+              const def = slicerDefsByName.get(sName.toLowerCase());
+              if (!def) continue;
+              const cache = slicerCaches.get(def.cacheName.toLowerCase());
+              if (!cache) continue;
+              const fromEl = firstChild(anchorEl, 'from');
+              const toEl = firstChild(anchorEl, 'to');
+              const fromCol = Number(firstChild(fromEl, 'col')?.textContent ?? '0') + 1;
+              const fromRow = Number(firstChild(fromEl, 'row')?.textContent ?? '0') + 1;
+              const toCol = Number(firstChild(toEl, 'col')?.textContent ?? String(fromCol + 2)) + 1;
+              const toRow = Number(firstChild(toEl, 'row')?.textContent ?? String(fromRow + 10)) + 1;
+              const pivotIds = (document.pivots ?? [])
+                .filter(p => cache.pivotNames.some(pn => pn.toLowerCase() === p.name.toLowerCase()))
+                .map(p => p.id);
+              const slicerDoc: SlicerDocument = {
+                id: makeId(),
+                name: nextSlicerName({ ...document, slicers: importedSlicers }, def.name),
+                caption: def.caption,
+                sheetId: sheetMeta.id,
+                fieldName: cache.sourceName,
+                pivotIds,
+                anchor: {
+                  row: Math.max(1, fromRow),
+                  column: Math.max(1, fromCol),
+                  offsetX: 0,
+                  offsetY: 0,
+                  width: Math.max(140, (toCol - fromCol) * 80),
+                  height: Math.max(160, (toRow - fromRow) * 22),
+                },
+                columns: def.columns,
+                style: def.style,
+                ...(cache.selectedItems.length > 0 && { selectedItems: cache.selectedItems }),
+              };
+              importedSlicers.push(slicerDoc);
+            }
+          }
+        } catch {
+          // Ignore malformed drawing during slicer scan.
+        }
+      }
+    }
+  }
+  if (importedSlicers.length > 0) {
+    document = { ...document, slicers: importedSlicers };
+    const affected = new Set(importedSlicers.flatMap(s => s.pivotIds));
+    for (const pid of affected) {
+      const latest = (document.pivots ?? []).find(p => p.id === pid);
+      if (!latest) continue;
+      try {
+        document = materializePivotDocument(document, latest, makeId, { preserveColumnWidths: true });
+      } catch {
+        // Keep current cells if slicer re-materialization fails.
       }
     }
   }

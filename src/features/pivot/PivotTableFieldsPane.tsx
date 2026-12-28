@@ -161,19 +161,27 @@ export function PivotTableFieldsPane({
   }, [openMenu]);
 
   const { fields, records } = useMemo(
-    () => extractPivotRecords(document, pivot.source),
-    [document, pivot.source],
+    () => extractPivotRecords(document, pivot.source, pivot.fieldGroups),
+    [document, pivot.source, pivot.fieldGroups],
   );
   const recordsRef = useRef(records);
   recordsRef.current = records;
 
+  const calcFieldSet = useMemo(
+    () => new Set((pivot.calculatedFields ?? []).map(cf => cf.name.toLowerCase())),
+    [pivot.calculatedFields],
+  );
+  const allFields = useMemo(() => {
+    const extras = (pivot.calculatedFields ?? []).map(cf => cf.name).filter(name => !fields.includes(name));
+    return extras.length > 0 ? [...fields, ...extras] : fields;
+  }, [fields, pivot.calculatedFields]);
   const visibleFields = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const filtered = q ? fields.filter(f => f.toLowerCase().includes(q)) : fields;
+    const filtered = q ? allFields.filter(f => f.toLowerCase().includes(q)) : allFields;
     return pivot.fieldListSort === 'alpha'
       ? [...filtered].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
       : filtered;
-  }, [fields, search, pivot.fieldListSort]);
+  }, [allFields, search, pivot.fieldListSort]);
 
   const activeFieldSet = useMemo(() => {
     const set = new Set<string>();
@@ -208,7 +216,7 @@ export function PivotTableFieldsPane({
       commitLayout(removeFieldFromAll(staged, fieldName));
       return;
     }
-    if (defaultIsNumericField(records, fieldName)) {
+    if (calcFieldSet.has(fieldName.toLowerCase()) || defaultIsNumericField(records, fieldName)) {
       commitLayout({
         ...staged,
         values: [...staged.values, { id: makeId(), fieldName, aggregation: 'sum' }],

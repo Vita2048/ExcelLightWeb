@@ -248,6 +248,7 @@ import type { CellHyperlink } from './hyperlink';
 import type { InkStroke } from './ink';
 import type { SheetPageSetup, SheetViewMode } from './page-setup';
 import type { PivotTableDocument } from './pivot';
+import type { SlicerDocument } from './slicer';
 import type { ProtectedRange, SheetProtection, WorkbookProtection } from './protection';
 import type { CellTextRun } from './rich-text';
 import type { SparklineGroup } from './sparkline';
@@ -303,6 +304,7 @@ export interface WorkbookDocument {
   readonly sheets: readonly SheetDocument[];
   readonly names: readonly WorkbookName[];
   readonly pivots?: readonly PivotTableDocument[];
+  readonly slicers?: readonly SlicerDocument[];
   readonly charts?: readonly ChartDocument[];
   readonly media?: readonly MediaAsset[];
   readonly drawings?: readonly DrawingObject[];

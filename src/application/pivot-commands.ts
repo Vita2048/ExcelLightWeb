@@ -72,7 +72,10 @@ function revertPivotCellsOnSheet(document: WorkbookDocument, pivotId: DocumentId
   const removedPivot = (document.pivots ?? []).find(item => item.id === pivotId);
   const pivots = (document.pivots ?? []).filter(item => item.id !== pivotId);
   const charts = (document.charts ?? []).filter(chart => !(chart.source.kind === 'pivot' && chart.source.pivotId === pivotId));
-  const { pivots: _prev, charts: _prevCharts, ...restDoc } = document;
+  const slicers = document.slicers?.map(s => (
+    s.pivotIds.includes(pivotId) ? { ...s, pivotIds: s.pivotIds.filter(id => id !== pivotId) } : s
+  ));
+  const { pivots: _prev, charts: _prevCharts, slicers: _prevSlicers, ...restDoc } = document;
   const sheets = document.sheets.map(sheet => {
     const cells = sheet.cells.filter(cell => !(cell.spillKind === 'pivot' && cell.spillOwner === pivotId));
     const merges = removedPivot && sheet.id === removedPivot.target.sheetId
@@ -87,6 +90,7 @@ function revertPivotCellsOnSheet(document: WorkbookDocument, pivotId: DocumentId
     sheets,
     ...(pivots.length > 0 && { pivots }),
     ...(charts.length > 0 && { charts }),
+    ...(slicers && slicers.length > 0 && { slicers }),
   };
 }
 
@@ -381,6 +385,12 @@ export function updatePivotLayout(
   if (cleaned.altTextDescription !== undefined && cleaned.altTextDescription.trim() === '') {
     delete cleaned.altTextDescription;
   }
+  if (cleaned.calculatedFields !== undefined && cleaned.calculatedFields.length === 0) {
+    delete cleaned.calculatedFields;
+  }
+  if (cleaned.fieldGroups !== undefined && cleaned.fieldGroups.length === 0) {
+    delete cleaned.fieldGroups;
+  }
   if (cleaned.showErrorCells === false) {
     delete cleaned.errorCellText;
   }
@@ -596,7 +606,7 @@ export function renamePivotTable(
 }
 
 function clearFieldHiddenItems<T extends PivotFilterField | PivotAxisField>(field: T): T {
-  const { hiddenItems: _hidden, ...rest } = field;
+  const { hiddenItems: _hidden, labelFilter: _lf, valueFilter: _vf, ...rest } = field as PivotAxisField;
   return rest as T;
 }
 

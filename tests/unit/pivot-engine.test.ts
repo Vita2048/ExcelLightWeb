@@ -987,4 +987,201 @@ describe('pivot engine', () => {
       .map(c => c.content.kind === 'text' ? c.content.value : '');
     expect(col0Texts).toEqual(['Values', 'Sum of Orders', 'Sum of Quality']);
   });
+
+  it('evaluates labelFilter, valueFilter comparison, and topN (items/percent/sum) filters', () => {
+    let next = 0;
+    const base = newWorkbook(() => `vf-${++next}`);
+    const sheet = base.sheets[0]!;
+    const rows: (readonly (string | number)[])[] = [
+      ['Product', 'Sales'],
+      ['Alpha', 500],
+      ['Apricot', 300],
+      ['Banana', 150],
+      ['Berry', 50],
+      ['Cherry', 100],
+    ];
+    const cells = rows.flatMap((row, r) => row.map((v, c) => ({
+      id: `vfc-${r}-${c}`,
+      row: r + 1,
+      column: c + 1,
+      content: typeof v === 'number' ? { kind: 'number' as const, value: v } : { kind: 'text' as const, value: v },
+    })));
+    const doc = { ...base, sheets: [{ ...sheet, cells }] };
+    const area = { sheetId: sheet.id, row: 1, column: 1, rows: rows.length, columns: 2 };
+    const rowLabelsOf = (p: PivotTableDocument) => evaluatePivotTable(doc, p).cells
+      .filter(c => c.colOffset === 0 && c.role === 'rowLabel')
+      .sort((a, b) => a.rowOffset - b.rowOffset)
+      .map(c => c.content.kind === 'text' ? c.content.value : '');
+
+    // Label filter: beginsWith 'a'
+    expect(rowLabelsOf(makePivot(doc, {
+      source: { kind: 'range', area },
+      rows: [{ fieldName: 'Product', labelFilter: { op: 'beginsWith', value: 'a' } }],
+      values: [{ id: 'vs', fieldName: 'Sales', aggregation: 'sum' }],
+    }))).toEqual(['Alpha', 'Apricot']);
+
+    // Value comparison filter: > 120
+    expect(rowLabelsOf(makePivot(doc, {
+      source: { kind: 'range', area },
+      rows: [{ fieldName: 'Product', valueFilter: { kind: 'comparison', op: 'greaterThan', valueFieldId: 'vs', value: 120 } }],
+      values: [{ id: 'vs', fieldName: 'Sales', aggregation: 'sum' }],
+    }))).toEqual(['Alpha', 'Apricot', 'Banana']);
+
+    // Top 2 items sorted descending
+    expect(rowLabelsOf(makePivot(doc, {
+      source: { kind: 'range', area },
+      rows: [{
+        fieldName: 'Product',
+        sort: { direction: 'desc', byValueFieldId: 'vs' },
+        valueFilter: { kind: 'topN', direction: 'top', count: 2, mode: 'items', valueFieldId: 'vs' },
+      }],
+      values: [{ id: 'vs', fieldName: 'Sales', aggregation: 'sum' }],
+    }))).toEqual(['Alpha', 'Apricot']);
+
+    // Bottom 1 item
+    expect(rowLabelsOf(makePivot(doc, {
+      source: { kind: 'range', area },
+      rows: [{
+        fieldName: 'Product',
+        valueFilter: { kind: 'topN', direction: 'bottom', count: 1, mode: 'items', valueFieldId: 'vs' },
+      }],
+      values: [{ id: 'vs', fieldName: 'Sales', aggregation: 'sum' }],
+    }))).toEqual(['Berry']);
+
+    // Top 70% (total = 1100, target = 770 => Alpha 500 + Apricot 300 = 800)
+    expect(rowLabelsOf(makePivot(doc, {
+      source: { kind: 'range', area },
+      rows: [{
+        fieldName: 'Product',
+        sort: { direction: 'desc', byValueFieldId: 'vs' },
+        valueFilter: { kind: 'topN', direction: 'top', count: 70, mode: 'percent', valueFieldId: 'vs' },
+      }],
+      values: [{ id: 'vs', fieldName: 'Sales', aggregation: 'sum' }],
+    }))).toEqual(['Alpha', 'Apricot']);
+
+    // Top sum 600 (Alpha 500 + Apricot 300)
+    expect(rowLabelsOf(makePivot(doc, {
+      source: { kind: 'range', area },
+      rows: [{
+        fieldName: 'Product',
+        sort: { direction: 'desc', byValueFieldId: 'vs' },
+        valueFilter: { kind: 'topN', direction: 'top', count: 600, mode: 'sum', valueFieldId: 'vs' },
+      }],
+      values: [{ id: 'vs', fieldName: 'Sales', aggregation: 'sum' }],
+    }))).toEqual(['Alpha', 'Apricot']);
+  });
+
+  it('evaluates PivotTable calculatedFields over bucket sums including Grand Total ratios and #DIV/0!', () => {
+    let next = 0;
+    const base = newWorkbook(() => `cf-${++next}`);
+    const sheet = base.sheets[0]!;
+    const rows: (readonly (string | number)[])[] = [
+      ['Region', 'Sales', 'Profit', 'Unit Price'],
+      ['East', 100, 20, 10],
+      ['East', 300, 80, 15],
+      ['West', 200, 10, 20],
+      ['Zero', 0, 5, 1],
+    ];
+    const cells = rows.flatMap((row, r) => row.map((v, c) => ({
+      id: `cfc-${r}-${c}`,
+      row: r + 1,
+      column: c + 1,
+      content: typeof v === 'number' ? { kind: 'number' as const, value: v } : { kind: 'text' as const, value: v },
+    })));
+    const doc = { ...base, sheets: [{ ...sheet, cells }] };
+    const area = { sheetId: sheet.id, row: 1, column: 1, rows: rows.length, columns: 4 };
+
+    const res = evaluatePivotTable(doc, makePivot(doc, {
+      source: { kind: 'range', area },
+      rows: [{ fieldName: 'Region', itemOrder: ['East', 'West', 'Zero'] }],
+      columns: [],
+      calculatedFields: [
+        { name: 'Profit%', formula: 'Profit/Sales' },
+        { name: 'Markup', formula: "'Unit Price' * 1.1" },
+        { name: 'SafeMargin', formula: 'IF(Sales>0, Profit/Sales, 0)' },
+      ],
+      values: [
+        { id: 'v-margin', fieldName: 'Profit%', aggregation: 'sum' },
+        { id: 'v-markup', fieldName: 'Markup', aggregation: 'sum' },
+        { id: 'v-safe', fieldName: 'SafeMargin', aggregation: 'sum' },
+      ],
+    }));
+
+    const valAt = (rowLabel: string, colOffset: number) => {
+      const r = res.cells.find(c => c.colOffset === 0 && c.content.kind === 'text' && c.content.value === rowLabel)!.rowOffset;
+      return res.cells.find(c => c.rowOffset === r && c.colOffset === colOffset);
+    };
+
+    // East: Profit=100, Sales=400 => 0.25 (NOT sum of individual ratios!)
+    expect(valAt('East', 1)?.content).toEqual({ kind: 'number', value: 0.25 });
+    const eastMarkup = valAt('East', 2);
+    expect(eastMarkup?.content.kind === 'number' ? eastMarkup.content.value : NaN).toBeCloseTo(27.5, 6);
+    // West: Profit=10, Sales=200 => 0.05
+    expect(valAt('West', 1)?.content).toEqual({ kind: 'number', value: 0.05 });
+    // Zero: Sales=0 => #DIV/0! for Profit%, 0 for SafeMargin
+    expect(valAt('Zero', 1)?.cache).toEqual({ kind: 'error', value: '#DIV/0!' });
+    expect(valAt('Zero', 3)?.content).toEqual({ kind: 'number', value: 0 });
+    // Grand Total: SUM(Profit)=115 / SUM(Sales)=600 => ~0.1916667
+    const gt = valAt('Grand Total', 1);
+    expect(gt?.content.kind === 'number' ? gt.content.value : NaN).toBeCloseTo(115 / 600, 6);
+  });
+
+  it('synthesizes date (Years/Quarters/Months) and numeric range fieldGroups', () => {
+    let next = 0;
+    const base = newWorkbook(() => `fg-${++next}`);
+    const sheet = base.sheets[0]!;
+    const rows: (readonly (string | number)[])[] = [
+      ['OrderDate', 'Amount'],
+      [43831, 100], // 2020-01-01
+      [43922, 200], // 2020-04-01
+      [44197, 300], // 2021-01-01
+    ];
+    const cells = rows.flatMap((row, r) => row.map((v, c) => ({
+      id: `fgc-${r}-${c}`,
+      row: r + 1,
+      column: c + 1,
+      content: typeof v === 'number' ? { kind: 'number' as const, value: v } : { kind: 'text' as const, value: v },
+      ...(c === 0 && r > 0 && { style: { numberFormat: 'yyyy-mm-dd' } }),
+    })));
+    const doc = { ...base, sheets: [{ ...sheet, cells }] };
+    const area = { sheetId: sheet.id, row: 1, column: 1, rows: rows.length, columns: 2 };
+
+    // Date grouping: Years + Quarters + Months (in-place on OrderDate)
+    const dateRes = evaluatePivotTable(doc, makePivot(doc, {
+      source: { kind: 'range', area },
+      rows: [{ fieldName: 'Years' }, { fieldName: 'Quarters' }, { fieldName: 'OrderDate' }],
+      columns: [],
+      fieldGroups: [
+        { name: 'Years', baseField: 'OrderDate', groupBy: 'years' },
+        { name: 'Quarters', baseField: 'OrderDate', groupBy: 'quarters' },
+        { name: 'OrderDate', baseField: 'OrderDate', groupBy: 'months' },
+      ],
+      values: [{ id: 'va', fieldName: 'Amount', aggregation: 'sum' }],
+      reportLayout: 'outline',
+    }));
+    const dateLabels = dateRes.cells
+      .filter(c => (c.role === 'rowLabel' || c.role === 'subtotal') && c.content.kind === 'text')
+      .map(c => c.content.kind === 'text' ? c.content.value : '');
+    expect(dateLabels).toContain('2020');
+    expect(dateLabels).toContain('2021');
+    expect(dateLabels).toContain('Qtr1');
+    expect(dateLabels).toContain('Qtr2');
+    expect(dateLabels).toContain('Jan');
+    expect(dateLabels).toContain('Apr');
+
+    // Numeric range grouping: step 150 starting at 0 => 0-150, 150-300, 300-450
+    const rangeRes = evaluatePivotTable(doc, makePivot(doc, {
+      source: { kind: 'range', area },
+      rows: [{ fieldName: 'Amount' }],
+      columns: [],
+      fieldGroups: [
+        { name: 'Amount', baseField: 'Amount', groupBy: 'range', start: 0, end: 500, step: 150 },
+      ],
+      values: [{ id: 'vc', fieldName: 'Amount', aggregation: 'count' }],
+    }));
+    const buckets = rangeRes.cells
+      .filter(c => c.colOffset === 0 && c.role === 'rowLabel' && c.content.kind === 'text')
+      .map(c => c.content.kind === 'text' ? c.content.value : '');
+    expect(buckets).toEqual(['0-150', '150-300', '300-450']);
+  });
 });

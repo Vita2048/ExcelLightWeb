@@ -57,9 +57,11 @@ import type {
   DataValidationRule, DataValidationType,
 } from '../../core/data-validation';
 import type {
-  PivotAggregation, PivotAxisField, PivotFilterField, PivotReportLayout, PivotShowValuesAs,
-  PivotSortRule, PivotStyleId, PivotSubtotalPosition, PivotTableDocument, PivotValueField,
+  PivotAggregation, PivotAxisField, PivotFieldGroup, PivotFilterField, PivotGroupBy, PivotLabelFilter, PivotLabelFilterOp,
+  PivotReportLayout, PivotShowValuesAs, PivotSortRule, PivotStyleId, PivotSubtotalPosition,
+  PivotTableDocument, PivotValueField, PivotValueFilter, PivotValueFilterOp,
 } from '../../core/pivot';
+import { isValidSlicerStyle, type SlicerDocument, type SlicerStyleId } from '../../core/slicer';
 import {
   sparklineColorKeys,
   type SparklineAxisScaleType, type SparklineColors, type SparklineEmptyCellMode,
@@ -340,7 +342,7 @@ function readDocument(
   }
 
   const workbookRoot = requireObject(workbook, 'workbook.json');
-  rejectUnknown(workbookRoot, 'workbookId', 'sheets', 'names', 'pivots', 'charts', 'media', 'drawings', 'protection', 'theme', 'customTableStyles', 'customCellStyles', 'defaultTableStyle', 'defaultShapeStyle', 'defaultFontFamily', 'defaultFontSize');
+  rejectUnknown(workbookRoot, 'workbookId', 'sheets', 'names', 'pivots', 'slicers', 'charts', 'media', 'drawings', 'protection', 'theme', 'customTableStyles', 'customCellStyles', 'defaultTableStyle', 'defaultShapeStyle', 'defaultFontFamily', 'defaultFontSize');
 
   if (requireGuid(requireProperty(workbookRoot, 'workbookId'), 'workbookId') !== workbookId) {
     throw new PackageException('Workbook id does not match the manifest.');
@@ -387,6 +389,52 @@ function readDocument(
       if (ex instanceof PackageException) throw ex;
       throw new PackageException('Invalid workbook names: ' + (ex instanceof Error ? ex.message : String(ex)));
     }
+  }
+
+  let slicers: SlicerDocument[] | undefined;
+  if (Object.hasOwn(workbookRoot, 'slicers')) {
+    const slicersVal = workbookRoot.slicers;
+    if (!Array.isArray(slicersVal)) {
+      throw new PackageException('Invalid workbook slicers: slicers must be an array.');
+    }
+    slicers = slicersVal.map((raw, idx): SlicerDocument => {
+      const obj = requireObject(raw, `slicers[${idx}]`);
+      rejectUnknown(obj, 'id', 'name', 'caption', 'sheetId', 'fieldName', 'pivotIds', 'anchor', 'columns', 'style', 'selectedItems', 'showHeader', 'sortOrder', 'buttonHeight');
+      const aObj = requireObject(requireProperty(obj, 'anchor'), `slicers[${idx}].anchor`);
+      rejectUnknown(aObj, 'row', 'column', 'offsetX', 'offsetY', 'width', 'height');
+      const style = requireString(requireProperty(obj, 'style'), `slicers[${idx}].style`);
+      if (!isValidSlicerStyle(style)) throw new PackageException(`Invalid slicer style '${style}'.`);
+      const pivotIdsRaw = requireProperty(obj, 'pivotIds');
+      if (!Array.isArray(pivotIdsRaw)) throw new PackageException(`Invalid slicers[${idx}].pivotIds.`);
+      return {
+        id: requireGuid(requireProperty(obj, 'id'), `slicers[${idx}].id`),
+        name: requireString(requireProperty(obj, 'name'), `slicers[${idx}].name`),
+        caption: requireString(requireProperty(obj, 'caption'), `slicers[${idx}].caption`),
+        sheetId: requireGuid(requireProperty(obj, 'sheetId'), `slicers[${idx}].sheetId`),
+        fieldName: requireString(requireProperty(obj, 'fieldName'), `slicers[${idx}].fieldName`),
+        pivotIds: pivotIdsRaw.map((pid, pIdx) => requireGuid(pid, `slicers[${idx}].pivotIds[${pIdx}]`)),
+        anchor: {
+          row: requireInt(requireProperty(aObj, 'row'), `slicers[${idx}].anchor.row`),
+          column: requireInt(requireProperty(aObj, 'column'), `slicers[${idx}].anchor.column`),
+          ...(Object.hasOwn(aObj, 'offsetX') ? { offsetX: requireFinite(aObj.offsetX, `slicers[${idx}].anchor.offsetX`) } : {}),
+          ...(Object.hasOwn(aObj, 'offsetY') ? { offsetY: requireFinite(aObj.offsetY, `slicers[${idx}].anchor.offsetY`) } : {}),
+          width: requireFinite(requireProperty(aObj, 'width'), `slicers[${idx}].anchor.width`),
+          height: requireFinite(requireProperty(aObj, 'height'), `slicers[${idx}].anchor.height`),
+        },
+        columns: requireInt(requireProperty(obj, 'columns'), `slicers[${idx}].columns`),
+        style: style as SlicerStyleId,
+        ...(Object.hasOwn(obj, 'selectedItems') ? { selectedItems: readPivotStringList(obj.selectedItems, `slicers[${idx}].selectedItems`) } : {}),
+        ...(Object.hasOwn(obj, 'showHeader') ? { showHeader: requireBool(obj.showHeader, `slicers[${idx}].showHeader`) } : {}),
+        ...(Object.hasOwn(obj, 'sortOrder') ? {
+          sortOrder: (() => {
+            const v = requireString(obj.sortOrder, `slicers[${idx}].sortOrder`);
+            if (v !== 'asc' && v !== 'desc') throw new PackageException(`Invalid slicers[${idx}].sortOrder.`);
+            return v;
+          })(),
+        } : {}),
+        ...(Object.hasOwn(obj, 'buttonHeight') ? { buttonHeight: requireFinite(obj.buttonHeight, `slicers[${idx}].buttonHeight`) } : {}),
+      };
+    });
   }
 
   let pivots: PivotTableDocument[] | undefined;
@@ -494,6 +542,7 @@ function readDocument(
     sheets,
     names,
     ...(pivots && pivots.length > 0 ? { pivots } : {}),
+    ...(slicers && slicers.length > 0 ? { slicers } : {}),
     ...(charts && charts.length > 0 ? { charts } : {}),
     ...(media && media.length > 0 ? { media } : {}),
     ...(drawings && drawings.length > 0 ? { drawings } : {}),
@@ -580,7 +629,7 @@ function readPivotStringList(raw: unknown, prop: string): readonly string[] {
 
 function readPivotAxisField(raw: unknown): PivotAxisField {
   const obj = requireObject(raw, 'axisField');
-  rejectUnknown(obj, 'fieldName', 'subtotal', 'sort', 'hiddenItems', 'itemOrder', 'numberFormat');
+  rejectUnknown(obj, 'fieldName', 'subtotal', 'sort', 'hiddenItems', 'itemOrder', 'numberFormat', 'labelFilter', 'valueFilter');
   const fieldName = requireString(requireProperty(obj, 'fieldName'), 'fieldName');
   let subtotal: PivotAxisField['subtotal'];
   if (Object.hasOwn(obj, 'subtotal')) {
@@ -613,6 +662,47 @@ function readPivotAxisField(raw: unknown): PivotAxisField {
       ...(byScope && byScope.length > 0 ? { byScope } : {}),
     };
   }
+  let labelFilter: PivotLabelFilter | undefined;
+  if (Object.hasOwn(obj, 'labelFilter')) {
+    const lfObj = requireObject(obj.labelFilter, 'labelFilter');
+    rejectUnknown(lfObj, 'op', 'value', 'value2');
+    const op = requireString(requireProperty(lfObj, 'op'), 'labelFilter.op') as PivotLabelFilterOp;
+    labelFilter = {
+      op,
+      value: requireString(requireProperty(lfObj, 'value'), 'labelFilter.value'),
+      ...(Object.hasOwn(lfObj, 'value2') ? { value2: requireString(lfObj.value2, 'labelFilter.value2') } : {}),
+    };
+  }
+  let valueFilter: PivotValueFilter | undefined;
+  if (Object.hasOwn(obj, 'valueFilter')) {
+    const vfObj = requireObject(obj.valueFilter, 'valueFilter');
+    const kind = requireString(requireProperty(vfObj, 'kind'), 'valueFilter.kind');
+    if (kind === 'comparison') {
+      rejectUnknown(vfObj, 'kind', 'op', 'valueFieldId', 'value', 'value2');
+      valueFilter = {
+        kind: 'comparison',
+        op: requireString(requireProperty(vfObj, 'op'), 'valueFilter.op') as PivotValueFilterOp,
+        valueFieldId: requireGuid(requireProperty(vfObj, 'valueFieldId'), 'valueFilter.valueFieldId'),
+        value: requireFinite(requireProperty(vfObj, 'value'), 'valueFilter.value'),
+        ...(Object.hasOwn(vfObj, 'value2') ? { value2: requireFinite(vfObj.value2, 'valueFilter.value2') } : {}),
+      };
+    } else if (kind === 'topN') {
+      rejectUnknown(vfObj, 'kind', 'direction', 'count', 'mode', 'valueFieldId');
+      const direction = requireString(requireProperty(vfObj, 'direction'), 'valueFilter.direction');
+      const mode = requireString(requireProperty(vfObj, 'mode'), 'valueFilter.mode');
+      if (direction !== 'top' && direction !== 'bottom') throw new PackageException('Invalid topN direction.');
+      if (mode !== 'items' && mode !== 'percent' && mode !== 'sum') throw new PackageException('Invalid topN mode.');
+      valueFilter = {
+        kind: 'topN',
+        direction,
+        count: requireFinite(requireProperty(vfObj, 'count'), 'valueFilter.count'),
+        mode,
+        valueFieldId: requireGuid(requireProperty(vfObj, 'valueFieldId'), 'valueFilter.valueFieldId'),
+      };
+    } else {
+      throw new PackageException(`Invalid valueFilter kind '${kind}'.`);
+    }
+  }
   return {
     fieldName,
     ...(subtotal !== undefined ? { subtotal } : {}),
@@ -620,6 +710,8 @@ function readPivotAxisField(raw: unknown): PivotAxisField {
     ...(Object.hasOwn(obj, 'hiddenItems') ? { hiddenItems: readPivotStringList(obj.hiddenItems, 'hiddenItems') } : {}),
     ...(Object.hasOwn(obj, 'itemOrder') ? { itemOrder: readPivotStringList(obj.itemOrder, 'itemOrder') } : {}),
     ...(Object.hasOwn(obj, 'numberFormat') ? { numberFormat: requireString(obj.numberFormat, 'numberFormat') } : {}),
+    ...(labelFilter !== undefined ? { labelFilter } : {}),
+    ...(valueFilter !== undefined ? { valueFilter } : {}),
   };
 }
 
@@ -665,6 +757,7 @@ function readPivotTable(raw: unknown): PivotTableDocument {
     obj,
     'id', 'name', 'source', 'target', 'extent', 'filters', 'columns', 'rows', 'values',
     'valuesInRows', 'valuesPosition', 'rowHeaderCaption', 'colHeaderCaption',
+    'calculatedFields', 'fieldGroups',
     'reportLayout', 'subtotals', 'grandTotals', 'repeatLabels', 'blankRows',
     'showButtons', 'showFieldHeaders', 'emptyCellText', 'autoFitColumns',
     'preserveFormatting', 'formatOverrides',
@@ -729,6 +822,41 @@ function readPivotTable(raw: unknown): PivotTableDocument {
     columns: colsRaw.map(readPivotAxisField),
     rows: rowsRaw.map(readPivotAxisField),
     values: valuesRaw.map(readPivotValueField),
+    ...(Object.hasOwn(obj, 'calculatedFields') ? {
+      calculatedFields: (() => {
+        const cfRaw = obj.calculatedFields;
+        if (!Array.isArray(cfRaw)) throw new PackageException('PivotTable calculatedFields must be an array.');
+        return cfRaw.map((entry, idx) => {
+          const cObj = requireObject(entry, `calculatedFields[${idx}]`);
+          rejectUnknown(cObj, 'name', 'formula');
+          return {
+            name: requireString(requireProperty(cObj, 'name'), `calculatedFields[${idx}].name`),
+            formula: requireString(requireProperty(cObj, 'formula'), `calculatedFields[${idx}].formula`),
+          };
+        });
+      })(),
+    } : {}),
+    ...(Object.hasOwn(obj, 'fieldGroups') ? {
+      fieldGroups: (() => {
+        const fgRaw = obj.fieldGroups;
+        if (!Array.isArray(fgRaw)) throw new PackageException('PivotTable fieldGroups must be an array.');
+        const validGroupBy = new Set<PivotGroupBy>(['years', 'quarters', 'months', 'days', 'hours', 'minutes', 'seconds', 'range']);
+        return fgRaw.map((entry, idx): PivotFieldGroup => {
+          const gObj = requireObject(entry, `fieldGroups[${idx}]`);
+          rejectUnknown(gObj, 'name', 'baseField', 'groupBy', 'start', 'end', 'step');
+          const groupBy = requireString(requireProperty(gObj, 'groupBy'), `fieldGroups[${idx}].groupBy`) as PivotGroupBy;
+          if (!validGroupBy.has(groupBy)) throw new PackageException(`Invalid fieldGroups[${idx}].groupBy '${groupBy}'.`);
+          return {
+            name: requireString(requireProperty(gObj, 'name'), `fieldGroups[${idx}].name`),
+            baseField: requireString(requireProperty(gObj, 'baseField'), `fieldGroups[${idx}].baseField`),
+            groupBy,
+            ...(Object.hasOwn(gObj, 'start') ? { start: requireFinite(gObj.start, `fieldGroups[${idx}].start`) } : {}),
+            ...(Object.hasOwn(gObj, 'end') ? { end: requireFinite(gObj.end, `fieldGroups[${idx}].end`) } : {}),
+            ...(Object.hasOwn(gObj, 'step') ? { step: requireFinite(gObj.step, `fieldGroups[${idx}].step`) } : {}),
+          };
+        });
+      })(),
+    } : {}),
     ...(Object.hasOwn(obj, 'valuesInRows') ? { valuesInRows: requireBool(obj.valuesInRows, 'valuesInRows') } : {}),
     ...(Object.hasOwn(obj, 'valuesPosition') ? {
       valuesPosition: (() => {
@@ -2773,6 +2901,9 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
         } : {}),
         ...(name.headerLabels !== undefined ? { HeaderLabels: name.headerLabels } : {}),
       }));
+    }
+    if (owned.slicers && owned.slicers.length > 0) {
+      workbookObj.slicers = owned.slicers;
     }
     if (owned.pivots && owned.pivots.length > 0) {
       workbookObj.pivots = owned.pivots.map(pivot => {

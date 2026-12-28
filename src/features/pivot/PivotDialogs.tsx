@@ -1,6 +1,17 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { PivotCellSortContext } from '../../calculation/pivot-engine';
-import type { PivotTableDocument } from '../../core/pivot';
+import {
+  defaultPivotValueLabel,
+  type PivotAxisField,
+  type PivotCalculatedField,
+  type PivotFieldGroup,
+  type PivotGroupBy,
+  type PivotLabelFilter,
+  type PivotLabelFilterOp,
+  type PivotTableDocument,
+  type PivotValueFilter,
+  type PivotValueFilterOp,
+} from '../../core/pivot';
 import { DialogActions, DialogTabs, ModalDialog } from '../dialogs';
 import type { PivotPlacement } from './CreatePivotTableDialog';
 
@@ -462,6 +473,8 @@ export function ChangePivotSourceDialog({
   );
 }
 
+
+
 export function MovePivotTableDialog({
   placement,
   locationText,
@@ -558,6 +571,8 @@ export function MovePivotTableDialog({
   );
 }
 
+
+
 export function SortByValueDialog({
   context,
   onApply,
@@ -650,6 +665,587 @@ export function SortByValueDialog({
           {`${summaryHeader}\n${summaryTarget}`}
         </p>
       </fieldset>
+    </ModalDialog>
+  );
+}
+
+const labelFilterOpChoices: readonly { readonly id: PivotLabelFilterOp; readonly label: string }[] = [
+  { id: 'equals', label: 'Equals' },
+  { id: 'notEquals', label: 'Does Not Equal' },
+  { id: 'beginsWith', label: 'Begins With' },
+  { id: 'notBeginsWith', label: 'Does Not Begin With' },
+  { id: 'endsWith', label: 'Ends With' },
+  { id: 'notEndsWith', label: 'Does Not End With' },
+  { id: 'contains', label: 'Contains' },
+  { id: 'notContains', label: 'Does Not Contain' },
+  { id: 'greaterThan', label: 'Greater Than' },
+  { id: 'greaterThanOrEqual', label: 'Greater Than Or Equal To' },
+  { id: 'lessThan', label: 'Less Than' },
+  { id: 'lessThanOrEqual', label: 'Less Than Or Equal To' },
+  { id: 'between', label: 'Between' },
+  { id: 'notBetween', label: 'Not Between' },
+];
+
+const valueFilterOpChoices: readonly { readonly id: PivotValueFilterOp; readonly label: string }[] = [
+  { id: 'equals', label: 'Equals' },
+  { id: 'notEquals', label: 'Does Not Equal' },
+  { id: 'greaterThan', label: 'Greater Than' },
+  { id: 'greaterThanOrEqual', label: 'Greater Than Or Equal To' },
+  { id: 'lessThan', label: 'Less Than' },
+  { id: 'lessThanOrEqual', label: 'Less Than Or Equal To' },
+  { id: 'between', label: 'Between' },
+  { id: 'notBetween', label: 'Not Between' },
+];
+
+export function PivotAxisFilterDialog({
+  pivot,
+  axisField,
+  mode,
+  onApply,
+  onClear,
+  onCancel,
+}: {
+  readonly pivot: PivotTableDocument;
+  readonly axisField: PivotAxisField;
+  readonly mode: 'topN' | 'value' | 'label';
+  readonly onApply: (patch: { readonly labelFilter?: PivotLabelFilter | undefined; readonly valueFilter?: PivotValueFilter | undefined }) => void;
+  readonly onClear: () => void;
+  readonly onCancel: () => void;
+}) {
+  const opId = useId();
+  const val1Id = useId();
+  const val2Id = useId();
+  const dirId = useId();
+  const countId = useId();
+  const modeId = useId();
+  const byFieldId = useId();
+
+  const existingLabel = axisField.labelFilter;
+  const existingValue = axisField.valueFilter;
+  const existingTopN = existingValue?.kind === 'topN' ? existingValue : undefined;
+  const existingCmp = existingValue?.kind === 'comparison' ? existingValue : undefined;
+
+  const [labelOp, setLabelOp] = useState<PivotLabelFilterOp>(existingLabel?.op ?? 'contains');
+  const [labelVal1, setLabelVal1] = useState(existingLabel?.value ?? '');
+  const [labelVal2, setLabelVal2] = useState(existingLabel?.value2 ?? '');
+
+  const [valueOp, setValueOp] = useState<PivotValueFilterOp>(existingCmp?.op ?? 'greaterThan');
+  const [valueFieldId, setValueFieldId] = useState(
+    existingValue?.valueFieldId ?? pivot.values[0]?.id ?? '',
+  );
+  const [val1, setVal1] = useState(String(existingCmp?.value ?? 0));
+  const [val2, setVal2] = useState(String(existingCmp?.value2 ?? 0));
+
+  const [topDir, setTopDir] = useState<'top' | 'bottom'>(existingTopN?.direction ?? 'top');
+  const [topCount, setTopCount] = useState(String(existingTopN?.count ?? 10));
+  const [topMode, setTopMode] = useState<'items' | 'percent' | 'sum'>(existingTopN?.mode ?? 'items');
+  const [error, setError] = useState('');
+
+  const hasExisting = mode === 'label' ? Boolean(existingLabel) : Boolean(existingValue);
+  const title = mode === 'topN'
+    ? `Top 10 Filter (${axisField.fieldName})`
+    : mode === 'value'
+      ? `Value Filter (${axisField.fieldName})`
+      : `Label Filter (${axisField.fieldName})`;
+
+  const needsSecondValue = mode === 'label'
+    ? (labelOp === 'between' || labelOp === 'notBetween')
+    : (valueOp === 'between' || valueOp === 'notBetween');
+
+  return (
+    <ModalDialog
+      title={title}
+      ariaLabel={title}
+      className="pivot-options-dialog"
+      onSubmit={event => {
+        event.preventDefault();
+        if (mode === 'label') {
+          onApply({
+            labelFilter: {
+              op: labelOp,
+              value: labelVal1,
+              ...(needsSecondValue && { value2: labelVal2 }),
+            },
+          });
+          return;
+        }
+        if (!valueFieldId) {
+          setError('Add a value field before applying a value filter.');
+          return;
+        }
+        if (mode === 'topN') {
+          const parsedCount = Number(topCount);
+          if (!Number.isFinite(parsedCount) || parsedCount <= 0) {
+            setError('Enter a positive number.');
+            return;
+          }
+          onApply({
+            valueFilter: {
+              kind: 'topN',
+              direction: topDir,
+              count: parsedCount,
+              mode: topMode,
+              valueFieldId,
+            },
+          });
+          return;
+        }
+        const n1 = Number(val1);
+        const n2 = Number(val2);
+        if (!Number.isFinite(n1) || (needsSecondValue && !Number.isFinite(n2))) {
+          setError('Enter valid numeric filter value(s).');
+          return;
+        }
+        onApply({
+          valueFilter: {
+            kind: 'comparison',
+            op: valueOp,
+            valueFieldId,
+            value: n1,
+            ...(needsSecondValue && { value2: n2 }),
+          },
+        });
+      }}
+      onCancel={onCancel}
+      footer={
+        <DialogActions
+          confirmLabel="OK"
+          leftSlot={hasExisting ? (
+            <button type="button" onClick={onClear}>Clear Filter</button>
+          ) : undefined}
+          onCancel={onCancel}
+        />
+      }
+    >
+      {mode === 'label' && (
+        <fieldset className="pivot-dialog-group">
+          <legend>Show items for which the label</legend>
+          <div className="pivot-options-row">
+            <label htmlFor={opId}>Condition:</label>
+            <select id={opId} value={labelOp} onChange={e => setLabelOp(e.currentTarget.value as PivotLabelFilterOp)}>
+              {labelFilterOpChoices.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
+            </select>
+          </div>
+          <div className="pivot-options-row">
+            <label htmlFor={val1Id}>Value:</label>
+            <input id={val1Id} type="text" value={labelVal1} onChange={e => setLabelVal1(e.currentTarget.value)} />
+          </div>
+          {needsSecondValue && (
+            <div className="pivot-options-row">
+              <label htmlFor={val2Id}>And:</label>
+              <input id={val2Id} type="text" value={labelVal2} onChange={e => setLabelVal2(e.currentTarget.value)} />
+            </div>
+          )}
+        </fieldset>
+      )}
+
+      {mode === 'value' && (
+        <fieldset className="pivot-dialog-group">
+          <legend>Show items for which</legend>
+          <div className="pivot-options-row">
+            <label htmlFor={byFieldId}>Value field:</label>
+            <select id={byFieldId} value={valueFieldId} onChange={e => setValueFieldId(e.currentTarget.value)}>
+              {pivot.values.map(v => (
+                <option key={v.id} value={v.id}>
+                  {v.customName ?? defaultPivotValueLabel(v.fieldName, v.aggregation)}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="pivot-options-row">
+            <label htmlFor={opId}>Condition:</label>
+            <select id={opId} value={valueOp} onChange={e => setValueOp(e.currentTarget.value as PivotValueFilterOp)}>
+              {valueFilterOpChoices.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
+            </select>
+          </div>
+          <div className="pivot-options-row">
+            <label htmlFor={val1Id}>Value:</label>
+            <input id={val1Id} type="number" step="any" value={val1} onChange={e => { setError(''); setVal1(e.currentTarget.value); }} />
+          </div>
+          {needsSecondValue && (
+            <div className="pivot-options-row">
+              <label htmlFor={val2Id}>And:</label>
+              <input id={val2Id} type="number" step="any" value={val2} onChange={e => { setError(''); setVal2(e.currentTarget.value); }} />
+            </div>
+          )}
+        </fieldset>
+      )}
+
+      {mode === 'topN' && (
+        <fieldset className="pivot-dialog-group">
+          <legend>Show</legend>
+          <div className="pivot-options-inline-row">
+            <select id={dirId} aria-label="Direction" value={topDir} onChange={e => setTopDir(e.currentTarget.value as 'top' | 'bottom')}>
+              <option value="top">Top</option>
+              <option value="bottom">Bottom</option>
+            </select>
+            <input id={countId} aria-label="Count" type="number" min={1} step="any" value={topCount} onChange={e => { setError(''); setTopCount(e.currentTarget.value); }} />
+            <select id={modeId} aria-label="Mode" value={topMode} onChange={e => setTopMode(e.currentTarget.value as 'items' | 'percent' | 'sum')}>
+              <option value="items">Items</option>
+              <option value="percent">Percent</option>
+              <option value="sum">Sum</option>
+            </select>
+          </div>
+          <div className="pivot-options-row">
+            <label htmlFor={byFieldId}>by:</label>
+            <select id={byFieldId} value={valueFieldId} onChange={e => setValueFieldId(e.currentTarget.value)}>
+              {pivot.values.map(v => (
+                <option key={v.id} value={v.id}>
+                  {v.customName ?? defaultPivotValueLabel(v.fieldName, v.aggregation)}
+                </option>
+              ))}
+            </select>
+          </div>
+        </fieldset>
+      )}
+
+      {error && <p className="dialog-error" role="alert">{error}</p>}
+    </ModalDialog>
+  );
+}
+
+
+function quoteCalcFieldName(name: string): string {
+  return /^[A-Za-z_][A-Za-z0-9_]*$/u.test(name) ? name : `'${name.replace(/'/gu, '\'\'')}'`;
+}
+
+export function CalculatedFieldDialog({
+  pivot,
+  sourceFields,
+  onSave,
+  onDelete,
+  onCancel,
+}: {
+  readonly pivot: PivotTableDocument;
+  readonly sourceFields: readonly string[];
+  readonly onSave: (field: PivotCalculatedField, previousName?: string) => void;
+  readonly onDelete: (name: string) => void;
+  readonly onCancel: () => void;
+}) {
+  const nameId = useId();
+  const formulaId = useId();
+  const fieldsListId = useId();
+  const formulaRef = useRef<HTMLInputElement>(null);
+  const existing = pivot.calculatedFields ?? [];
+
+  const [selectedExisting, setSelectedExisting] = useState<string>('');
+  const [name, setName] = useState('');
+  const [formula, setFormula] = useState('= 0');
+  const [pickedField, setPickedField] = useState(sourceFields[0] ?? '');
+  const [error, setError] = useState('');
+
+  const selectExisting = (targetName: string) => {
+    setSelectedExisting(targetName);
+    setError('');
+    const found = existing.find(cf => cf.name === targetName);
+    if (found) {
+      setName(found.name);
+      setFormula(found.formula.startsWith('=') ? found.formula : `=${found.formula}`);
+    } else {
+      setName('');
+      setFormula('= 0');
+    }
+  };
+
+  const insertField = (fieldName: string) => {
+    if (!fieldName) return;
+    const token = quoteCalcFieldName(fieldName);
+    setFormula(current => {
+      const trimmed = current.trim();
+      if (!trimmed || trimmed === '=' || trimmed === '= 0' || trimmed === '=0') {
+        return `=${token}`;
+      }
+      return `${current}${token}`;
+    });
+    formulaRef.current?.focus();
+  };
+
+  const canDelete = Boolean(selectedExisting && existing.some(cf => cf.name === selectedExisting));
+
+  return (
+    <ModalDialog
+      title="Insert Calculated Field"
+      ariaLabel="Insert Calculated Field"
+      className="pivot-options-dialog"
+      onSubmit={event => {
+        event.preventDefault();
+        const trimmedName = name.trim();
+        const trimmedFormula = formula.trim().replace(/^=/u, '').trim();
+        if (!trimmedName) {
+          setError('Enter a name for the calculated field.');
+          return;
+        }
+        if (!trimmedFormula) {
+          setError('Enter a formula for the calculated field.');
+          return;
+        }
+        const dupSource = sourceFields.some(f => f.toLowerCase() === trimmedName.toLowerCase());
+        if (dupSource) {
+          setError('Calculated field name cannot match an existing source field.');
+          return;
+        }
+        const dupCalc = existing.some(
+          cf => cf.name.toLowerCase() === trimmedName.toLowerCase() && cf.name !== selectedExisting,
+        );
+        if (dupCalc) {
+          setError('A calculated field with this name already exists.');
+          return;
+        }
+        onSave(
+          { name: trimmedName, formula: trimmedFormula },
+          selectedExisting || undefined,
+        );
+      }}
+      onCancel={onCancel}
+      footer={
+        <DialogActions
+          confirmLabel={canDelete ? 'Modify' : 'OK'}
+          leftSlot={canDelete ? (
+            <button type="button" onClick={() => onDelete(selectedExisting)}>Delete</button>
+          ) : undefined}
+          onCancel={onCancel}
+        />
+      }
+    >
+      <fieldset className="pivot-dialog-group">
+        <legend>Definition</legend>
+        {existing.length > 0 && (
+          <div className="pivot-options-row">
+            <label htmlFor={`${nameId}-existing`}>Edit existing:</label>
+            <select
+              id={`${nameId}-existing`}
+              value={selectedExisting}
+              onChange={e => selectExisting(e.currentTarget.value)}
+            >
+              <option value="">(New calculated field)</option>
+              {existing.map(cf => <option key={cf.name} value={cf.name}>{cf.name}</option>)}
+            </select>
+          </div>
+        )}
+        <div className="pivot-options-row">
+          <label htmlFor={nameId}>Name:</label>
+          <input
+            id={nameId}
+            type="text"
+            value={name}
+            placeholder="Field1"
+            onChange={e => { setError(''); setName(e.currentTarget.value); }}
+          />
+        </div>
+        <div className="pivot-options-row">
+          <label htmlFor={formulaId}>Formula:</label>
+          <input
+            ref={formulaRef}
+            id={formulaId}
+            type="text"
+            value={formula}
+            onChange={e => { setError(''); setFormula(e.currentTarget.value); }}
+          />
+        </div>
+      </fieldset>
+
+      <fieldset className="pivot-dialog-group">
+        <legend>Fields</legend>
+        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: '8px', alignItems: 'start' }}>
+          <select
+            id={fieldsListId}
+            aria-label="Fields"
+            size={6}
+            style={{ width: '100%', background: 'var(--top-field)', border: '1px solid var(--border)', borderRadius: '3px', color: 'var(--text)', padding: '2px' }}
+            value={pickedField}
+            onChange={e => setPickedField(e.currentTarget.value)}
+            onDoubleClick={() => insertField(pickedField)}
+          >
+            {sourceFields.map(f => <option key={f} value={f}>{f}</option>)}
+          </select>
+          <button type="button" disabled={!pickedField} onClick={() => insertField(pickedField)}>
+            Insert Field
+          </button>
+        </div>
+      </fieldset>
+
+      {error && <p className="dialog-error" role="alert">{error}</p>}
+    </ModalDialog>
+  );
+}
+
+const dateGroupUnits: readonly { readonly id: PivotGroupBy; readonly label: string; readonly virtualName?: string }[] = [
+  { id: 'seconds', label: 'Seconds' },
+  { id: 'minutes', label: 'Minutes' },
+  { id: 'hours', label: 'Hours' },
+  { id: 'days', label: 'Days' },
+  { id: 'months', label: 'Months' },
+  { id: 'quarters', label: 'Quarters', virtualName: 'Quarters' },
+  { id: 'years', label: 'Years', virtualName: 'Years' },
+];
+
+export function PivotGroupDialog({
+  fieldName,
+  isDate,
+  minValue,
+  maxValue,
+  existingGroups,
+  onApply,
+  onCancel,
+}: {
+  readonly fieldName: string;
+  readonly isDate: boolean;
+  readonly minValue: number | undefined;
+  readonly maxValue: number | undefined;
+  readonly existingGroups: readonly PivotFieldGroup[];
+  readonly onApply: (groups: readonly PivotFieldGroup[]) => void;
+  readonly onCancel: () => void;
+}) {
+  const startId = useId();
+  const endId = useId();
+  const byId = useId();
+
+  const [startText, setStartText] = useState(
+    minValue !== undefined
+      ? (isDate ? new Date(Math.round((minValue - 25_569) * 86_400_000)).toISOString().slice(0, 10) : String(minValue))
+      : '',
+  );
+  const [endText, setEndText] = useState(
+    maxValue !== undefined
+      ? (isDate ? new Date(Math.round((maxValue - 25_569) * 86_400_000)).toISOString().slice(0, 10) : String(maxValue))
+      : '',
+  );
+  const [stepText, setStepText] = useState(
+    String(existingGroups[0]?.step ?? (minValue !== undefined && maxValue !== undefined && maxValue > minValue
+      ? Math.max(1, Math.round((maxValue - minValue) / 5))
+      : 10)),
+  );
+  const [selectedUnits, setSelectedUnits] = useState<Set<PivotGroupBy>>(() => {
+    if (existingGroups.length > 0 && isDate) {
+      return new Set(existingGroups.map(g => g.groupBy));
+    }
+    return new Set<PivotGroupBy>(['months']);
+  });
+  const [error, setError] = useState('');
+
+  const parseDate = (text: string): number | undefined => {
+    const trimmed = text.trim();
+    if (!trimmed) return undefined;
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(trimmed);
+    if (!m) return undefined;
+    return Math.round(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / 86_400_000 + 25_569);
+  };
+
+  const toggleUnit = (u: PivotGroupBy) => {
+    setSelectedUnits(cur => {
+      const next = new Set(cur);
+      if (next.has(u)) next.delete(u);
+      else next.add(u);
+      return next;
+    });
+    setError('');
+  };
+
+  return (
+    <ModalDialog
+      title={`Grouping (${fieldName})`}
+      ariaLabel={`Grouping (${fieldName})`}
+      className="pivot-options-dialog"
+      onSubmit={event => {
+        event.preventDefault();
+        if (isDate) {
+          if (selectedUnits.size === 0) {
+            setError('Select at least one grouping unit.');
+            return;
+          }
+          const start = parseDate(startText);
+          const end = parseDate(endText);
+          const ordered = dateGroupUnits.filter(u => selectedUnits.has(u.id));
+          const groups: PivotFieldGroup[] = ordered.map((u, idx) => {
+            const isInnermost = idx === 0;
+            const gName = isInnermost ? fieldName : (u.virtualName ?? u.label);
+            return {
+              name: gName,
+              baseField: fieldName,
+              groupBy: u.id,
+              ...(start !== undefined && { start }),
+              ...(end !== undefined && { end }),
+            };
+          });
+          onApply(groups);
+          return;
+        }
+        const step = Number(stepText);
+        if (!Number.isFinite(step) || step <= 0) {
+          setError('Enter a positive grouping interval.');
+          return;
+        }
+        const start = startText.trim() !== '' ? Number(startText) : undefined;
+        const end = endText.trim() !== '' ? Number(endText) : undefined;
+        onApply([{
+          name: fieldName,
+          baseField: fieldName,
+          groupBy: 'range',
+          ...(start !== undefined && Number.isFinite(start) && { start }),
+          ...(end !== undefined && Number.isFinite(end) && { end }),
+          step,
+        }]);
+      }}
+      onCancel={onCancel}
+      footer={<DialogActions confirmLabel="OK" onCancel={onCancel} />}
+    >
+      <fieldset className="pivot-dialog-group">
+        <legend>Auto</legend>
+        <div className="pivot-options-row">
+          <label htmlFor={startId}>Starting at:</label>
+          <input
+            id={startId}
+            type={isDate ? 'date' : 'number'}
+            step={isDate ? undefined : 'any'}
+            value={startText}
+            onChange={e => setStartText(e.currentTarget.value)}
+          />
+        </div>
+        <div className="pivot-options-row">
+          <label htmlFor={endId}>Ending at:</label>
+          <input
+            id={endId}
+            type={isDate ? 'date' : 'number'}
+            step={isDate ? undefined : 'any'}
+            value={endText}
+            onChange={e => setEndText(e.currentTarget.value)}
+          />
+        </div>
+      </fieldset>
+
+      {isDate ? (
+        <fieldset className="pivot-dialog-group">
+          <legend>By</legend>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px 12px' }}>
+            {dateGroupUnits.map(u => (
+              <label key={u.id} className="pivot-options-check">
+                <input
+                  type="checkbox"
+                  checked={selectedUnits.has(u.id)}
+                  onChange={() => toggleUnit(u.id)}
+                />
+                <span>{u.label}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      ) : (
+        <fieldset className="pivot-dialog-group">
+          <legend>Interval</legend>
+          <div className="pivot-options-row">
+            <label htmlFor={byId}>By:</label>
+            <input
+              id={byId}
+              type="number"
+              step="any"
+              value={stepText}
+              onChange={e => { setError(''); setStepText(e.currentTarget.value); }}
+            />
+          </div>
+        </fieldset>
+      )}
+
+      {error && <p className="dialog-error" role="alert">{error}</p>}
     </ModalDialog>
   );
 }

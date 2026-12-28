@@ -343,6 +343,19 @@ export function buildWorkbookPivotsExport(
       const sharedItemsXml = shouldEmitShared
         ? `<sharedItems${attrStr}>${items.map(serializeSharedItem).join('')}</sharedItems>`
         : `<sharedItems${attrStr}/>`;
+      const inPlaceGroup = (pivot.fieldGroups ?? []).find(fg => fg.name === name && fg.baseField === name);
+      if (inPlaceGroup) {
+        const rangeAttrs: string[] = [`groupBy="${inPlaceGroup.groupBy}"`];
+        if (inPlaceGroup.groupBy === 'range') {
+          if (inPlaceGroup.start !== undefined) rangeAttrs.push(`startNum="${inPlaceGroup.start}"`);
+          if (inPlaceGroup.end !== undefined) rangeAttrs.push(`endNum="${inPlaceGroup.end}"`);
+          if (inPlaceGroup.step !== undefined) rangeAttrs.push(`groupInterval="${inPlaceGroup.step}"`);
+        } else {
+          if (inPlaceGroup.start !== undefined) rangeAttrs.push(`startDate="${new Date(Math.round((inPlaceGroup.start - 25_569) * 86_400_000)).toISOString().slice(0, 19)}"`);
+          if (inPlaceGroup.end !== undefined) rangeAttrs.push(`endDate="${new Date(Math.round((inPlaceGroup.end - 25_569) * 86_400_000)).toISOString().slice(0, 19)}"`);
+        }
+        return `<cacheField name="${escapeAttribute(name)}" numFmtId="0">${sharedItemsXml}<fieldGroup base="${idx}"><rangePr ${rangeAttrs.join(' ')}/></fieldGroup></cacheField>`;
+      }
       return `<cacheField name="${escapeAttribute(name)}" numFmtId="0">${sharedItemsXml}</cacheField>`;
     }).join('');
 
@@ -361,11 +374,48 @@ export function buildWorkbookPivotsExport(
       ? (pivot.refreshOnOpen ? ' refreshOnLoad="1"' : '')
       : (hasCustomPivotRowHeights ? '' : ' refreshOnLoad="1"');
 
+    const serialToIso = (serial: number): string => {
+      const dt = new Date(Math.round((serial - 25_569) * 86_400_000));
+      return dt.toISOString().slice(0, 19);
+    };
+    const virtualGroups = (pivot.fieldGroups ?? []).filter(fg => fg.name !== fg.baseField);
+    for (let gi = 0; gi < virtualGroups.length; gi++) {
+      fieldIndexByName.set(virtualGroups[gi]!.name, fieldCount + gi);
+    }
+    const virtualGroupCacheFieldsXml = virtualGroups.map(fg => {
+      const baseIdx = fieldIndexByName.get(fg.baseField) ?? 0;
+      const rangeAttrs: string[] = [`groupBy="${fg.groupBy}"`];
+      if (fg.groupBy === 'range') {
+        if (fg.start !== undefined) rangeAttrs.push(`startNum="${fg.start}"`);
+        if (fg.end !== undefined) rangeAttrs.push(`endNum="${fg.end}"`);
+        if (fg.step !== undefined) rangeAttrs.push(`groupInterval="${fg.step}"`);
+      } else {
+        if (fg.start !== undefined) rangeAttrs.push(`startDate="${serialToIso(fg.start)}"`);
+        if (fg.end !== undefined) rangeAttrs.push(`endDate="${serialToIso(fg.end)}"`);
+      }
+      return `<cacheField name="${escapeAttribute(fg.name)}" numFmtId="0" databaseField="0"><fieldGroup base="${baseIdx}"><rangePr ${rangeAttrs.join(' ')}/></fieldGroup></cacheField>`;
+    }).join('');
+    const virtualGroupPivotFieldsXml = virtualGroups.map(fg => {
+      const inRow = pivot.rows.some(r => r.fieldName === fg.name);
+      const inCol = pivot.columns.some(c => c.fieldName === fg.name);
+      return `<pivotField${inRow ? ' axis="axisRow"' : inCol ? ' axis="axisCol"' : ''} showAll="0"/>`;
+    }).join('');
+
+    const calcFields = (pivot.calculatedFields ?? []).filter(cf => cf.name.trim() && cf.formula.trim());
+    const allCacheFieldCount = fieldCount + virtualGroups.length + calcFields.length;
+    for (let ci = 0; ci < calcFields.length; ci++) {
+      fieldIndexByName.set(calcFields[ci]!.name, fieldCount + virtualGroups.length + ci);
+    }
+    const calcCacheFieldsXml = calcFields.map(cf =>
+      `<cacheField name="${escapeAttribute(cf.name)}" numFmtId="0" formula="${escapeAttribute(cf.formula.replace(/^=/u, ''))}" databaseField="0"/>`,
+    ).join('');
+    const calcPivotFieldsXml = calcFields.map(() => '<pivotField dataField="1" showAll="0"/>').join('');
+
     const cacheDefXml =
       '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
       `<pivotCacheDefinition xmlns="${spreadsheetNamespace}" xmlns:r="${relationshipNamespace}" r:id="rId1"${refreshOnLoadAttr} createdVersion="6" refreshedVersion="6" minRefreshableVersion="3" recordCount="${recordCount}">` +
       `<cacheSource type="worksheet">${resolved.worksheetSourceXml}</cacheSource>` +
-      `<cacheFields count="${fieldCount}">${cacheFieldsXml}</cacheFields>` +
+      `<cacheFields count="${allCacheFieldCount}">${cacheFieldsXml}${virtualGroupCacheFieldsXml}${calcCacheFieldsXml}</cacheFields>` +
       '</pivotCacheDefinition>';
 
     const cacheDefRelsXml =
@@ -427,6 +477,30 @@ export function buildWorkbookPivotsExport(
         if (nfId > 0) attrs.push(`numFmtId="${nfId}"`);
       }
 
+      let autoSortScopeXml = '';
+      if (axisField?.sort?.byValueFieldId) {
+        const vIdx = pivot.values.findIndex(v => v.id === axisField.sort!.byValueFieldId);
+        if (vIdx >= 0) {
+          const refs: string[] = [
+            `<reference field="4294967294" count="1" selected="0"><x v="${vIdx}"/></reference>`,
+          ];
+          for (const scopeEntry of axisField.sort.byScope ?? []) {
+            const sFieldIdx = fieldIndexByName.get(scopeEntry.fieldName);
+            if (sFieldIdx === undefined) continue;
+            const sItemIdx = fieldSharedItems[sFieldIdx]!.findIndex(
+              si => sharedItemKey(si).toLowerCase() === scopeEntry.itemLabel.toLowerCase(),
+            );
+            if (sItemIdx >= 0) {
+              refs.push(`<reference field="${sFieldIdx}" count="1" selected="0"><x v="${sItemIdx}"/></reference>`);
+            }
+          }
+          autoSortScopeXml =
+            `<autoSortScope><pivotArea dataOnly="0" outline="0" fieldPosition="0">` +
+            `<references count="${refs.length}">${refs.join('')}</references>` +
+            `</pivotArea></autoSortScope>`;
+        }
+      }
+
       if (rowField || colField || isPage) {
         const items = fieldSharedItems[idx]!;
         const hiddenSet = hiddenItemsByField.get(name);
@@ -441,9 +515,11 @@ export function buildWorkbookPivotsExport(
           return `<item x="${itemIdx}"${hidden}/>`;
         });
         itemEls.push('<item t="default"/>');
-        return `<pivotField ${attrs.join(' ')}><items count="${itemEls.length}">${itemEls.join('')}</items></pivotField>`;
+        return `<pivotField ${attrs.join(' ')}><items count="${itemEls.length}">${itemEls.join('')}</items>${autoSortScopeXml}</pivotField>`;
       }
-      return `<pivotField ${attrs.join(' ')}/>`;
+      return autoSortScopeXml
+        ? `<pivotField ${attrs.join(' ')}>${autoSortScopeXml}</pivotField>`
+        : `<pivotField ${attrs.join(' ')}/>`;
     }).join('');
 
     const buildAxisItemsXml = (
@@ -471,7 +547,7 @@ export function buildWorkbookPivotsExport(
 
       const fieldIndices = axisFields
         .map(f => ({ fieldName: f.fieldName, idx: fieldIndexByName.get(f.fieldName), subtotal: f.subtotal }))
-        .filter((e): e is { fieldName: string; idx: number; subtotal: string | undefined } => e.idx !== undefined);
+        .filter((e): e is { fieldName: string; idx: number; subtotal: string | undefined } => e.idx !== undefined && e.idx < fieldCount);
 
       if (fieldIndices.length === 0) {
         itemsOut.push(includeGrand ? '<i t="grand"><x/></i>' : '<i/>');
@@ -769,17 +845,86 @@ export function buildWorkbookPivotsExport(
       !pivot.valuesInRows ? pivot.values.length : 0,
     );
 
+    const labelOpToOoxml: Readonly<Record<string, string>> = {
+      equals: 'captionEqual',
+      notEquals: 'captionNotEqual',
+      beginsWith: 'captionBeginsWith',
+      notBeginsWith: 'captionNotBeginsWith',
+      endsWith: 'captionEndsWith',
+      notEndsWith: 'captionNotEndsWith',
+      contains: 'captionContains',
+      notContains: 'captionNotContains',
+      greaterThan: 'captionGreaterThan',
+      greaterThanOrEqual: 'captionGreaterThanOrEqual',
+      lessThan: 'captionLessThan',
+      lessThanOrEqual: 'captionLessThanOrEqual',
+      between: 'captionBetween',
+      notBetween: 'captionNotBetween',
+    };
+    const valueOpToOoxml: Readonly<Record<string, string>> = {
+      equals: 'valueEqual',
+      notEquals: 'valueNotEqual',
+      greaterThan: 'valueGreaterThan',
+      greaterThanOrEqual: 'valueGreaterThanOrEqual',
+      lessThan: 'valueLessThan',
+      lessThanOrEqual: 'valueLessThanOrEqual',
+      between: 'valueBetween',
+      notBetween: 'valueNotBetween',
+    };
+    const filterXmlItems: string[] = [];
+    let filterIdCounter = 1;
+    for (const af of [...pivot.rows, ...pivot.columns]) {
+      const fldIdx = fieldIndexByName.get(af.fieldName);
+      if (fldIdx === undefined) continue;
+      if (af.labelFilter) {
+        const lf = af.labelFilter;
+        const typeAttr = labelOpToOoxml[lf.op] ?? 'captionContains';
+        const cfEls = lf.value2 !== undefined
+          ? `<customFilters and="1"><customFilter val="${escapeAttribute(lf.value)}"/><customFilter val="${escapeAttribute(lf.value2)}"/></customFilters>`
+          : `<customFilters><customFilter val="${escapeAttribute(lf.value)}"/></customFilters>`;
+        filterXmlItems.push(
+          `<filter fld="${fldIdx}" type="${typeAttr}" evalOrder="-1" id="${filterIdCounter++}" stringValue1="${escapeAttribute(lf.value)}"${lf.value2 !== undefined ? ` stringValue2="${escapeAttribute(lf.value2)}"` : ''}>` +
+          `<autoFilter ref="A1"><filterColumn colId="0">${cfEls}</filterColumn></autoFilter></filter>`,
+        );
+      }
+      if (af.valueFilter) {
+        const vf = af.valueFilter;
+        const vIdx = Math.max(0, pivot.values.findIndex(v => v.id === vf.valueFieldId));
+        if (vf.kind === 'topN') {
+          const typeAttr = vf.mode === 'percent' ? 'percent' : vf.mode === 'sum' ? 'sum' : 'count';
+          const topAttr = vf.direction === 'bottom' ? ' top="0"' : '';
+          filterXmlItems.push(
+            `<filter fld="${fldIdx}" type="${typeAttr}" evalOrder="-1" id="${filterIdCounter++}" iMeasureFld="${vIdx}">` +
+            `<autoFilter ref="A1"><filterColumn colId="0"><top10${topAttr} val="${vf.count}" filterVal="${vf.count}"/></filterColumn></autoFilter></filter>`,
+          );
+        } else {
+          const typeAttr = valueOpToOoxml[vf.op] ?? 'valueGreaterThan';
+          const cfEls = vf.value2 !== undefined
+            ? `<customFilters and="1"><customFilter val="${vf.value}"/><customFilter val="${vf.value2}"/></customFilters>`
+            : `<customFilters><customFilter val="${vf.value}"/></customFilters>`;
+          filterXmlItems.push(
+            `<filter fld="${fldIdx}" type="${typeAttr}" evalOrder="-1" id="${filterIdCounter++}" iMeasureFld="${vIdx}">` +
+            `<autoFilter ref="A1"><filterColumn colId="0">${cfEls}</filterColumn></autoFilter></filter>`,
+          );
+        }
+      }
+    }
+    const pivotFiltersXml = filterXmlItems.length > 0
+      ? `<filters count="${filterXmlItems.length}">${filterXmlItems.join('')}</filters>`
+      : '';
+
     const pivotXml =
       '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
       `<pivotTableDefinition ${defAttrs.join(' ')}>` +
       `<location ref="${locRef}" firstHeaderRow="${firstHeaderRow}" firstDataRow="${firstDataRow}" firstDataCol="${firstDataCol}"/>` +
-      `<pivotFields count="${fieldCount}">${pivotFieldsXml}</pivotFields>` +
+      `<pivotFields count="${allCacheFieldCount}">${pivotFieldsXml}${virtualGroupPivotFieldsXml}${calcPivotFieldsXml}</pivotFields>` +
       rowFieldsXml +
       rowItemsXml +
       colFieldsXml +
       colItemsXml +
       pageFieldsXml +
       dataFieldsXml +
+      pivotFiltersXml +
       styleInfoXml +
       '</pivotTableDefinition>';
 

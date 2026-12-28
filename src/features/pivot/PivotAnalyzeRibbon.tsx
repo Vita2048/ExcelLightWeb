@@ -18,6 +18,8 @@ export interface PivotAnalyzeRibbonProps {
   readonly onClear: (mode: 'all' | 'filters') => void;
   readonly onSelectEntire: () => void;
   readonly onOpenMove: () => void;
+  readonly onOpenCalculatedField?: (() => void) | undefined;
+  readonly onInsertSlicer?: (() => void) | undefined;
   readonly onInsertPivotChart?: (() => void) | undefined;
   readonly onToggleFieldList: () => void;
   readonly onToggleButtons: () => void;
@@ -39,6 +41,8 @@ export function PivotAnalyzeRibbon({
   onClear,
   onSelectEntire,
   onOpenMove,
+  onOpenCalculatedField,
+  onInsertSlicer,
   onInsertPivotChart,
   onToggleFieldList,
   onToggleButtons,
@@ -182,6 +186,36 @@ export function PivotAnalyzeRibbon({
         <RibbonGlyph name="Move PivotTable" size={30} />
         <span>Move<br />PivotTable</span>
       </button>
+    </fieldset>
+
+    <fieldset>
+      <legend>Filter</legend>
+      <button
+        type="button"
+        className="ribbon-command ribbon-large"
+        aria-label="Insert Slicer"
+        onClick={() => onInsertSlicer?.()}
+      >
+        <svg className="ribbon-glyph" width={28} height={28} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <rect x="2" y="3" width="14" height="14" rx="1" stroke="currentColor" strokeWidth="1.3" />
+          <rect x="4" y="6" width="10" height="3" fill="#2b579a" stroke="#5b9bd5" strokeWidth="0.9" />
+          <rect x="4" y="11" width="6" height="3" fill="#4b5563" />
+          <path d="M13 13h9l-3.5 4v4l-2-1v-3L13 13z" fill="var(--bg-elevated, #222)" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
+        </svg>
+        <span>Insert<br />Slicer</span>
+      </button>
+    </fieldset>
+
+    <fieldset>
+      <legend>Calculations</legend>
+      <RibbonFlyout
+        label="Fields, Items, & Sets"
+        icon="Field Settings"
+        large
+        items={[
+          { label: 'Calculated Field...', select: () => onOpenCalculatedField?.() },
+        ]}
+      />
     </fieldset>
 
     <fieldset>

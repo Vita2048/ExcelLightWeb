@@ -46,6 +46,7 @@ import { ChartFormatRibbon, type ChartFormatRibbonProps } from '../charts/ChartF
 import type { ChartDialogCategory, ComboPresetId } from '../charts/chart-catalog';
 import { TableDesignRibbon } from '../tables/TableDesignRibbon';
 import { PivotAnalyzeRibbon, type PivotAnalyzeRibbonProps } from '../pivot/PivotAnalyzeRibbon';
+import { SlicerRibbon, type SlicerRibbonProps } from '../pivot/SlicerRibbon';
 import { PivotDesignRibbon } from '../pivot/PivotDesignRibbon';
 import type { PivotTableDocument } from '../../core/pivot';
 import { DataSortFilterRibbon, SortFilterHomeMenu, type FilterCommands } from '../data/DataRibbon';
@@ -155,6 +156,7 @@ interface RibbonProps {
   readonly pivotRibbon?: PivotAnalyzeRibbonProps & {
     readonly onUpdateLayout: (patch: Partial<Omit<PivotTableDocument, 'id' | 'extent'>>) => void;
   };
+  readonly slicerRibbon?: SlicerRibbonProps | undefined;
   readonly definedNames?: readonly WorkbookName[];
   readonly activeSheetId?: string;
   readonly onNameManagerClick?: () => void;
@@ -425,7 +427,7 @@ function AutoSum({ onEdit }: { onEdit: RibbonProps['onEdit'] }) {
 
 export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBackstage, onFocusGrid, onAlign, onMerge, merged, view, onView, onZoomToSelection, onZoomDialog, frozen, onFreeze, onEdit, hasRichClipboard = false, isExternalClipboard = false, canPaste = true, onPasteSpecial, onStructure, calculationMode,
   onCalculationMode, onCalculate, pythonOpen, onPython, recentFunctions, onInsertFunction, onOpenInsertFunctionDialog, cell, getCell, style = cell?.style, fontMixed, defaultFontFamily, defaultFontSize, onNumberFormat, onAppearance, onStepFontSize, onAppearanceError, onFormatDialog, painter, onPainter, borders, conditionalFormatting,
-  activeTable, onTableRename, onTableResize, onTableChangeDesign, customTableStyles, customCellStyles, defaultTableStyle, onApplyAndClearStyle, onOpenNewTableStyle, onOpenNewCellStyle, onModifyCustomStyle, onDuplicateTableStyle, onDeleteCustomStyle, onSetDefaultTableStyle, onFormatAsTable, onApplyCellStyle, onModifyCellStyle, onDuplicateCellStyle, onDeleteCustomCellStyle, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onInsertPictureFile, onSelectShapeTool, activeShapeToolId, onRecommendedCharts, onAllCharts, onInsertSparkline, onInsertHyperlink, sparklineRibbon, headerFooterRibbon, chartRibbon, pictureRibbon, shapeRibbon, drawRibbon, pageLayout, onExitDrawTab, selectionPaneOpen, onToggleSelectionPane, selectObjectsMode, onToggleSelectObjects, pivotRibbon,
+  activeTable, onTableRename, onTableResize, onTableChangeDesign, customTableStyles, customCellStyles, defaultTableStyle, onApplyAndClearStyle, onOpenNewTableStyle, onOpenNewCellStyle, onModifyCustomStyle, onDuplicateTableStyle, onDeleteCustomStyle, onSetDefaultTableStyle, onFormatAsTable, onApplyCellStyle, onModifyCellStyle, onDuplicateCellStyle, onDeleteCustomCellStyle, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onInsertPictureFile, onSelectShapeTool, activeShapeToolId, onRecommendedCharts, onAllCharts, onInsertSparkline, onInsertHyperlink, sparklineRibbon, headerFooterRibbon, chartRibbon, pictureRibbon, shapeRibbon, drawRibbon, pageLayout, onExitDrawTab, selectionPaneOpen, onToggleSelectionPane, selectObjectsMode, onToggleSelectObjects, pivotRibbon, slicerRibbon,
   definedNames, activeSheetId, onNameManagerClick, onDefineNameClick, onApplyNamesClick, onUseInFormula, onPasteNamesClick, onCreateFromSelectionClick,
   filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter, onFlashFill, onRemoveDuplicates, onTextToColumns, outline, onFind, onReplace, dataValidation, comments, protection, reviewInk, sheetProtection, auditing }: RibbonProps) {
   const [active, setActive] = useState<string>('Home');
@@ -442,6 +444,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
   const [knownPictures, setKnownPictures] = useState<ReadonlySet<string>>(() => new Set());
   const [trackedShapeId, setTrackedShapeId] = useState<string | undefined>(undefined);
   const [knownShapes, setKnownShapes] = useState<ReadonlySet<string>>(() => new Set());
+  const [trackedSlicerId, setTrackedSlicerId] = useState<string | undefined>(undefined);
   const lastNonContextualTab = useRef<string>('Home');
   const tableTabWasActive = useRef<Map<string, boolean>>(new Map());
   const pivotTabWasActive = useRef<Map<string, 'PivotTable Analyze' | 'Design' | undefined>>(new Map());
@@ -512,7 +515,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
     }
     return [...byKey.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
   }, [definedNames, activeSheetId]);
-  const hasFloatingContext = Boolean(chartRibbon || pictureRibbon || shapeRibbon);
+  const hasFloatingContext = Boolean(chartRibbon || pictureRibbon || shapeRibbon || slicerRibbon);
   const effectiveActiveTable = hasFloatingContext ? undefined : activeTable;
   const effectivePivotRibbon = hasFloatingContext ? undefined : pivotRibbon;
   const effectiveSparklineRibbon = hasFloatingContext ? undefined : sparklineRibbon;
@@ -649,12 +652,22 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
     }
     setTrackedShapeId(currentShapeId);
   }
+  const currentSlicerId = slicerRibbon?.slicer.id;
+  if (currentSlicerId !== trackedSlicerId) {
+    if (currentSlicerId !== undefined) {
+      nextActive = 'Slicer';
+    } else if (active === 'Slicer') {
+      nextActive = lastNonContextualTab.current;
+    }
+    setTrackedSlicerId(currentSlicerId);
+  }
   if (nextActive !== active) setActive(nextActive);
 
   const tabList: readonly string[] = [
     ...families,
     ...(effectiveActiveTable ? ['Table Design'] : []),
     ...(effectivePivotRibbon ? ['PivotTable Analyze', 'Design'] : []),
+    ...(slicerRibbon ? ['Slicer'] : []),
     ...(chartRibbon ? ['Chart Design', 'Format'] : []),
     ...(pictureRibbon ? ['Picture Format'] : []),
     ...(shapeRibbon ? ['Shape Format'] : []),
@@ -676,6 +689,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
       name !== 'Table Design' &&
       name !== 'PivotTable Analyze' &&
       name !== 'Design' &&
+      name !== 'Slicer' &&
       name !== 'Chart Design' &&
       name !== 'Format' &&
       name !== 'Picture Format' &&
@@ -741,6 +755,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
                 name === 'Table Design' ||
                 name === 'PivotTable Analyze' ||
                 name === 'Design' ||
+                name === 'Slicer' ||
                 name === 'Chart Design' ||
                 name === 'Format' ||
                 name === 'Picture Format' ||
@@ -838,6 +853,8 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
               onClear={pivotRibbon.onClear}
               onSelectEntire={pivotRibbon.onSelectEntire}
               onOpenMove={pivotRibbon.onOpenMove}
+              onOpenCalculatedField={pivotRibbon.onOpenCalculatedField}
+              onInsertSlicer={pivotRibbon.onInsertSlicer}
               onInsertPivotChart={pivotRibbon.onInsertPivotChart}
               onToggleFieldList={pivotRibbon.onToggleFieldList}
               onToggleButtons={pivotRibbon.onToggleButtons}
@@ -886,6 +903,8 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
             <ShapeFormatRibbon {...shapeRibbon} />
           ) : name === 'Draw' && drawRibbon ? (
             <DrawRibbon {...drawRibbon} disabled={!canObjects} />
+          ) : name === 'Slicer' && slicerRibbon ? (
+            <SlicerRibbon {...slicerRibbon} />
           ) : name === 'Sparkline' && sparklineRibbon ? (
             <SparklineRibbon {...sparklineRibbon} />
           ) : name === 'Header & Footer' && headerFooterRibbon ? (

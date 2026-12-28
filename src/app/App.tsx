@@ -120,10 +120,12 @@ import {
   expandCollapsePivotField, findPivotAt, materializePivotDocument, movePivotTableWithSheet, parsePivotRangeReference, parsePivotTargetCell,
   refreshAllPivotTables, refreshPivotTable, renamePivotTable, togglePivotCollapse, updatePivotLayout,
 } from '../application/pivot-commands';
-import { computePivotOverlays, resolveActivePivotField, resolvePivotCellSortContext, type PivotCellSortContext } from '../calculation/pivot-engine';
+import { computePivotOverlays, extractPivotRecords, resolveActivePivotField, resolvePivotCellSortContext, type PivotCellSortContext } from '../calculation/pivot-engine';
 import { CreatePivotTableDialog, type PivotPlacement } from '../features/pivot/CreatePivotTableDialog';
 import { FieldSettingsDialog, type FieldSettingsRequest } from '../features/pivot/FieldSettingsDialog';
-import { ChangePivotSourceDialog, MovePivotTableDialog, PivotOptionsDialog, SortByValueDialog } from '../features/pivot/PivotDialogs';
+import { CalculatedFieldDialog, ChangePivotSourceDialog, MovePivotTableDialog, PivotAxisFilterDialog, PivotGroupDialog, PivotOptionsDialog, SortByValueDialog } from '../features/pivot/PivotDialogs';
+import { InsertSlicersDialog, ReportConnectionsDialog, SlicerSettingsDialog } from '../features/pivot/SlicerDialogs';
+import { deleteSlicer, insertSlicers, reorderSlicer, setSlicerSelection, updateSlicer } from '../application/slicer-commands';
 import { PivotFilterDropdown } from '../features/pivot/PivotFilterDropdown';
 import { PivotContextMenu } from '../features/pivot/PivotContextMenu';
 import { PivotTableFieldsPane } from '../features/pivot/PivotTableFieldsPane';
@@ -582,6 +584,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const fileBusyRef = useRef(false);
   const recoveryEpoch = useRef(0);
   const lastInteractionAt = useRef(0);
+  const pointerActiveRef = useRef(false);
   const [fileStatus, setFileStatus] = useState('');
   const [recoveryStatus, setRecoveryStatus] = useState('');
   const [storageError, setStorageError] = useState('');
@@ -1013,7 +1016,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       return (block.placements ?? []).filter(placement => placement.sheetId === sheet.id).map(placement => ({
         ownerId: block.id, figure: block.lastFigure!, placement, label: `Figure from ${sourceSheet.name}!${address(cell)}`,
       }));
-    })), [snapshot.document, sheet.id]);
+    })), [snapshot.document.sheets, sheet.id]);
   const pendingFigure = useMemo(() => {
     if (!pendingFigureOwner) return undefined;
     for (const sourceSheet of snapshot.document.sheets) for (const cell of sourceSheet.cells) {
@@ -1144,7 +1147,11 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const [addWatchOpen, setAddWatchOpen] = useState(false);
   const [auditJumpTargets, setAuditJumpTargets] = useState<readonly CrossSheetLink[]>();
   const [ignoredErrors, setIgnoredErrors] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const circularReferences = useMemo(() => findCircularReferences(snapshot.document), [snapshot.document]);
+  const circularReferences = useMemo(
+    () => findCircularReferences(snapshot.document),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [snapshot.document.sheets, snapshot.document.names],
+  );
   const [hyperlinkDialog, setHyperlinkDialog] = useState<{
     readonly sheetId: DocumentId;
     readonly anchor: Coordinate;
@@ -1188,7 +1195,23 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     readonly pivotId: DocumentId;
     readonly context: PivotCellSortContext;
   }>();
+  const [pivotAxisFilterModal, setPivotAxisFilterModal] = useState<{
+    readonly pivotId: DocumentId;
+    readonly area: 'rows' | 'columns';
+    readonly fieldName: string;
+    readonly mode: 'topN' | 'value' | 'label';
+  }>();
+  const [pivotGroupModal, setPivotGroupModal] = useState<{
+    readonly pivotId: DocumentId;
+    readonly area: 'rows' | 'columns';
+    readonly fieldName: string;
+  }>();
   const [pivotOptionsOpen, setPivotOptionsOpen] = useState(false);
+  const [calculatedFieldDialogOpen, setCalculatedFieldDialogOpen] = useState(false);
+  const [insertSlicersOpen, setInsertSlicersOpen] = useState(false);
+  const [selectedSlicerId, setSelectedSlicerId] = useState<DocumentId | undefined>(undefined);
+  const [reportConnectionsSlicerId, setReportConnectionsSlicerId] = useState<DocumentId | undefined>(undefined);
+  const [slicerSettingsId, setSlicerSettingsId] = useState<DocumentId | undefined>(undefined);
   const [pivotContextMenu, setPivotContextMenu] = useState<{
     readonly x: number;
     readonly y: number;
@@ -1375,6 +1398,35 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   }, [selection, editing.draft]);
 
   useEffect(() => {
+    const markActivity = () => {
+      lastInteractionAt.current = performance.now();
+    };
+    const onPointerDown = () => {
+      pointerActiveRef.current = true;
+      lastInteractionAt.current = performance.now();
+    };
+    const onPointerUp = () => {
+      pointerActiveRef.current = false;
+      lastInteractionAt.current = performance.now();
+    };
+    const opts: AddEventListenerOptions = { passive: true, capture: true };
+    window.addEventListener('pointerdown', onPointerDown, opts);
+    window.addEventListener('pointerup', onPointerUp, opts);
+    window.addEventListener('pointercancel', onPointerUp, opts);
+    window.addEventListener('pointermove', markActivity, opts);
+    window.addEventListener('keydown', markActivity, opts);
+    window.addEventListener('wheel', markActivity, opts);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('pointerup', onPointerUp, true);
+      window.removeEventListener('pointercancel', onPointerUp, true);
+      window.removeEventListener('pointermove', markActivity, true);
+      window.removeEventListener('keydown', markActivity, true);
+      window.removeEventListener('wheel', markActivity, true);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!preferencesReady || !session.isDirty || workspaceConflict || pendingRecovery ||
         workspaceLease.current?.activeId !== snapshot.document.id) return;
     const captured = snapshot;
@@ -1384,11 +1436,15 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     let timer = 0;
     const runRecovery = () => {
       if (!live) return;
+      if (pointerActiveRef.current) {
+        timer = window.setTimeout(runRecovery, 500);
+        return;
+      }
       const now = performance.now();
       const idleFor = now - lastInteractionAt.current;
       const waited = now - scheduledAt;
-      if (idleFor < 900 && waited < 5000) {
-        timer = window.setTimeout(runRecovery, Math.max(50, Math.min(900 - idleFor, 5000 - waited)));
+      if (idleFor < 2500 && waited < 15000) {
+        timer = window.setTimeout(runRecovery, Math.max(100, Math.min(2500 - idleFor, 15000 - waited)));
         return;
       }
       void (async () => {
@@ -1411,7 +1467,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         }
       })();
     };
-    timer = window.setTimeout(runRecovery, 900);
+    timer = window.setTimeout(runRecovery, 2500);
     return () => { live = false; window.clearTimeout(timer); };
   }, [activeFile.name, localStore, pendingRecovery, preferencesReady, session, snapshot, workspaceConflict]);
 
@@ -1610,6 +1666,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     setValidationViolation(undefined);
     setSelectedChartIds([]);
     setSelectedDrawingIds([]);
+    setSelectedSlicerId(undefined);
     setLastUngroupedRefs([]);
     setDrawingCropMode(false);
     setPendingDrawTool(undefined);
@@ -2201,6 +2258,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     if (!editing.commit()) return false;
     editing.selectionChanged();
     setPreviewedComment(undefined);
+    setSelectedSlicerId(undefined);
     setSelections(current => new Map(current).set(sheet.id, next));
     return true;
   }
@@ -2240,6 +2298,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     setBorderTool(undefined);
     setSelectedChartIds([]);
     setSelectedDrawingIds([]);
+    setSelectedSlicerId(undefined);
     setSelectedInkIds([]);
     setFormatInkPane(undefined);
     setDrawTool('select');
@@ -2350,7 +2409,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     }));
   }
 
-  function applyStructure(basis: WorkbookSnapshot, command: StructureCommand, active?: string, preserveFocus = false) {
+  function applyStructure(basis: WorkbookSnapshot, command: StructureCommand, active?: string, preserveFocus = false, skipCalculation = false) {
     requireDocument(session.isCurrent(basis), 'The workbook changed. Open the command again.');
     const revision = session.revision;
     requireDocument(session.tryExecute(basis, command), 'The workbook changed. Open the command again.');
@@ -2358,7 +2417,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     if (session.revision !== revision) {
       editing.selectionChanged();
       editing.clearCut();
-      workbookChanged(true);
+      if (!skipCalculation) workbookChanged(true);
+      else setSnapshot(session.capture());
     }
     setBorderTool(undefined);
     if (active && active !== activeSheetIdRef.current) {
@@ -3401,6 +3461,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       setFormatChartPaneOpen(false);
       return;
     }
+    setSelectedSlicerId(undefined);
     const expanded = expandFloatingGroupRefs(snapshot.document, sheet.id, [{ kind: 'chart', id }]);
     if (additive) {
       const dSet = new Set(selectedDrawingIds);
@@ -4850,6 +4911,10 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     const updateItems = <T extends { readonly fieldName: string; readonly hiddenItems?: readonly string[] }>(items: readonly T[]) =>
       items.map(item => {
         if (item.fieldName !== fieldName) return item;
+        if (hiddenItems.length === 0 && kind !== 'reportFilter') {
+          const { hiddenItems: _prev, labelFilter: _lf, valueFilter: _vf, ...rest } = item as PivotAxisField;
+          return rest as unknown as T;
+        }
         const { hiddenItems: _prev, ...rest } = item;
         return (hiddenItems.length > 0 ? { ...rest, hiddenItems } : rest) as T;
       });
@@ -7867,6 +7932,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onClear: handlePivotClear,
     onSelectEntire: handlePivotSelectEntire,
     onOpenMove: handleOpenMovePivot,
+    onOpenCalculatedField: () => { if (activePivot) setCalculatedFieldDialogOpen(true); },
+    onInsertSlicer: () => { if (activePivot) setInsertSlicersOpen(true); },
     onInsertPivotChart: () => { if (activePivot) handleInsertPivotChart(activePivot.id); },
     onToggleFieldList: () => setPivotFieldListOpen(open => !open),
     onToggleButtons: () => { if (activePivot) handleUpdatePivotLayout(activePivot.id, { showButtons: activePivot.showButtons === false }); },
@@ -7887,6 +7954,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onClear: handlePivotClear,
     onSelectEntire: handlePivotSelectEntire,
     onOpenMove: handleOpenMovePivot,
+    onOpenCalculatedField: () => { if (activePivot) setCalculatedFieldDialogOpen(true); },
+    onInsertSlicer: () => { if (activePivot) setInsertSlicersOpen(true); },
     onInsertPivotChart: () => { if (activePivot) handleInsertPivotChart(activePivot.id); },
     onToggleFieldList: () => setPivotFieldListOpen(open => !open),
     onToggleButtons: () => { if (activePivot) handleUpdatePivotLayout(activePivot.id, { showButtons: activePivot.showButtons === false }); },
@@ -7907,6 +7976,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onClear: (mode: 'all' | 'filters') => pivotLatest.current.onClear(mode),
     onSelectEntire: () => pivotLatest.current.onSelectEntire(),
     onOpenMove: () => pivotLatest.current.onOpenMove(),
+    onOpenCalculatedField: () => pivotLatest.current.onOpenCalculatedField(),
+    onInsertSlicer: () => pivotLatest.current.onInsertSlicer(),
     onInsertPivotChart: () => pivotLatest.current.onInsertPivotChart(),
     onToggleFieldList: () => pivotLatest.current.onToggleFieldList(),
     onToggleButtons: () => pivotLatest.current.onToggleButtons(),
@@ -8255,6 +8326,53 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     },
   }), [inkHidden, sheetHasInk, workbookHasInk, sheetInkDeleteDisabled, workbookInkDeleteDisabled, sheet.id]);
 
+  function handleSelectSlicer(id: DocumentId | undefined) {
+    if (id !== undefined) {
+      setSelectedChartIds([]);
+      setSelectedDrawingIds([]);
+      setSelectedInkIds([]);
+      setFormatChartPaneOpen(false);
+      setFormatPicturePane(undefined);
+      setFormatShapePane(undefined);
+      setFormatInkPane(undefined);
+      setDrawingCropMode(false);
+    }
+    setSelectedSlicerId(id);
+  }
+  const activeSlicer = selectedSlicerId
+    ? snapshot.document.slicers?.find(s => s.id === selectedSlicerId && s.sheetId === sheet.id)
+    : undefined;
+  const slicerRibbonProps = useMemo(() => (
+    activeSlicer
+      ? {
+        slicer: activeSlicer,
+        selectionPaneOpen,
+        onUpdate: (patch: Parameters<typeof updateSlicer>[2]) => {
+          const basis = session.capture();
+          applyStructure(basis, updateSlicer(basis, activeSlicer.id, patch, makeId), undefined, false, patch.pivotIds === undefined);
+        },
+        onOpenSettings: () => setSlicerSettingsId(activeSlicer.id),
+        onOpenConnections: () => setReportConnectionsSlicerId(activeSlicer.id),
+        onReorder: (action: Parameters<typeof reorderSlicer>[2]) => {
+          const basis = session.capture();
+          applyStructure(basis, reorderSlicer(basis, activeSlicer.id, action), undefined, false, true);
+        },
+        onToggleSelectionPane: () => setSelectionPaneOpen(open => !open),
+        onDelete: () => {
+          const basis = session.capture();
+          applyStructure(basis, deleteSlicer(basis, activeSlicer.id, makeId));
+          setSelectedSlicerId(undefined);
+          scheduleFocusGrid();
+        },
+        onFocusGrid: scheduleFocusGrid,
+      }
+      : undefined
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  ), [activeSlicer, selectionPaneOpen]);
+  const sheetSlicers = useMemo(
+    () => (snapshot.document.slicers ?? []).filter(s => s.sheetId === sheet.id),
+    [snapshot.document.slicers, sheet.id],
+  );
   const pivotRibbonProps = useMemo(() => (
     activePivot
       ? {
@@ -8395,6 +8513,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       setFormatPicturePane(undefined);
       return;
     }
+    setSelectedSlicerId(undefined);
     const expanded = expandFloatingGroupRefs(snapshot.document, sheet.id, [{ kind: 'drawing', id }]);
     if (additive) {
       const dSet = new Set(selectedDrawingIds);
@@ -8793,6 +8912,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         setSelectedInkIds([]);
         setSelectedDrawingIds([]);
         setSelectedChartIds([]);
+        setSelectedSlicerId(undefined);
       }
       setDrawTool(tool);
     },
@@ -9081,6 +9201,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         selectObjectsMode={selectObjectsMode}
         onToggleSelectObjects={stableToggleSelectObjects}
         {...(pivotRibbonProps && { pivotRibbon: pivotRibbonProps })}
+        {...(slicerRibbonProps && { slicerRibbon: slicerRibbonProps })}
         {...(view.workbookView === 'pageLayout' && headerFooterEdit ? {
           headerFooterRibbon: ((): HeaderFooterRibbonProps => {
             const currentHf: PageHeaderFooter = resolvePageSetup(sheet.pageSetup).headerFooter ?? {};
@@ -9153,7 +9274,30 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         </div>}
         <div className="worksheet-row">
           <div className="worksheet-viewport">
-            <Worksheet key={sheet.id} ref={handle => {
+            <Worksheet
+            slicers={sheetSlicers}
+            selectedSlicerId={selectedSlicerId}
+            onSelectSlicer={handleSelectSlicer}
+            onSetSlicerSelection={(slicerId, items) => {
+              const basis = session.capture();
+              applyStructure(basis, setSlicerSelection(basis, slicerId, items, makeId));
+            }}
+            onUpdateSlicerAnchor={(slicerId, anchor) => {
+              const basis = session.capture();
+              applyStructure(basis, updateSlicer(basis, slicerId, { anchor }, makeId), undefined, true, true);
+            }}
+            onUpdateSlicer={(slicerId, patch) => {
+              const basis = session.capture();
+              applyStructure(basis, updateSlicer(basis, slicerId, patch, makeId), undefined, false, patch.pivotIds === undefined);
+            }}
+            onDeleteSlicer={slicerId => {
+              const basis = session.capture();
+              applyStructure(basis, deleteSlicer(basis, slicerId, makeId));
+              setSelectedSlicerId(undefined);
+              scheduleFocusGrid();
+            }}
+            onOpenSlicerReportConnections={slicerId => setReportConnectionsSlicerId(slicerId)}
+            onOpenSlicerSettings={slicerId => setSlicerSettingsId(slicerId)} key={sheet.id} ref={handle => {
             worksheet.current = handle;
             if (handle && requestedFocus.current) {
               handle.focus();
@@ -9287,6 +9431,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             selectObjectsMode={selectObjectsMode}
             onSelectDrawings={ids => {
               setSelectedChartIds([]);
+              setSelectedSlicerId(undefined);
               setFormatChartPaneOpen(false);
               setSelectedDrawingIds(ids);
               setSelectObjectsMode(false);
@@ -10926,6 +11071,132 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         }}
         onCancel={() => { setPivotOptionsOpen(false); scheduleFocusGrid(); }}
       />}
+      {pivotGroupModal && (() => {
+        const gPivot = snapshot.document.pivots?.find(p => p.id === pivotGroupModal.pivotId);
+        if (!gPivot) return null;
+        const { records, fieldFormats } = extractPivotRecords(snapshot.document, gPivot.source);
+        const fmt = fieldFormats[pivotGroupModal.fieldName] ?? '';
+        const isDate = /[dmyhs]/iu.test(fmt.replace(/"[^"]*"|\\.|\[[^\]]*\]/gu, ''));
+        let minValue: number | undefined;
+        let maxValue: number | undefined;
+        for (const rec of records) {
+          const val = rec[pivotGroupModal.fieldName];
+          if (typeof val === 'number' && Number.isFinite(val)) {
+            if (minValue === undefined || val < minValue) minValue = val;
+            if (maxValue === undefined || val > maxValue) maxValue = val;
+          }
+        }
+        const existingForBase = (gPivot.fieldGroups ?? []).filter(fg => fg.baseField === pivotGroupModal.fieldName);
+        return (
+          <PivotGroupDialog
+            fieldName={pivotGroupModal.fieldName}
+            isDate={isDate}
+            minValue={minValue}
+            maxValue={maxValue}
+            existingGroups={existingForBase}
+            onApply={newGroups => {
+              const otherGroups = (gPivot.fieldGroups ?? []).filter(fg => fg.baseField !== pivotGroupModal.fieldName);
+              const oldVirtual = new Set(existingForBase.filter(fg => fg.name !== pivotGroupModal.fieldName).map(fg => fg.name));
+              const newVirtual = newGroups.filter(fg => fg.name !== pivotGroupModal.fieldName).map(fg => fg.name).reverse();
+              const inject = (axis: readonly PivotAxisField[]): PivotAxisField[] => {
+                const cleaned = axis.filter(f => !oldVirtual.has(f.fieldName));
+                const idx = cleaned.findIndex(f => f.fieldName === pivotGroupModal.fieldName);
+                if (idx < 0) return cleaned;
+                const copy = [...cleaned];
+                copy.splice(idx, 0, ...newVirtual.map(name => ({ fieldName: name })));
+                return copy;
+              };
+              handleUpdatePivotLayout(gPivot.id, {
+                fieldGroups: [...otherGroups, ...newGroups],
+                rows: pivotGroupModal.area === 'rows' ? inject(gPivot.rows) : gPivot.rows,
+                columns: pivotGroupModal.area === 'columns' ? inject(gPivot.columns) : gPivot.columns,
+              });
+              setPivotGroupModal(undefined);
+              scheduleFocusGrid();
+            }}
+            onCancel={() => { setPivotGroupModal(undefined); scheduleFocusGrid(); }}
+          />
+        );
+      })()}
+      {insertSlicersOpen && activePivot && (
+        <InsertSlicersDialog
+          fields={extractPivotRecords(snapshot.document, activePivot.source, activePivot.fieldGroups).fields}
+          onInsert={selectedFields => {
+            const basis = session.capture();
+            const res = insertSlicers(basis, activePivot.id, selectedFields, makeId);
+            applyStructure(basis, res.command);
+            if (res.slicerIds[0]) handleSelectSlicer(res.slicerIds[0]);
+            setInsertSlicersOpen(false);
+            scheduleFocusGrid();
+          }}
+          onCancel={() => { setInsertSlicersOpen(false); scheduleFocusGrid(); }}
+        />
+      )}
+      {reportConnectionsSlicerId && (() => {
+        const targetSlicer = snapshot.document.slicers?.find(s => s.id === reportConnectionsSlicerId);
+        if (!targetSlicer) return null;
+        return (
+          <ReportConnectionsDialog
+            slicer={targetSlicer}
+            document={snapshot.document}
+            onSave={pivotIds => {
+              const basis = session.capture();
+              applyStructure(basis, updateSlicer(basis, targetSlicer.id, { pivotIds }, makeId));
+              setReportConnectionsSlicerId(undefined);
+              scheduleFocusGrid();
+            }}
+            onCancel={() => { setReportConnectionsSlicerId(undefined); scheduleFocusGrid(); }}
+          />
+        );
+      })()}
+      {slicerSettingsId && (() => {
+        const targetSlicer = snapshot.document.slicers?.find(s => s.id === slicerSettingsId);
+        if (!targetSlicer) return null;
+        return (
+          <SlicerSettingsDialog
+            slicer={targetSlicer}
+            onSave={patch => {
+              const basis = session.capture();
+              applyStructure(basis, updateSlicer(basis, targetSlicer.id, patch, makeId), undefined, false, true);
+              setSlicerSettingsId(undefined);
+              scheduleFocusGrid();
+            }}
+            onCancel={() => { setSlicerSettingsId(undefined); scheduleFocusGrid(); }}
+          />
+        );
+      })()}
+      {calculatedFieldDialogOpen && activePivot && (
+        <CalculatedFieldDialog
+          pivot={activePivot}
+          sourceFields={extractPivotRecords(snapshot.document, activePivot.source).fields}
+          onSave={(field, previousName) => {
+            const existing = activePivot.calculatedFields ?? [];
+            const nextCalcFields = previousName
+              ? existing.map(cf => cf.name === previousName ? field : cf)
+              : [...existing, field];
+            const nextValues = previousName
+              ? activePivot.values.map(v => v.fieldName === previousName ? { ...v, fieldName: field.name } : v)
+              : [...activePivot.values, { id: makeId(), fieldName: field.name, aggregation: 'sum' as const }];
+            handleUpdatePivotLayout(activePivot.id, {
+              calculatedFields: nextCalcFields,
+              values: nextValues,
+            });
+            setCalculatedFieldDialogOpen(false);
+            scheduleFocusGrid();
+          }}
+          onDelete={delName => {
+            const nextCalcFields = (activePivot.calculatedFields ?? []).filter(cf => cf.name !== delName);
+            const nextValues = activePivot.values.filter(v => v.fieldName.toLowerCase() !== delName.toLowerCase());
+            handleUpdatePivotLayout(activePivot.id, {
+              ...(nextCalcFields.length > 0 ? { calculatedFields: nextCalcFields } : { calculatedFields: [] }),
+              values: nextValues,
+            });
+            setCalculatedFieldDialogOpen(false);
+            scheduleFocusGrid();
+          }}
+          onCancel={() => { setCalculatedFieldDialogOpen(false); scheduleFocusGrid(); }}
+        />
+      )}
       {pivotContextMenu && (() => {
         const menuPivot = snapshot.document.pivots?.find(p => p.id === pivotContextMenu.pivotId);
         if (!menuPivot) return null;
@@ -11010,6 +11281,55 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
               const area = menuActiveField?.area === 'columns' || (menuPivot.rows.length === 0 && menuPivot.columns.length > 0)
                 ? 'columns' : 'rows';
               setFieldSettingsModal({ pivotId: menuPivot.id, request: { mode: 'axis', area, field: axisField } });
+            }}
+            onOpenAxisFilter={mode => {
+              if (!menuActiveField?.axisField || (menuActiveField.area !== 'rows' && menuActiveField.area !== 'columns')) return;
+              setPivotAxisFilterModal({
+                pivotId: menuPivot.id,
+                area: menuActiveField.area,
+                fieldName: menuActiveField.fieldName,
+                mode,
+              });
+            }}
+            onClearAxisFilter={() => {
+              if (!menuActiveField?.axisField || (menuActiveField.area !== 'rows' && menuActiveField.area !== 'columns')) return;
+              const stripFilters = (f: PivotAxisField): PivotAxisField => {
+                const { hiddenItems: _h, labelFilter: _l, valueFilter: _v, ...rest } = f;
+                return rest;
+              };
+              if (menuActiveField.area === 'rows') {
+                handleUpdatePivotLayout(menuPivot.id, {
+                  rows: menuPivot.rows.map(r => r.fieldName === menuActiveField.fieldName ? stripFilters(r) : r),
+                });
+              } else {
+                handleUpdatePivotLayout(menuPivot.id, {
+                  columns: menuPivot.columns.map(c => c.fieldName === menuActiveField.fieldName ? stripFilters(c) : c),
+                });
+              }
+            }}
+            onOpenGroup={() => {
+              if (!menuActiveField?.axisField || (menuActiveField.area !== 'rows' && menuActiveField.area !== 'columns')) return;
+              const groups = menuPivot.fieldGroups ?? [];
+              const owningGroup = groups.find(fg => fg.name === menuActiveField.fieldName);
+              setPivotGroupModal({
+                pivotId: menuPivot.id,
+                area: menuActiveField.area,
+                fieldName: owningGroup ? owningGroup.baseField : menuActiveField.fieldName,
+              });
+            }}
+            onUngroup={() => {
+              if (!menuActiveField?.axisField || (menuActiveField.area !== 'rows' && menuActiveField.area !== 'columns')) return;
+              const groups = menuPivot.fieldGroups ?? [];
+              const owningGroup = groups.find(fg => fg.name === menuActiveField.fieldName || fg.baseField === menuActiveField.fieldName);
+              if (!owningGroup) return;
+              const base = owningGroup.baseField;
+              const removedVirtual = new Set(groups.filter(fg => fg.baseField === base && fg.name !== base).map(fg => fg.name));
+              const nextGroups = groups.filter(fg => fg.baseField !== base);
+              handleUpdatePivotLayout(menuPivot.id, {
+                fieldGroups: nextGroups,
+                rows: menuPivot.rows.filter(r => !removedVirtual.has(r.fieldName)),
+                columns: menuPivot.columns.filter(c => !removedVirtual.has(c.fieldName)),
+              });
             }}
             onRemoveField={() => {
               if (!menuActiveField) return;
@@ -11532,8 +11852,60 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             handlePivotMoreSortOptions(menuPivot.id, pivotFilterMenu.kind, fieldName);
           }
         }}
+        onOpenAxisFilter={(fieldName, mode) => {
+          if (pivotFilterMenu.kind !== 'reportFilter') {
+            const area = pivotFilterMenu.kind === 'colLabel' ? 'columns' : 'rows';
+            setPivotFilterMenu(undefined);
+            setPivotAxisFilterModal({ pivotId: menuPivot.id, area, fieldName, mode });
+          }
+        }}
         onCancel={() => { setPivotFilterMenu(undefined); scheduleFocusGrid(); }}
       />}
+      {pivotAxisFilterModal && (() => {
+        const filterPivot = snapshot.document.pivots?.find(p => p.id === pivotAxisFilterModal.pivotId);
+        if (!filterPivot) return null;
+        const axisList = pivotAxisFilterModal.area === 'columns' ? filterPivot.columns : filterPivot.rows;
+        const axisField = axisList.find(f => f.fieldName === pivotAxisFilterModal.fieldName);
+        if (!axisField) return null;
+        const updateAxisField = (next: PivotAxisField) => {
+          if (pivotAxisFilterModal.area === 'columns') {
+            handleUpdatePivotLayout(filterPivot.id, {
+              columns: filterPivot.columns.map(c => c.fieldName === axisField.fieldName ? next : c),
+            });
+          } else {
+            handleUpdatePivotLayout(filterPivot.id, {
+              rows: filterPivot.rows.map(r => r.fieldName === axisField.fieldName ? next : r),
+            });
+          }
+        };
+        return (
+          <PivotAxisFilterDialog
+            pivot={filterPivot}
+            axisField={axisField}
+            mode={pivotAxisFilterModal.mode}
+            onApply={patch => {
+              const { labelFilter: _prevL, valueFilter: _prevV, ...rest } = axisField;
+              const next: PivotAxisField = {
+                ...rest,
+                ...(patch.labelFilter !== undefined ? { labelFilter: patch.labelFilter } : axisField.labelFilter ? { labelFilter: axisField.labelFilter } : {}),
+                ...(patch.valueFilter !== undefined ? { valueFilter: patch.valueFilter } : axisField.valueFilter ? { valueFilter: axisField.valueFilter } : {}),
+              };
+              updateAxisField(next);
+              setPivotAxisFilterModal(undefined);
+              scheduleFocusGrid();
+            }}
+            onClear={() => {
+              const { labelFilter: _prevL, valueFilter: _prevV, ...rest } = axisField;
+              updateAxisField(pivotAxisFilterModal.mode === 'label'
+                ? { ...rest, ...(axisField.valueFilter && { valueFilter: axisField.valueFilter }) }
+                : { ...rest, ...(axisField.labelFilter && { labelFilter: axisField.labelFilter }) });
+              setPivotAxisFilterModal(undefined);
+              scheduleFocusGrid();
+            }}
+            onCancel={() => { setPivotAxisFilterModal(undefined); scheduleFocusGrid(); }}
+          />
+        );
+      })()}
     </div>
   );
 }

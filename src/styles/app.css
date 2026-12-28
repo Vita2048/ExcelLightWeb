@@ -2717,6 +2717,118 @@ button.cell-style-tile {
   background: var(--top-field); border: 1px solid var(--border); border-radius: 3px; color: var(--text); resize: vertical;
   font: inherit;
 }
+
+/* Native PivotTable Slicers (dark-only, forced-colors safe) */
+.slicer-card {
+  position: absolute; z-index: 6; display: flex; flex-direction: column;
+  pointer-events: auto; cursor: move; overflow: visible; will-change: transform;
+  background: var(--dialog-bg, #1f1f1f); border: 1px solid var(--border); border-radius: 4px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35); user-select: none; padding: 3px; box-sizing: border-box;
+}
+.slicer-card.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 6px 16px rgba(0, 0, 0, 0.45); }
+.slicer-handle {
+  position: absolute; width: 10px; height: 10px; border-radius: 50%;
+  background: #e5e7eb; border: 1.5px solid #1f2937; box-sizing: border-box; z-index: 8; touch-action: none;
+}
+.slicer-handle::before { content: ''; position: absolute; inset: -6px; }
+.slicer-handle-nw { left: -5px; top: -5px; cursor: nwse-resize; }
+.slicer-handle-n  { left: calc(50% - 5px); top: -5px; cursor: ns-resize; }
+.slicer-handle-ne { right: -5px; top: -5px; cursor: nesw-resize; }
+.slicer-handle-e  { right: -5px; top: calc(50% - 5px); cursor: ew-resize; }
+.slicer-handle-se { right: -5px; bottom: -5px; cursor: nwse-resize; }
+.slicer-handle-s  { left: calc(50% - 5px); bottom: -5px; cursor: ns-resize; }
+.slicer-handle-sw { left: -5px; bottom: -5px; cursor: nesw-resize; }
+.slicer-handle-w  { left: -5px; top: calc(50% - 5px); cursor: ew-resize; }
+.slicer-metric-label { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 11px; }
+.report-connections-dialog { min-width: 420px; }
+.report-connections-subtitle { margin: 0 0 8px; font-size: 12px; color: var(--text); }
+.report-connections-table-wrap {
+  border: 1px solid var(--border); border-radius: 4px; max-height: 220px; overflow: auto;
+  background: var(--sheet, #1a1a1a);
+}
+.report-connections-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.report-connections-table th {
+  position: sticky; top: 0; text-align: left; font-weight: 600; padding: 6px 8px;
+  background: var(--panel, #252526); border-bottom: 1px solid var(--border); border-right: 1px solid var(--border);
+}
+.report-connections-table th:last-child { border-right: 0; }
+.report-connections-table td { padding: 5px 8px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); cursor: pointer; }
+.report-connections-table tr:hover td { background: rgba(255, 255, 255, 0.06); }
+.report-connections-name { display: inline-flex; align-items: center; gap: 6px; }
+.slicer-settings-dialog { min-width: 340px; }
+.slicer-settings-body { display: grid; gap: 10px; font-size: 12px; }
+.slicer-settings-row { display: flex; gap: 8px; align-items: center; }
+.slicer-settings-label { color: var(--muted); min-width: 82px; }
+.slicer-settings-field { display: flex; flex-direction: column; gap: 4px; }
+.slicer-settings-field input[type='text'] {
+  padding: 5px 8px; border-radius: 4px; border: 1px solid var(--border);
+  background: var(--input-bg, #1a1a1a); color: var(--text); font-size: 12px;
+}
+.slicer-settings-group {
+  border: 1px solid var(--border); border-radius: 4px; padding: 8px 10px;
+  display: grid; gap: 6px; margin: 0;
+}
+.slicer-settings-group legend { font-size: 11px; color: var(--muted); padding: 0 4px; }
+.slicer-header {
+  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 5px 7px; border-bottom: 1px solid var(--border); cursor: move; touch-action: none;
+}
+.slicer-caption { font-size: 12px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.slicer-header-actions { display: flex; gap: 3px; flex: none; }
+.slicer-icon-btn {
+  display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0;
+  border: 1px solid transparent; border-radius: 3px; background: transparent; color: var(--text); cursor: pointer;
+}
+.slicer-icon-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.12); }
+.slicer-icon-btn.active { background: var(--accent); color: var(--top-bar); }
+.slicer-icon-btn:disabled { opacity: 0.4; cursor: default; }
+.slicer-items {
+  flex: 1; min-height: 0; overflow-y: auto; display: grid; gap: 3px; padding: 6px; align-content: start;
+}
+.slicer-item {
+  height: 24px; padding: 0 7px; text-align: left; font-size: 12px; border-radius: 2px;
+  border: 1px solid var(--border); background: var(--top-field); color: var(--muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
+}
+.slicer-item:hover { border-color: var(--text); color: var(--text); }
+.slicer-resize-handle {
+  position: absolute; right: 0; bottom: 0; width: 12px; height: 12px; cursor: nwse-resize; touch-action: none;
+  background: linear-gradient(135deg, transparent 50%, var(--accent) 50%);
+}
+.slicer-styles-gallery { display: flex; gap: 4px; align-items: center; padding: 4px 2px; }
+.slicer-style-swatch {
+  display: grid; gap: 2px; width: 34px; height: 42px; padding: 3px; border-radius: 3px;
+  border: 1px solid var(--border); background: var(--top-field); cursor: pointer;
+}
+.slicer-style-swatch.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.slicer-swatch-hdr { height: 7px; border-radius: 1px; }
+.slicer-swatch-bar { height: 9px; border-radius: 1px; }
+.slicer-swatch-bar.muted { background: rgba(255, 255, 255, 0.14); }
+.insert-slicers-dialog { width: min(340px, calc(100vw - 24px)); }
+.insert-slicers-list {
+  max-height: 300px; overflow-y: auto; display: grid; gap: 2px; padding: 6px;
+  background: var(--top-field); border: 1px solid var(--border); border-radius: 4px;
+}
+.insert-slicers-row { width: 100%; padding: 2px 4px; }
+.slicer-context-menu {
+  position: fixed; z-index: 900; min-width: 190px; padding: 4px;
+  background: var(--menu-bg, #252526); border: 1px solid var(--border); border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); display: flex; flex-direction: column; gap: 1px;
+}
+.slicer-context-menu-item {
+  appearance: none; border: 0; background: transparent; color: var(--text);
+  font-size: 12px; text-align: left; padding: 6px 10px; border-radius: 4px; cursor: pointer;
+}
+.slicer-context-menu-item:hover:not(:disabled),
+.slicer-context-menu-item:focus-visible:not(:disabled) {
+  background: var(--hover-bg, rgba(255, 255, 255, 0.1)); outline: none;
+}
+.slicer-context-menu-item:disabled { opacity: 0.45; cursor: default; }
+.slicer-context-menu-sep { height: 1px; margin: 3px 6px; background: var(--border); }
+@media (forced-colors: active) {
+  .slicer-card, .slicer-item, .slicer-style-swatch, .insert-slicers-list, .slicer-context-menu { border-color: CanvasText; }
+  .slicer-card.selected, .slicer-item.selected { border-color: Highlight; outline: 1px solid Highlight; }
+}
 .el-dialog .pivot-options-check {
   display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer;
   min-height: 26px; width: fit-content; user-select: none;

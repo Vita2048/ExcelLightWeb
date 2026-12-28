@@ -165,7 +165,7 @@ describe('validation and workbook delta detection', () => {
     const after: WorkbookDocument = { ...before, protection: { lockStructure: true } };
     expect(sameAuthoredWorkbook(before, after)).toBe(false);
     const delta = diffWorkbook(before, after);
-    expect(delta.kind).toBe('structure');
+    expect(delta.kind).toBe('workbook');
   });
 
   it('validates ProtectedRange rules and evaluates editability on protected sheets', () => {

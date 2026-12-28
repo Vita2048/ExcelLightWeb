@@ -706,4 +706,92 @@ describe('pivot session commands and native persistence', () => {
     const resetCell = styledSession.active.sheets[0]!.cells.find(c => c.row === movedEastRow && c.column === 6);
     expect(resetCell?.style?.fillRgb).not.toBe('FFFF00');
   });
+
+  it('round-trips labelFilter and valueFilter (topN & comparison) in .exlt v1 and clears them with Clear Filters', async () => {
+    const { doc, makeId } = buildSalesWorkbook();
+    const sheetId = doc.sheets[0]!.id;
+    const session = new WorkbookSession(doc, { makeId });
+    const vfId = makeId();
+    session.execute(createPivotTable(session.capture(), {
+      source: { kind: 'range', area: { sheetId, row: 1, column: 1, rows: 4, columns: 3 } },
+      target: { sheetId, row: 1, column: 5 },
+      rows: [{
+        fieldName: 'Region',
+        labelFilter: { op: 'beginsWith', value: 'E' },
+        valueFilter: { kind: 'topN', direction: 'top', count: 1, mode: 'items', valueFieldId: vfId },
+      }],
+      values: [{ id: vfId, fieldName: 'Sales', aggregation: 'sum' }],
+    }, makeId));
+    const pivotId = session.active.pivots![0]!.id;
+
+    const saved = await saveNativePackage(session.active);
+    const loaded = await loadNativePackage(saved);
+    expect(loaded.pivots![0]!.rows[0]!.labelFilter).toEqual({ op: 'beginsWith', value: 'E' });
+    expect(loaded.pivots![0]!.rows[0]!.valueFilter).toEqual({
+      kind: 'topN',
+      direction: 'top',
+      count: 1,
+      mode: 'items',
+      valueFieldId: vfId,
+    });
+
+    session.execute(clearPivotTable(session.capture(), pivotId, 'filters', makeId));
+    expect(session.active.pivots![0]!.rows[0]!.labelFilter).toBeUndefined();
+    expect(session.active.pivots![0]!.rows[0]!.valueFilter).toBeUndefined();
+  });
+
+  it('round-trips calculatedFields in .exlt v1 with undo/redo', async () => {
+    const { doc, makeId } = buildSalesWorkbook();
+    const sheetId = doc.sheets[0]!.id;
+    const session = new WorkbookSession(doc, { makeId });
+    session.execute(createPivotTable(session.capture(), {
+      source: { kind: 'range', area: { sheetId, row: 1, column: 1, rows: 4, columns: 3 } },
+      target: { sheetId, row: 1, column: 5 },
+      rows: [{ fieldName: 'Region' }],
+      values: [{ id: makeId(), fieldName: 'Sales', aggregation: 'sum' }],
+    }, makeId));
+    const pivotId = session.active.pivots![0]!.id;
+    const calcValId = makeId();
+
+    session.execute(updatePivotLayout(session.capture(), pivotId, {
+      calculatedFields: [{ name: 'DoubleSales', formula: 'Sales*2' }],
+      values: [
+        ...session.active.pivots![0]!.values,
+        { id: calcValId, fieldName: 'DoubleSales', aggregation: 'sum' },
+      ],
+    }, makeId));
+    expect(session.active.pivots![0]!.calculatedFields).toEqual([{ name: 'DoubleSales', formula: 'Sales*2' }]);
+
+    const saved = await saveNativePackage(session.active);
+    const loaded = await loadNativePackage(saved);
+    expect(loaded.pivots![0]!.calculatedFields).toEqual([{ name: 'DoubleSales', formula: 'Sales*2' }]);
+
+    session.undo();
+    expect(session.active.pivots![0]!.calculatedFields).toBeUndefined();
+  });
+
+  it('round-trips fieldGroups in .exlt v1 and clears when empty', async () => {
+    const { doc, makeId } = buildSalesWorkbook();
+    const sheetId = doc.sheets[0]!.id;
+    const session = new WorkbookSession(doc, { makeId });
+    session.execute(createPivotTable(session.capture(), {
+      source: { kind: 'range', area: { sheetId, row: 1, column: 1, rows: 4, columns: 3 } },
+      target: { sheetId, row: 1, column: 5 },
+      rows: [{ fieldName: 'Region' }],
+      values: [{ id: makeId(), fieldName: 'Sales', aggregation: 'sum' }],
+    }, makeId));
+    const pivotId = session.active.pivots![0]!.id;
+
+    session.execute(updatePivotLayout(session.capture(), pivotId, {
+      fieldGroups: [{ name: 'SalesBand', baseField: 'Sales', groupBy: 'range', start: 0, end: 500, step: 100 }],
+    }, makeId));
+    const saved = await saveNativePackage(session.active);
+    const loaded = await loadNativePackage(saved);
+    expect(loaded.pivots![0]!.fieldGroups).toEqual([
+      { name: 'SalesBand', baseField: 'Sales', groupBy: 'range', start: 0, end: 500, step: 100 },
+    ]);
+
+    session.execute(updatePivotLayout(session.capture(), pivotId, { fieldGroups: [] }, makeId));
+    expect(session.active.pivots![0]!.fieldGroups).toBeUndefined();
+  });
 });

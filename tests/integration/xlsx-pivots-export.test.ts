@@ -1,3 +1,4 @@
+import { BlobWriter, TextReader, Uint8ArrayReader, ZipWriter } from '@zip.js/zip.js';
 import { describe, expect, it } from 'vitest';
 import { createPivotTable, updatePivotLayout } from '../../src/application/pivot-commands';
 import { WorkbookSession } from '../../src/application/workbook-session';
@@ -437,5 +438,211 @@ describe('XLSX export parity: Live PivotTables & PivotCaches', () => {
     expect(partsOff.get('xl/pivotTables/pivotTable1.xml')!).toContain('preserveFormatting="0"');
     const reimportedOff = await importXlsx(blobOff);
     expect(reimportedOff.document.pivots![0]!.preserveFormatting).toBe(false);
+  });
+
+  it('round-trips <autoSortScope> byValueFieldId and <filters> (topN + labelFilter) in OOXML', async () => {
+    const makeId = makeGuidFactory();
+    const base = newWorkbook(makeId);
+    const sheetId = base.sheets[0]!.id;
+    const doc: WorkbookDocument = {
+      ...base,
+      sheets: [{
+        ...base.sheets[0]!,
+        name: 'Orders',
+        cells: [
+          { id: makeId(), row: 1, column: 1, content: { kind: 'text', value: 'State' } },
+          { id: makeId(), row: 1, column: 2, content: { kind: 'text', value: 'Sales' } },
+          { id: makeId(), row: 2, column: 1, content: { kind: 'text', value: 'Texas' } },
+          { id: makeId(), row: 2, column: 2, content: { kind: 'number', value: 100 } },
+          { id: makeId(), row: 3, column: 1, content: { kind: 'text', value: 'California' } },
+          { id: makeId(), row: 3, column: 2, content: { kind: 'number', value: 500 } },
+          { id: makeId(), row: 4, column: 1, content: { kind: 'text', value: 'Nevada' } },
+          { id: makeId(), row: 4, column: 2, content: { kind: 'number', value: 300 } },
+        ],
+      }],
+    };
+    const vfId = makeId();
+    const session = new WorkbookSession(doc, { makeId });
+    session.execute(createPivotTable(session.capture(), {
+      source: { kind: 'range', area: { sheetId, row: 1, column: 1, rows: 4, columns: 2 } },
+      target: { sheetId, row: 1, column: 4 },
+      rows: [{
+        fieldName: 'State',
+        sort: { direction: 'desc', byValueFieldId: vfId },
+        valueFilter: { kind: 'topN', direction: 'top', count: 2, mode: 'items', valueFieldId: vfId },
+        labelFilter: { op: 'contains', value: 'a' },
+      }],
+      values: [{ id: vfId, fieldName: 'Sales', aggregation: 'sum' }],
+    }, makeId));
+
+    const { blob } = await writeXlsx(session.active);
+    const parts = await partsOf(blob);
+    const ptXml = parts.get('xl/pivotTables/pivotTable1.xml')!;
+    expect(ptXml).toContain('<autoSortScope>');
+    expect(ptXml).toContain('field="4294967294"');
+    expect(ptXml).toContain('<filters count="2">');
+    expect(ptXml).toContain('<top10 val="2" filterVal="2"/>');
+    expect(ptXml).toContain('type="captionContains"');
+
+    const reimported = await importXlsx(blob);
+    const rePivot = reimported.document.pivots![0]!;
+    const reRow = rePivot.rows[0]!;
+    expect(reRow.sort?.direction).toBe('desc');
+    expect(reRow.sort?.byValueFieldId).toBe(rePivot.values[0]!.id);
+    expect(reRow.valueFilter).toEqual({
+      kind: 'topN',
+      direction: 'top',
+      count: 2,
+      mode: 'items',
+      valueFieldId: rePivot.values[0]!.id,
+    });
+    expect(reRow.labelFilter).toEqual({ op: 'contains', value: 'a' });
+  });
+
+  it('round-trips <cacheField formula="..." databaseField="0"/> calculatedFields in OOXML', async () => {
+    const makeId = makeGuidFactory();
+    const base = newWorkbook(makeId);
+    const sheetId = base.sheets[0]!.id;
+    const doc: WorkbookDocument = {
+      ...base,
+      sheets: [{
+        ...base.sheets[0]!,
+        name: 'Orders',
+        cells: [
+          { id: makeId(), row: 1, column: 1, content: { kind: 'text', value: 'State' } },
+          { id: makeId(), row: 1, column: 2, content: { kind: 'text', value: 'Sales' } },
+          { id: makeId(), row: 1, column: 3, content: { kind: 'text', value: 'Profit' } },
+          { id: makeId(), row: 2, column: 1, content: { kind: 'text', value: 'CA' } },
+          { id: makeId(), row: 2, column: 2, content: { kind: 'number', value: 200 } },
+          { id: makeId(), row: 2, column: 3, content: { kind: 'number', value: 50 } },
+        ],
+      }],
+    };
+    const session = new WorkbookSession(doc, { makeId });
+    session.execute(createPivotTable(session.capture(), {
+      source: { kind: 'range', area: { sheetId, row: 1, column: 1, rows: 2, columns: 3 } },
+      target: { sheetId, row: 1, column: 5 },
+      rows: [{ fieldName: 'State' }],
+      values: [
+        { id: makeId(), fieldName: 'Sales', aggregation: 'sum' },
+        { id: makeId(), fieldName: 'Profit%', aggregation: 'sum' },
+      ],
+    }, makeId));
+    const pivotId = session.active.pivots![0]!.id;
+    session.execute(updatePivotLayout(session.capture(), pivotId, {
+      calculatedFields: [{ name: 'Profit%', formula: 'Profit/Sales' }],
+    }, makeId));
+
+    const { blob } = await writeXlsx(session.active);
+    const parts = await partsOf(blob);
+    const cacheXml = parts.get('xl/pivotCache/pivotCacheDefinition1.xml')!;
+    expect(cacheXml).toContain('<cacheField name="Profit%" numFmtId="0" formula="Profit/Sales" databaseField="0"/>');
+
+    const reimported = await importXlsx(blob);
+    const rePivot = reimported.document.pivots![0]!;
+    expect(rePivot.calculatedFields).toEqual([{ name: 'Profit%', formula: 'Profit/Sales' }]);
+    expect(rePivot.values.some(v => v.fieldName === 'Profit%')).toBe(true);
+  });
+
+  it('round-trips <fieldGroup><rangePr> date groups in OOXML', async () => {
+    const makeId = makeGuidFactory();
+    const base = newWorkbook(makeId);
+    const sheetId = base.sheets[0]!.id;
+    const doc: WorkbookDocument = {
+      ...base,
+      sheets: [{
+        ...base.sheets[0]!,
+        name: 'Orders',
+        cells: [
+          { id: makeId(), row: 1, column: 1, content: { kind: 'text', value: 'OrderDate' } },
+          { id: makeId(), row: 1, column: 2, content: { kind: 'text', value: 'Total' } },
+          { id: makeId(), row: 2, column: 1, content: { kind: 'number', value: 43831 }, style: { numberFormat: 'yyyy-mm-dd' } },
+          { id: makeId(), row: 2, column: 2, content: { kind: 'number', value: 100 } },
+          { id: makeId(), row: 3, column: 1, content: { kind: 'number', value: 44197 }, style: { numberFormat: 'yyyy-mm-dd' } },
+          { id: makeId(), row: 3, column: 2, content: { kind: 'number', value: 250 } },
+        ],
+      }],
+    };
+    const session = new WorkbookSession(doc, { makeId });
+    session.execute(createPivotTable(session.capture(), {
+      source: { kind: 'range', area: { sheetId, row: 1, column: 1, rows: 3, columns: 2 } },
+      target: { sheetId, row: 1, column: 4 },
+      rows: [{ fieldName: 'OrderDate' }],
+      values: [{ id: makeId(), fieldName: 'Total', aggregation: 'sum' }],
+    }, makeId));
+    const pivotId = session.active.pivots![0]!.id;
+    session.execute(updatePivotLayout(session.capture(), pivotId, {
+      fieldGroups: [
+        { name: 'Years', baseField: 'OrderDate', groupBy: 'years', start: 43831, end: 44562 },
+        { name: 'OrderDate', baseField: 'OrderDate', groupBy: 'months', start: 43831, end: 44562 },
+      ],
+      rows: [{ fieldName: 'Years' }, { fieldName: 'OrderDate' }],
+    }, makeId));
+
+    const { blob } = await writeXlsx(session.active);
+    const parts = await partsOf(blob);
+    const cacheXml = parts.get('xl/pivotCache/pivotCacheDefinition1.xml')!;
+    expect(cacheXml).toContain('<fieldGroup base="0"><rangePr groupBy="months"');
+    expect(cacheXml).toContain('<cacheField name="Years" numFmtId="0" databaseField="0"><fieldGroup base="0"><rangePr groupBy="years"');
+
+    const reimported = await importXlsx(blob);
+    const rePivot = reimported.document.pivots![0]!;
+    expect(rePivot.fieldGroups?.length).toBe(2);
+    expect(rePivot.fieldGroups!.find(g => g.name === 'Years')?.groupBy).toBe('years');
+    expect(rePivot.fieldGroups!.find(g => g.name === 'OrderDate')?.groupBy).toBe('months');
+  });
+
+  it('applies PivotTable <formats><format dxfId> data-area numFmt over <dataField> and source currency formats', async () => {
+    const makeId = makeGuidFactory();
+    const base = newWorkbook(makeId);
+    const sheetId = base.sheets[0]!.id;
+    const doc: WorkbookDocument = {
+      ...base,
+      sheets: [{
+        ...base.sheets[0]!,
+        name: 'Data',
+        cells: [
+          { id: makeId(), row: 1, column: 1, content: { kind: 'text', value: 'State' } },
+          { id: makeId(), row: 1, column: 2, content: { kind: 'text', value: 'Sales' } },
+          { id: makeId(), row: 2, column: 1, content: { kind: 'text', value: 'CA' } },
+          { id: makeId(), row: 2, column: 2, content: { kind: 'number', value: 1234.5 }, style: { numberFormat: '$#,##0.00' } },
+        ],
+      }],
+    };
+    const session = new WorkbookSession(doc, { makeId });
+    session.execute(createPivotTable(session.capture(), {
+      source: { kind: 'range', area: { sheetId, row: 1, column: 1, rows: 2, columns: 2 } },
+      target: { sheetId, row: 1, column: 4 },
+      rows: [{ fieldName: 'State' }],
+      values: [{ id: makeId(), fieldName: 'Sales', aggregation: 'sum', numberFormat: '_-[$$-409]* #,##0_ ' }],
+    }, makeId));
+
+    const { blob } = await writeXlsx(session.active);
+    const rawParts = await readProbeParts(blob);
+    const td = new TextDecoder();
+    const writer = new ZipWriter(new BlobWriter('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'));
+    for (const [name, bytes] of rawParts) {
+      if (name === 'xl/styles.xml') {
+        const xml = td.decode(bytes);
+        const noCurrencyDxf = '<dxf><numFmt numFmtId="164" formatCode="_ * #,##0_ ;_ * \\-#,##0_ ;_ * &quot;-&quot;??_ ;_ @_ "/></dxf>';
+        const patched = xml.includes('<dxfs')
+          ? xml.replace(/<dxfs count="\d+">/, '<dxfs count="1">').replace('</dxfs>', `${noCurrencyDxf}</dxfs>`)
+          : xml.replace('</styleSheet>', `<dxfs count="1">${noCurrencyDxf}</dxfs></styleSheet>`);
+        await writer.add(name, new TextReader(patched));
+      } else if (name === 'xl/pivotTables/pivotTable1.xml') {
+        const xml = td.decode(bytes);
+        const formatsXml = '<formats count="1"><format dxfId="0"><pivotArea outline="0" collapsedLevelsAreSubtotals="1" fieldPosition="0"/></format></formats>';
+        const patched = xml.replace('</pivotTableDefinition>', `${formatsXml}</pivotTableDefinition>`);
+        await writer.add(name, new TextReader(patched));
+      } else {
+        await writer.add(name, new Uint8ArrayReader(bytes));
+      }
+    }
+    const patchedBlob = await writer.close();
+
+    const reimported = await importXlsx(patchedBlob);
+    const rePivot = reimported.document.pivots![0]!;
+    expect(rePivot.values[0]!.numberFormat).toBe('_ * #,##0_ ;_ * \\-#,##0_ ;_ * "-"??_ ;_ @_ ');
+    expect(rePivot.values[0]!.numberFormat).not.toContain('$');
   });
 });
