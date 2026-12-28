@@ -226,5 +226,7 @@ describe('formula and spill-range defined names', () => {
     expect(evaluateFormulaNameDisplay(doc, { formula: '=TRUE' })).toEqual({ text: 'TRUE', isError: false });
     expect(evaluateFormulaNameDisplay(doc, { formula: '=Missing!$B$5#' })).toEqual({ text: '#REF!', isError: true });
     expect(evaluateFormulaNameDisplay(doc, { formula: '=LAMBDA(x,x*2)', scopeSheetId: sheetId })).toEqual({ text: '#CALC!', isError: true });
+    expect(evaluateFormulaNameDisplay(doc, { formula: "=('Lists'!$A$1,'Lists'!$B$1)" })).toEqual({ text: '{...}', isError: false });
+    expect(evaluateFormulaNameDisplay(doc, { formula: "=('Missing'!$A$1,'Lists'!$B$1)" })).toEqual({ text: '#REF!', isError: true });
   });
 });

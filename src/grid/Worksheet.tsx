@@ -155,6 +155,7 @@ interface WorksheetProps {
   readonly onReferencePick: (modifiers: { readonly shift: boolean; readonly ctrl: boolean }) => ReferenceDrag | undefined;
   readonly referenceArea?: Area | undefined;
   readonly copyArea?: Area | undefined;
+  readonly marqueeAreas?: readonly Area[] | undefined;
   readonly formulaHighlights?: readonly { readonly area: Area; readonly color: string }[] | undefined;
   readonly previewConditionalFormatRule?: ConditionalFormatRule | undefined;
   readonly onAdjacentSheet: (direction: number) => void;
@@ -1823,7 +1824,7 @@ export function Worksheet(props: WorksheetProps) {
 
   const paintSceneArgs = useMemo<PaintSceneArgs>(() => ({
     sheet, rowAxis: rows, columnAxis: columns, scale, headings, gridlines, gridlineColor,
-    showFormulas, numberSeparatorsKey: props.numberSeparatorsKey, staleCells, calculatingCells, separator, referenceArea: props.referenceArea, copyArea: props.copyArea,
+    showFormulas, numberSeparatorsKey: props.numberSeparatorsKey, staleCells, calculatingCells, separator, referenceArea: props.referenceArea, copyArea: props.copyArea, marqueeAreas: props.marqueeAreas,
     formulaHighlights: props.formulaHighlights, tables: props.tables, conditionalFormats, sparklines, invalidValidationCells,
     errorIndicatorCells, errorIndicatorColor: props.errorIndicatorColor,
     auditArrows: props.auditArrows,
@@ -1835,7 +1836,7 @@ export function Worksheet(props: WorksheetProps) {
     frozenRows: rows.frozen, frozenColumns: columns.frozen, frozenHeight: rows.frozenSize, frozenWidth: columns.frozenSize,
     resizePreview, rowHeaderWidth: rowHeader, themeVersion: palette, workbookTheme: props.workbookTheme, customTableStyles: props.customTableStyles, defaultFont: props.defaultFont,
   }), [sheet, rows, columns, scale, headings, gridlines, gridlineColor, showFormulas, props.numberSeparatorsKey, staleCells, calculatingCells,
-    separator, props.referenceArea, props.copyArea, props.formulaHighlights, props.tables, props.workbookTheme, props.customTableStyles, props.defaultFont, conditionalFormats, sparklines, invalidValidationCells,
+    separator, props.referenceArea, props.copyArea, props.marqueeAreas, props.formulaHighlights, props.tables, props.workbookTheme, props.customTableStyles, props.defaultFont, conditionalFormats, sparklines, invalidValidationCells,
     errorIndicatorCells, props.errorIndicatorColor, props.auditArrows, pageBreakPreviewState, props.borderTool, props.borderPen, borderPreview, resizePreview, rowHeader, palette]);
   paintSceneRef.current = paintSceneArgs;
   hasScrollTrackedOverlaysRef.current = Boolean(
@@ -1879,8 +1880,9 @@ export function Worksheet(props: WorksheetProps) {
     });
   }, [paintSceneArgs, selection, areas, view, rowTracks, columnTracks]);
 
+  const hasMarquee = Boolean(props.copyArea) || Boolean(props.marqueeAreas && props.marqueeAreas.length > 0);
   useEffect(() => {
-    if (!props.copyArea) {
+    if (!hasMarquee) {
       copyDashOffsetRef.current = 0;
       return;
     }
@@ -1909,7 +1911,7 @@ export function Worksheet(props: WorksheetProps) {
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [props.copyArea]);
+  }, [hasMarquee]);
 
   function alignTo(point: Coordinate) {
     const node = scroll.current!;

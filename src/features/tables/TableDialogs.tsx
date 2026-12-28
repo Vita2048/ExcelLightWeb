@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent } from 'react';
 import { evaluateFormulaNameDisplay, indexNativeInputs } from '../../calculation/native-calculator';
-import { resolvedCellStyle, type CellDocument, type WorkbookDocument, type WorkbookName } from '../../core/workbook';
-import { nameRefersTo } from '../../core/workbook-names';
+import { findCell, resolvedCellStyle, type CellDocument, type CellExtent, type WorkbookDocument, type WorkbookName } from '../../core/workbook';
+import { nameRefersTo, tableInputExtent } from '../../core/workbook-names';
 import { refersTo } from '../../application/table-commands';
 import { DialogActions, ModalDialog } from '../dialogs';
 import { formatCellValue } from '../../core/formats/cell-format';
@@ -18,11 +18,43 @@ export interface DefinitionDraft {
   readonly lockExtent?: boolean;
 }
 
+function formatRangeArrayPreview(
+  sheet: WorkbookDocument['sheets'][number],
+  extent: CellExtent,
+): string {
+  if (extent.rows <= 0 || extent.columns <= 0) return '{...}';
+  const maxChars = 48;
+  const maxCells = 64;
+  let scanned = 0;
+  let out = '{';
+  let truncated = false;
+  for (let r = 0; r < extent.rows && !truncated; r++) {
+    if (r > 0) out += ';';
+    for (let c = 0; c < extent.columns; c++) {
+      if (scanned >= maxCells || out.length >= maxChars) {
+        truncated = true;
+        break;
+      }
+      if (c > 0) out += ',';
+      const row = extent.row + r;
+      const column = extent.column + c;
+      const cell = findCell(sheet, { row, column });
+      const text = cell && cell.content.kind !== 'blank'
+        ? formatCellValue(cell, resolvedCellStyle(sheet, { row, column }, cell)?.numberFormat).text
+        : '';
+      out += `"${text}"`;
+      scanned++;
+    }
+  }
+  return truncated ? `${out}...` : `${out}}`;
+}
+
 export function NameDefinitionDialog({
   definition,
   sheets = [],
   suspended = false,
   onPickRange,
+  onPreviewRefersTo,
   onSubmit,
   onCancel,
 }: {
@@ -30,6 +62,7 @@ export function NameDefinitionDialog({
   readonly sheets?: readonly { readonly id: string; readonly name: string }[];
   readonly suspended?: boolean;
   readonly onPickRange: (name: string, comment: string, extentText: string, scopeSheetId?: string) => void;
+  readonly onPreviewRefersTo?: (refersTo: string | undefined) => void;
   readonly onSubmit: (name: string, comment: string, extentText: string, headers: boolean, scopeSheetId?: string) => string | undefined;
   readonly onCancel: () => void;
 }) {
@@ -45,6 +78,14 @@ export function NameDefinitionDialog({
   useEffect(() => {
     if (definition.hasHeaders !== undefined) setHeaders(definition.hasHeaders);
   }, [definition.hasHeaders]);
+
+  useEffect(() => {
+    onPreviewRefersTo?.(suspended ? undefined : extent);
+  }, [extent, suspended, onPreviewRefersTo]);
+
+  useEffect(() => () => {
+    onPreviewRefersTo?.(undefined);
+  }, [onPreviewRefersTo]);
 
   const { isTable, isEdit } = definition;
   const lockExtent = definition.lockExtent === true;
@@ -179,6 +220,7 @@ export function NameManagerDialog({
   onDelete,
   onApplyExtent,
   onPickRange,
+  onPreviewRefersTo,
   pickedExtent,
   onConsumePick,
   onClose,
@@ -190,6 +232,7 @@ export function NameManagerDialog({
   readonly onDelete: (ids: readonly string[]) => void;
   readonly onApplyExtent: (id: string, extentText: string) => string | undefined;
   readonly onPickRange: (extentText: string) => void;
+  readonly onPreviewRefersTo?: (refersTo: string | undefined) => void;
   readonly pickedExtent?: string | undefined;
   readonly onConsumePick: () => void;
   readonly onClose: () => void;
@@ -207,6 +250,7 @@ export function NameManagerDialog({
   const [errorFilter, setErrorFilter] = useState<'errors' | 'noErrors' | null>(null);
   const [kindFilter, setKindFilter] = useState<'defined' | 'table' | null>(null);
   const [refersDraft, setRefersDraft] = useState('');
+  const [refersFocused, setRefersFocused] = useState(false);
   const [error, setError] = useState('');
 
   const formulaNameValues = useMemo(() => {
@@ -290,20 +334,40 @@ export function NameManagerDialog({
 
   const extentLocked = !selectedName || selectedName.isTable === true;
 
+  useEffect(() => {
+    if (suspended || !refersFocused || extentLocked) {
+      onPreviewRefersTo?.(undefined);
+      return;
+    }
+    onPreviewRefersTo?.(refersDraft);
+  }, [suspended, refersFocused, extentLocked, refersDraft, onPreviewRefersTo]);
+
+  useEffect(() => () => {
+    onPreviewRefersTo?.(undefined);
+  }, [onPreviewRefersTo]);
+
   function cellDisplayValue(name: WorkbookName): string {
     if (name.formula !== undefined) {
       return formulaNameValues.get(name.id)?.text ?? '#REF!';
     }
     if (name.area.invalid) return '#REF!';
+    const sheet = document.sheets.find(s => s.id === name.area.sheetId);
+    if (!sheet) return '#REF!';
     if (name.isTable) {
-      return `${Math.max(0, name.area.rows - 1)} rows × ${name.area.columns} columns`;
+      const input = tableInputExtent(name);
+      const dataExtent: CellExtent = {
+        row: input.row + Number(input.headerRow),
+        column: input.column,
+        rows: input.rows - Number(input.headerRow),
+        columns: input.columns,
+      };
+      return formatRangeArrayPreview(sheet, dataExtent);
     }
     if (name.area.rows === 1 && name.area.columns === 1) {
-      const sheet = document.sheets.find(s => s.id === name.area.sheetId);
-      const cell = sheet?.cells.find(c => c.row === name.area.row && c.column === name.area.column);
-      return formatCellValue(cell, sheet ? resolvedCellStyle(sheet, name.area, cell)?.numberFormat : undefined).text;
+      const cell = findCell(sheet, name.area);
+      return formatCellValue(cell, resolvedCellStyle(sheet, name.area, cell)?.numberFormat).text;
     }
-    return `${name.area.rows} × ${name.area.columns}`;
+    return formatRangeArrayPreview(sheet, name.area);
   }
 
   function handleApply() {
@@ -610,6 +674,8 @@ export function NameManagerDialog({
               aria-label="Refers to"
               disabled={extentLocked}
               value={refersDraft}
+              onFocus={() => setRefersFocused(true)}
+              onBlur={() => setRefersFocused(false)}
               onChange={e => setRefersDraft(e.target.value)}
             />
             <button
@@ -631,10 +697,12 @@ export function NameManagerDialog({
 
 export function RangePickerWidget({
   initialRange,
+  onChange,
   onConfirm,
   onCancel,
 }: {
   readonly initialRange: string;
+  readonly onChange?: (range: string) => void;
   readonly onConfirm: (range: string) => void;
   readonly onCancel: () => void;
 }) {
@@ -653,7 +721,10 @@ export function RangePickerWidget({
           className="range-picker-input"
           aria-label="Selected worksheet range"
           value={rangeText}
-          onChange={e => setRangeText(e.target.value)}
+          onChange={e => {
+            setRangeText(e.target.value);
+            onChange?.(e.target.value);
+          }}
         />
         <button type="button" className="range-picker-action-btn" onClick={() => onConfirm(rangeText)}>OK</button>
         <button type="button" className="range-picker-action-btn" onClick={onCancel}>Cancel</button>

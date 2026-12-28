@@ -5,6 +5,7 @@ import { insertShape } from '../../src/application/drawing-commands';
 import { WorkbookSession } from '../../src/application/workbook-session';
 import { runNativeGeneration } from '../../src/calculation/native-generation';
 import { findCell, newWorkbook, resolvedCellStyle, type SheetDocument } from '../../src/core/workbook';
+import { parseDefinedNameFormula, parseRefersToAreas, resolveWorkbookNameAreas } from '../../src/core/workbook-names';
 import { loadNativePackage, saveNativePackage } from '../../src/persistence/native';
 import { readProbeParts, writeProbeParts } from '../../src/persistence/bounded-zip';
 import { importXlsx, writeXlsx } from '../../src/persistence/xlsx';
@@ -166,6 +167,69 @@ it('imports scalar types, explicit empty text, constant errors and typed formula
   expect(report.has('missing-cache')).toBe(false);
   expect(report.has('unevaluated-formulas')).toBe(false);
   expect(report.has('new-ids')).toBe(false);
+});
+
+it('imports empty typed cells without values as blank cells while preserving styles', async () => {
+  const shared = '<?xml version="1.0" encoding="UTF-8"?>' +
+    '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>X</t></si></sst>';
+  const styles = '<?xml version="1.0" encoding="UTF-8"?>' +
+    '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    '<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>' +
+    '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>' +
+    '<fill><patternFill patternType="solid"><fgColor rgb="FF0000FF"/><bgColor rgb="FF0000FF"/></patternFill></fill></fills>' +
+    '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
+    '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>' +
+    '<xf numFmtId="0" fontId="0" fillId="2" borderId="0"/></cellXfs></styleSheet>';
+  const rels = '<?xml version="1.0" encoding="UTF-8"?>' +
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+    '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+    '</Relationships>';
+  const types = contentTypes.replace('</Types>',
+    '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>');
+  const sheet = worksheetXml('<row r="1">' +
+    '<c r="A1" s="1" t="s"><v>0</v></c>' +
+    '<c r="B1" t="s" />' +
+    '<c r="C1" s="1" t="s" />' +
+    '<c r="D1" s="1" t="s"><v></v></c>' +
+    '<c r="E1" t="inlineStr"><is><t></t></is></c>' +
+    '<c r="F1" s="1" t="inlineStr" />' +
+    '<c r="G1" s="1" t="str" />' +
+    '<c r="H1" s="1" t="b" />' +
+    '<c r="I1" s="1" t="e" />' +
+    '<c r="J1" s="1" t="d" />' +
+    '<c r="K1" t="b" />' +
+    '<c r="L1" t="e" />' +
+    '<c r="M1" t="d" />' +
+    '<c r="N1" t="str" />' +
+    '<c r="O1" t="inlineStr" />' +
+    '</row>');
+  const { document, report } = await importXlsx(await packageOf({
+    '[Content_Types].xml': types,
+    'xl/workbook.xml': workbookXml('<sheet name="Sheet1" sheetId="1" r:id="rId1"/>'),
+    'xl/_rels/workbook.xml.rels': rels,
+    'xl/styles.xml': styles,
+    'xl/sharedStrings.xml': shared,
+    'xl/worksheets/sheet1.xml': sheet,
+  }));
+  const target = document.sheets[0]!;
+  expect(cell(target, 1, 1)?.content).toEqual({ kind: 'text', value: 'X' });
+  expect(cell(target, 1, 1)?.style?.fillRgb).toBe('0000FF');
+  expect(cell(target, 1, 2)).toBeUndefined();
+  expect(cell(target, 1, 3)?.content).toEqual({ kind: 'blank' });
+  expect(cell(target, 1, 3)?.style?.fillRgb).toBe('0000FF');
+  expect(cell(target, 1, 4)?.content).toEqual({ kind: 'blank' });
+  expect(cell(target, 1, 4)?.style?.fillRgb).toBe('0000FF');
+  expect(cell(target, 1, 5)?.content).toEqual({ kind: 'text', value: '' });
+  for (const col of [6, 7, 8, 9, 10]) {
+    expect(cell(target, 1, col)?.content).toEqual({ kind: 'blank' });
+    expect(cell(target, 1, col)?.style?.fillRgb).toBe('0000FF');
+  }
+  for (const col of [11, 12, 13, 14, 15]) {
+    expect(cell(target, 1, col)).toBeUndefined();
+  }
+  expect(report.has('constant-error')).toBe(false);
+  expect(report.has('date-system')).toBe(false);
 });
 
 it('resolves shared formulas by shifting relative references for each dependent cell', async () => {
@@ -1348,4 +1412,86 @@ it('imports workbook default font from fontId=0 (defaulting to Calibri) and roun
   const noStyles = await importXlsx(await simplePackage(worksheetXml('<row r="1"><c r="A1"><v>1</v></c></row>')));
   expect(noStyles.document.defaultFontFamily).toBe('Calibri');
   expect(noStyles.document.defaultFontSize).toBe(11);
+});
+
+it('imports unparenthesized multi-area union defined names without warning, evaluates them, resolves areas, and round-trips', async () => {
+  const sheetXml = worksheetXml(
+    '<row r="1"><c r="A1" t="inlineStr"><is><t>H1</t></is></c>' +
+    '<c r="C1" t="inlineStr"><is><t>H2</t></is></c>' +
+    '<c r="D1" t="inlineStr"><is><t>H3</t></is></c></row>' +
+    '<row r="7"><c r="A7" t="inlineStr"><is><t>H4</t></is></c>' +
+    '<c r="B7" t="inlineStr"><is><t>H5</t></is></c></row>' +
+    '<row r="10"><c r="A10"><f>AREAS(Titles)</f></c><c r="B10"><f>COUNTA(Titles)</f></c></row>',
+  );
+  const definedNamesXml = '<definedNames>' +
+    '<definedName name="Titles">\'Sheet1\'!$A$1:$A$1,\'Sheet1\'!$C$1:$H$1,\'Sheet1\'!$A$7:$D$7</definedName>' +
+    '<definedName name="CrossSheet">\'Sheet1\'!$A$1,\'Sheet2\'!$A$1</definedName>' +
+    '<definedName name="CalcConst">1+2</definedName>' +
+    '</definedNames>';
+  const wbXml = '<?xml version="1.0" encoding="UTF-8"?>' +
+    '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ' +
+    'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+    '<workbookPr/><sheets>' +
+    '<sheet name="Sheet1" sheetId="1" r:id="rId1"/>' +
+    '<sheet name="Sheet2" sheetId="2" r:id="rId2"/>' +
+    '</sheets>' + definedNamesXml + '</workbook>';
+  const rels = '<?xml version="1.0" encoding="UTF-8"?>' +
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+    '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>' +
+    '</Relationships>';
+  const types = contentTypes.replace('</Types>',
+    '<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>');
+
+  const { document, report } = await importXlsx(await packageOf({
+    '[Content_Types].xml': types,
+    'xl/workbook.xml': wbXml,
+    'xl/_rels/workbook.xml.rels': rels,
+    'xl/worksheets/sheet1.xml': sheetXml,
+    'xl/worksheets/sheet2.xml': worksheetXml('<row r="1"><c r="A1"><v>9</v></c></row>'),
+  }));
+
+  expect(report.has('defined-names')).toBe(false);
+  const sheet1 = document.sheets[0]!;
+  const titles = document.names.find(n => n.name === 'Titles');
+  expect(titles?.formula).toBe("=('Sheet1'!$A$1:$A$1,'Sheet1'!$C$1:$H$1,'Sheet1'!$A$7:$D$7)");
+  expect(resolveWorkbookNameAreas(document, 'Titles', sheet1.id)).toEqual({
+    sheetId: sheet1.id,
+    areas: [
+      { row: 1, column: 1, rows: 1, columns: 1 },
+      { row: 1, column: 3, rows: 1, columns: 6 },
+      { row: 7, column: 1, rows: 1, columns: 4 },
+    ],
+  });
+  expect(resolveWorkbookNameAreas(document, 'CrossSheet', sheet1.id)).toBeUndefined();
+  expect(resolveWorkbookNameAreas(document, 'CalcConst', sheet1.id)).toBeUndefined();
+  expect(parseRefersToAreas(document, "='Sheet1'!$A$1:$A$1,'Sheet1'!$C$1:$H$1,'Sheet1'!$A$7:$D$7", sheet1.id)).toEqual([
+    { sheetId: sheet1.id, extent: { row: 1, column: 1, rows: 1, columns: 1 } },
+    { sheetId: sheet1.id, extent: { row: 1, column: 3, rows: 1, columns: 6 } },
+    { sheetId: sheet1.id, extent: { row: 7, column: 1, rows: 1, columns: 4 } },
+  ]);
+  expect(parseRefersToAreas(document, "=('Sheet1'!$A$1:$A$1,'Sheet1'!$C$1:$H$1)", sheet1.id)).toEqual([
+    { sheetId: sheet1.id, extent: { row: 1, column: 1, rows: 1, columns: 1 } },
+    { sheetId: sheet1.id, extent: { row: 1, column: 3, rows: 1, columns: 6 } },
+  ]);
+  expect(parseDefinedNameFormula("'Sheet1'!$A$1,'Sheet1'!$C$1:$H$1")).toBe("=('Sheet1'!$A$1,'Sheet1'!$C$1:$H$1)");
+
+  const evaluated = runNativeGeneration(document, 'workbook');
+  const areasCell = evaluated.updates.find(u => u.target.sheetId === sheet1.id && u.target.row === 10 && u.target.column === 1);
+  const countaCell = evaluated.updates.find(u => u.target.sheetId === sheet1.id && u.target.row === 10 && u.target.column === 2);
+  expect(areasCell?.cache).toEqual({ kind: 'number', value: 3 });
+  expect(countaCell?.cache).toEqual({ kind: 'number', value: 5 });
+
+  const exported = await writeXlsx(document);
+  const reimported = await importXlsx(exported.blob);
+  expect(reimported.report.has('defined-names')).toBe(false);
+  const reSheet1 = reimported.document.sheets[0]!;
+  expect(resolveWorkbookNameAreas(reimported.document, 'Titles', reSheet1.id)).toEqual({
+    sheetId: reSheet1.id,
+    areas: [
+      { row: 1, column: 1, rows: 1, columns: 1 },
+      { row: 1, column: 3, rows: 1, columns: 6 },
+      { row: 7, column: 1, rows: 1, columns: 4 },
+    ],
+  });
 });

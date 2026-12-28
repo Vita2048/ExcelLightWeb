@@ -56,6 +56,7 @@ interface GridFrame {
   readonly separator: ',' | ';';
   readonly referenceArea?: Area | undefined;
   readonly copyArea?: Area | undefined;
+  readonly marqueeAreas?: readonly Area[] | undefined;
   readonly copyDashOffset?: number | undefined;
   readonly formulaHighlights?: readonly { readonly area: Area; readonly color: string }[] | undefined;
   readonly borderPreview?: { readonly area: Area } | { readonly segments: readonly BorderSegment[]; readonly pen: CellBorder } | undefined;
@@ -887,18 +888,22 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
       outline(frame.referenceArea);
       context.setLineDash([]);
     }
-    if (frame.copyArea) {
+    const drawMarquee = (area: Area) => {
       context.save();
       context.strokeStyle = forced ? 'Canvas' : '#ffffff';
       context.setLineDash([]);
-      outline(frame.copyArea, 2);
+      outline(area, 2);
       context.strokeStyle = forced ? 'Highlight' : '#217346';
       context.setLineDash([5 * scale, 3 * scale]);
       context.lineDashOffset = -(frame.copyDashOffset ?? 0) * scale;
-      outline(frame.copyArea, 2);
+      outline(area, 2);
       context.lineDashOffset = 0;
       context.setLineDash([]);
       context.restore();
+    };
+    if (frame.copyArea) drawMarquee(frame.copyArea);
+    if (frame.marqueeAreas?.length) {
+      for (const area of frame.marqueeAreas) drawMarquee(area);
     }
     if (frame.resizePreview) {
       context.save();

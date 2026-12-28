@@ -404,7 +404,8 @@ function readSharedStrings(
 }
 
 function sharedEntry(raw: string, shared: readonly OoxmlRichText[]): OoxmlRichText {
-  const index = Number(raw);
+  const trimmed = raw.trim();
+  const index = trimmed.length > 0 ? Number(trimmed) : Number.NaN;
   if (!Number.isInteger(index) || index < 0 || index >= shared.length) {
     throw new PackageException('XLSX contains an invalid shared-string reference. No document was adopted.');
   }
@@ -460,29 +461,29 @@ function readCellCacheValue(
     if (use1904 && dateFormatted) value += 1462;
     return { kind: 'number', value };
   }
-  if (record.type === 'b' && record.value !== undefined) {
+  if (record.type === 'b' && record.value !== undefined && record.value.trim().length > 0) {
     return { kind: 'boolean', value: record.value === '1' || record.value === 'true' };
   }
   if (record.type === 'str' && record.value !== undefined) {
     return { kind: 'text', value: record.value };
   }
-  if (record.type === 's' && record.value !== undefined) {
+  if (record.type === 's' && record.value !== undefined && record.value.trim().length > 0) {
     const entry = sharedEntry(record.value, shared);
     if (entry.runs?.length) {
       report.add(exchangeCodes.richText, 'Rich-text formatting on formula caches was omitted.');
     }
     return { kind: 'text', value: entry.text };
   }
-  if (record.type === 'inlineStr') {
+  if (record.type === 'inlineStr' && record.inline !== undefined) {
     if (record.inlineRuns?.length) {
       report.add(exchangeCodes.richText, 'Rich-text formatting on formula caches was omitted.');
     }
-    return { kind: 'text', value: record.inline ?? '' };
+    return { kind: 'text', value: record.inline };
   }
-  if (allowDateType && record.type === 'd') {
-    return { kind: 'number', value: workspaceSerial(record.value ?? '') };
+  if (allowDateType && record.type === 'd' && record.value !== undefined && record.value.trim().length > 0) {
+    return { kind: 'number', value: workspaceSerial(record.value) };
   }
-  if (record.type === 'e' && record.value !== undefined) {
+  if (record.type === 'e' && record.value !== undefined && record.value.trim().length > 0) {
     return { kind: 'error', value: errorValue(record.value) };
   }
   return undefined;
@@ -541,8 +542,9 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
       }
       const rawCm = attr(cell, 'cm');
       const cm = rawCm !== undefined && /^[1-9][0-9]*$/u.test(rawCm) ? Number(rawCm) : undefined;
-      const inlineRich = attr(cell, 't') === 'inlineStr'
-        ? readOoxmlRichText(firstChild(cell, 'is'), report, themeColors, styles.indexedPalette)
+      const inlineEl = attr(cell, 't') === 'inlineStr' ? firstChild(cell, 'is') : undefined;
+      const inlineRich = inlineEl
+        ? readOoxmlRichText(inlineEl, report, themeColors, styles.indexedPalette)
         : undefined;
       const record: RawCell = {
         row: parsed.row, column: parsed.column, address,
@@ -724,23 +726,41 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
     } else {
       const type = record.type;
       if (type === 's') {
-        const entry = sharedEntry(record.value ?? '', shared);
-        content = { kind: 'text', value: entry.text };
-        importedRuns = entry.runs;
+        if (record.value !== undefined && record.value.trim().length > 0) {
+          const entry = sharedEntry(record.value, shared);
+          content = { kind: 'text', value: entry.text };
+          importedRuns = entry.runs;
+        } else {
+          content = { kind: 'blank' };
+        }
       } else if (type === 'inlineStr') {
-        content = { kind: 'text', value: record.inline ?? '' };
-        importedRuns = record.inlineRuns;
+        if (record.inline !== undefined) {
+          content = { kind: 'text', value: record.inline };
+          importedRuns = record.inlineRuns;
+        } else {
+          content = { kind: 'blank' };
+        }
       } else if (type === 'str') {
-        content = { kind: 'text', value: record.value ?? '' };
+        content = record.value !== undefined ? { kind: 'text', value: record.value } : { kind: 'blank' };
       } else if (type === 'b') {
-        content = { kind: 'boolean', value: record.value === '1' || record.value === 'true' };
+        content = record.value !== undefined && record.value.trim().length > 0
+          ? { kind: 'boolean', value: record.value === '1' || record.value === 'true' }
+          : { kind: 'blank' };
       } else if (type === 'e') {
-        const text = errorValue(record.value ?? '');
-        report.add(exchangeCodes.constantError, `A constant error ${text} was imported as text, not as zero.`);
-        content = { kind: 'text', value: text };
+        if (record.value !== undefined && record.value.trim().length > 0) {
+          const text = errorValue(record.value);
+          report.add(exchangeCodes.constantError, `A constant error ${text} was imported as text, not as zero.`);
+          content = { kind: 'text', value: text };
+        } else {
+          content = { kind: 'blank' };
+        }
       } else if (type === 'd') {
-        report.add(exchangeCodes.dateSerial, 'Date values are stored as 1900 serial numbers plus their number format.');
-        content = { kind: 'number', value: workspaceSerial(record.value ?? '') };
+        if (record.value !== undefined && record.value.trim().length > 0) {
+          report.add(exchangeCodes.dateSerial, 'Date values are stored as 1900 serial numbers plus their number format.');
+          content = { kind: 'number', value: workspaceSerial(record.value) };
+        } else {
+          content = { kind: 'blank' };
+        }
       } else if (record.value !== undefined && record.value.trim().length > 0) {
         let value = parseInvariantNumber(record.value, 'XLSX contains an invalid numeric value/cache.');
         if (use1904 && dateFormatted) value += 1462;
@@ -1665,7 +1685,7 @@ function importDefinedNames(
 
     // Fallback: formula-based or spill-range defined name (e.g. `_xlfn.ANCHORARRAY(Lists!$B$5)`, `=OFFSET(...)`, `=LAMBDA(...)`, `=0.15`).
     const normalizedFormulaBody = stripXlfnPrefixes(normalizeAnchorArrayFormula(formulaBody));
-    const formulaSource = normalizedFormulaBody.startsWith('=') ? normalizedFormulaBody : '=' + normalizedFormulaBody;
+    let formulaSource = normalizedFormulaBody.startsWith('=') ? normalizedFormulaBody : '=' + normalizedFormulaBody;
     let parsedNameFormula: ReturnType<typeof parseFormula> | undefined;
     if (
       normalizedFormulaBody.length > 0 &&
@@ -1676,6 +1696,21 @@ function importDefinedNames(
         parsedNameFormula = parseFormula(formulaSource);
       } catch {
         parsedNameFormula = undefined;
+      }
+      if (!parsedNameFormula && normalizedFormulaBody.includes(',')) {
+        const body = normalizedFormulaBody.startsWith('=') ? normalizedFormulaBody.slice(1) : normalizedFormulaBody;
+        const wrappedSource = `=(${body})`;
+        if (wrappedSource.length <= documentLimits.formulaLength) {
+          try {
+            const wrapped = parseFormula(wrappedSource);
+            if (wrapped.expression.kind === 'union') {
+              parsedNameFormula = wrapped;
+              formulaSource = wrappedSource;
+            }
+          } catch {
+            // Leave parsedNameFormula undefined so it falls through to omitted.
+          }
+        }
       }
     }
     const has3dRef = parsedNameFormula !== undefined && parsedNameFormula.references.some(r => r.endSheet !== undefined);

@@ -352,7 +352,7 @@ import { resetChartToStyle, type ChartSelectedElement } from '../features/charts
 import type { ComboPresetId, CoreChartCategoryTab } from '../features/charts/chart-catalog';
 import {
   extentContains, inferCreateFromSelectionDefaults, lastColumn, lastRow, nameRefersTo, normalizeAnchorArrayFormula,
-  ownsTableFilter, planCreateNamesFromSelection, tableDesign, tableInputExtent, tablesOnSheet, visibleDefinedNames,
+  ownsTableFilter, parseDefinedNameFormula, parseRefersToAreas, planCreateNamesFromSelection, resolveWorkbookNameAreas, tableDesign, tableInputExtent, tablesOnSheet, visibleDefinedNames,
   type CreateFromSelectionOptions, type CreateNameCandidate,
 } from '../core/workbook-names';
 import { type DefinitionDraft, NameDefinitionDialog, NameManagerDialog, RangePickerWidget } from '../features/tables/TableDialogs';
@@ -1093,6 +1093,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   } | undefined>(undefined);
   const [nameManagerOpen, setNameManagerOpen] = useState(false);
   const [pickedManagerExtent, setPickedManagerExtent] = useState<string | undefined>();
+  const [namePreviewRefersTo, setNamePreviewRefersTo] = useState<string | undefined>();
   const [applyNamesOpen, setApplyNamesOpen] = useState(false);
   const [createFromSelectionOpen, setCreateFromSelectionOpen] = useState<CreateFromSelectionOptions | undefined>();
   const [pasteNameState, setPasteNameState] = useState<{
@@ -1116,6 +1117,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const [previewCfInput, setPreviewCfInput] = useState<ConditionalFormatRuleInput | undefined>();
   const [rangePicker, setRangePicker] = useState<{
     initial: string;
+    multiArea?: boolean;
     onDone: (result: string | null) => void;
   }>();
   const [createPivotDraft, setCreatePivotDraft] = useState<{
@@ -2143,16 +2145,18 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     }
     if (rangePicker) {
       setSelections(current => new Map(current).set(sheet.id, next));
-      const selArea = selectionAreas(next)[0];
-      if (selArea) {
-        const areaExtent = {
+      const pickedAreas = selectionAreas(next);
+      if (pickedAreas.length > 0) {
+        const formatArea = (selArea: Area) => refersTo(snapshot.document, {
           sheetId: sheet.id,
           row: selArea.top,
           column: selArea.left,
           rows: selArea.bottom - selArea.top + 1,
           columns: selArea.right - selArea.left + 1,
-        };
-        const refText = refersTo(snapshot.document, areaExtent);
+        });
+        const refText = rangePicker.multiArea && pickedAreas.length > 1
+          ? '=' + pickedAreas.map(area => formatArea(area).replace(/^=/u, '')).join(',')
+          : formatArea(pickedAreas[0]!);
         setRangePicker(prev => prev ? { ...prev, initial: refText } : undefined);
       }
       return true;
@@ -2257,7 +2261,40 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
 
   function goTo(value: string) {
     const point = parseAddress(value);
-    if (!point || !worksheet.current?.goTo(point)) return false;
+    if (point) {
+      if (!worksheet.current?.goTo(point)) return false;
+    } else {
+      const resolved = resolveWorkbookNameAreas(snapshot.document, value, sheet.id);
+      if (!resolved) return false;
+      const targetSheet = snapshot.document.sheets.find(s => s.id === resolved.sheetId);
+      if (!targetSheet || targetSheet.hidden) return false;
+      const areas: Area[] = resolved.areas.map(a => ({
+        top: a.row,
+        left: a.column,
+        bottom: a.row + a.rows - 1,
+        right: a.column + a.columns - 1,
+      }));
+      const first = areas[0]!;
+      const nextSelection: GridSelection = {
+        anchor: { row: first.top, column: first.left },
+        end: { row: first.bottom, column: first.right },
+        kind: 'cells',
+        additional: areas.slice(1),
+      };
+      if (resolved.sheetId === sheet.id) {
+        if (!setSelection(nextSelection)) return false;
+        worksheet.current?.reveal(nextSelection.anchor, true);
+      } else {
+        if (!python.barrier()) return false;
+        editing.selectionChanged();
+        setPreviewedComment(undefined);
+        setSelections(current => new Map(current).set(resolved.sheetId, nextSelection));
+        setActiveSheetId(resolved.sheetId);
+        requestAnimationFrame(() => {
+          worksheet.current?.reveal(nextSelection.anchor, true);
+        });
+      }
+    }
     setSelectedChartIds([]);
     setSelectedDrawingIds([]);
     setSelectedInkIds([]);
@@ -2337,6 +2374,19 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     });
   }
 
+  const marqueeAreas = useMemo<readonly Area[]>(() => {
+    const previewText = rangePicker ? rangePicker.initial : namePreviewRefersTo;
+    if (!previewText) return [];
+    return parseRefersToAreas(snapshot.document, previewText, sheet.id)
+      .filter(item => item.sheetId === sheet.id)
+      .map(item => ({
+        top: item.extent.row,
+        left: item.extent.column,
+        bottom: item.extent.row + item.extent.rows - 1,
+        right: item.extent.column + item.extent.columns - 1,
+      }));
+  }, [rangePicker, namePreviewRefersTo, snapshot.document, sheet.id]);
+
   function handleDefinitionSubmit(
     name: string,
     comment: string,
@@ -2366,10 +2416,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           const rawBody = extentText.trim();
           const body = rawBody.startsWith('=') ? rawBody.slice(1).trim() : rawBody;
           if (!body) throw extentErr;
-          const normalized = normalizeAnchorArrayFormula(body);
-          const candidateFormula = '=' + normalized;
-          parseFormula(candidateFormula);
-          formula = candidateFormula;
+          formula = parseDefinedNameFormula(rawBody);
           area = { sheetId: resolvedScope ?? sheet.id, row: 1, column: 1, rows: 1, columns: 1, invalid: true };
         }
       }
@@ -2430,8 +2477,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         const rawBody = extentText.trim();
         const body = rawBody.startsWith('=') ? rawBody.slice(1).trim() : rawBody;
         if (!body) throw extentErr;
-        const candidateFormula = '=' + normalizeAnchorArrayFormula(body);
-        parseFormula(candidateFormula);
+        const candidateFormula = parseDefinedNameFormula(rawBody);
         updated = {
           ...entry,
           formula: candidateFormula,
@@ -2557,26 +2603,35 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   }
 
   function showNamedExtent(extentText: string) {
-    let area;
-    try {
-      area = parseNameExtent(session.capture().document, sheet.id, extentText);
-    } catch {
+    const resolved = parseRefersToAreas(session.capture().document, extentText, sheet.id);
+    if (resolved.length === 0) {
       scheduleFocusGrid();
       return;
     }
+    const targetSheetId = resolved[0]!.sheetId;
+    const areas: Area[] = resolved
+      .filter(item => item.sheetId === targetSheetId)
+      .map(item => ({
+        top: item.extent.row,
+        left: item.extent.column,
+        bottom: lastRow(item.extent),
+        right: lastColumn(item.extent),
+      }));
+    const last = areas[areas.length - 1]!;
     const next: GridSelection = {
-      anchor: { row: area.row, column: area.column },
-      end: { row: lastRow(area), column: lastColumn(area) },
+      anchor: { row: last.top, column: last.left },
+      end: { row: last.bottom, column: last.right },
       kind: 'cells',
-      additional: [],
+      additional: areas.slice(0, -1),
     };
-    setSelections(current => new Map(current).set(area.sheetId, next));
-    if (area.sheetId !== sheet.id) {
+    setSelections(current => new Map(current).set(targetSheetId, next));
+    if (targetSheetId !== sheet.id) {
       requestedFocus.current = true;
-      setActiveSheetId(area.sheetId);
+      setActiveSheetId(targetSheetId);
     }
+    const first = areas[0]!;
     requestAnimationFrame(() => {
-      worksheet.current?.reveal(next.anchor);
+      worksheet.current?.reveal({ row: first.top, column: first.left });
       worksheet.current?.focus();
     });
   }
@@ -2590,6 +2645,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     showNamedExtent(extentText);
     setRangePicker({
       initial: extentText,
+      multiArea: !(definitionDraft?.isTable),
       onDone: picked => {
         setRangePicker(undefined);
         if (picked) setDefinitionDraft(current => current && { ...current, extentText: picked });
@@ -2601,6 +2657,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     showNamedExtent(extentText);
     setRangePicker({
       initial: extentText,
+      multiArea: true,
       onDone: picked => {
         setRangePicker(undefined);
         if (picked) setPickedManagerExtent(picked);
@@ -9083,6 +9140,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
               bottom: editing.clipboardRange.row + editing.clipboardRange.rows - 1,
               right: editing.clipboardRange.column + editing.clipboardRange.columns - 1,
             } : undefined}
+            marqueeAreas={marqueeAreas.length > 0 ? marqueeAreas : undefined}
             formulaHighlights={sheetFormulaHighlights}
             previewConditionalFormatRule={previewCfRule}
             onReferencePick={modifiers => {
@@ -10585,12 +10643,14 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         sheets={snapshot.document.sheets}
         suspended={rangePicker !== undefined}
         onPickRange={handlePickRangeFromDefinition}
+        onPreviewRefersTo={setNamePreviewRefersTo}
         onSubmit={handleDefinitionSubmit}
         onCancel={() => { setDefinitionDraft(undefined); scheduleFocusGrid(); }} />}
       {nameManagerOpen && <NameManagerDialog document={snapshot.document}
         suspended={rangePicker !== undefined || definitionDraft !== undefined}
         pickedExtent={pickedManagerExtent}
         onConsumePick={() => setPickedManagerExtent(undefined)}
+        onPreviewRefersTo={setNamePreviewRefersTo}
         onNew={() => openCreateDialog(false)}
         onEdit={entry => openEditDialog(entry, true)}
         onDelete={handleDeleteNames}
@@ -10826,6 +10886,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         onCancel={() => { setMovePivotDraft(undefined); scheduleFocusGrid(); }}
       />}
       {rangePicker && <RangePickerWidget initialRange={rangePicker.initial}
+        onChange={range => setRangePicker(prev => prev ? { ...prev, initial: range } : undefined)}
         onConfirm={range => rangePicker.onDone(range)}
         onCancel={() => rangePicker.onDone(null)} />}
       {sortDialog && <SortDialog document={sortDialog.basis.document}

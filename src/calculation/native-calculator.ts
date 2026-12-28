@@ -1469,6 +1469,18 @@ export function evaluateFormulaNameDisplay(
   if (name.formula === undefined) return { text: '#REF!', isError: true };
   const targetSheetId = name.scopeSheetId ?? document.sheets[0]?.id;
   if (!targetSheetId) return { text: '#REF!', isError: true };
+  try {
+    const parsed = parseFormula(name.formula);
+    if (parsed.expression.kind === 'union') {
+      const sheetKeys = new Set(document.sheets.map(s => ordinalNameKey(s.name)));
+      const hasInvalidRef = parsed.references.some(
+        ref => ref.endSheet !== undefined || (ref.sheet !== undefined && !sheetKeys.has(ordinalNameKey(ref.sheet))),
+      );
+      return hasInvalidRef ? { text: '#REF!', isError: true } : { text: '{...}', isError: false };
+    }
+  } catch {
+    // Fall through to evaluateFormulaValueAt for standard error handling.
+  }
   const result = evaluateFormulaValueAt(
     document,
     { sheetId: targetSheetId, row: 1, column: 1 },

@@ -1,6 +1,6 @@
-import { columnLetters, escapeStructuredColumn, quoteSheet, type StructuredReference } from './formula-references';
+import { columnLetters, escapeStructuredColumn, parseFormula, quoteSheet, type FormulaReference, type StructuredReference } from './formula-references';
 import { formatCellValue } from './formats/cell-format';
-import { DocumentError, findCell, resolvedCellStyle, type CellExtent, type Coordinate, type SheetDocument, type TableDesign, type WorkbookDocument, type WorkbookName } from './workbook';
+import { DocumentError, documentLimits, findCell, resolvedCellStyle, type CellExtent, type Coordinate, type DocumentId, type SheetDocument, type TableDesign, type WorkbookDocument, type WorkbookName } from './workbook';
 import { ordinalNameKey } from './workbook-validation';
 
 export const tableStyles = ['TableStyleMedium2', 'TableStyleMedium7', 'TableStyleMedium3', 'TableStyleMedium6'] as const;
@@ -93,6 +93,185 @@ export function normalizeAnchorArrayFormula(raw: string): string {
     /(?:_xlfn\.)?ANCHORARRAY\(\s*((?:'(?:[^']|'')+'|[A-Za-z0-9_.-]+)!)?(\$?[A-Za-z]{1,3}\$?[0-9]+)\s*\)/giu,
     '$1$2#',
   );
+}
+
+export interface SheetCellExtent {
+  readonly sheetId: DocumentId;
+  readonly extent: CellExtent;
+}
+
+/** Parses a defined-name formula, wrapping unparenthesized comma-separated unions in `(...)`. */
+export function parseDefinedNameFormula(rawText: string): string {
+  const rawBody = rawText.trim();
+  const body = rawBody.startsWith('=') ? rawBody.slice(1).trim() : rawBody;
+  if (!body) throw new Error('Enter a valid formula or range.');
+  const normalized = normalizeAnchorArrayFormula(body);
+  const candidate = '=' + normalized;
+  try {
+    parseFormula(candidate);
+    return candidate;
+  } catch (err) {
+    if (normalized.includes(',')) {
+      const wrapped = `=(${normalized})`;
+      const parsed = parseFormula(wrapped);
+      if (parsed.expression.kind === 'union') return wrapped;
+    }
+    throw err;
+  }
+}
+
+export function parseRefersToAreas(
+  document: WorkbookDocument,
+  refersToText: string,
+  contextSheetId?: DocumentId,
+): readonly SheetCellExtent[] {
+  const rawBody = refersToText.trim();
+  const body = rawBody.startsWith('=') ? rawBody.slice(1).trim() : rawBody;
+  if (!body) return [];
+  const normalized = normalizeAnchorArrayFormula(body);
+  let parsed: ReturnType<typeof parseFormula> | undefined;
+  try {
+    parsed = parseFormula('=' + normalized);
+  } catch {
+    if (normalized.includes(',')) {
+      try {
+        const wrapped = parseFormula(`=(${normalized})`);
+        if (wrapped.expression.kind === 'union') parsed = wrapped;
+      } catch {
+        return [];
+      }
+    }
+  }
+  if (!parsed) return [];
+
+  const refs: FormulaReference[] = [];
+  const extractRef = (node: ReturnType<typeof parseFormula>['expression']): FormulaReference | undefined => {
+    if (node.kind === 'reference') return node.reference;
+    if (node.kind === 'spill' && node.target.kind === 'reference') return node.target.reference;
+    return undefined;
+  };
+  const single = extractRef(parsed.expression);
+  if (single) {
+    refs.push(single);
+  } else if (parsed.expression.kind === 'union') {
+    for (const part of parsed.expression.parts) {
+      const ref = extractRef(part);
+      if (ref) refs.push(ref);
+    }
+  } else {
+    return [];
+  }
+
+  const out: SheetCellExtent[] = [];
+  for (const ref of refs) {
+    if (ref.endSheet !== undefined) continue;
+    let sheetId: DocumentId | undefined;
+    if (ref.sheet !== undefined) {
+      const targetKey = ordinalNameKey(ref.sheet);
+      sheetId = document.sheets.find(s => ordinalNameKey(s.name) === targetKey)?.id;
+    } else {
+      sheetId = contextSheetId;
+    }
+    if (!sheetId) continue;
+    const row1 = ref.first.row ?? 1;
+    const row2 = ref.last.row ?? documentLimits.rows;
+    const col1 = ref.first.column ?? 1;
+    const col2 = ref.last.column ?? documentLimits.columns;
+    const top = Math.min(row1, row2);
+    const bottom = Math.max(row1, row2);
+    const left = Math.min(col1, col2);
+    const right = Math.max(col1, col2);
+    if (top < 1 || bottom > documentLimits.rows || left < 1 || right > documentLimits.columns) continue;
+    out.push({
+      sheetId,
+      extent: { row: top, column: left, rows: bottom - top + 1, columns: right - left + 1 },
+    });
+  }
+  return out;
+}
+
+export interface ResolvedWorkbookNameAreas {
+  readonly sheetId: DocumentId;
+  readonly areas: readonly CellExtent[];
+}
+
+export function resolveWorkbookNameAreas(
+  document: WorkbookDocument,
+  reference: string,
+  contextSheetId?: DocumentId,
+): ResolvedWorkbookNameAreas | undefined {
+  const match = /^([a-z_][a-z_0-9]*)(\[#(?:all|data)\])?$/iu.exec(reference.trim());
+  if (!match) return undefined;
+  const selector = match[2]?.toUpperCase();
+  const entry = findWorkbookName(document, match[1]!, contextSheetId);
+  if (!entry || (selector && !entry.isTable)) return undefined;
+  if (entry.formula === undefined) {
+    if (entry.area.invalid) return undefined;
+    if (selector !== '[#DATA]') {
+      const { row, column, rows, columns } = entry.area;
+      return { sheetId: entry.area.sheetId, areas: [{ row, column, rows, columns }] };
+    }
+    const input = tableInputExtent(entry);
+    return {
+      sheetId: entry.area.sheetId,
+      areas: [{
+        row: input.row + Number(input.headerRow),
+        column: entry.area.column,
+        rows: input.rows - Number(input.headerRow),
+        columns: entry.area.columns,
+      }],
+    };
+  }
+  let parsed;
+  try {
+    parsed = parseFormula(entry.formula);
+  } catch {
+    return undefined;
+  }
+  const refs: FormulaReference[] = [];
+  if (parsed.expression.kind === 'reference') {
+    refs.push(parsed.expression.reference);
+  } else if (
+    parsed.expression.kind === 'union' &&
+    parsed.expression.parts.every(part => part.kind === 'reference')
+  ) {
+    for (const part of parsed.expression.parts) {
+      if (part.kind === 'reference') refs.push(part.reference);
+    }
+  } else {
+    return undefined;
+  }
+  if (refs.length === 0) return undefined;
+
+  let sheetId: DocumentId | undefined;
+  const areas: CellExtent[] = [];
+  for (const ref of refs) {
+    if (ref.endSheet !== undefined) return undefined;
+    let refSheetId: DocumentId | undefined;
+    if (ref.sheet !== undefined) {
+      const targetKey = ordinalNameKey(ref.sheet);
+      refSheetId = document.sheets.find(s => ordinalNameKey(s.name) === targetKey)?.id;
+    } else {
+      refSheetId = entry.scopeSheetId ?? contextSheetId;
+    }
+    if (!refSheetId) return undefined;
+    if (sheetId === undefined) sheetId = refSheetId;
+    else if (sheetId !== refSheetId) return undefined;
+
+    const row1 = ref.first.row ?? 1;
+    const row2 = ref.last.row ?? documentLimits.rows;
+    const col1 = ref.first.column ?? 1;
+    const col2 = ref.last.column ?? documentLimits.columns;
+    const top = Math.min(row1, row2);
+    const bottom = Math.max(row1, row2);
+    const left = Math.min(col1, col2);
+    const right = Math.max(col1, col2);
+    if (top < 1 || bottom > documentLimits.rows || left < 1 || right > documentLimits.columns) {
+      return undefined;
+    }
+    areas.push({ row: top, column: left, rows: bottom - top + 1, columns: right - left + 1 });
+  }
+  return sheetId && areas.length > 0 ? { sheetId, areas } : undefined;
 }
 
 export function resolveWorkbookName(
