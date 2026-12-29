@@ -302,8 +302,23 @@
       "items": [
         "Find...",
         "Replace...",
+        "Go To...",
+        "Go To Special...",
+        "Formulas",
+        "Comments",
+        "Conditional Formatting",
+        "Constants",
+        "Data Validation",
         "Select Objects",
         "Selection Pane..."
+      ],
+      "iconlessItems": [
+        "Go To Special...",
+        "Formulas",
+        "Comments",
+        "Conditional Formatting",
+        "Constants",
+        "Data Validation"
       ]
     },
     {
