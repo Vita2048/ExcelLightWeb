@@ -20,6 +20,9 @@ import {
   getConnectorAdjustmentHandle,
   getShapeAdjustmentHandles,
   normalizeConnectorEndpoints,
+  rotateDeltaToLocal,
+  rotateDeltaToWorld,
+  rotatedResizeCursor,
   shapeGalleryCategories,
   shapePresets,
   snapConnectorAngle,
@@ -486,5 +489,43 @@ describe('workbook drawing validation and geometry helpers', () => {
         expect(cy).toBeLessThanOrEqual(maxY + 1);
       }
     }
+  });
+
+  it('rotates resize cursors and drag deltas for all 8 handles across angles', () => {
+    expect(rotatedResizeCursor('top', 0)).toBe('ns-resize');
+    expect(rotatedResizeCursor('bottom', 0)).toBe('ns-resize');
+    expect(rotatedResizeCursor('left', 0)).toBe('ew-resize');
+    expect(rotatedResizeCursor('right', 0)).toBe('ew-resize');
+    expect(rotatedResizeCursor('top-left', 0)).toBe('nwse-resize');
+    expect(rotatedResizeCursor('bottom-right', 0)).toBe('nwse-resize');
+    expect(rotatedResizeCursor('top-right', 0)).toBe('nesw-resize');
+    expect(rotatedResizeCursor('bottom-left', 0)).toBe('nesw-resize');
+
+    expect(rotatedResizeCursor('top', 90)).toBe('ew-resize');
+    expect(rotatedResizeCursor('right', 90)).toBe('ns-resize');
+    expect(rotatedResizeCursor('top-left', 90)).toBe('nesw-resize');
+    expect(rotatedResizeCursor('top-right', 90)).toBe('nwse-resize');
+
+    expect(rotatedResizeCursor('top', 45)).toBe('nesw-resize');
+    expect(rotatedResizeCursor('top', 135)).toBe('nwse-resize');
+    expect(rotatedResizeCursor('top', 180)).toBe('ns-resize');
+    expect(rotatedResizeCursor('top', 270)).toBe('ew-resize');
+    expect(rotatedResizeCursor('top', -90)).toBe('ew-resize');
+    expect(rotatedResizeCursor('top', 360)).toBe('ns-resize');
+
+    const local90 = rotateDeltaToLocal(10, 0, 90);
+    expect(local90.dx).toBeCloseTo(0);
+    expect(local90.dy).toBeCloseTo(-10);
+
+    const world90 = rotateDeltaToWorld(local90.dx, local90.dy, 90);
+    expect(world90.dx).toBeCloseTo(10);
+    expect(world90.dy).toBeCloseTo(0);
+
+    const local270 = rotateDeltaToLocal(0, 15, 270);
+    expect(local270.dx).toBeCloseTo(-15);
+    expect(local270.dy).toBeCloseTo(0);
+    const roundTrip = rotateDeltaToWorld(local270.dx, local270.dy, 270);
+    expect(roundTrip.dx).toBeCloseTo(0);
+    expect(roundTrip.dy).toBeCloseTo(15);
   });
 });

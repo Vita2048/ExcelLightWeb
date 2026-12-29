@@ -410,6 +410,50 @@ test('Options Advanced settings apply editing, display, and per-worksheet option
   await expect(page.getByLabel('Thousands separator:')).toHaveValue('.');
 });
 
+test('Options Advanced General opens Custom Lists dialog and imports a list from cells', async ({ page }) => {
+  await disableFileSystemPickers(page);
+  await page.goto(appPath);
+  const grid = page.getByRole('grid');
+  await grid.waitFor({ state: 'visible' });
+
+  await grid.click({ position: { x: 20, y: 12 } });
+  await page.keyboard.type('First');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Second');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Third');
+  await page.keyboard.press('Enter');
+
+  await openFileBackstage(page);
+  await page.getByRole('button', { name: 'Options', exact: true }).click();
+  const options = page.getByRole('dialog', { name: 'Excel-Lite Options' });
+  await options.getByRole('option', { name: 'Advanced', exact: true }).click();
+  await options.getByRole('button', { name: 'Edit Custom Lists...', exact: true }).click();
+
+  const lists = page.getByRole('dialog', { name: 'Custom Lists', exact: true });
+  await expect(lists).toBeVisible();
+  await expect(lists.getByText('Press Enter to separate list entries.')).toBeVisible();
+  await lists.getByRole('button', { name: 'Select cells to import', exact: true }).click();
+  const picker = page.locator('.range-picker-floating-panel');
+  await expect(picker).toBeVisible();
+  const gridBox = (await grid.boundingBox())!;
+  await page.mouse.move(gridBox.x + 80, gridBox.y + 34);
+  await page.mouse.down();
+  await page.mouse.move(gridBox.x + 80, gridBox.y + 78);
+  await page.mouse.up();
+  await picker.getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(lists).toBeVisible();
+  await expect(lists.getByLabel('Import list from cells:')).toHaveValue(/\$A\$1:\$A\$3/u);
+  await lists.getByRole('button', { name: 'Import', exact: true }).click();
+
+  await expect(lists.getByRole('option', { name: 'First, Second, Third' })).toBeVisible();
+  await expect(lists.getByRole('textbox', { name: 'List entries' })).toHaveValue('First\nSecond\nThird');
+  await lists.getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(lists).not.toBeVisible();
+  await options.getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(options).not.toBeVisible();
+});
+
 test('Quick Access Save names the browser copy and Recent can remove it without touching disk', async ({ page }) => {
   await disableFileSystemPickers(page);
   await page.goto(appPath);

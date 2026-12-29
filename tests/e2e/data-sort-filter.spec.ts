@@ -428,6 +428,7 @@ test('supports NEW LIST in Custom Lists, disables predefined lists, and remember
   await sort.getByRole('combobox', { name: 'Sort order', exact: true }).selectOption('custom');
   const lists = page.getByRole('dialog', { name: 'Custom Lists', exact: true });
   await expect(lists).toBeVisible();
+  await expect(lists.getByLabel('Import list from cells:')).toHaveCount(0);
   const entries = lists.getByRole('textbox', { name: 'List entries' });
   await expect(entries).toBeEnabled();
 

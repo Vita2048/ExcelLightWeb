@@ -330,3 +330,32 @@ test('shapes gallery hides unnecessary scrollbars, adjustment yellow handles twe
   await sendSubmenu.getByRole('menuitem', { name: 'Send Backward', exact: true }).click();
   expect(await topDrawingAtOverlap()).toBe('Picture 1');
 });
+
+test('rotating a callout shape by 90 degrees updates resize handle cursors to match visual orientation', async ({ page }) => {
+  await page.goto(appUrl);
+  const grid = page.locator('[role="grid"]');
+  await grid.waitFor({ state: 'visible' });
+
+  await page.getByRole('tab', { name: 'Insert', exact: true }).click();
+  await page.getByRole('button', { name: 'Shapes', exact: true }).click();
+  const gallery = page.getByRole('dialog', { name: 'Shapes gallery' });
+  await gallery.getByRole('button', { name: 'Callout: Rectangular', exact: true }).first().click();
+
+  const gridBox = (await grid.boundingBox())!;
+  await page.mouse.click(gridBox.x + 260, gridBox.y + 180);
+
+  const callout = page.locator('.drawing-object.selected').first();
+  await expect(callout).toBeVisible();
+  await expect(callout.locator('[data-drawing-edge="top"]')).toHaveCSS('cursor', 'ns-resize');
+  await expect(callout.locator('[data-drawing-edge="right"]')).toHaveCSS('cursor', 'ew-resize');
+  await expect(callout.locator('[data-drawing-edge="top-left"]')).toHaveCSS('cursor', 'nwse-resize');
+
+  await page.getByRole('tab', { name: 'Shape Format', exact: true }).click();
+  await page.getByRole('button', { name: 'Rotate', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Rotate Right 90°', exact: true }).click();
+
+  await expect(callout).toHaveAttribute('style', /rotate\(90deg\)/);
+  await expect(callout.locator('[data-drawing-edge="top"]')).toHaveCSS('cursor', 'ew-resize');
+  await expect(callout.locator('[data-drawing-edge="right"]')).toHaveCSS('cursor', 'ns-resize');
+  await expect(callout.locator('[data-drawing-edge="top-left"]')).toHaveCSS('cursor', 'nesw-resize');
+});

@@ -31,6 +31,7 @@ import { DrawingContextIcon } from '../drawings/DrawingOverlay';
 import { positionRibbonPopup } from '../shell/RibbonFlyout';
 import { inkEffectGradientStops, type DrawPenSlot, type DrawToolMode } from './draw-presets';
 import type { FormatInkCategory, FormatInkSection } from './FormatInkPane';
+import { rotatedResizeCursor } from '../../core/shape-geometry';
 
 type InkResizeEdge =
   | 'top-left'
@@ -1161,6 +1162,7 @@ export function InkOverlay({
                 data-ink-edge={edge}
                 aria-label={`Resize ink ${edge.replace('-', ' ')}`}
                 title={`Resize ink ${edge.replace('-', ' ')}`}
+                style={{ cursor: rotatedResizeCursor(edge, boxRotation) }}
                 tabIndex={-1}
               />
             ))}

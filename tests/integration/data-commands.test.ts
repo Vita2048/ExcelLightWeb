@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   builtinCustomSortLists, clearSortState, columnColors, columnValues, compareSortKeys, currentRegion, duplicateKeyFor,
-  filterKey, filterRange, filteredRows, flashFill, headerLabel, localeTextOrder, looksLikeHeader, recordSummary,
+  extractCustomListFromRange, filterKey, filterRange, filteredRows, flashFill, headerLabel, localeTextOrder, looksLikeHeader, recordSummary,
   removeDuplicates, setFilter, sortColumnIcons, sortData, sortDataMulti, sortKeyFor,
 } from '../../src/application/data-commands';
 import { loadNativePackage, saveNativePackage } from '../../src/persistence/native';
@@ -995,5 +995,43 @@ describe('Sprint 1.1 multi-level sort and conditional/color AutoFilter', () => {
 
     expect(detected).toEqual({ sheetId, row: 1, column: 1, rows: 40, columns: 15 });
     expect(elapsedMs).toBeLessThan(100);
+  });
+
+  it('extractCustomListFromRange extracts entries across rows, sheets, cached formulas, and rejects invalid/short ranges', () => {
+    const base = book([
+      cell(1, 1, { kind: 'text', value: 'High' }),
+      cell(2, 1, { kind: 'text', value: '  ' }),
+      cell(3, 1, { kind: 'formula', source: '=A1' }, undefined, { kind: 'text', value: 'Medium' }),
+      cell(4, 1, { kind: 'number', value: 1 }),
+      cell(5, 1, { kind: 'boolean', value: true }),
+      cell(1, 3, { kind: 'text', value: 'OnlyOne' }),
+    ]);
+    const sheet2Id = 'sheet-2';
+    const docWithSheet2: WorkbookDocument = {
+      ...base.session.active,
+      sheets: [
+        base.session.active.sheets[0]!,
+        {
+          ...emptySheet(sheet2Id, 'Lists'),
+          cells: [
+            cell(1, 1, { kind: 'text', value: 'Alpha' }),
+            cell(1, 2, { kind: 'text', value: 'Beta' }),
+            cell(1, 3, { kind: 'text', value: 'Gamma' }),
+          ],
+        },
+      ],
+    };
+
+    expect(extractCustomListFromRange(docWithSheet2, base.sheetId, '=A1:A5')).toEqual({
+      ok: true,
+      entries: ['High', 'Medium', '1', 'TRUE'],
+    });
+    expect(extractCustomListFromRange(docWithSheet2, base.sheetId, 'Lists!A1:C1')).toEqual({
+      ok: true,
+      entries: ['Alpha', 'Beta', 'Gamma'],
+    });
+    expect(extractCustomListFromRange(docWithSheet2, base.sheetId, 'C1:C2').ok).toBe(false);
+    expect(extractCustomListFromRange(docWithSheet2, base.sheetId, 'NoSuchSheet!A1:A3').ok).toBe(false);
+    expect(extractCustomListFromRange(docWithSheet2, base.sheetId, 'not-a-ref').ok).toBe(false);
   });
 });

@@ -1064,3 +1064,71 @@ export function moveCustomPathVertex(
     };
   });
 }
+
+export type ResizeHandleEdge =
+  | 'top-left'
+  | 'top'
+  | 'top-right'
+  | 'right'
+  | 'bottom-right'
+  | 'bottom'
+  | 'bottom-left'
+  | 'left';
+
+export type ResizeCursor = 'ns-resize' | 'nesw-resize' | 'ew-resize' | 'nwse-resize';
+
+const resizeEdgeBaseAngle: Readonly<Record<ResizeHandleEdge, number>> = {
+  top: 0,
+  'top-right': 45,
+  right: 90,
+  'bottom-right': 135,
+  bottom: 180,
+  'bottom-left': 225,
+  left: 270,
+  'top-left': 315,
+};
+
+const resizeCursorBySector: readonly ResizeCursor[] = [
+  'ns-resize',
+  'nesw-resize',
+  'ew-resize',
+  'nwse-resize',
+];
+
+/** Returns the CSS resize cursor for a handle edge rotated clockwise by `rotationDeg` degrees. */
+export function rotatedResizeCursor(edge: ResizeHandleEdge, rotationDeg: number): ResizeCursor {
+  const base = resizeEdgeBaseAngle[edge];
+  const angle = (((base + rotationDeg) % 180) + 180) % 180;
+  const sector = Math.round(angle / 45) % 4;
+  return resizeCursorBySector[sector]!;
+}
+
+/** Projects a screen/world delta `(dx, dy)` into an object's local frame rotated clockwise by `rotationDeg`. */
+export function rotateDeltaToLocal(
+  dx: number,
+  dy: number,
+  rotationDeg: number,
+): { readonly dx: number; readonly dy: number } {
+  const rad = (rotationDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  return {
+    dx: dx * cos + dy * sin,
+    dy: -dx * sin + dy * cos,
+  };
+}
+
+/** Projects a local-frame delta `(dx, dy)` back into screen/world space rotated clockwise by `rotationDeg`. */
+export function rotateDeltaToWorld(
+  dx: number,
+  dy: number,
+  rotationDeg: number,
+): { readonly dx: number; readonly dy: number } {
+  const rad = (rotationDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  return {
+    dx: dx * cos - dy * sin,
+    dy: dx * sin + dy * cos,
+  };
+}

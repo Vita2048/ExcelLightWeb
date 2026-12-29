@@ -1,9 +1,15 @@
 import { useState, type FormEvent } from 'react';
 import type { SheetDocument, SortLevel, SortOn, WorkbookDocument } from '../../core/workbook';
-import { builtinCustomSortLists, sortColumnColors, sortColumnIcons, sortKeyFor } from '../../application/data-commands';
+import {
+  builtinCustomSortLists,
+  sortColumnColors,
+  sortColumnIcons,
+  sortKeyFor,
+} from '../../application/data-commands';
 import { columnLetters } from '../../core/formula-references';
 import { lastColumn, lastRow } from '../../core/workbook-names';
 import { DialogActions, ModalDialog } from '../dialogs';
+import { CustomListsDialog } from './CustomListsDialog';
 
 export interface SortDraft {
   readonly levels: readonly SortLevel[];
@@ -39,142 +45,6 @@ function isTextColumn(sheet: SheetDocument, range: SortExtent, column: number, h
 
 function sameCustomList(left: readonly string[], right: readonly string[]): boolean {
   return left.length === right.length && left.every((val, idx) => val === right[idx]);
-}
-
-function parseCustomEntries(text: string): string[] {
-  return text
-    .split(/[\r\n,]+/u)
-    .map(item => item.trim())
-    .filter(item => item.length > 0 && item.length <= 256);
-}
-
-function CustomListsDialog({ currentValues, customLists, onSaveCustomLists, onSelect, onCancel }: {
-  readonly currentValues: readonly string[] | undefined;
-  readonly customLists: readonly (readonly string[])[];
-  readonly onSaveCustomLists: (next: readonly (readonly string[])[]) => void;
-  readonly onSelect: (values: readonly string[] | undefined) => void;
-  readonly onCancel: () => void;
-}) {
-  const initialBuiltinIdx = currentValues
-    ? builtinCustomSortLists.findIndex(item => sameCustomList(item.values, currentValues))
-    : -1;
-  const initialUserIdx = initialBuiltinIdx === -1 && currentValues
-    ? customLists.findIndex(item => sameCustomList(item, currentValues))
-    : -1;
-
-  const [selectedKey, setSelectedKey] = useState<string>(() => {
-    if (initialBuiltinIdx >= 0) return `builtin:${initialBuiltinIdx}`;
-    if (initialUserIdx >= 0) return `user:${initialUserIdx}`;
-    return 'new';
-  });
-  const [draftText, setDraftText] = useState<string>(() => {
-    if (initialBuiltinIdx >= 0) return builtinCustomSortLists[initialBuiltinIdx]!.values.join('\n');
-    if (initialUserIdx >= 0) return customLists[initialUserIdx]!.join('\n');
-    return '';
-  });
-
-  const isBuiltin = selectedKey.startsWith('builtin:');
-  const userIndex = selectedKey.startsWith('user:') ? Number(selectedKey.slice(5)) : -1;
-  const isUserList = userIndex >= 0 && userIndex < customLists.length;
-  const parsedEntries = parseCustomEntries(draftText);
-
-  const selectEntry = (key: string, entries: string) => {
-    setSelectedKey(key);
-    setDraftText(entries);
-  };
-
-  const handleAdd = () => {
-    if (isBuiltin || parsedEntries.length < 2) return;
-    if (isUserList) {
-      const next = customLists.map((list, idx) => (idx === userIndex ? parsedEntries : list));
-      onSaveCustomLists(next);
-      return;
-    }
-    const existingIdx = customLists.findIndex(list => sameCustomList(list, parsedEntries));
-    if (existingIdx >= 0) {
-      selectEntry(`user:${existingIdx}`, parsedEntries.join('\n'));
-      return;
-    }
-    const next = [...customLists, parsedEntries];
-    onSaveCustomLists(next);
-    selectEntry(`user:${next.length - 1}`, parsedEntries.join('\n'));
-  };
-
-  const handleDelete = () => {
-    if (!isUserList) return;
-    const next = customLists.filter((_, idx) => idx !== userIndex);
-    onSaveCustomLists(next);
-    selectEntry('new', '');
-  };
-
-  const handleSubmit = (event: FormEvent) => {
-    event.preventDefault();
-    if (isBuiltin) {
-      const idx = Number(selectedKey.slice(8));
-      onSelect(builtinCustomSortLists[idx]?.values);
-      return;
-    }
-    if (isUserList) {
-      if (parsedEntries.length >= 2 && !sameCustomList(parsedEntries, customLists[userIndex]!)) {
-        const next = customLists.map((list, idx) => (idx === userIndex ? parsedEntries : list));
-        onSaveCustomLists(next);
-        onSelect(parsedEntries);
-      } else {
-        onSelect(customLists[userIndex]);
-      }
-      return;
-    }
-    if (parsedEntries.length >= 2) {
-      const existingIdx = customLists.findIndex(list => sameCustomList(list, parsedEntries));
-      if (existingIdx === -1) onSaveCustomLists([...customLists, parsedEntries]);
-      onSelect(parsedEntries);
-      return;
-    }
-    onCancel();
-  };
-
-  return (
-    <ModalDialog
-      title="Custom Lists"
-      className="custom-lists-dialog"
-      stopCancelPropagation
-      stopSubmitPropagation
-      onSubmit={handleSubmit}
-      onCancel={onCancel}
-      footer={<DialogActions onCancel={onCancel} />}
-    >
-      <div className="custom-lists-body">
-        <div className="custom-lists-pane">
-          <span className="custom-lists-heading">Custom lists:</span>
-          <div className="custom-lists-items" role="listbox" aria-label="Custom lists">
-            <button type="button" role="option" aria-selected={selectedKey === 'new'}
-              className={'custom-list-item' + (selectedKey === 'new' ? ' selected' : '')}
-              onClick={() => selectEntry('new', '')}>NEW LIST</button>
-            {builtinCustomSortLists.map((item, idx) => <button key={item.id} type="button" role="option"
-              aria-selected={selectedKey === `builtin:${idx}`}
-              className={'custom-list-item' + (selectedKey === `builtin:${idx}` ? ' selected' : '')}
-              onClick={() => selectEntry(`builtin:${idx}`, item.values.join('\n'))}>{item.label}</button>)}
-            {customLists.map((list, idx) => <button key={'user-' + idx} type="button" role="option"
-              aria-selected={selectedKey === `user:${idx}`}
-              className={'custom-list-item' + (selectedKey === `user:${idx}` ? ' selected' : '')}
-              onClick={() => selectEntry(`user:${idx}`, list.join('\n'))}>{list.join(', ')}</button>)}
-          </div>
-        </div>
-        <div className="custom-lists-pane">
-          <span className="custom-lists-heading">List entries:</span>
-          <textarea className="custom-lists-preview" aria-label="List entries"
-            disabled={isBuiltin}
-            placeholder="Type each entry on a new line..."
-            value={draftText}
-            onChange={event => setDraftText(event.currentTarget.value)} />
-        </div>
-        <div className="custom-lists-side-actions">
-          <button type="button" disabled={isBuiltin || parsedEntries.length < 2} onClick={handleAdd}>Add</button>
-          <button type="button" disabled={!isUserList} onClick={handleDelete}>Delete</button>
-        </div>
-      </div>
-    </ModalDialog>
-  );
 }
 
 /** The desktop multi-level Sort, Sort Options and Sort Warning dialogs. */

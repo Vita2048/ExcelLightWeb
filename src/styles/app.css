@@ -1796,6 +1796,29 @@ button.cell-style-tile {
 .custom-lists-preview:disabled { opacity: .55; color: var(--muted); cursor: not-allowed; }
 .custom-lists-side-actions { display: grid; gap: 6px; padding-top: 22px; }
 .custom-lists-side-actions button { min-width: 84px; min-height: 30px; }
+.custom-lists-hint { margin: 8px 0 6px; font-size: 12px; color: var(--muted); }
+.custom-lists-import-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 12px;
+}
+.custom-lists-import-row > label { color: var(--text); white-space: nowrap; }
+.custom-lists-import-field { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.custom-lists-import-field input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
+  background: var(--top-field);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  color: var(--text);
+}
+.custom-lists-import-row > button { min-width: 84px; min-height: 28px; }
 .sort-options-dialog { width: min(280px, calc(100vw - 24px)); }
 .sort-heading { font-size: 13px; font-weight: 600; margin: 12px 0 2px; }
 .sort-warning-dialog { width: min(440px, calc(100vw - 24px)); }
@@ -1850,7 +1873,7 @@ button.cell-style-tile {
 .filter-actions button[type='submit'] { background: var(--accent); border-color: var(--accent); color: var(--top-bar); }
 
 @media (forced-colors: active) {
-  .filter-button, .filter-dropdown, .filter-values, .filter-submenu, .sort-grid select, .sort-level-row.sort-level-active, .custom-lists-items, .custom-lists-preview, .custom-filter-row select, .custom-filter-row input, .top10-filter-row select, .top10-filter-row input, .pivot-toggle-button { border-color: CanvasText; }
+  .filter-button, .filter-dropdown, .filter-values, .filter-submenu, .sort-grid select, .sort-level-row.sort-level-active, .custom-lists-items, .custom-lists-preview, .custom-lists-import-field input, .custom-filter-row select, .custom-filter-row input, .top10-filter-row select, .top10-filter-row input, .pivot-toggle-button { border-color: CanvasText; }
   .custom-lists-preview:disabled { border-color: GrayText; color: GrayText; }
   .filter-actions button[type='submit'], .pivot-filter-single-option.selected, .custom-list-item.selected { background: Highlight; color: HighlightText; border-color: Highlight; }
 }

@@ -23,6 +23,7 @@ import {
   setWorkbookThemeEffects,
   setWorkbookThemeFonts,
 } from '../../src/application/theme-commands';
+import { readDefaultShapeStyle } from '../../src/persistence/xlsx/xlsx-theme';
 
 function makeGuidFactory() {
   let n = 0;
@@ -148,5 +149,26 @@ describe('Workbook themes and live re-theming', () => {
     expect(session.active.theme?.fonts.name).toBe(facet.fonts.name);
     session.redo();
     expect(session.active.theme?.fonts.minor).toBe('Aptos Narrow');
+  });
+
+  it('readDefaultShapeStyle keeps opacity undefined when solidFill omits <a:alpha>, and honors explicit alpha', () => {
+    const encoder = new TextEncoder();
+    const wrapTheme = (solidFillXml: string) => encoder.encode(
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Test">' +
+      '<a:objectDefaults><a:spDef><a:spPr>' +
+      solidFillXml +
+      '</a:spPr></a:spDef></a:objectDefaults></a:theme>',
+    );
+
+    const opaque = readDefaultShapeStyle(wrapTheme('<a:solidFill><a:srgbClr val="0070C0"/></a:solidFill>'));
+    expect(opaque?.fill).toEqual({ kind: 'solid', colorRgb: '0070C0' });
+    expect(opaque?.opacity).toBeUndefined();
+
+    const translucent = readDefaultShapeStyle(wrapTheme('<a:solidFill><a:srgbClr val="0070C0"><a:alpha val="40000"/></a:srgbClr></a:solidFill>'));
+    expect(translucent?.opacity).toBe(0.4);
+
+    const transparent = readDefaultShapeStyle(wrapTheme('<a:solidFill><a:srgbClr val="0070C0"><a:alpha val="0"/></a:srgbClr></a:solidFill>'));
+    expect(transparent?.opacity).toBe(0);
   });
 });

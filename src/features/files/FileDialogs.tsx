@@ -133,7 +133,9 @@ export function OptionsDialog({
   activeSheetId,
   showFormulaBar = true,
   systemSeparators = { decimal: '.', group: ',' },
+  suspended = false,
   onResetIgnoredErrors,
+  onEditCustomLists,
   onApply,
   onCancel,
 }: {
@@ -145,7 +147,9 @@ export function OptionsDialog({
   readonly activeSheetId?: string;
   readonly showFormulaBar?: boolean;
   readonly systemSeparators?: { readonly decimal: string; readonly group: string };
+  readonly suspended?: boolean;
   readonly onResetIgnoredErrors?: () => void;
+  readonly onEditCustomLists?: () => void;
   readonly onApply: (options: OptionsApplyPayload) => void;
   readonly onCancel: () => void;
 }) {
@@ -278,6 +282,7 @@ export function OptionsDialog({
       titleId="options-title"
       className="file-modal options-dialog"
       bodyClassName="options-body"
+      suspended={suspended}
       onSubmit={event => {
         event.preventDefault();
         const trimmedCount = defaultSheetCountText.trim();
@@ -722,6 +727,21 @@ export function OptionsDialog({
                       display="bar"
                       onChange={next => updateCurrentSheetDisplay({ gridlineColor: next })}
                     />
+                  </div>
+                </div>
+              </section>
+              <section className="options-pane" aria-label="General">
+                <h3 className="options-section-heading">General</h3>
+                <div className="options-stack">
+                  <div className="options-inline-row">
+                    <span>Create lists for use in sorts and fill sequences:</span>
+                    <button
+                      type="button"
+                      className="options-reset-btn"
+                      onClick={() => onEditCustomLists?.()}
+                    >
+                      Edit Custom Lists...
+                    </button>
                   </div>
                 </div>
               </section>

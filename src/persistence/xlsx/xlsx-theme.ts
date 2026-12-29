@@ -185,9 +185,12 @@ export function readDefaultShapeStyle(
     if (colorRgb) fill = { kind: 'solid', colorRgb };
     const srgbOrScheme = firstChild(solidFill, 'srgbClr') ?? firstChild(solidFill, 'schemeClr');
     const alphaEl = srgbOrScheme ? firstChild(srgbOrScheme, 'alpha') : undefined;
-    const alphaVal = Number(attr(alphaEl, 'val') ?? '');
-    if (Number.isFinite(alphaVal) && alphaVal >= 0 && alphaVal < 100_000) {
-      opacity = Math.round((alphaVal / 100_000) * 1000) / 1000;
+    const rawAlpha = alphaEl ? attr(alphaEl, 'val')?.trim() : undefined;
+    if (rawAlpha) {
+      const alphaVal = Number(rawAlpha);
+      if (Number.isFinite(alphaVal) && alphaVal >= 0 && alphaVal < 100_000) {
+        opacity = Math.round((alphaVal / 100_000) * 1000) / 1000;
+      }
     }
   } else if (firstChild(spPr, 'noFill')) {
     fill = { kind: 'none' };

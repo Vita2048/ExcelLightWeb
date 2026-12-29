@@ -35,7 +35,7 @@ import { stepFontSizeValue, underlinePatch, updateAppearance, type AppearancePat
 import { changeDimensions, changeSheet, editAxis } from '../application/structure-commands';
 import type { FilterComparisonOp, FilterCondition } from '../core/workbook';
 import {
-  clearSortState, columnColors, columnValues, currentRegion, filterRange, filteredRows, flashFill, headerLabel,
+  clearSortState, columnColors, columnValues, currentRegion, extractCustomListFromRange, filterRange, filteredRows, flashFill, headerLabel,
   inspectTextToColumnsDestination, localeTextOrder, looksLikeHeader, parseTextToColumnsDestination, rangeLabel,
   recordSummary, removeDuplicates, resolveTextToColumnsSource, setFilter, sortData, sortDataMulti, sortKeyFor,
   textToColumns, type FilterValue, type TextToColumnsDestination, type TextToColumnsSource,
@@ -80,6 +80,7 @@ import {
 import { computeDraggedPrintArea, type PageBreakHandle } from '../grid/page-break-preview';
 import { RibbonGlyph } from '../features/shell/RibbonFlyout';
 import { GroupAxisDialog, OutlineSettingsDialog, SubtotalDialog } from '../features/data/OutlineDialogs';
+import { CustomListsDialog } from '../features/data/CustomListsDialog';
 import {
   SortDialog, SortOptionsDialog, SortWarningDialog, SubtotalSortWarningDialog,
   type SortDraft, type SortExtent,
@@ -610,6 +611,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const replacementResolver = useRef<((choice: ReplacementChoice) => void) | undefined>(undefined);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [optionsInitialCategory, setOptionsInitialCategory] = useState<OptionsCategory>('general');
+  const [customListsModalOpen, setCustomListsModalOpen] = useState(false);
+  const [customListsImportRange, setCustomListsImportRange] = useState('');
   const optionsResolver = useRef<((options: OptionsApplyPayload | null) => void) | undefined>(undefined);
   const [saveAsOpen, setSaveAsOpen] = useState(false);
   const [saveNamePurpose, setSaveNamePurpose] = useState<'browser-save' | 'local-save-as'>('local-save-as');
@@ -1598,6 +1601,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   function finishOptions(options: OptionsApplyPayload | null) {
     const resolve = optionsResolver.current;
     optionsResolver.current = undefined;
+    setCustomListsModalOpen(false);
     setOptionsOpen(false);
     resolve?.(options);
   }
@@ -9523,7 +9527,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         auditing={auditingRibbonProps}
       />
 
-      <main className="workbook" aria-label="Workbook" inert={backstageOpen || !!workspaceConflict}>
+      <main className="workbook" aria-label="Workbook" inert={(backstageOpen && !rangePicker) || !!workspaceConflict}>
         {(view.formulaBar || editing.draft?.surface === 'formula') && <div className="formula-bar">
           <NameBox selection={selection} goTo={goTo} cancel={() => worksheet.current?.focus()} />
           <span className="formula-symbol" aria-hidden="true">ƒx</span>
@@ -10325,7 +10329,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             onClick={() => { if (editing.commit()) setZoomDialog(true); }}>{view.zoom}%</button>
         </div>
       </footer>
-      <FileBackstage open={backstageOpen} initialPage={backstageInitialPage} busy={fileBusy || !preferencesReady || !!workspaceConflict}
+      <FileBackstage open={backstageOpen && !rangePicker} initialPage={backstageInitialPage} busy={fileBusy || !preferencesReady || !!workspaceConflict}
         recent={recentWorkbooks} activeWorkspaceId={session.active.id}
         offlineSlot={<OfflineStatus dirty={session.isDirty} onSaveRecovery={saveRecoveryBeforeUpdate} showUpdateBanner={false} />}
         userName={preferences.userName ?? ''}
@@ -10403,9 +10407,40 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         activeSheetId={activeSheetId}
         showFormulaBar={view.formulaBar}
         systemSeparators={systemSeparators}
+        suspended={customListsModalOpen || rangePicker !== undefined}
         onResetIgnoredErrors={handleResetIgnoredErrors}
+        onEditCustomLists={() => {
+          const activeRange = ranges()[0];
+          if (activeRange) {
+            setCustomListsImportRange(rangeLabel(activeRange));
+          } else {
+            setCustomListsImportRange('');
+          }
+          setCustomListsModalOpen(true);
+        }}
         onApply={finishOptions}
         onCancel={() => finishOptions(null)}
+      />}
+      {optionsOpen && customListsModalOpen && <CustomListsDialog
+        customLists={preferences.customSortLists ?? []}
+        importRangeText={customListsImportRange}
+        onImportRangeTextChange={setCustomListsImportRange}
+        onPickImportRange={() => {
+          const trimmed = customListsImportRange.trim();
+          setRangePicker({
+            initial: trimmed ? (trimmed.startsWith('=') ? trimmed : `=${trimmed}`) : '',
+            onDone: picked => {
+              setRangePicker(undefined);
+              if (picked) {
+                setCustomListsImportRange(picked.replace(/^=/u, ''));
+              }
+            },
+          });
+        }}
+        onImportRange={text => extractCustomListFromRange(snapshot.document, activeSheetId, text)}
+        suspended={rangePicker !== undefined}
+        onSaveCustomLists={next => setPreferences(current => ({ ...current, customSortLists: next }))}
+        onCancel={() => setCustomListsModalOpen(false)}
       />}
       {saveAsOpen && <SaveAsDialog initialName={activeFile.name} purpose={saveNamePurpose}
         onSave={finishSaveAsName} onCancel={() => finishSaveAsName(null)} />}

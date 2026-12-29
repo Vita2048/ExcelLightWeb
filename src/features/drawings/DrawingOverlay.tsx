@@ -39,6 +39,9 @@ import {
   getShapeAdjustmentHandles,
   moveCustomPathVertex,
   normalizeConnectorEndpoints,
+  rotateDeltaToLocal,
+  rotateDeltaToWorld,
+  rotatedResizeCursor,
   snapConnectorAngle,
   updateConnectorAdjustmentFromPoint,
   updateShapeAdjustmentsFromPoint,
@@ -551,6 +554,7 @@ type DrawingDragState =
       readonly multiInitialRects?: ReadonlyMap<DocumentId, FigureRect>;
       readonly initialCrop: PictureCrop;
       readonly lockAspect: boolean;
+      readonly rotation: number;
     }
   | {
       readonly pointerId: number;
@@ -1308,13 +1312,13 @@ export function DrawingOverlay({
     pt: { readonly x: number; readonly y: number },
     shiftKey: boolean,
   ): FigureRect {
-    const dx = pt.x - active.start.x;
-    const dy = pt.y - active.start.y;
+    const rawDx = pt.x - active.start.x;
+    const rawDy = pt.y - active.start.y;
     const maxW = columns.total / scale;
     const maxH = rows.total / scale;
     if (active.mode === 'move') {
-      const rawX = active.initialRect.x + dx;
-      const rawY = active.initialRect.y + dy;
+      const rawX = active.initialRect.x + rawDx;
+      const rawY = active.initialRect.y + rawDy;
       let targetX = snapToGrid ? snapLogicalCoord(rawX, columns, scale) : rawX;
       let targetY = snapToGrid ? snapLogicalCoord(rawY, rows, scale) : rawY;
       if (snapToShape) {
@@ -1339,6 +1343,75 @@ export function DrawingOverlay({
     const maxVisH = 4096 * visFracH;
     const origVisW = active.initialRect.width * visFracW;
     const origVisH = active.initialRect.height * visFracH;
+
+    const normRot = ((active.rotation % 360) + 360) % 360;
+    if (normRot !== 0) {
+      const localDelta = rotateDeltaToLocal(rawDx, rawDy, active.rotation);
+      const cx0 = active.initialRect.x + crop.left * active.initialRect.width + origVisW / 2;
+      const cy0 = active.initialRect.y + crop.top * active.initialRect.height + origVisH / 2;
+      let localLeft = -origVisW / 2;
+      let localRight = origVisW / 2;
+      let localTop = -origVisH / 2;
+      let localBottom = origVisH / 2;
+
+      if (edge.includes('left')) {
+        localLeft = clamp(localLeft + localDelta.dx, localRight - maxVisW, localRight - minVisW);
+      }
+      if (edge.includes('right')) {
+        localRight = clamp(localRight + localDelta.dx, localLeft + minVisW, localLeft + maxVisW);
+      }
+      if (edge.includes('top')) {
+        localTop = clamp(localTop + localDelta.dy, localBottom - maxVisH, localBottom - minVisH);
+      }
+      if (edge.includes('bottom')) {
+        localBottom = clamp(localBottom + localDelta.dy, localTop + minVisH, localTop + maxVisH);
+      }
+
+      const keepRatio = edge.includes('-') && (shiftKey ? !active.lockAspect : active.lockAspect);
+      if (keepRatio) {
+        const ratio = origVisW / Math.max(1, origVisH);
+        const rawW = localRight - localLeft;
+        const rawH = localBottom - localTop;
+        const dw = Math.abs(rawW - origVisW);
+        const dh = Math.abs(rawH - origVisH);
+        let nextW = rawW;
+        let nextH = rawH;
+        if (dw >= dh) {
+          nextH = clamp(nextW / ratio, minVisH, maxVisH);
+          nextW = clamp(nextH * ratio, minVisW, maxVisW);
+        } else {
+          nextW = clamp(nextH * ratio, minVisW, maxVisW);
+          nextH = clamp(nextW / ratio, minVisH, maxVisH);
+        }
+        if (edge.includes('left')) localLeft = localRight - nextW;
+        else localRight = localLeft + nextW;
+        if (edge.includes('top')) localTop = localBottom - nextH;
+        else localBottom = localTop + nextH;
+      }
+
+      const nextVisW = localRight - localLeft;
+      const nextVisH = localBottom - localTop;
+      const centerShiftWorld = rotateDeltaToWorld(
+        (localLeft + localRight) / 2,
+        (localTop + localBottom) / 2,
+        active.rotation,
+      );
+      const cxNew = cx0 + centerShiftWorld.dx;
+      const cyNew = cy0 + centerShiftWorld.dy;
+      const outerW = clamp(nextVisW / visFracW, 24, 4096);
+      const outerH = clamp(nextVisH / visFracH, 24, 4096);
+      const visLeft = cxNew - nextVisW / 2;
+      const visTop = cyNew - nextVisH / 2;
+      return {
+        x: clamp(visLeft - crop.left * outerW, 0, Math.max(0, maxW - outerW)),
+        y: clamp(visTop - crop.top * outerH, 0, Math.max(0, maxH - outerH)),
+        width: outerW,
+        height: outerH,
+      };
+    }
+
+    const dx = rawDx;
+    const dy = rawDy;
     let x = active.initialRect.x + crop.left * active.initialRect.width;
     let y = active.initialRect.y + crop.top * active.initialRect.height;
     let right = x + origVisW;
@@ -1418,8 +1491,10 @@ export function DrawingOverlay({
     active: Extract<DrawingDragState, { mode: 'move' | 'resize' | 'crop' }>,
     pt: { readonly x: number; readonly y: number },
   ): PictureCrop {
-    const dx = pt.x - active.start.x;
-    const dy = pt.y - active.start.y;
+    const rawDx = pt.x - active.start.x;
+    const rawDy = pt.y - active.start.y;
+    const normRot = ((active.rotation % 360) + 360) % 360;
+    const { dx, dy } = normRot !== 0 ? rotateDeltaToLocal(rawDx, rawDy, active.rotation) : { dx: rawDx, dy: rawDy };
     const w = Math.max(24, active.initialRect.width);
     const h = Math.max(24, active.initialRect.height);
     const edge = active.edge!;
@@ -1673,6 +1748,7 @@ export function DrawingOverlay({
       ...(multiMap.size > 1 && { multiInitialRects: multiMap }),
       initialCrop,
       lockAspect: defaultLockAspect,
+      rotation: drawing.placement.rotation ?? 0,
     };
     if (mode === 'crop') {
       setCropDraft({ drawingId: drawing.id, crop: initialCrop });
@@ -3088,6 +3164,7 @@ export function DrawingOverlay({
                     data-drawing-edge={edge}
                     aria-label={`Resize ${drawing.name} ${edge.replace('-', ' ')}`}
                     title={`Resize ${edge.replace('-', ' ')}`}
+                    style={{ cursor: rotatedResizeCursor(edge, activeRotation) }}
                   />
                 ))}
                 {singleSelected && shapeAdjustHandles.map(handle => (
@@ -3146,7 +3223,7 @@ export function DrawingOverlay({
                   data-drawing-crop-edge={edge}
                   aria-label={`Crop ${drawing.name} ${edge.replace('-', ' ')}`}
                   title={`Crop ${edge.replace('-', ' ')}`}
-                  style={{ left: handleLeft, top: handleTop }}
+                  style={{ left: handleLeft, top: handleTop, cursor: rotatedResizeCursor(edge, activeRotation) }}
                 >
                   <CropHandleSvg edge={edge} />
                 </button>

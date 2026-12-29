@@ -1453,3 +1453,71 @@ export function textToColumns(
     writtenCount,
   };
 }
+
+/** Extract non-empty trimmed string entries from a cell range reference for Custom Lists import. */
+export function extractCustomListFromRange(
+  document: WorkbookDocument,
+  activeSheetId: string,
+  rangeText: string,
+): { readonly ok: true; readonly entries: readonly string[] } | { readonly ok: false; readonly error: string } {
+  const cleaned = rangeText.trim().replace(/^=/u, '').trim();
+  if (!cleaned) {
+    return { ok: false, error: 'Enter a valid cell range reference.' };
+  }
+  const parts = splitLocationSheetAndRef(cleaned);
+  if (!parts) {
+    return { ok: false, error: 'Enter a valid cell range reference.' };
+  }
+  const targetSheet = parts.sheetName
+    ? document.sheets.find(s => s.name.toLowerCase() === parts.sheetName!.toLowerCase())
+    : document.sheets.find(s => s.id === activeSheetId);
+  if (!targetSheet) {
+    return { ok: false, error: 'The referenced worksheet could not be found.' };
+  }
+  const extent = parseCellReferenceOrRange(parts.ref);
+  if (!extent) {
+    return { ok: false, error: 'Enter a valid cell range reference.' };
+  }
+
+  const maxRow = lastRow(extent);
+  const maxCol = lastColumn(extent);
+  const located = new Map(targetSheet.cells.map(cell => [cellKey(cell), cell]));
+  const entries: string[] = [];
+
+  for (let row = extent.row; row <= maxRow; row++) {
+    for (let col = extent.column; col <= maxCol; col++) {
+      const cell = located.get(cellKey({ row, column: col }));
+      if (!cell) continue;
+      let raw: string | undefined;
+      switch (cell.content.kind) {
+        case 'text':
+          raw = cell.content.value;
+          break;
+        case 'number':
+          raw = String(cell.content.value);
+          break;
+        case 'boolean':
+          raw = cell.content.value ? 'TRUE' : 'FALSE';
+          break;
+        case 'formula':
+          if (cell.cache?.kind === 'text') raw = cell.cache.value;
+          else if (cell.cache?.kind === 'number') raw = String(cell.cache.value);
+          else if (cell.cache?.kind === 'boolean') raw = cell.cache.value ? 'TRUE' : 'FALSE';
+          break;
+        default:
+          break;
+      }
+      if (raw === undefined) continue;
+      const trimmed = raw.trim();
+      if (!trimmed || trimmed.includes('\0') || trimmed.length > 256) continue;
+      entries.push(trimmed);
+      if (entries.length >= 256) break;
+    }
+    if (entries.length >= 256) break;
+  }
+
+  if (entries.length < 2) {
+    return { ok: false, error: 'Select a range containing at least two non-empty entries.' };
+  }
+  return { ok: true, entries };
+}
