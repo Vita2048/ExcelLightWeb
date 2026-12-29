@@ -794,4 +794,105 @@ describe('pivot session commands and native persistence', () => {
     session.execute(updatePivotLayout(session.capture(), pivotId, { fieldGroups: [] }, makeId));
     expect(session.active.pivots![0]!.fieldGroups).toBeUndefined();
   });
+
+  it('does not leak styles into formatOverrides when source edits shift pivot rows before refresh', () => {
+    const { doc, makeId } = buildSalesWorkbook();
+    const sheetId = doc.sheets[0]!.id;
+    const session = new WorkbookSession(doc, { makeId });
+    session.execute(createPivotTable(session.capture(), {
+      source: { kind: 'range', area: { sheetId, row: 1, column: 1, rows: 4, columns: 3 } },
+      target: { sheetId, row: 1, column: 5 },
+      rows: [{ fieldName: 'Region' }, { fieldName: 'Product' }],
+      values: [{ id: makeId(), fieldName: 'Sales', aggregation: 'sum' }],
+    }, makeId));
+    const pivotId = session.active.pivots![0]!.id;
+
+    // Remove the 'West' row (row 4) in source data so the Grand Total shifts up on refresh.
+    const sheet = session.active.sheets[0]!;
+    const editedCells = sheet.cells.filter(c => c.row !== 4);
+    const editedSession = new WorkbookSession({
+      ...session.active,
+      sheets: [{ ...sheet, cells: editedCells }],
+    }, { makeId });
+
+    editedSession.execute(refreshPivotTable(editedSession.capture(), pivotId, makeId));
+    expect(editedSession.active.pivots![0]!.formatOverrides).toBeUndefined();
+
+    // Compare refreshed cells against a freshly created identical pivot table.
+    const { pivots: _dropPivots, ...withoutPivots } = editedSession.active;
+    const cleanSession = new WorkbookSession({
+      ...withoutPivots,
+      sheets: [{
+        ...editedSession.active.sheets[0]!,
+        cells: editedSession.active.sheets[0]!.cells.filter(c => !(c.spillOwner === pivotId && c.spillKind === 'pivot')),
+      }],
+    }, { makeId });
+    cleanSession.execute(createPivotTable(cleanSession.capture(), {
+      source: { kind: 'range', area: { sheetId, row: 1, column: 1, rows: 4, columns: 3 } },
+      target: { sheetId, row: 1, column: 5 },
+      rows: [{ fieldName: 'Region' }, { fieldName: 'Product' }],
+      values: [{ id: makeId(), fieldName: 'Sales', aggregation: 'sum' }],
+    }, makeId));
+    const cleanPivotId = cleanSession.active.pivots![0]!.id;
+
+    const refreshedCells = editedSession.active.sheets[0]!.cells.filter(c => c.spillOwner === pivotId);
+    const cleanCells = cleanSession.active.sheets[0]!.cells.filter(c => c.spillOwner === cleanPivotId);
+    expect(refreshedCells.length).toBe(cleanCells.length);
+    for (const cleanCell of cleanCells) {
+      const actual = refreshedCells.find(c => c.row === cleanCell.row && c.column === cleanCell.column);
+      expect(actual?.style).toEqual(cleanCell.style);
+    }
+  });
+
+  it('clears all filters for a field when it is moved out of Filters into Rows, Columns, or Values', () => {
+    const { doc, makeId } = buildSalesWorkbook();
+    const sheetId = doc.sheets[0]!.id;
+    const session = new WorkbookSession(doc, { makeId });
+    session.execute(createPivotTable(session.capture(), {
+      source: { kind: 'range', area: { sheetId, row: 1, column: 1, rows: 4, columns: 3 } },
+      target: { sheetId, row: 1, column: 5 },
+      filters: [{ fieldName: 'Region', hiddenItems: ['West'], multiSelect: true }],
+      rows: [{ fieldName: 'Product' }],
+      values: [{ id: makeId(), fieldName: 'Sales', aggregation: 'sum' }],
+    }, makeId));
+    const pivotId = session.active.pivots![0]!.id;
+
+    // Move Region from Filters to Rows (carrying stale filter properties as if caller didn't strip them)
+    session.execute(updatePivotLayout(session.capture(), pivotId, {
+      filters: [],
+      rows: [
+        { fieldName: 'Product' },
+        { fieldName: 'Region', hiddenItems: ['West'], labelFilter: { op: 'equals', value: 'East' } },
+      ],
+    }, makeId));
+    const afterRows = session.active.pivots![0]!.rows.find(r => r.fieldName === 'Region');
+    expect(afterRows).toEqual({ fieldName: 'Region' });
+
+    // Put Region back in Filters with a hidden item, then move to Columns
+    session.execute(updatePivotLayout(session.capture(), pivotId, {
+      filters: [{ fieldName: 'Region', hiddenItems: ['East'], multiSelect: true }],
+      rows: [{ fieldName: 'Product' }],
+    }, makeId));
+    session.execute(updatePivotLayout(session.capture(), pivotId, {
+      filters: [],
+      columns: [{ fieldName: 'Region', hiddenItems: ['East'] }],
+    }, makeId));
+    const afterCols = session.active.pivots![0]!.columns.find(c => c.fieldName === 'Region');
+    expect(afterCols).toEqual({ fieldName: 'Region' });
+
+    // Put Region back in Filters with a hidden item, then move to Values
+    session.execute(updatePivotLayout(session.capture(), pivotId, {
+      filters: [{ fieldName: 'Region', hiddenItems: ['West'], multiSelect: true }],
+      columns: [],
+    }, makeId));
+    session.execute(updatePivotLayout(session.capture(), pivotId, {
+      filters: [],
+      values: [
+        ...session.active.pivots![0]!.values,
+        { id: makeId(), fieldName: 'Region', aggregation: 'count' },
+      ],
+    }, makeId));
+    expect(session.active.pivots![0]!.filters).toEqual([]);
+    expect(session.active.pivots![0]!.values.find(v => v.fieldName === 'Region')?.aggregation).toBe('count');
+  });
 });

@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 
 export function DialogActions({
   confirmLabel = 'OK',
+  cancelLabel = 'Cancel',
   disabled = false,
   primary = true,
   leftSlot,
@@ -9,6 +10,7 @@ export function DialogActions({
   onCancel,
 }: {
   readonly confirmLabel?: string;
+  readonly cancelLabel?: string;
   readonly disabled?: boolean;
   readonly primary?: boolean;
   readonly leftSlot?: ReactNode;
@@ -25,7 +27,7 @@ export function DialogActions({
       >
         {confirmLabel}
       </button>
-      <button type="button" onClick={onCancel}>Cancel</button>
+      <button type="button" onClick={onCancel}>{cancelLabel}</button>
     </div>
   );
 }

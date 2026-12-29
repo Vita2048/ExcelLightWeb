@@ -17,6 +17,7 @@ function rematerializeConnectedPivots(
   document: WorkbookDocument,
   pivotIds: readonly DocumentId[],
   makeId: IdFactory,
+  previousDocument: WorkbookDocument,
 ): WorkbookDocument {
   let doc = document;
   const idSet = new Set(pivotIds);
@@ -24,7 +25,7 @@ function rematerializeConnectedPivots(
     const latest = (doc.pivots ?? []).find(p => p.id === id);
     if (!latest) continue;
     try {
-      doc = materializePivotDocument(doc, latest, makeId);
+      doc = materializePivotDocument(doc, latest, makeId, { previousDocument });
     } catch {
       // Keep current sheet state if a connected pivot cannot re-materialize.
     }
@@ -102,7 +103,7 @@ export function setSlicerSelection(
   return {
     kind: 'structure',
     label: 'Filter Slicer',
-    document: rematerializeConnectedPivots(docWithSlicer, current.pivotIds, makeId),
+    document: rematerializeConnectedPivots(docWithSlicer, current.pivotIds, makeId, basis.document),
   };
 }
 
@@ -150,7 +151,7 @@ export function updateSlicer(
     kind: 'structure',
     label: 'Update Slicer',
     document: affectedPivots.length > 0
-      ? rematerializeConnectedPivots(docWithSlicer, affectedPivots, makeId)
+      ? rematerializeConnectedPivots(docWithSlicer, affectedPivots, makeId, basis.document)
       : docWithSlicer,
   };
 }
@@ -198,7 +199,7 @@ export function deleteSlicer(
   return {
     kind: 'structure',
     label: 'Delete Slicer',
-    document: rematerializeConnectedPivots(docWithout, current.pivotIds, makeId),
+    document: rematerializeConnectedPivots(docWithout, current.pivotIds, makeId, basis.document),
   };
 }
 

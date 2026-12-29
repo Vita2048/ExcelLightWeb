@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { insertShape, reorderDrawing } from '../../src/application/drawing-commands';
 import { createPivotTable } from '../../src/application/pivot-commands';
@@ -227,5 +229,87 @@ describe('slicer commands and .exlt persistence', () => {
     // Send slicer to back -> slicer moves behind shape
     session.execute(reorderSlicer(session.capture(), slicerId, 'sendToBack'));
     expect(getZ().slicer).toBeLessThan(getZ().shape);
+  });
+
+  it('preserves pivot style colors cleanly across slicer filtering in SalesDashboard.exlt', async () => {
+    const raw = readFileSync(resolve('docs/showcase/SalesDashboard.exlt'));
+    const loaded = await loadNativePackage(new Blob([raw], { type: 'application/zip' }));
+    const makeId = makeGuidFactory();
+    const session = new WorkbookSession(loaded, { makeId });
+    const pivot = session.active.pivots![0]!;
+    const pivotId = pivot.id;
+    const targetSheetId = pivot.target.sheetId;
+
+    const captureStyles = () => {
+      const sheet = session.active.sheets.find(s => s.id === targetSheetId)!;
+      const map = new Map<string, CellDocument['style']>();
+      for (const cell of sheet.cells) {
+        if (cell.spillOwner === pivotId && cell.spillKind === 'pivot') {
+          map.set(`${cell.row}:${cell.column}`, cell.style);
+        }
+      }
+      return map;
+    };
+
+    const initialStyles = captureStyles();
+    expect(initialStyles.size).toBeGreaterThan(0);
+
+    const inserted = insertSlicers(session.capture(), pivotId, ['Region'], makeId);
+    session.execute(inserted.command);
+    const slicerId = inserted.slicerIds[0]!;
+
+    session.execute(setSlicerSelection(session.capture(), slicerId, ['Czechia'], makeId));
+    expect(session.active.pivots![0]!.formatOverrides).toBeUndefined();
+
+    session.execute(setSlicerSelection(session.capture(), slicerId, ['France', 'Germany'], makeId));
+    expect(session.active.pivots![0]!.formatOverrides).toBeUndefined();
+
+    session.execute(setSlicerSelection(session.capture(), slicerId, undefined, makeId));
+    expect(session.active.pivots![0]!.formatOverrides).toBeUndefined();
+
+    const clearedStyles = captureStyles();
+    expect(clearedStyles.size).toBe(initialStyles.size);
+    for (const [key, expectedStyle] of initialStyles) {
+      expect(clearedStyles.get(key), `style mismatch at ${key}`).toEqual(expectedStyle);
+    }
+  });
+
+  it('preserves explicit manual cell formatting across slicer filter and clear without corrupting other cells', () => {
+    const { doc, makeId, sheetId } = buildWorkbook();
+    const session = new WorkbookSession(doc, { makeId });
+    session.execute(createPivotTable(session.capture(), {
+      source: { kind: 'range', area: { sheetId, row: 1, column: 1, rows: 5, columns: 3 } },
+      target: { sheetId, row: 1, column: 5 },
+      rows: [{ fieldName: 'Region' }],
+      values: [{ id: makeId(), fieldName: 'Sales', aggregation: 'sum' }],
+    }, makeId));
+    const pivotId = session.active.pivots![0]!.id;
+
+    const sheet = session.active.sheets[0]!;
+    const eastRow = sheet.cells.find(
+      c => c.spillOwner === pivotId && c.content.kind === 'text' && c.content.value === 'East',
+    )!.row;
+    const manualCells = sheet.cells.map(c => (
+      c.row === eastRow && c.column === 6
+        ? { ...c, style: { ...c.style, fillRgb: 'FFFF00' } }
+        : c
+    ));
+    const manualSession = new WorkbookSession({ ...session.active, sheets: [{ ...sheet, cells: manualCells }] }, { makeId });
+
+    const inserted = insertSlicers(manualSession.capture(), pivotId, ['Product'], makeId);
+    manualSession.execute(inserted.command);
+    const slicerId = inserted.slicerIds[0]!;
+
+    manualSession.execute(setSlicerSelection(manualSession.capture(), slicerId, ['Alpha'], makeId));
+    const overrides = manualSession.active.pivots![0]!.formatOverrides;
+    expect(overrides).toBeDefined();
+    expect(Object.keys(overrides!)).toHaveLength(1);
+    const eastAfterFilter = manualSession.active.sheets[0]!.cells.find(c => c.row === eastRow && c.column === 6);
+    expect(eastAfterFilter?.style?.fillRgb).toBe('FFFF00');
+
+    manualSession.execute(setSlicerSelection(manualSession.capture(), slicerId, undefined, makeId));
+    expect(Object.keys(manualSession.active.pivots![0]!.formatOverrides!)).toHaveLength(1);
+    const eastAfterClear = manualSession.active.sheets[0]!.cells.find(c => c.row === eastRow && c.column === 6);
+    expect(eastAfterClear?.style?.fillRgb).toBe('FFFF00');
   });
 });

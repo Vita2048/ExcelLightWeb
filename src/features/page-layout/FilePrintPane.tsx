@@ -291,6 +291,9 @@ export function FilePrintPane({
 }: FilePrintPaneProps) {
   const paneRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const previewPaneRef = useRef<HTMLDivElement | null>(null);
+  const previewStageRef = useRef<HTMLDivElement | null>(null);
+  const wheelAccumRef = useRef({ delta: 0, lastAt: 0 });
 
   const activeSheet = useMemo(
     () => workbook.sheets.find(s => s.id === activeSheetId) ?? workbook.sheets[0]!,
@@ -437,6 +440,42 @@ export function FilePrintPane({
   useEffect(() => {
     if (pageIndex !== safeIndex) setPageIndex(safeIndex);
   }, [pageIndex, safeIndex]);
+
+  useEffect(() => {
+    const pane = previewPaneRef.current;
+    if (!pane) return;
+    function onWheel(e: WheelEvent) {
+      if (allPages.length <= 1 || e.ctrlKey || e.deltaY === 0 || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+        return;
+      }
+      if (!fitToView) {
+        const stage = previewStageRef.current;
+        if (stage && stage.scrollHeight > stage.clientHeight + 1) {
+          if (e.deltaY > 0 && stage.scrollTop + stage.clientHeight < stage.scrollHeight - 1) return;
+          if (e.deltaY < 0 && stage.scrollTop > 1) return;
+        }
+      }
+      e.preventDefault();
+      const normalized = e.deltaMode === 1 ? e.deltaY * 32 : e.deltaMode === 2 ? e.deltaY * 240 : e.deltaY;
+      const now = performance.now();
+      const acc = wheelAccumRef.current;
+      if (now - acc.lastAt > 250 || (acc.delta !== 0 && Math.sign(acc.delta) !== Math.sign(normalized))) {
+        acc.delta = 0;
+      }
+      acc.delta += normalized;
+      acc.lastAt = now;
+      if (Math.abs(acc.delta) >= 50) {
+        const step = acc.delta > 0 ? 1 : -1;
+        acc.delta = 0;
+        setPageIndex(i => Math.max(0, Math.min(allPages.length - 1, i + step)));
+        if (!fitToView && previewStageRef.current) {
+          previewStageRef.current.scrollTop = 0;
+        }
+      }
+    }
+    pane.addEventListener('wheel', onWheel, { passive: false });
+    return () => pane.removeEventListener('wheel', onWheel);
+  }, [allPages.length, fitToView]);
 
   const renderContext = useMemo<PrintRenderContext>(
     () => ({
@@ -895,8 +934,8 @@ export function FilePrintPane({
         </div>
       </div>
 
-      <div className="file-print-preview-pane" aria-label="Print preview">
-        <div className={'file-print-preview-stage' + (fitToView ? ' is-fit' : '')}>
+      <div className="file-print-preview-pane" aria-label="Print preview" ref={previewPaneRef}>
+        <div className={'file-print-preview-stage' + (fitToView ? ' is-fit' : '')} ref={previewStageRef}>
           <canvas
             ref={canvasRef}
             className="print-preview-paper"

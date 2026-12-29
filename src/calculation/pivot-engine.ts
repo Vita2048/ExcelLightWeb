@@ -1575,7 +1575,10 @@ function evaluatePivotInternal(
   const dataStartCol = labelColCount;
 
   const hasColumnHierarchy = pivot.columns.length > 0;
-  const colHeaderRows = hasColumnHierarchy ? Math.max(1, pivot.columns.length) : 1;
+  const hasColValuesBand = hasColumnHierarchy && !valuesInRows && hasMultipleValues;
+  const colHeaderRows = hasColumnHierarchy
+    ? Math.max(1, pivot.columns.length) + (hasColValuesBand ? 1 : 0)
+    : 1;
   const singleValueBannerOccupied = pivot.values.length === 1 && hasColumnHierarchy && labelColCount > 0;
   if (singleValueBannerOccupied) {
     const vf = pivot.values[0]!;
@@ -1607,13 +1610,15 @@ function evaluatePivotInternal(
     }
   }
   if (headerBannerRow < rowHeaderRowOffset && (singleValueBannerOccupied || (hasColumnHierarchy && showFieldHeaders))) {
-    const fillStart = singleValueBannerOccupied ? 1 : 0;
-    for (let col = fillStart; col < dataStartCol; col++) {
-      cells.push({
-        rowOffset: headerBannerRow, colOffset: col,
-        content: { kind: 'blank' },
-        style: headerStyle, role: 'header',
-      });
+    for (let r = headerBannerRow; r < rowHeaderRowOffset; r++) {
+      const fillStart = r === headerBannerRow && singleValueBannerOccupied ? 1 : 0;
+      for (let col = fillStart; col < dataStartCol; col++) {
+        cells.push({
+          rowOffset: r, colOffset: col,
+          content: { kind: 'blank' },
+          style: headerStyle, role: 'header',
+        });
+      }
     }
   }
   if (labelColCount > 0) {
@@ -1678,17 +1683,141 @@ function evaluatePivotInternal(
       const text = gtVf
         ? `Total ${gtVf.customName ?? defaultPivotValueLabel(gtVf.fieldName, gtVf.aggregation)}`
         : 'Grand Total';
+      const gtRow = hasColValuesBand ? colLabelStartRow : rowHeaderRowOffset;
       cells.push({
-        rowOffset: rowHeaderRowOffset,
+        rowOffset: gtRow,
         colOffset: colIndex,
         content: { kind: 'text', value: text },
         style: headerStyle, role: 'grandTotal',
         ...(gtVf && { fieldName: gtVf.fieldName, valueFieldId: gtVf.id }),
         formatKey: `colLabel:${colLine.kind}:${colLine.level ?? 0}:${axisPathKey(colLine)}:${colLine.valueIndex}`,
       });
+      if (hasColValuesBand) {
+        for (let r = gtRow + 1; r <= rowHeaderRowOffset; r++) {
+          cells.push({
+            rowOffset: r,
+            colOffset: colIndex,
+            content: { kind: 'blank' },
+            style: headerStyle, role: 'grandTotal',
+            ...(gtVf && { fieldName: gtVf.fieldName, valueFieldId: gtVf.id }),
+          });
+        }
+      }
       continue;
     }
-    if (hasColumnHierarchy) {
+    if (hasColumnHierarchy && hasColValuesBand) {
+      const colVf = pivot.values[colLine.valueIndex]!;
+      const colVfLabel = colVf.customName ?? defaultPivotValueLabel(colVf.fieldName, colVf.aggregation);
+      const topLabel = colLine.node ? colLine.label : '';
+      const nodeLevel = colLine.level ?? 0;
+      const cfName = colLine.node?.fieldName ?? pivot.columns[nodeLevel]?.fieldName;
+      if (!valuesOuter) {
+        if (pivot.columns.length > 1 && colLine.path.length > 1) {
+          for (let lvl = 0; lvl < colLine.path.length - 1; lvl++) {
+            const anc = colLine.path[lvl]!;
+            const parentRow = Math.min(rowHeaderRowOffset, colLabelStartRow + lvl);
+            const firstSeen = !seenColParents.has(anc.key);
+            if (firstSeen) seenColParents.add(anc.key);
+            cells.push({
+              rowOffset: parentRow,
+              colOffset: colIndex,
+              content: firstSeen ? { kind: 'text', value: anc.item.displayLabel } : { kind: 'blank' },
+              style: headerStyle,
+              role: 'colLabel',
+              fieldName: anc.fieldName,
+              formatKey: `colLabel:parent:${lvl}:${anc.key}:${colLine.valueIndex}`,
+            });
+          }
+        }
+        const nodeRow = Math.min(rowHeaderRowOffset, colLabelStartRow + nodeLevel);
+        const nodeDedupKey = colLine.kind === 'subtotal'
+          ? `sub:${colLine.node?.key ?? colLine.label}`
+          : (colLine.node?.key ?? `col:${c}`);
+        const firstSeenNode = !seenColParents.has(nodeDedupKey);
+        if (firstSeenNode) seenColParents.add(nodeDedupKey);
+        cells.push({
+          rowOffset: nodeRow,
+          colOffset: colIndex,
+          content: firstSeenNode ? { kind: 'text', value: topLabel } : { kind: 'blank' },
+          style: headerStyle,
+          role: 'colLabel',
+          ...(cfName && { fieldName: cfName }),
+          formatKey: `colLabel:${colLine.kind}:${nodeLevel}:${axisPathKey(colLine)}:${colLine.valueIndex}`,
+        });
+        for (let r = nodeRow + 1; r < rowHeaderRowOffset; r++) {
+          cells.push({
+            rowOffset: r,
+            colOffset: colIndex,
+            content: { kind: 'blank' },
+            style: headerStyle,
+            role: 'colLabel',
+            ...(cfName && { fieldName: cfName }),
+          });
+        }
+        cells.push({
+          rowOffset: rowHeaderRowOffset,
+          colOffset: colIndex,
+          content: { kind: 'text', value: colVfLabel },
+          style: headerStyle,
+          role: 'colLabel',
+          fieldName: colVf.fieldName,
+          valueFieldId: colVf.id,
+          formatKey: `colLabel:val:${axisPathKey(colLine)}:${colLine.valueIndex}`,
+        });
+      } else {
+        const valOuterKey = `valOuter:${colLine.valueIndex}`;
+        const firstSeenVal = !seenColParents.has(valOuterKey);
+        if (firstSeenVal) seenColParents.add(valOuterKey);
+        cells.push({
+          rowOffset: colLabelStartRow,
+          colOffset: colIndex,
+          content: firstSeenVal ? { kind: 'text', value: colVfLabel } : { kind: 'blank' },
+          style: headerStyle,
+          role: 'colLabel',
+          fieldName: colVf.fieldName,
+          valueFieldId: colVf.id,
+          formatKey: `colLabel:valOuter:${colLine.valueIndex}`,
+        });
+        if (pivot.columns.length > 1 && colLine.path.length > 1) {
+          for (let lvl = 0; lvl < colLine.path.length - 1; lvl++) {
+            const anc = colLine.path[lvl]!;
+            const parentRow = Math.min(rowHeaderRowOffset, colLabelStartRow + 1 + lvl);
+            const ancKey = `val:${colLine.valueIndex}:${anc.key}`;
+            const firstSeen = !seenColParents.has(ancKey);
+            if (firstSeen) seenColParents.add(ancKey);
+            cells.push({
+              rowOffset: parentRow,
+              colOffset: colIndex,
+              content: firstSeen ? { kind: 'text', value: anc.item.displayLabel } : { kind: 'blank' },
+              style: headerStyle,
+              role: 'colLabel',
+              fieldName: anc.fieldName,
+              formatKey: `colLabel:parent:${lvl}:${anc.key}:${colLine.valueIndex}`,
+            });
+          }
+        }
+        const nodeRow = Math.min(rowHeaderRowOffset, colLabelStartRow + 1 + nodeLevel);
+        cells.push({
+          rowOffset: nodeRow,
+          colOffset: colIndex,
+          content: { kind: 'text', value: topLabel },
+          style: headerStyle,
+          role: 'colLabel',
+          ...(cfName && { fieldName: cfName }),
+          formatKey: `colLabel:${colLine.kind}:${nodeLevel}:${axisPathKey(colLine)}:${colLine.valueIndex}`,
+        });
+        for (let r = nodeRow + 1; r <= rowHeaderRowOffset; r++) {
+          cells.push({
+            rowOffset: r,
+            colOffset: colIndex,
+            content: { kind: 'blank' },
+            style: headerStyle,
+            role: 'colLabel',
+            ...(cfName && { fieldName: cfName }),
+          });
+        }
+      }
+    } else if (hasColumnHierarchy) {
       if (pivot.columns.length > 1 && colLine.path.length > 1) {
         for (let lvl = 0; lvl < colLine.path.length - 1; lvl++) {
           const anc = colLine.path[lvl]!;
@@ -1740,37 +1869,140 @@ function evaluatePivotInternal(
     }
   }
   if (mergeLabels && hasColumnHierarchy && colLines.length > 1) {
-    for (let lvl = 0; lvl < Math.max(0, pivot.columns.length - 1); lvl++) {
-      let runStart = 0;
-      while (runStart < colLines.length) {
-        const key = colLines[runStart]!.path[lvl]?.key;
-        if (!key || colLines[runStart]!.kind === 'grandTotal') {
-          runStart++;
+    if (hasColValuesBand && !valuesOuter) {
+      for (let lvl = 0; lvl < pivot.columns.length; lvl++) {
+        let runStart = 0;
+        while (runStart < colLines.length) {
+          const line = colLines[runStart]!;
+          const key = line.path[lvl]?.key;
+          if (!key || line.kind === 'grandTotal') {
+            runStart++;
+            continue;
+          }
+          let runEnd = runStart + 1;
+          while (
+            runEnd < colLines.length &&
+            colLines[runEnd]!.kind !== 'grandTotal' &&
+            colLines[runEnd]!.path[lvl]?.key === key
+          ) {
+            runEnd++;
+          }
+          if (runEnd - runStart > 1) {
+            const mergeRow = Math.min(rowHeaderRowOffset, colLabelStartRow + lvl);
+            merges.push({
+              rowOffset: mergeRow,
+              colOffset: dataStartCol + runStart,
+              rows: 1,
+              columns: runEnd - runStart,
+            });
+            const anchorIdx = cells.findIndex(c => c.rowOffset === mergeRow && c.colOffset === dataStartCol + runStart);
+            if (anchorIdx >= 0) {
+              const anchorCell = cells[anchorIdx]!;
+              cells[anchorIdx] = { ...anchorCell, style: { ...anchorCell.style, alignment: 'center' } };
+            }
+          }
+          runStart = runEnd;
+        }
+      }
+    } else if (hasColValuesBand && valuesOuter) {
+      let valStart = 0;
+      while (valStart < colLines.length) {
+        if (colLines[valStart]!.kind === 'grandTotal') {
+          valStart++;
           continue;
         }
-        let runEnd = runStart + 1;
+        const vi = colLines[valStart]!.valueIndex;
+        let valEnd = valStart + 1;
         while (
-          runEnd < colLines.length &&
-          colLines[runEnd]!.kind !== 'grandTotal' &&
-          colLines[runEnd]!.path[lvl]?.key === key
+          valEnd < colLines.length &&
+          colLines[valEnd]!.kind !== 'grandTotal' &&
+          colLines[valEnd]!.valueIndex === vi
         ) {
-          runEnd++;
+          valEnd++;
         }
-        if (runEnd - runStart > 1) {
-          const mergeRow = Math.min(rowHeaderRowOffset, colLabelStartRow + lvl);
+        if (valEnd - valStart > 1) {
           merges.push({
-            rowOffset: mergeRow,
-            colOffset: dataStartCol + runStart,
+            rowOffset: colLabelStartRow,
+            colOffset: dataStartCol + valStart,
             rows: 1,
-            columns: runEnd - runStart,
+            columns: valEnd - valStart,
           });
-          const anchorCell = cells.find(c => c.rowOffset === mergeRow && c.colOffset === dataStartCol + runStart);
-          if (anchorCell) {
-            const idx = cells.indexOf(anchorCell);
-            cells[idx] = { ...anchorCell, style: { ...anchorCell.style, alignment: 'center' } };
+          const anchorIdx = cells.findIndex(c => c.rowOffset === colLabelStartRow && c.colOffset === dataStartCol + valStart);
+          if (anchorIdx >= 0) {
+            const anchorCell = cells[anchorIdx]!;
+            cells[anchorIdx] = { ...anchorCell, style: { ...anchorCell.style, alignment: 'center' } };
           }
         }
-        runStart = runEnd;
+        valStart = valEnd;
+      }
+      for (let lvl = 0; lvl < Math.max(0, pivot.columns.length - 1); lvl++) {
+        let runStart = 0;
+        while (runStart < colLines.length) {
+          const line = colLines[runStart]!;
+          const key = line.path[lvl]?.key;
+          if (!key || line.kind === 'grandTotal') {
+            runStart++;
+            continue;
+          }
+          let runEnd = runStart + 1;
+          while (
+            runEnd < colLines.length &&
+            colLines[runEnd]!.kind !== 'grandTotal' &&
+            colLines[runEnd]!.valueIndex === line.valueIndex &&
+            colLines[runEnd]!.path[lvl]?.key === key
+          ) {
+            runEnd++;
+          }
+          if (runEnd - runStart > 1) {
+            const mergeRow = Math.min(rowHeaderRowOffset, colLabelStartRow + 1 + lvl);
+            merges.push({
+              rowOffset: mergeRow,
+              colOffset: dataStartCol + runStart,
+              rows: 1,
+              columns: runEnd - runStart,
+            });
+            const anchorIdx = cells.findIndex(c => c.rowOffset === mergeRow && c.colOffset === dataStartCol + runStart);
+            if (anchorIdx >= 0) {
+              const anchorCell = cells[anchorIdx]!;
+              cells[anchorIdx] = { ...anchorCell, style: { ...anchorCell.style, alignment: 'center' } };
+            }
+          }
+          runStart = runEnd;
+        }
+      }
+    } else {
+      for (let lvl = 0; lvl < Math.max(0, pivot.columns.length - 1); lvl++) {
+        let runStart = 0;
+        while (runStart < colLines.length) {
+          const key = colLines[runStart]!.path[lvl]?.key;
+          if (!key || colLines[runStart]!.kind === 'grandTotal') {
+            runStart++;
+            continue;
+          }
+          let runEnd = runStart + 1;
+          while (
+            runEnd < colLines.length &&
+            colLines[runEnd]!.kind !== 'grandTotal' &&
+            colLines[runEnd]!.path[lvl]?.key === key
+          ) {
+            runEnd++;
+          }
+          if (runEnd - runStart > 1) {
+            const mergeRow = Math.min(rowHeaderRowOffset, colLabelStartRow + lvl);
+            merges.push({
+              rowOffset: mergeRow,
+              colOffset: dataStartCol + runStart,
+              rows: 1,
+              columns: runEnd - runStart,
+            });
+            const anchorCell = cells.find(c => c.rowOffset === mergeRow && c.colOffset === dataStartCol + runStart);
+            if (anchorCell) {
+              const idx = cells.indexOf(anchorCell);
+              cells[idx] = { ...anchorCell, style: { ...anchorCell.style, alignment: 'center' } };
+            }
+          }
+          runStart = runEnd;
+        }
       }
     }
   }
@@ -1994,14 +2226,12 @@ function evaluatePivotInternal(
                 : 'plain';
       const visual = resolveBodyVisual(cellRole);
       const cellBold = !isParentHeaderOnly && (isGrandTotalRow || isSubtotalRow || isColTotal);
-      const countOrRank = vf?.showValuesAs === 'rankAscending' || vf?.showValuesAs === 'rankDescending' ||
-        vf?.showValuesAs === 'index' || vf?.aggregation === 'count' || vf?.aggregation === 'countNumbers';
       const explicitFmt = vf?.numberFormat;
       const numFmt = isParentHeaderOnly
         ? undefined
         : explicitFmt !== undefined
           ? (/^general$/iu.test(explicitFmt) ? undefined : explicitFmt)
-          : (vf?.showValuesAs?.startsWith('percent') ? '0.00%' : countOrRank ? undefined : (vf ? fieldFormats[vf.fieldName] : undefined));
+          : (vf?.showValuesAs?.startsWith('percent') ? '0.00%' : undefined);
       const style: CellStyle | undefined = visual || numFmt || cellBold
         ? {
           ...visual,

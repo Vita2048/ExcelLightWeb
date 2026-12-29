@@ -1,4 +1,4 @@
-import { collectFieldCollapsibleKeys, evaluatePivotTable, extractPivotCellDrillDown } from '../calculation/pivot-engine';
+import { collectFieldCollapsibleKeys, evaluatePivotTable, extractPivotCellDrillDown, type PivotEvaluationResult } from '../calculation/pivot-engine';
 import { assertSheetPermission, assertSheetUnlockedForEdit } from '../core/protection';
 import {
   nextPivotName,
@@ -15,6 +15,7 @@ import {
   cellKey,
   documentLimits,
   emptySheet,
+  type CellContent,
   type CellDocument,
   type CellExtent,
   type CellReference,
@@ -115,11 +116,56 @@ function diffCellStyle(base: CellStyle | undefined, actual: CellStyle | undefine
   return Object.keys(diff).length > 0 ? (diff as CellStyle) : undefined;
 }
 
+function cellContentsEqual(a: CellContent, b: CellContent): boolean {
+  if (a.kind !== b.kind) return false;
+  switch (a.kind) {
+    case 'blank': return true;
+    case 'text': return a.value === (b as Extract<CellContent, { kind: 'text' }>).value;
+    case 'number': return a.value === (b as Extract<CellContent, { kind: 'number' }>).value;
+    case 'boolean': return a.value === (b as Extract<CellContent, { kind: 'boolean' }>).value;
+    case 'formula': return a.source === (b as Extract<CellContent, { kind: 'formula' }>).source;
+    case 'python': return a.source === (b as Extract<CellContent, { kind: 'python' }>).source;
+  }
+}
+
+function prevEvalMatchesOldOwned(
+  previousPivot: PivotTableDocument,
+  prevEval: PivotEvaluationResult,
+  oldOwned: ReadonlyMap<number, CellDocument>,
+): boolean {
+  if (
+    previousPivot.extent &&
+    (prevEval.rows !== previousPivot.extent.rows || prevEval.columns !== previousPivot.extent.columns)
+  ) {
+    return false;
+  }
+  for (const prevItem of prevEval.cells) {
+    const isDataCell = prevItem.role === 'data' || prevItem.role === 'subtotal' || prevItem.role === 'grandTotal';
+    if (isDataCell && prevItem.content.kind !== 'text') continue;
+    const oldCell = oldOwned.get(cellKey({
+      row: previousPivot.target.row + prevItem.rowOffset,
+      column: previousPivot.target.column + prevItem.colOffset,
+    }));
+    if (!oldCell) {
+      if (prevItem.content.kind !== 'blank') return false;
+      continue;
+    }
+    if (!cellContentsEqual(prevItem.content, oldCell.content)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function materializePivotDocument(
   document: WorkbookDocument,
   pivot: PivotTableDocument,
   makeId: IdFactory,
-  options?: { readonly preserveColumnWidths?: boolean; readonly customSortLists?: readonly (readonly string[])[] },
+  options?: {
+    readonly preserveColumnWidths?: boolean;
+    readonly customSortLists?: readonly (readonly string[])[];
+    readonly previousDocument?: WorkbookDocument;
+  },
 ): WorkbookDocument {
   const sheetIndex = document.sheets.findIndex(sheet => sheet.id === pivot.target.sheetId);
   requireDocument(sheetIndex >= 0, 'PivotTable target worksheet no longer exists.');
@@ -185,20 +231,22 @@ export function materializePivotDocument(
     if (previousPivot && oldOwned.size > 0) {
       try {
         const prevEval = evaluatePivotTable(
-          document,
+          options?.previousDocument ?? document,
           previousPivot,
           options?.customSortLists ? { customSortLists: options.customSortLists } : undefined,
         );
-        for (const prevItem of prevEval.cells) {
-          if (!prevItem.formatKey) continue;
-          const oldCell = oldOwned.get(cellKey({
-            row: previousPivot.target.row + prevItem.rowOffset,
-            column: previousPivot.target.column + prevItem.colOffset,
-          }));
-          if (!oldCell) continue;
-          const diff = diffCellStyle(prevItem.style, oldCell.style);
-          if (diff) nextOverrides[prevItem.formatKey] = diff;
-          else delete nextOverrides[prevItem.formatKey];
+        if (prevEvalMatchesOldOwned(previousPivot, prevEval, oldOwned)) {
+          for (const prevItem of prevEval.cells) {
+            if (!prevItem.formatKey) continue;
+            const oldCell = oldOwned.get(cellKey({
+              row: previousPivot.target.row + prevItem.rowOffset,
+              column: previousPivot.target.column + prevItem.colOffset,
+            }));
+            if (!oldCell) continue;
+            const diff = diffCellStyle(prevItem.style, oldCell.style);
+            if (diff) nextOverrides[prevItem.formatKey] = diff;
+            else delete nextOverrides[prevItem.formatKey];
+          }
         }
       } catch {
         // Keep existing overrides if previous layout cannot be re-evaluated.
@@ -396,6 +444,22 @@ export function updatePivotLayout(
   }
   if (Object.hasOwn(patch, 'valuesPosition') && patch.valuesPosition === undefined) {
     delete cleaned.valuesPosition;
+  }
+  if (patch.filters !== undefined) {
+    const nextFilterNames = new Set(cleaned.filters.map(f => f.fieldName.toLowerCase()));
+    const removedFromFilters = new Set(
+      current.filters
+        .map(f => f.fieldName.toLowerCase())
+        .filter(name => !nextFilterNames.has(name)),
+    );
+    if (removedFromFilters.size > 0) {
+      cleaned.rows = cleaned.rows.map(rf =>
+        removedFromFilters.has(rf.fieldName.toLowerCase()) ? clearFieldHiddenItems(rf) : rf,
+      );
+      cleaned.columns = cleaned.columns.map(cf =>
+        removedFromFilters.has(cf.fieldName.toLowerCase()) ? clearFieldHiddenItems(cf) : cf,
+      );
+    }
   }
   return {
     kind: 'structure',
@@ -606,7 +670,7 @@ export function renamePivotTable(
 }
 
 function clearFieldHiddenItems<T extends PivotFilterField | PivotAxisField>(field: T): T {
-  const { hiddenItems: _hidden, labelFilter: _lf, valueFilter: _vf, ...rest } = field as PivotAxisField;
+  const { hiddenItems: _hidden, labelFilter: _lf, valueFilter: _vf, multiSelect: _ms, ...rest } = field as PivotAxisField & PivotFilterField;
   return rest as T;
 }
 

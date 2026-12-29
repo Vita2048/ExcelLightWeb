@@ -2686,6 +2686,154 @@ button.cell-style-tile {
 }
 .pivot-style-options-grid label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
 .pivot-options-dialog { width: min(580px, calc(100vw - 24px)); }
+.calc-field-dialog { width: min(470px, calc(100vw - 24px)); }
+.calc-field-top {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 92px;
+  gap: 8px 10px;
+  align-items: center;
+  font-size: 13px;
+}
+.el-dialog .calc-field-top label { display: inline; color: var(--text); }
+.calc-field-top input {
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  background: var(--top-field);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  color: var(--text);
+}
+.calc-field-combo {
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+.calc-field-combo input {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+  border-right: none;
+}
+.calc-field-combo-toggle {
+  width: 24px;
+  height: 28px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--top-field);
+  border: 1px solid var(--border);
+  border-left: 1px solid var(--dialog-divider);
+  border-radius: 0 3px 3px 0;
+  color: var(--text);
+  font-size: 11px;
+  padding: 0;
+}
+.calc-field-combo-toggle:hover { background: var(--raised); }
+.calc-field-dropdown {
+  position: absolute;
+  top: calc(100% + 1px);
+  left: 0;
+  right: 0;
+  z-index: 20;
+  max-height: 160px;
+  overflow-y: auto;
+  background: var(--top-field);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  padding: 2px;
+}
+.calc-field-dropdown button {
+  text-align: left;
+  padding: 5px 8px;
+  background: transparent;
+  border: none;
+  border-radius: 2px;
+  color: var(--text);
+  font-size: 13px;
+}
+.calc-field-dropdown button:hover,
+.calc-field-dropdown button[aria-selected='true'] {
+  background: var(--accent);
+  color: var(--text);
+}
+.calc-field-dropdown-empty {
+  padding: 6px 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.calc-field-side-btn {
+  width: 92px;
+  height: 28px;
+  padding: 0 10px;
+  background: var(--top-field);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  color: var(--text);
+  font-size: 13px;
+}
+.calc-field-side-btn:hover:not(:disabled) { background: var(--raised); }
+.calc-field-divider {
+  border: none;
+  border-top: 1px solid var(--dialog-divider);
+  margin: 14px 0 12px;
+}
+.calc-field-fields-section {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+.calc-field-fields-col {
+  width: 58%;
+  min-width: 220px;
+  display: grid;
+  gap: 8px;
+}
+.calc-field-listbox {
+  width: 100%;
+  background: var(--top-field);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  color: var(--text);
+  padding: 2px;
+  font-size: 13px;
+}
+.calc-field-insert-row {
+  display: flex;
+  justify-content: flex-end;
+}
+.calc-field-insert-row button {
+  min-width: 96px;
+  height: 28px;
+  padding: 0 12px;
+  background: var(--top-field);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  color: var(--text);
+  font-size: 13px;
+}
+.calc-field-insert-row button:hover:not(:disabled) { background: var(--raised); }
+@media (forced-colors: active) {
+  .calc-field-top input,
+  .calc-field-combo-toggle,
+  .calc-field-dropdown,
+  .calc-field-side-btn,
+  .calc-field-listbox,
+  .calc-field-insert-row button {
+    background: Canvas;
+    color: CanvasText;
+    border-color: CanvasText;
+  }
+  .calc-field-dropdown button:hover,
+  .calc-field-dropdown button[aria-selected='true'] {
+    background: Highlight;
+    color: HighlightText;
+  }
+}
 .pivot-options-header { display: grid; gap: 6px; padding: 0 16px 10px; }
 .pivot-options-tabpanel { display: grid; }
 .pivot-options-panel { grid-area: 1 / 1; display: grid; gap: 10px; align-content: start; }

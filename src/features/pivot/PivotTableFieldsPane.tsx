@@ -284,7 +284,8 @@ export function PivotTableFieldsPane({
       const filtered = removeFieldFromAll({ ...current, [from]: sourceArr } as StagedLayout, sourceEntry.fieldName);
       const targetArr = [...filtered[to]];
       const destIdx = clampIndex(insertAt ?? targetArr.length, targetArr.length);
-      targetArr.splice(destIdx, 0, sourceEntry);
+      const entryToInsert = from === 'filters' ? { fieldName: sourceEntry.fieldName } : sourceEntry;
+      targetArr.splice(destIdx, 0, entryToInsert);
       commitLayout({ ...filtered, [to]: targetArr } as StagedLayout);
       return;
     }

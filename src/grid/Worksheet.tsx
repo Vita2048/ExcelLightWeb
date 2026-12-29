@@ -897,7 +897,6 @@ export function Worksheet(props: WorksheetProps) {
     emitHorizontalScrollMetrics(node);
     if (node.scrollLeft === lastScroll.current.left && node.scrollTop === lastScroll.current.top) return;
     lastScroll.current = { left: node.scrollLeft, top: node.scrollTop };
-    emitHorizontalScrollMetrics(node);
     const origin = scrollOrigin(node);
     const next = { x: origin.x, y: origin.y, width: node.clientWidth, height: node.clientHeight };
     const scene = paintSceneRef.current;
@@ -1862,6 +1861,10 @@ export function Worksheet(props: WorksheetProps) {
     sheet.dataValidations?.length ||
     sheet.filter ||
     props.tables?.length ||
+    props.pivotOverlays?.some(o => o.toggles.length > 0 || o.filters.length > 0) ||
+    props.slicers?.length ||
+    sheet.rows.some(r => (r.outlineLevel ?? 0) > 0) ||
+    sheet.columns.some(c => (c.outlineLevel ?? 0) > 0) ||
     props.auditArrows?.length ||
     pageBreakPreviewState ||
     errorIndicatorCells?.size
@@ -1870,6 +1873,13 @@ export function Worksheet(props: WorksheetProps) {
   latestViewportRef.current = { view, rows: rowTracks, columns: columnTracks };
 
   useLayoutEffect(() => {
+    const node = scroll.current;
+    const liveView = node
+      ? (() => {
+        const origin = scrollOrigin(node);
+        return { x: origin.x, y: origin.y, width: node.clientWidth, height: node.clientHeight };
+      })()
+      : view;
     const last = lastPaintedRef.current;
     const sameSel = !!last && (last.selection === selection || (
       last.selection.kind === selection.kind &&
@@ -1877,20 +1887,25 @@ export function Worksheet(props: WorksheetProps) {
       last.selection.end.row === selection.end.row && last.selection.end.column === selection.end.column &&
       last.selection.additional.length === 0 && selection.additional.length === 0
     ));
-    if (last && last.scene === paintSceneArgs && sameSel && last.view.x === view.x && last.view.y === view.y &&
-        last.view.width === view.width && last.view.height === view.height) {
+    if (last && last.scene === paintSceneArgs && sameSel && last.view.x === liveView.x && last.view.y === liveView.y &&
+        last.view.width === liveView.width && last.view.height === liveView.height) {
       return;
     }
-    lastPaintedRef.current = null;
+    const viewDiffers = liveView.x !== view.x || liveView.y !== view.y ||
+      liveView.width !== view.width || liveView.height !== view.height;
+    const paintRows = viewDiffers ? rows.projected(liveView.y, liveView.height - top) : rowTracks;
+    const paintCols = viewDiffers ? columns.projected(liveView.x, liveView.width - left) : columnTracks;
     drawWorksheet(canvas.current!, {
       ...paintSceneArgs,
       selection,
       areas,
-      view,
-      rows: rowTracks,
-      columns: columnTracks,
+      view: liveView,
+      rows: paintRows,
+      columns: paintCols,
       copyDashOffset: copyDashOffsetRef.current,
     });
+    latestViewportRef.current = { view: liveView, rows: paintRows, columns: paintCols };
+    lastPaintedRef.current = { scene: paintSceneArgs, selection, view: liveView };
   }, [paintSceneArgs, selection, areas, view, rowTracks, columnTracks]);
 
   const hasMarquee = Boolean(props.copyArea) || Boolean(props.marqueeAreas && props.marqueeAreas.length > 0);

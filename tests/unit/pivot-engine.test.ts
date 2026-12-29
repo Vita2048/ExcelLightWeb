@@ -294,7 +294,7 @@ describe('pivot engine', () => {
     expect(allDrill?.records).toHaveLength(6);
   });
 
-  it('inherits source column number formats for numeric aggregations and preserves explicit overrides', () => {
+  it('defaults numeric value fields to General matching Excel and preserves explicit overrides', () => {
     const base = sampleWorkbook();
     const sheet = base.sheets[0]!;
     const formatted: WorkbookDocument = {
@@ -313,10 +313,10 @@ describe('pivot engine', () => {
     });
     const sumRes = evaluatePivotTable(formatted, sumPivot);
     const dataCell = sumRes.cells.find(c => c.role === 'data');
-    expect(dataCell?.style?.numberFormat).toBe('$#,##0.00');
-    expect(sumRes.cells.find(c => c.role === 'grandTotal' && c.content.kind === 'number')?.style?.numberFormat).toBe('$#,##0.00');
+    expect(dataCell?.style?.numberFormat).toBeUndefined();
+    expect(sumRes.cells.find(c => c.role === 'grandTotal' && c.content.kind === 'number')?.style?.numberFormat).toBeUndefined();
 
-    // Count aggregations do not inherit currency formatting from source numeric column.
+    // Count aggregations also remain unformatted (General).
     const countPivot = makePivot(formatted, {
       columns: [],
       rows: [{ fieldName: 'Region' }],
@@ -324,7 +324,15 @@ describe('pivot engine', () => {
     });
     expect(evaluatePivotTable(formatted, countPivot).cells.find(c => c.role === 'data')?.style?.numberFormat).toBeUndefined();
 
-    // Explicit value field format overrides source format, including explicit 'General'.
+    // Show Values As percent modes still default to 0.00%.
+    const pctPivot = makePivot(formatted, {
+      columns: [],
+      rows: [{ fieldName: 'Region' }],
+      values: [{ id: 'v1', fieldName: 'Amount', aggregation: 'sum', showValuesAs: 'percentOfGrandTotal' }],
+    });
+    expect(evaluatePivotTable(formatted, pctPivot).cells.find(c => c.role === 'data')?.style?.numberFormat).toBe('0.00%');
+
+    // Explicit value field format applies directly, and explicit 'General' clears formatting.
     const overridePivot = makePivot(formatted, {
       columns: [],
       rows: [{ fieldName: 'Region' }],
@@ -340,6 +348,14 @@ describe('pivot engine', () => {
     expect(evaluatePivotTable(formatted, generalOverride).cells.find(c => c.role === 'data')?.style?.numberFormat).toBeUndefined();
 
     // Numeric axis fields inherit source format or apply explicit PivotAxisField.numberFormat without breaking canonical filtering.
+    const axisInherited = evaluatePivotTable(formatted, makePivot(formatted, {
+      columns: [],
+      rows: [{ fieldName: 'Amount' }],
+      values: [{ id: 'v1', fieldName: 'Amount', aggregation: 'count' }],
+    }));
+    const inheritedLabels = axisInherited.cells.filter(c => c.role === 'rowLabel').map(c => c.content.kind === 'text' ? c.content.value : '');
+    expect(inheritedLabels).toContain('$100.00');
+
     const axisFormatted = evaluatePivotTable(formatted, makePivot(formatted, {
       columns: [],
       rows: [{ fieldName: 'Amount', numberFormat: '$#,##0.00', hiddenItems: ['200'] }],
@@ -1271,5 +1287,125 @@ describe('pivot engine', () => {
     }));
     const grandTotal = res.cells.find(c => c.role === 'grandTotal' && c.content.kind === 'number');
     expect(grandTotal?.content).toEqual({ kind: 'number', value: 150 });
+  });
+
+  it('renders Excel-style multi-row column headers when Columns has fields and multiple Values', () => {
+    let n = 0;
+    const base = newWorkbook(() => `mv-${++n}`);
+    const sheet = base.sheets[0]!;
+    const rows: (readonly (string | number)[])[] = [
+      ['Region', 'Category', 'Revenue', 'Discount'],
+      ['Czechia', 'Compute', 100, 10],
+      ['France', 'Compute', 200, 20],
+    ];
+    const cells = rows.flatMap((row, r) => row.map((val, c) => ({
+      id: `mvc-${r}-${c}`,
+      row: r + 1,
+      column: c + 1,
+      content: typeof val === 'number'
+        ? { kind: 'number' as const, value: val }
+        : { kind: 'text' as const, value: val },
+    })));
+    const doc: WorkbookDocument = { ...base, sheets: [{ ...sheet, cells }] };
+    const pivot = makePivot(doc, {
+      source: { kind: 'range', area: { sheetId: sheet.id, row: 1, column: 1, rows: 3, columns: 4 } },
+      rows: [{ fieldName: 'Category' }],
+      columns: [{ fieldName: 'Region' }],
+      calculatedFields: [{ name: 'NotDiscounted', formula: 'Revenue + Discount' }],
+      values: [
+        { id: 'v-rev', fieldName: 'Revenue', aggregation: 'sum' },
+        { id: 'v-nd', fieldName: 'NotDiscounted', aggregation: 'sum' },
+      ],
+    });
+    const res = evaluatePivotTable(doc, pivot);
+    const textAt = (r: number, c: number) => {
+      const cell = res.cells.find(item => item.rowOffset === r && item.colOffset === c);
+      return cell?.content.kind === 'text' ? cell.content.value : '';
+    };
+    // Row 0: Column Labels banner; Col A filled blank header
+    expect(textAt(0, 1)).toBe('Column Labels');
+    expect(res.cells.find(item => item.rowOffset === 0 && item.colOffset === 0)?.role).toBe('header');
+    // Row 1: Region items + Total Sum of ... headers
+    expect([1, 2, 3, 4, 5, 6].map(c => textAt(1, c))).toEqual([
+      'Czechia', '', 'France', '', 'Total Sum of Revenue', 'Total Sum of NotDiscounted',
+    ]);
+    // Row 2: Row Labels + value field headers under each region
+    expect([0, 1, 2, 3, 4, 5, 6].map(c => textAt(2, c))).toEqual([
+      'Row Labels',
+      'Sum of Revenue', 'Sum of NotDiscounted',
+      'Sum of Revenue', 'Sum of NotDiscounted',
+      '', '',
+    ]);
+    // Verify overlays, active field resolution, and GETPIVOTDATA compatibility
+    const pivotWithExtent: PivotTableDocument = {
+      ...pivot,
+      extent: { row: pivot.target.row, column: pivot.target.column, rows: res.rows, columns: res.columns },
+    };
+    const docWithPivot: WorkbookDocument = { ...doc, pivots: [pivotWithExtent] };
+    const overlays = computePivotOverlays(docWithPivot, sheet.id);
+    expect(overlays[0]?.filters.some(f => f.kind === 'colLabel' && f.row === pivot.target.row)).toBe(true);
+    expect(overlays[0]?.filters.some(f => f.kind === 'rowLabel' && f.row === pivot.target.row + 2)).toBe(true);
+    expect(resolveActivePivotField(docWithPivot, pivotWithExtent, {
+      sheetId: sheet.id, row: pivot.target.row + 2, column: pivot.target.column + 2,
+    })?.displayName).toBe('Sum of NotDiscounted');
+    expect(queryPivotData(docWithPivot, pivotWithExtent, 'Sum of NotDiscounted', [['Category', 'Compute'], ['Region', 'France']])).toBe(220);
+
+    // mergeLabels merges Region header across its two value columns
+    const mergedRes = evaluatePivotTable(doc, { ...pivot, mergeLabels: true });
+    expect(mergedRes.merges).toContainEqual({ rowOffset: 1, colOffset: 1, rows: 1, columns: 2 });
+    expect(mergedRes.merges).toContainEqual({ rowOffset: 1, colOffset: 3, rows: 1, columns: 2 });
+
+    // valuesPosition: 0 (Σ Values outer, Region inner)
+    const outerRes = evaluatePivotTable(doc, { ...pivot, valuesPosition: 0 });
+    const outerText = (r: number, c: number) => {
+      const cell = outerRes.cells.find(item => item.rowOffset === r && item.colOffset === c);
+      return cell?.content.kind === 'text' ? cell.content.value : '';
+    };
+    expect([1, 2, 3, 4, 5, 6].map(c => outerText(1, c))).toEqual([
+      'Sum of Revenue', '', 'Sum of NotDiscounted', '', 'Total Sum of Revenue', 'Total Sum of NotDiscounted',
+    ]);
+    expect([0, 1, 2, 3, 4, 5, 6].map(c => outerText(2, c))).toEqual([
+      'Row Labels', 'Czechia', 'France', 'Czechia', 'France', '', '',
+    ]);
+  });
+
+  it('renders 3 column label rows below Column Labels for 2 column fields + 2 values', () => {
+    let n = 0;
+    const base = newWorkbook(() => `mv2-${++n}`);
+    const sheet = base.sheets[0]!;
+    const rows: (readonly (string | number)[])[] = [
+      ['Region', 'Year', 'Category', 'Revenue', 'Cost'],
+      ['Czechia', '2025', 'Compute', 100, 60],
+      ['Czechia', '2026', 'Compute', 150, 80],
+    ];
+    const cells = rows.flatMap((row, r) => row.map((val, c) => ({
+      id: `mv2c-${r}-${c}`,
+      row: r + 1,
+      column: c + 1,
+      content: typeof val === 'number'
+        ? { kind: 'number' as const, value: val }
+        : { kind: 'text' as const, value: val },
+    })));
+    const doc: WorkbookDocument = { ...base, sheets: [{ ...sheet, cells }] };
+    const pivot = makePivot(doc, {
+      source: { kind: 'range', area: { sheetId: sheet.id, row: 1, column: 1, rows: 3, columns: 5 } },
+      rows: [{ fieldName: 'Category' }],
+      columns: [{ fieldName: 'Region' }, { fieldName: 'Year' }],
+      values: [
+        { id: 'v-rev', fieldName: 'Revenue', aggregation: 'sum' },
+        { id: 'v-cost', fieldName: 'Cost', aggregation: 'sum' },
+      ],
+    });
+    const res = evaluatePivotTable(doc, pivot);
+    const textAt = (r: number, c: number) => {
+      const cell = res.cells.find(item => item.rowOffset === r && item.colOffset === c);
+      return cell?.content.kind === 'text' ? cell.content.value : '';
+    };
+    expect(textAt(0, 1)).toBe('Column Labels');
+    expect(textAt(1, 1)).toBe('Czechia');
+    expect(textAt(2, 1)).toBe('2025');
+    expect(textAt(3, 0)).toBe('Row Labels');
+    expect(textAt(3, 1)).toBe('Sum of Revenue');
+    expect(textAt(3, 2)).toBe('Sum of Cost');
   });
 });

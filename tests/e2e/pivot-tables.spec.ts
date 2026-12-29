@@ -213,7 +213,7 @@ test('supports expand/collapse, in-sheet report/label filter & sort dropdowns, a
   await expect(page.getByRole('button', { name: 'Sheet1' })).toHaveAttribute('aria-current', 'true');
 });
 
-test('keeps chip menus unclipped, persists column filter switches, and inherits source number formats', async ({ page }) => {
+test('keeps chip menus unclipped, persists column filter switches, and defaults value fields to General', async ({ page }) => {
   await page.goto(path);
   await seedSalesData(page);
 
@@ -256,8 +256,8 @@ test('keeps chip menus unclipped, persists column filter switches, and inherits 
   await page.keyboard.press('Escape');
   await expect(productMenu).toBeHidden();
 
-  // PivotTable values automatically inherit the source Currency format.
-  await expect(page.getByRole('gridcell', { name: 'H5, $500.00' })).toBeAttached();
+  // Matching Excel, PivotTable value fields default to General instead of inheriting source Currency format.
+  await expect(page.getByRole('gridcell', { name: 'H5, 500' })).toBeAttached();
 
   // Open Row Labels filter, then immediately switch to Column Labels filter and hide South.
   await page.getByRole('button', { name: 'Pivot filter Row Labels' }).click();
@@ -268,9 +268,9 @@ test('keeps chip menus unclipped, persists column filter switches, and inherits 
   await colMenu.getByRole('checkbox', { name: 'South' }).uncheck();
   await colMenu.getByRole('button', { name: 'OK' }).click();
 
-  // South column is removed and Grand Total reflects only North ($250.00).
+  // South column is removed and Grand Total reflects only North (250).
   await expect(page.getByRole('gridcell', { name: 'G2, Grand Total' })).toBeAttached();
-  await expect(page.getByRole('gridcell', { name: 'G5, $250.00' })).toBeAttached();
+  await expect(page.getByRole('gridcell', { name: 'G5, 250' })).toBeAttached();
 
   // Reopening Column Labels filter remembers that South is unchecked and North is checked.
   await page.getByRole('button', { name: 'Pivot filter Column Labels' }).click();
@@ -672,4 +672,153 @@ test('opens Excel-style PivotTable context menu with submenus, options, and fiel
   await page.keyboard.press('Escape');
   await expect(menu).toBeHidden();
   await expect(grid).toBeFocused();
+});
+
+test('clears report filters when moving a field out of Filters to Rows', async ({ page }) => {
+  await page.goto(path);
+  await seedSalesData(page);
+  await go(page, 'A1');
+
+  const createDialog = await openCreatePivotDialog(page);
+  await createDialog.getByRole('radio', { name: 'Existing Worksheet' }).check();
+  await createDialog.getByLabel('Location:').fill("='Sheet1'!$E$1");
+  await createDialog.getByRole('button', { name: 'OK' }).click();
+
+  const pane = page.getByRole('complementary', { name: 'PivotTable Fields' });
+  await expect(pane).toBeVisible();
+
+  await pane.getByRole('checkbox', { name: 'Region' }).check();
+  await pane.getByRole('checkbox', { name: 'Product' }).check();
+  await pane.getByRole('checkbox', { name: 'Sales' }).check();
+
+  // Move Region to Report Filter
+  await pane.getByRole('button', { name: 'Region options' }).click();
+  await pane.getByRole('menuitem', { name: 'Move to Report Filter' }).click();
+  await expect(page.getByRole('gridcell', { name: 'E1, Region' })).toBeAttached();
+  await expect(page.getByRole('gridcell', { name: 'F1, (All)' })).toBeAttached();
+
+  // Filter Region to North
+  await page.getByRole('button', { name: 'Pivot filter Region' }).click();
+  const filterDialog = page.getByRole('dialog', { name: 'Filter Region' });
+  await expect(filterDialog).toBeVisible();
+  await filterDialog.getByRole('option', { name: 'North' }).click();
+  await filterDialog.getByRole('button', { name: 'OK' }).click();
+  await expect(page.getByRole('gridcell', { name: 'F1, North' })).toBeAttached();
+  await expect(page.getByRole('gridcell', { name: 'F6, 250' })).toBeAttached();
+
+  // Move Region from Filters back to Row Labels — filter must be cleared (Grand Total back to 500)
+  await pane.getByRole('button', { name: 'Region options' }).click();
+  await pane.getByRole('menuitem', { name: 'Move to Row Labels' }).click();
+  await expect(page.getByRole('gridcell', { name: 'E1, Row Labels' })).toBeAttached();
+  await expect(page.getByRole('gridcell', { name: 'F8, 500' })).toBeAttached();
+  await expect(page.getByRole('button', { name: 'Pivot filter Row Labels' })).not.toHaveClass(/active|filtered/u);
+});
+
+test('supports Excel-style Insert Calculated Field dialog with Add/Modify/Delete and Name dropdown', async ({ page }) => {
+  await page.goto(path);
+  await seedSalesData(page);
+  await go(page, 'A1');
+
+  const createDialog = await openCreatePivotDialog(page);
+  await createDialog.getByRole('radio', { name: 'Existing Worksheet' }).check();
+  await createDialog.getByLabel('Location:').fill("='Sheet1'!$E$1");
+  await createDialog.getByRole('button', { name: 'OK' }).click();
+
+  const pane = page.getByRole('complementary', { name: 'PivotTable Fields' });
+  await pane.getByRole('checkbox', { name: 'Region' }).check();
+  await pane.getByRole('checkbox', { name: 'Sales' }).check();
+
+  // Open Insert Calculated Field via PivotTable Analyze -> Fields, Items, & Sets -> Calculated Field...
+  await page.getByRole('tab', { name: 'PivotTable Analyze', exact: true }).click();
+  await page.getByRole('button', { name: 'Fields, Items, & Sets' }).click();
+  await page.getByRole('menuitem', { name: 'Calculated Field...' }).click();
+
+  const dialog = page.getByRole('dialog', { name: 'Insert Calculated Field' });
+  await expect(dialog).toBeVisible();
+  const nameInput = dialog.getByLabel('Name:');
+  const formulaInput = dialog.getByLabel('Formula:');
+  const fieldsList = dialog.getByRole('listbox', { name: 'Fields' });
+
+  await expect(nameInput).toHaveValue('Field1');
+  await expect(formulaInput).toHaveValue('= 0');
+  await expect(dialog.getByRole('button', { name: 'Add', exact: true })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Delete', exact: true })).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible();
+
+  // Insert Sales via Insert Field button, then append *2
+  await fieldsList.selectOption('Sales');
+  await dialog.getByRole('button', { name: 'Insert Field' }).click();
+  await expect(formulaInput).toHaveValue('=Sales');
+  await formulaInput.fill('=Sales*2');
+  await nameInput.fill('DoubleSales');
+
+  // Add keeps dialog open, resets Name/Formula to next default, and switches Cancel -> Close
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(dialog).toBeVisible();
+  await expect(nameInput).toHaveValue('Field1');
+  await expect(formulaInput).toHaveValue('= 0');
+  await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeVisible();
+
+  // Select DoubleSales from the Name combobox dropdown -> Add becomes Modify and Delete enables
+  await dialog.getByRole('button', { name: 'Select existing calculated field' }).click();
+  await dialog.getByRole('listbox', { name: 'Calculated fields' }).getByRole('option', { name: 'DoubleSales' }).click();
+  await expect(nameInput).toHaveValue('DoubleSales');
+  await expect(formulaInput).toHaveValue('=Sales*2');
+  await expect(dialog.getByRole('button', { name: 'Modify', exact: true })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Delete', exact: true })).toBeEnabled();
+
+  // Confirm with OK closes dialog and PivotTable renders the calculated field
+  await dialog.getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('gridcell', { name: 'G1, Sum of DoubleSales' })).toBeAttached();
+  await expect(page.getByRole('gridcell', { name: 'G4, 1000' })).toBeAttached();
+});
+
+test('keeps PivotTable filter overlays synced on vertical and horizontal scroll', async ({ page }) => {
+  await page.goto(path);
+  await seedSalesData(page);
+  await go(page, 'A1');
+
+  const createDialog = await openCreatePivotDialog(page);
+  await createDialog.getByRole('radio', { name: 'Existing Worksheet' }).check();
+  await createDialog.getByLabel('Location:').fill("='Sheet1'!$E$5");
+  await createDialog.getByRole('button', { name: 'OK' }).click();
+
+  const pane = page.getByRole('complementary', { name: 'PivotTable Fields' });
+  await pane.getByRole('checkbox', { name: 'Region' }).check();
+  await pane.getByRole('checkbox', { name: 'Product' }).check();
+  await pane.getByRole('checkbox', { name: 'Sales' }).check();
+  await pane.getByRole('button', { name: 'Region options' }).click();
+  await pane.getByRole('menuitem', { name: 'Move to Report Filter' }).click();
+  await expect(page.getByRole('gridcell', { name: 'E5, Region' })).toBeAttached();
+
+  const filterBtn = page.getByRole('button', { name: 'Pivot filter Region' });
+  await expect(filterBtn).toBeVisible();
+  const initialBox = (await filterBtn.boundingBox())!;
+
+  // Vertically scroll down 10px — filter button must move within 2 animation frames (not wait 120ms).
+  await page.evaluate(async () => {
+    const scroller = document.querySelector('.worksheet-scroll')!;
+    scroller.scrollTop = 10;
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  });
+  const afterVertical = (await filterBtn.boundingBox())!;
+  expect(afterVertical.y).toBeLessThan(initialBox.y - 4);
+
+  // Horizontally drag the custom scrollbar thumb — filter button must move left smoothly.
+  await page.evaluate(async () => {
+    const scroller = document.querySelector('.worksheet-scroll')!;
+    scroller.scrollTop = 0;
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  });
+  const beforeH = (await filterBtn.boundingBox())!;
+  const thumb = page.locator('.h-scrollbar-thumb');
+  const thumbBox = (await thumb.boundingBox())!;
+  await page.mouse.move(thumbBox.x + thumbBox.width / 2, thumbBox.y + thumbBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(thumbBox.x + thumbBox.width / 2 + 40, thumbBox.y + thumbBox.height / 2, { steps: 4 });
+  await page.mouse.up();
+  await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const afterH = (await filterBtn.boundingBox())!;
+  expect(afterH.x).toBeLessThan(beforeH.x);
 });

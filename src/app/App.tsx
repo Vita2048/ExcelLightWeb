@@ -416,7 +416,7 @@ import { formulaHighlightPalette, formulaReferenceHighlights, type FormulaRefere
 import { formatArgumentReference, initialFunctionArguments, recordRecentFunction, sanitizeRecentFunctions, type InsertFunctionFilter } from '../features/formulas/function-library';
 import { useWorksheetEditing, type AfterEditKey, type EditAction, type EditSurface, type ValidationViolationHandlers } from '../features/editing/useWorksheetEditing';
 import { Worksheet, type HorizontalScrollMetrics, type WorksheetHandle } from '../grid/Worksheet';
-import { HorizontalScrollbar } from '../features/shell/HorizontalScrollbar';
+import { HorizontalScrollbar, type HorizontalScrollbarHandle } from '../features/shell/HorizontalScrollbar';
 import type { WorksheetFigure } from '../grid/Worksheet';
 import { PythonPanel } from '../features/python/PythonPanel';
 import { pythonAnchorAt, type PythonAnchorTarget } from '../features/python/python-editor-model';
@@ -737,9 +737,18 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const worksheet = useRef<WorksheetHandle>(null);
   const root = useRef<HTMLDivElement>(null);
   const requestedFocus = useRef(false);
-  const [hScrollMetrics, setHScrollMetrics] = useState<HorizontalScrollMetrics>({
-    scrollLeft: 0, maxScrollLeft: 0, clientWidth: 1, scrollWidth: 1,
-  });
+  const hScrollbarRef = useRef<HorizontalScrollbarHandle | null>(null);
+  const latestHScrollMetricsRef = useRef<HorizontalScrollMetrics | null>(null);
+  const handleHorizontalScrollChange = useCallback((metrics: HorizontalScrollMetrics) => {
+    latestHScrollMetricsRef.current = metrics;
+    hScrollbarRef.current?.updateMetrics(metrics);
+  }, []);
+  const attachHScrollbarRef = useCallback((instance: HorizontalScrollbarHandle | null) => {
+    hScrollbarRef.current = instance;
+    if (instance && latestHScrollMetricsRef.current) {
+      instance.updateMetrics(latestHScrollMetricsRef.current);
+    }
+  }, []);
   const [tabPaneRatio, setTabPaneRatio] = useState<number | null>(null);
   const [sheetTabsOverflow, setSheetTabsOverflow] = useState(false);
   const [splitterMenu, setSplitterMenu] = useState<{ readonly x: number; readonly y: number } | null>(null);
@@ -9369,7 +9378,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
               requestedFocus.current = false;
             }
           }} sheet={sheet} selection={selection} onSelection={setSelection} onAdjacentSheet={chooseAdjacent}
-            onHorizontalScrollChange={setHScrollMetrics}
+            onHorizontalScrollChange={handleHorizontalScrollChange}
             workbookView={view.workbookView}
             workbookTheme={session.active.theme}
             customTableStyles={session.active.customTableStyles}
@@ -10032,7 +10041,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             }}
           >⋮</div>
           <HorizontalScrollbar
-            metrics={hScrollMetrics}
+            ref={attachHScrollbarRef}
             onScrollTo={x => worksheet.current?.scrollHorizontalTo(x)}
             onScrollBy={dx => worksheet.current?.scrollHorizontalBy(dx)}
             onDragChange={dragging => worksheet.current?.setHorizontalScrollDragging(dragging)}
@@ -11255,30 +11264,39 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         <CalculatedFieldDialog
           pivot={activePivot}
           sourceFields={extractPivotRecords(snapshot.document, activePivot.source).fields}
-          onSave={(field, previousName) => {
+          onSave={(field, previousName, keepOpen) => {
             const existing = activePivot.calculatedFields ?? [];
             const nextCalcFields = previousName
               ? existing.map(cf => cf.name === previousName ? field : cf)
               : [...existing, field];
+            const hasValue = previousName
+              ? activePivot.values.some(v => v.fieldName.toLowerCase() === previousName.toLowerCase())
+              : activePivot.values.some(v => v.fieldName.toLowerCase() === field.name.toLowerCase());
             const nextValues = previousName
-              ? activePivot.values.map(v => v.fieldName === previousName ? { ...v, fieldName: field.name } : v)
-              : [...activePivot.values, { id: makeId(), fieldName: field.name, aggregation: 'sum' as const }];
+              ? activePivot.values.map(v => v.fieldName.toLowerCase() === previousName.toLowerCase() ? { ...v, fieldName: field.name } : v)
+              : hasValue
+                ? activePivot.values
+                : [...activePivot.values, { id: makeId(), fieldName: field.name, aggregation: 'sum' as const }];
             handleUpdatePivotLayout(activePivot.id, {
               calculatedFields: nextCalcFields,
               values: nextValues,
             });
-            setCalculatedFieldDialogOpen(false);
-            scheduleFocusGrid();
+            if (!keepOpen) {
+              setCalculatedFieldDialogOpen(false);
+              scheduleFocusGrid();
+            }
           }}
-          onDelete={delName => {
+          onDelete={(delName, keepOpen) => {
             const nextCalcFields = (activePivot.calculatedFields ?? []).filter(cf => cf.name !== delName);
             const nextValues = activePivot.values.filter(v => v.fieldName.toLowerCase() !== delName.toLowerCase());
             handleUpdatePivotLayout(activePivot.id, {
               ...(nextCalcFields.length > 0 ? { calculatedFields: nextCalcFields } : { calculatedFields: [] }),
               values: nextValues,
             });
-            setCalculatedFieldDialogOpen(false);
-            scheduleFocusGrid();
+            if (!keepOpen) {
+              setCalculatedFieldDialogOpen(false);
+              scheduleFocusGrid();
+            }
           }}
           onCancel={() => { setCalculatedFieldDialogOpen(false); scheduleFocusGrid(); }}
         />

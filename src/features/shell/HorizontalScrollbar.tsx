@@ -1,16 +1,31 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useImperativeHandle, useRef, type Ref } from 'react';
 import type { HorizontalScrollMetrics } from '../../grid/Worksheet';
 
+export interface HorizontalScrollbarHandle {
+  updateMetrics(metrics: HorizontalScrollMetrics): void;
+}
+
 interface HorizontalScrollbarProps {
-  readonly metrics: HorizontalScrollMetrics;
+  readonly ref?: Ref<HorizontalScrollbarHandle>;
   readonly onScrollTo: (scrollLeft: number) => void;
   readonly onScrollBy: (deltaPx: number) => void;
   readonly onDragChange?: (dragging: boolean) => void;
 }
 
-export function HorizontalScrollbar({ metrics, onScrollTo, onScrollBy, onDragChange }: HorizontalScrollbarProps) {
+const defaultMetrics: HorizontalScrollMetrics = {
+  scrollLeft: 0,
+  maxScrollLeft: 0,
+  clientWidth: 1,
+  scrollWidth: 1,
+};
+
+export function HorizontalScrollbar({ ref, onScrollTo, onScrollBy, onDragChange }: HorizontalScrollbarProps) {
   const trackRef = useRef<HTMLDivElement>(null);
-  const [trackWidth, setTrackWidth] = useState(0);
+  const thumbRef = useRef<HTMLDivElement>(null);
+  const leftBtnRef = useRef<HTMLButtonElement>(null);
+  const metricsRef = useRef<HorizontalScrollMetrics>(defaultMetrics);
+  const trackWidthRef = useRef(0);
+  const lastSentScrollLeftRef = useRef<number | null>(null);
   const holdTimerRef = useRef<number>(0);
   const holdIntervalRef = useRef<number>(0);
   const dragRef = useRef<{
@@ -21,10 +36,51 @@ export function HorizontalScrollbar({ metrics, onScrollTo, onScrollBy, onDragCha
     readonly maxScrollLeft: number;
   } | null>(null);
 
+  const computeLayout = () => {
+    const metrics = metricsRef.current;
+    const trackWidth = trackWidthRef.current;
+    const safeScrollWidth = Math.max(metrics.scrollWidth, metrics.clientWidth, 1);
+    const maxScrollLeft = Math.max(0, metrics.maxScrollLeft);
+    const scrollLeft = Math.min(maxScrollLeft, Math.max(0, metrics.scrollLeft));
+    const thumbRatio = Math.min(1, metrics.clientWidth / safeScrollWidth);
+    const thumbWidth = trackWidth > 0 ? Math.min(trackWidth, Math.max(28, Math.round(trackWidth * thumbRatio))) : 28;
+    const maxThumbLeft = Math.max(0, trackWidth - thumbWidth);
+    const thumbLeft = maxScrollLeft > 0 ? Math.round((scrollLeft / maxScrollLeft) * maxThumbLeft) : 0;
+    return { maxScrollLeft, scrollLeft, thumbWidth, maxThumbLeft, thumbLeft };
+  };
+
+  const applyThumbDOM = () => {
+    const { maxScrollLeft, scrollLeft, thumbWidth, thumbLeft } = computeLayout();
+    const thumb = thumbRef.current;
+    if (thumb) {
+      thumb.style.width = `${thumbWidth}px`;
+      thumb.style.transform = `translate3d(${thumbLeft}px, 0, 0)`;
+    }
+    const track = trackRef.current;
+    if (track) {
+      track.setAttribute('aria-valuemax', String(Math.round(maxScrollLeft)));
+      track.setAttribute('aria-valuenow', String(Math.round(scrollLeft)));
+    }
+    const leftBtn = leftBtnRef.current;
+    if (leftBtn) {
+      leftBtn.disabled = scrollLeft <= 0;
+    }
+  };
+
+  useImperativeHandle(ref, () => ({
+    updateMetrics(metrics: HorizontalScrollMetrics) {
+      metricsRef.current = metrics;
+      applyThumbDOM();
+    },
+  }));
+
   useEffect(() => {
     const el = trackRef.current;
     if (!el) return;
-    const measure = () => setTrackWidth(el.clientWidth);
+    const measure = () => {
+      trackWidthRef.current = el.clientWidth;
+      applyThumbDOM();
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(el);
@@ -50,25 +106,18 @@ export function HorizontalScrollbar({ metrics, onScrollTo, onScrollBy, onDragCha
     }, 320);
   };
 
-  const safeScrollWidth = Math.max(metrics.scrollWidth, metrics.clientWidth, 1);
-  const maxScrollLeft = Math.max(0, metrics.maxScrollLeft);
-  const scrollLeft = Math.min(maxScrollLeft, Math.max(0, metrics.scrollLeft));
-  const thumbRatio = Math.min(1, metrics.clientWidth / safeScrollWidth);
-  const thumbWidth = trackWidth > 0 ? Math.min(trackWidth, Math.max(28, Math.round(trackWidth * thumbRatio))) : 28;
-  const maxThumbLeft = Math.max(0, trackWidth - thumbWidth);
-  const thumbLeft = maxScrollLeft > 0 ? Math.round((scrollLeft / maxScrollLeft) * maxThumbLeft) : 0;
-
   return (
     <div className="h-scrollbar" role="group" aria-label="Horizontal scrollbar">
       <button
+        ref={leftBtnRef}
         type="button"
         className="h-scrollbar-btn"
         aria-label="Scroll left"
         tabIndex={-1}
-        disabled={scrollLeft <= 0}
+        disabled
         onMouseDown={event => {
           event.preventDefault();
-          if (scrollLeft > 0) startHold(-96);
+          if (metricsRef.current.scrollLeft > 0) startHold(-96);
         }}
         onPointerUp={stopHold}
         onPointerCancel={stopHold}
@@ -83,26 +132,30 @@ export function HorizontalScrollbar({ metrics, onScrollTo, onScrollBy, onDragCha
         aria-label="Horizontal scroll"
         aria-orientation="horizontal"
         aria-valuemin={0}
-        aria-valuemax={Math.round(maxScrollLeft)}
-        aria-valuenow={Math.round(scrollLeft)}
+        aria-valuemax={0}
+        aria-valuenow={0}
         onMouseDown={event => {
           event.preventDefault();
           if (event.target !== event.currentTarget) return;
           const rect = event.currentTarget.getBoundingClientRect();
           const clickX = event.clientX - rect.left;
-          const pageDelta = Math.max(96, Math.round(metrics.clientWidth * 0.85));
+          const { thumbLeft } = computeLayout();
+          const pageDelta = Math.max(96, Math.round(metricsRef.current.clientWidth * 0.85));
           onScrollBy(clickX < thumbLeft ? -pageDelta : pageDelta);
         }}
       >
         <div
+          ref={thumbRef}
           className="h-scrollbar-thumb"
-          style={{ width: `${thumbWidth}px`, transform: `translateX(${thumbLeft}px)` }}
+          style={{ width: '28px', transform: 'translate3d(0px, 0, 0)' }}
           onPointerDown={event => {
             if (event.button !== 0 || !event.isPrimary) return;
             event.preventDefault();
             event.stopPropagation();
+            const { maxThumbLeft, maxScrollLeft, scrollLeft } = computeLayout();
             if (maxThumbLeft <= 0 || maxScrollLeft <= 0) return;
             event.currentTarget.setPointerCapture(event.pointerId);
+            lastSentScrollLeftRef.current = Math.round(scrollLeft);
             onDragChange?.(true);
             dragRef.current = {
               pointerId: event.pointerId,
@@ -116,13 +169,17 @@ export function HorizontalScrollbar({ metrics, onScrollTo, onScrollBy, onDragCha
             const drag = dragRef.current;
             if (!drag || drag.pointerId !== event.pointerId) return;
             const dx = event.clientX - drag.startX;
-            const nextScrollLeft = drag.startScrollLeft + (dx / drag.maxThumbLeft) * drag.maxScrollLeft;
-            onScrollTo(Math.max(0, Math.min(drag.maxScrollLeft, nextScrollLeft)));
+            const clamped = Math.max(0, Math.min(drag.maxScrollLeft, drag.startScrollLeft + (dx / drag.maxThumbLeft) * drag.maxScrollLeft));
+            const rounded = Math.round(clamped);
+            if (rounded === lastSentScrollLeftRef.current) return;
+            lastSentScrollLeftRef.current = rounded;
+            onScrollTo(clamped);
           }}
           onPointerUp={event => {
             const drag = dragRef.current;
             if (!drag || drag.pointerId !== event.pointerId) return;
             dragRef.current = null;
+            lastSentScrollLeftRef.current = null;
             onDragChange?.(false);
             if (event.currentTarget.hasPointerCapture(event.pointerId)) {
               event.currentTarget.releasePointerCapture(event.pointerId);
@@ -132,6 +189,7 @@ export function HorizontalScrollbar({ metrics, onScrollTo, onScrollBy, onDragCha
             const drag = dragRef.current;
             if (!drag || drag.pointerId !== event.pointerId) return;
             dragRef.current = null;
+            lastSentScrollLeftRef.current = null;
             onDragChange?.(false);
             if (event.currentTarget.hasPointerCapture(event.pointerId)) {
               event.currentTarget.releasePointerCapture(event.pointerId);

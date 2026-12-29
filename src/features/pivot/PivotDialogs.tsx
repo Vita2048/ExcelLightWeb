@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PivotCellSortContext } from '../../calculation/pivot-engine';
 import {
   defaultPivotValueLabel,
@@ -909,6 +909,20 @@ function quoteCalcFieldName(name: string): string {
   return /^[A-Za-z_][A-Za-z0-9_]*$/u.test(name) ? name : `'${name.replace(/'/gu, '\'\'')}'`;
 }
 
+function nextDefaultCalcFieldName(
+  existing: readonly PivotCalculatedField[],
+  sourceFields: readonly string[],
+): string {
+  const used = new Set([
+    ...existing.map(cf => cf.name.toLowerCase()),
+    ...sourceFields.map(f => f.toLowerCase()),
+  ]);
+  for (let i = 1; ; i++) {
+    const candidate = `Field${i}`;
+    if (!used.has(candidate.toLowerCase())) return candidate;
+  }
+}
+
 export function CalculatedFieldDialog({
   pivot,
   sourceFields,
@@ -918,151 +932,257 @@ export function CalculatedFieldDialog({
 }: {
   readonly pivot: PivotTableDocument;
   readonly sourceFields: readonly string[];
-  readonly onSave: (field: PivotCalculatedField, previousName?: string) => void;
-  readonly onDelete: (name: string) => void;
+  readonly onSave: (field: PivotCalculatedField, previousName?: string, keepOpen?: boolean) => void;
+  readonly onDelete: (name: string, keepOpen?: boolean) => void;
   readonly onCancel: () => void;
 }) {
   const nameId = useId();
   const formulaId = useId();
   const fieldsListId = useId();
   const formulaRef = useRef<HTMLInputElement>(null);
+  const comboRef = useRef<HTMLDivElement>(null);
   const existing = pivot.calculatedFields ?? [];
 
-  const [selectedExisting, setSelectedExisting] = useState<string>('');
-  const [name, setName] = useState('');
+  const allFields = useMemo(() => {
+    const seen = new Set(sourceFields.map(f => f.toLowerCase()));
+    const extras = existing.map(cf => cf.name).filter(n => !seen.has(n.toLowerCase()));
+    return extras.length > 0 ? [...sourceFields, ...extras] : sourceFields;
+  }, [sourceFields, existing]);
+
+  const [name, setName] = useState(() => nextDefaultCalcFieldName(existing, sourceFields));
   const [formula, setFormula] = useState('= 0');
-  const [pickedField, setPickedField] = useState(sourceFields[0] ?? '');
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [hasCommitted, setHasCommitted] = useState(false);
+  const [pickedField, setPickedField] = useState(allFields[0] ?? '');
   const [error, setError] = useState('');
 
-  const selectExisting = (targetName: string) => {
-    setSelectedExisting(targetName);
+  const matchedExisting = existing.find(cf => cf.name.toLowerCase() === name.trim().toLowerCase());
+
+  useEffect(() => {
+    if (!dropdownOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (comboRef.current && !comboRef.current.contains(e.target as Node)) {
+        setDropdownOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [dropdownOpen]);
+
+  const selectExisting = (target: PivotCalculatedField) => {
     setError('');
-    const found = existing.find(cf => cf.name === targetName);
-    if (found) {
-      setName(found.name);
-      setFormula(found.formula.startsWith('=') ? found.formula : `=${found.formula}`);
-    } else {
-      setName('');
-      setFormula('= 0');
-    }
+    setName(target.name);
+    setFormula(target.formula.startsWith('=') ? target.formula : `=${target.formula}`);
+    setDropdownOpen(false);
   };
 
   const insertField = (fieldName: string) => {
     if (!fieldName) return;
     const token = quoteCalcFieldName(fieldName);
-    setFormula(current => {
-      const trimmed = current.trim();
-      if (!trimmed || trimmed === '=' || trimmed === '= 0' || trimmed === '=0') {
-        return `=${token}`;
-      }
-      return `${current}${token}`;
+    const input = formulaRef.current;
+    const trimmed = formula.trim();
+    if (!trimmed || trimmed === '=' || trimmed === '= 0' || trimmed === '=0') {
+      const next = `=${token}`;
+      setFormula(next);
+      setError('');
+      requestAnimationFrame(() => {
+        if (!formulaRef.current) return;
+        formulaRef.current.focus();
+        formulaRef.current.setSelectionRange(next.length, next.length);
+      });
+      return;
+    }
+    const start = input?.selectionStart ?? formula.length;
+    const end = input?.selectionEnd ?? formula.length;
+    const next = `${formula.slice(0, start)}${token}${formula.slice(end)}`;
+    const caret = start + token.length;
+    setFormula(next);
+    setError('');
+    requestAnimationFrame(() => {
+      if (!formulaRef.current) return;
+      formulaRef.current.focus();
+      formulaRef.current.setSelectionRange(caret, caret);
     });
-    formulaRef.current?.focus();
   };
 
-  const canDelete = Boolean(selectedExisting && existing.some(cf => cf.name === selectedExisting));
+  const validateAndCommit = (keepOpen: boolean) => {
+    const trimmedName = name.trim();
+    const trimmedFormula = formula.trim().replace(/^=/u, '').trim();
+    if (!trimmedName) {
+      setError('Enter a name for the calculated field.');
+      return;
+    }
+    if (!trimmedFormula) {
+      setError('Enter a formula for the calculated field.');
+      return;
+    }
+    const dupSource = sourceFields.some(f => f.toLowerCase() === trimmedName.toLowerCase());
+    if (dupSource) {
+      setError('Calculated field name cannot match an existing source field.');
+      return;
+    }
+    onSave(
+      { name: trimmedName, formula: trimmedFormula },
+      matchedExisting?.name,
+      keepOpen,
+    );
+    if (keepOpen) {
+      setHasCommitted(true);
+      setError('');
+      if (!matchedExisting) {
+        const nextList = [...existing, { name: trimmedName, formula: trimmedFormula }];
+        setName(nextDefaultCalcFieldName(nextList, sourceFields));
+        setFormula('= 0');
+      }
+    }
+  };
+
+  const handleDelete = () => {
+    if (!matchedExisting) return;
+    const remaining = existing.filter(cf => cf.name !== matchedExisting.name);
+    onDelete(matchedExisting.name, true);
+    setHasCommitted(true);
+    setError('');
+    setName(nextDefaultCalcFieldName(remaining, sourceFields));
+    setFormula('= 0');
+    setDropdownOpen(false);
+  };
+
+  const isUntouchedDefault = !matchedExisting &&
+    /^field\d+$/iu.test(name.trim()) &&
+    (formula.trim() === '= 0' || formula.trim() === '=0' || formula.trim() === '0');
 
   return (
     <ModalDialog
       title="Insert Calculated Field"
       ariaLabel="Insert Calculated Field"
-      className="pivot-options-dialog"
+      className="calc-field-dialog"
       onSubmit={event => {
         event.preventDefault();
-        const trimmedName = name.trim();
-        const trimmedFormula = formula.trim().replace(/^=/u, '').trim();
-        if (!trimmedName) {
-          setError('Enter a name for the calculated field.');
+        if (hasCommitted && isUntouchedDefault) {
+          onCancel();
           return;
         }
-        if (!trimmedFormula) {
-          setError('Enter a formula for the calculated field.');
-          return;
-        }
-        const dupSource = sourceFields.some(f => f.toLowerCase() === trimmedName.toLowerCase());
-        if (dupSource) {
-          setError('Calculated field name cannot match an existing source field.');
-          return;
-        }
-        const dupCalc = existing.some(
-          cf => cf.name.toLowerCase() === trimmedName.toLowerCase() && cf.name !== selectedExisting,
-        );
-        if (dupCalc) {
-          setError('A calculated field with this name already exists.');
-          return;
-        }
-        onSave(
-          { name: trimmedName, formula: trimmedFormula },
-          selectedExisting || undefined,
-        );
+        validateAndCommit(false);
       }}
       onCancel={onCancel}
       footer={
         <DialogActions
-          confirmLabel={canDelete ? 'Modify' : 'OK'}
-          leftSlot={canDelete ? (
-            <button type="button" onClick={() => onDelete(selectedExisting)}>Delete</button>
-          ) : undefined}
+          confirmLabel="OK"
+          cancelLabel={hasCommitted ? 'Close' : 'Cancel'}
           onCancel={onCancel}
         />
       }
     >
-      <fieldset className="pivot-dialog-group">
-        <legend>Definition</legend>
-        {existing.length > 0 && (
-          <div className="pivot-options-row">
-            <label htmlFor={`${nameId}-existing`}>Edit existing:</label>
-            <select
-              id={`${nameId}-existing`}
-              value={selectedExisting}
-              onChange={e => selectExisting(e.currentTarget.value)}
-            >
-              <option value="">(New calculated field)</option>
-              {existing.map(cf => <option key={cf.name} value={cf.name}>{cf.name}</option>)}
-            </select>
-          </div>
-        )}
-        <div className="pivot-options-row">
-          <label htmlFor={nameId}>Name:</label>
+      <div className="calc-field-top">
+        <label htmlFor={nameId}>Name:</label>
+        <div className="calc-field-combo" ref={comboRef}>
           <input
             id={nameId}
             type="text"
             value={name}
-            placeholder="Field1"
-            onChange={e => { setError(''); setName(e.currentTarget.value); }}
+            autoComplete="off"
+            onChange={e => {
+              setError('');
+              setName(e.currentTarget.value);
+            }}
           />
+          <button
+            type="button"
+            className="calc-field-combo-toggle"
+            aria-label="Select existing calculated field"
+            aria-haspopup="listbox"
+            aria-expanded={dropdownOpen}
+            onClick={() => setDropdownOpen(open => !open)}
+          >
+            ▾
+          </button>
+          {dropdownOpen && (
+            <div className="calc-field-dropdown" role="listbox" aria-label="Calculated fields">
+              {existing.length === 0 ? (
+                <div className="calc-field-dropdown-empty">No calculated fields</div>
+              ) : (
+                existing.map(cf => (
+                  <button
+                    key={cf.name}
+                    type="button"
+                    role="option"
+                    aria-selected={matchedExisting?.name === cf.name}
+                    onClick={() => selectExisting(cf)}
+                  >
+                    {cf.name}
+                  </button>
+                ))
+              )}
+            </div>
+          )}
         </div>
-        <div className="pivot-options-row">
-          <label htmlFor={formulaId}>Formula:</label>
-          <input
-            ref={formulaRef}
-            id={formulaId}
-            type="text"
-            value={formula}
-            onChange={e => { setError(''); setFormula(e.currentTarget.value); }}
-          />
-        </div>
-      </fieldset>
+        <button
+          type="button"
+          className="calc-field-side-btn"
+          onClick={() => validateAndCommit(true)}
+        >
+          {matchedExisting ? 'Modify' : 'Add'}
+        </button>
 
-      <fieldset className="pivot-dialog-group">
-        <legend>Fields</legend>
-        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: '8px', alignItems: 'start' }}>
+        <label htmlFor={formulaId}>Formula:</label>
+        <input
+          ref={formulaRef}
+          id={formulaId}
+          type="text"
+          value={formula}
+          onChange={e => {
+            setError('');
+            setFormula(e.currentTarget.value);
+          }}
+        />
+        <button
+          type="button"
+          className="calc-field-side-btn"
+          disabled={!matchedExisting}
+          onClick={handleDelete}
+        >
+          Delete
+        </button>
+      </div>
+
+      <hr className="calc-field-divider" />
+
+      <div className="calc-field-fields-section">
+        <label htmlFor={fieldsListId}>Fields:</label>
+        <div className="calc-field-fields-col">
           <select
             id={fieldsListId}
+            className="calc-field-listbox"
             aria-label="Fields"
-            size={6}
-            style={{ width: '100%', background: 'var(--top-field)', border: '1px solid var(--border)', borderRadius: '3px', color: 'var(--text)', padding: '2px' }}
+            size={8}
             value={pickedField}
             onChange={e => setPickedField(e.currentTarget.value)}
             onDoubleClick={() => insertField(pickedField)}
           >
-            {sourceFields.map(f => <option key={f} value={f}>{f}</option>)}
+            {allFields.map(f => <option key={f} value={f}>{f}</option>)}
           </select>
-          <button type="button" disabled={!pickedField} onClick={() => insertField(pickedField)}>
-            Insert Field
-          </button>
+          <div className="calc-field-insert-row">
+            <button
+              type="button"
+              disabled={!pickedField}
+              onClick={() => insertField(pickedField)}
+            >
+              Insert Field
+            </button>
+          </div>
         </div>
-      </fieldset>
+      </div>
 
       {error && <p className="dialog-error" role="alert">{error}</p>}
     </ModalDialog>

@@ -179,6 +179,15 @@ test.describe('Page Break Preview & Print Preview (Sprint 4.2)', () => {
     await backstage.getByRole('button', { name: 'Previous page' }).click();
     await expect(pageInput).toHaveValue('1');
 
+    // Mouse wheel advances and rewinds pages over the print preview stage
+    const stageBox = await backstage.locator('.file-print-preview-stage').boundingBox();
+    expect(stageBox).not.toBeNull();
+    await page.mouse.move(stageBox!.x + stageBox!.width / 2, stageBox!.y + stageBox!.height / 2);
+    await page.mouse.wheel(0, 120);
+    await expect(pageInput).toHaveValue('2');
+    await page.mouse.wheel(0, -120);
+    await expect(pageInput).toHaveValue('1');
+
     // Toggle Show Margins & Zoom to Page
     const showMargins = backstage.getByRole('button', { name: 'Show Margins' });
     await expect(showMargins).toHaveAttribute('aria-pressed', 'false');
