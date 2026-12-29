@@ -64,7 +64,7 @@ describe('Workbook themes and live re-theming', () => {
     };
     const header = effectiveCellStyle(undefined, { row: 1, column: 1 }, [blueTable], berlin);
     expect(header?.fillRgb).toBe('F09415');
-    const banded = effectiveCellStyle(undefined, { row: 3, column: 1 }, [blueTable], berlin);
+    const banded = effectiveCellStyle(undefined, { row: 2, column: 1 }, [blueTable], berlin);
     expect(banded?.fillRgb).toBe(applyThemeTint('F09415', 0.8));
   });
 

@@ -127,6 +127,7 @@ export interface ResolvedPivotStylePalette {
   readonly hasInnerGrid?: boolean;
   readonly hasHorizontalLines?: boolean;
   readonly dividerColor?: string;
+  readonly shadeSingleLevelRowHeaders?: boolean;
 }
 
 export function normalizeOoxmlPivotStyle(name: string | undefined): PivotStyleId | undefined {
@@ -204,6 +205,7 @@ export function resolvePivotStylePalette(
     const accentBorder = el.headerRow?.borderRgb ?? el.totalRow?.borderRgb ?? el.wholeTable?.borderRgb;
     const hasInnerGrid = Boolean(el.wholeTable?.borderInner);
     const dividerColor = el.wholeTable?.borderRgb ?? accentBorder;
+    const shadeSingleLevelRowHeaders = Boolean(el.firstColumn?.fillRgb || el.firstRowSubheading?.fillRgb);
     return {
       ...(headerFill && { headerFill }),
       ...(headerText && { headerText }),
@@ -221,6 +223,7 @@ export function resolvePivotStylePalette(
       ...(filterText && { filterText }),
       ...(hasInnerGrid && { hasInnerGrid: true }),
       ...(dividerColor && { dividerColor }),
+      ...(shadeSingleLevelRowHeaders && { shadeSingleLevelRowHeaders: true }),
     };
   }
 
@@ -376,14 +379,13 @@ export function resolvePivotStylePalette(
       };
     }
     if (idx <= 14) {
-      // Medium 8–14: solid accent header, light tinted subtotal/row-header, white body & total
+      // Medium 8–14: solid accent header (always white text matching Excel), light tinted subtotal/row-header, white body & total
       const headerFill = colIdx === 0 ? '7F7F7F' : slot;
-      const hdrText = contrastTextRgb(headerFill);
       const subFill = colIdx === 0 ? 'D9D9D9' : applyThemeTint(slot, 0.8);
       const band = colIdx === 0 ? 'E7E6E6' : applyThemeTint(slot, 0.8);
       return {
         headerFill,
-        headerText: hdrText,
+        headerText: 'FFFFFF',
         rowHeaderFill: subFill,
         rowHeaderText: '172B4D',
         subtotalFill: subFill,
@@ -421,6 +423,7 @@ export function resolvePivotStylePalette(
         filterText: '172B4D',
         hasInnerGrid: true,
         dividerColor: divider,
+        shadeSingleLevelRowHeaders: true,
       };
     }
     // Medium 22–28: soft pastel header & total, deeper subtotal/row-header, pastel body with white grid
@@ -445,6 +448,7 @@ export function resolvePivotStylePalette(
       filterText: '172B4D',
       hasInnerGrid: true,
       dividerColor: 'FFFFFF',
+      shadeSingleLevelRowHeaders: true,
     };
   }
 
@@ -467,6 +471,7 @@ export function resolvePivotStylePalette(
       filterText: '172B4D',
       hasHorizontalLines: true,
       dividerColor: 'FFFFFF',
+      shadeSingleLevelRowHeaders: true,
     };
   }
   if (idx <= 7) {
@@ -492,6 +497,7 @@ export function resolvePivotStylePalette(
       filterText: '172B4D',
       hasHorizontalLines: true,
       dividerColor: 'FFFFFF',
+      shadeSingleLevelRowHeaders: true,
     };
   }
   if (idx <= 14) {
@@ -517,6 +523,7 @@ export function resolvePivotStylePalette(
       filterText: '172B4D',
       hasHorizontalLines: true,
       dividerColor: 'FFFFFF',
+      shadeSingleLevelRowHeaders: true,
     };
   }
   if (idx <= 21) {
@@ -542,6 +549,7 @@ export function resolvePivotStylePalette(
       filterText: 'FFFFFF',
       hasHorizontalLines: true,
       dividerColor: 'FFFFFF',
+      shadeSingleLevelRowHeaders: true,
     };
   }
   // Dark 22–28: solid rich accent table with white text & white full inner grid
@@ -566,6 +574,7 @@ export function resolvePivotStylePalette(
     filterText: 'FFFFFF',
     hasInnerGrid: true,
     dividerColor: 'FFFFFF',
+    shadeSingleLevelRowHeaders: true,
   };
 }
 

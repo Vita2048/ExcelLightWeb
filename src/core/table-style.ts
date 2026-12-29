@@ -280,38 +280,37 @@ export function resolveTableStylePalette(
   }
 
   if (category === 'Medium') {
-    const hdrText = contrastTextRgb(slot);
     if (idx <= 7) {
-      // Medium 1..7: solid header, 80% tint band, white plain, horizontal lines (Excel default = Medium 2)
+      // Medium 1..7: solid header (always white text matching Excel), 80% tint band, white plain, horizontal lines (Excel default = Medium 2)
       const band = colIdx === 0 ? 'D9D9D9' : applyThemeTint(slot, 0.8);
       return {
         headerFill: slot,
-        headerText: hdrText,
+        headerText: 'FFFFFF',
         totalFill: 'FFFFFF',
         totalText: '172B4D',
         bandFill: band,
         plainFill: 'FFFFFF',
         bodyText: '172B4D',
         strongFill: slot,
-        strongText: hdrText,
+        strongText: 'FFFFFF',
         borderRgb: slot,
         hasHorizontalLines: true,
       };
     }
     if (idx <= 14) {
-      // Medium 8..14: solid header + solid framed side columns, tinted stripes, white gridlines
+      // Medium 8..14: solid header + solid framed side columns (always white text matching Excel), tinted stripes, white gridlines
       const band = colIdx === 0 ? 'BFBFBF' : applyThemeTint(slot, 0.6);
       const plain = colIdx === 0 ? 'E6E6E6' : applyThemeTint(slot, 0.8);
       return {
         headerFill: slot,
-        headerText: hdrText,
+        headerText: 'FFFFFF',
         totalFill: slot,
-        totalText: hdrText,
+        totalText: 'FFFFFF',
         bandFill: band,
         plainFill: plain,
         bodyText: '172B4D',
         strongFill: slot,
-        strongText: hdrText,
+        strongText: 'FFFFFF',
         borderRgb: slot,
         frameSideColumns: true,
         hasInnerGrid: true,
@@ -319,18 +318,18 @@ export function resolveTableStylePalette(
       };
     }
     if (idx <= 21) {
-      // Medium 15..21: solid header + solid framed side columns, neutral gray band, white plain
+      // Medium 15..21: solid black header & total row with white text, neutral gray band, white plain
       return {
-        headerFill: slot,
-        headerText: hdrText,
-        totalFill: 'FFFFFF',
-        totalText: '172B4D',
+        headerFill: c.dk1,
+        headerText: 'FFFFFF',
+        totalFill: c.dk1,
+        totalText: 'FFFFFF',
         bandFill: c.lt2,
         plainFill: 'FFFFFF',
         bodyText: '172B4D',
-        strongFill: slot,
-        strongText: hdrText,
-        borderRgb: slot,
+        strongFill: c.dk1,
+        strongText: 'FFFFFF',
+        borderRgb: c.dk1,
         frameSideColumns: true,
         hasHeaderTopBottom: true,
         dividerColor: 'FFFFFF',
@@ -454,7 +453,7 @@ export function effectiveCellStyle(
   const strong = header || total || firstCol || lastCol;
   const bodyRowOffset = point.row - area.row - (design.headerRow ? 1 : 0);
   const bodyColOffset = point.column - area.column;
-  const stripedRow = design.bandedRows && (bodyRowOffset % 2 !== 0);
+  const stripedRow = design.bandedRows && (bodyRowOffset % 2 === 0);
   const striped = stripedRow || (design.bandedColumns && (bodyColOffset % 2 === 1));
 
   if (design.style.startsWith('CustomTableStyle_')) {

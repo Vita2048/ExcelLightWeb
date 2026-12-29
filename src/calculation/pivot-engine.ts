@@ -2019,7 +2019,7 @@ function evaluatePivotInternal(
     const isSubtotalRow = rLine.kind === 'subtotal';
     const isTotalRow = isSubtotalRow || isGrandTotalRow;
     const isRowHeaderRow = !isTotalRow && styleOptions.rowHeaders && (rLine.hasChildren || (rLine.level === 0 && pivot.rows.length > 1));
-    const isSingleLevelRowHeader = !isTotalRow && styleOptions.rowHeaders && pivot.rows.length === 1;
+    const isSingleLevelRowHeader = !isTotalRow && styleOptions.rowHeaders && pivot.rows.length === 1 && Boolean(palette.shadeSingleLevelRowHeaders);
     const rowBand = !isTotalRow && styleOptions.bandedRows && r % 2 === 1;
     const rowRole: 'grandTotal' | 'subtotal' | 'rowHeader' | 'band' | 'plain' = isGrandTotalRow
       ? 'grandTotal'

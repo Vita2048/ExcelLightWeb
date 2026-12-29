@@ -165,7 +165,7 @@ describe('workbook names and tables', () => {
     expect(effectiveCellStyle(styled.style, { row: 1, column: 1 }, tables)?.fillRgb).toBe('FFFFFF');
     expect(effectiveCellStyle(styled.style, { row: 1, column: 1 }, tables)?.textRgb).toBe('112233');
     expect(effectiveCellStyle(undefined, { row: 1, column: 2 }, tables)?.fillRgb).toBe('4472C4');
-    expect(effectiveCellStyle({ bold: true }, { row: 2, column: 2 }, tables)?.fillRgb).toBe('FFFFFF');
+    expect(effectiveCellStyle({ bold: true }, { row: 2, column: 2 }, tables)?.fillRgb).toBe('DAE3F3');
     expect(effectiveCellStyle({ fillDetails: { pattern: 'none' } }, { row: 2, column: 1 }, tables)?.fillRgb).toBeUndefined();
 
     const basis = session.capture();

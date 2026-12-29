@@ -600,6 +600,22 @@ describe('Excel Table Styles parity', () => {
     expect(resolveTableStylePalette('TableStyleMedium9', berlin).frameSideColumns).toBe(true);
     expect(resolveTableStylePalette('TableStyleMedium23', berlin).headerText).toBe('172B4D');
     expect(resolveTableStylePalette('TableStyleDark2', berlin).headerFill).toBe('000000');
+
+    const m16 = resolveTableStylePalette('TableStyleMedium16');
+    expect(m16.headerFill).toBe('000000');
+    expect(m16.headerText).toBe('FFFFFF');
+    expect(m16.totalFill).toBe('000000');
+    expect(m16.totalText).toBe('FFFFFF');
+
+    const m2 = {
+      id: 't1',
+      name: 'Table1',
+      isTable: true,
+      area: { sheetId: 's1', row: 1, column: 1, rows: 4, columns: 2 },
+      design: { style: 'TableStyleMedium2' as const, headerRow: true, totalRow: false, bandedRows: true, bandedColumns: false, firstColumn: false, lastColumn: false, filterButton: true },
+    };
+    expect(effectiveCellStyle(undefined, { row: 2, column: 1 }, [m2])?.fillRgb).toBe(resolveTableStylePalette('TableStyleMedium2').bandFill);
+    expect(effectiveCellStyle(undefined, { row: 3, column: 1 }, [m2])?.fillRgb).toBe('FFFFFF');
   });
 
   it('round-trips custom cell styles through XLSX export and import', async () => {

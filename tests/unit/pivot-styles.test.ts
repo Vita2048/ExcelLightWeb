@@ -124,6 +124,7 @@ describe('Custom PivotTable Styles (Option B)', () => {
     const light16 = resolvePivotStylePalette('PivotStyleLight16');
     expect(light16.plainFill).toBe('FFFFFF');
     expect(light16.hasInnerGrid).toBeUndefined();
+    expect(light16.shadeSingleLevelRowHeaders).toBeUndefined();
 
     const light14 = resolvePivotStylePalette('PivotStyleLight14');
     expect(light14.headerFill).toBe('FFFFFF');
@@ -132,6 +133,10 @@ describe('Custom PivotTable Styles (Option B)', () => {
     expect(light14.totalFill).toBe('FFFFFF');
     expect(light14.plainFill).toBe('FFFFFF');
     expect(light14.bodyText).toBe('548235');
+
+    const med12 = resolvePivotStylePalette('PivotStyleMedium12');
+    expect(med12.headerText).toBe('FFFFFF');
+    expect(med12.shadeSingleLevelRowHeaders).toBeUndefined();
 
     const light23 = resolvePivotStylePalette('PivotStyleLight23');
     expect(light23.headerFill).toBe('FFFFFF');
@@ -145,6 +150,7 @@ describe('Custom PivotTable Styles (Option B)', () => {
     expect(med16.totalText).toBe('FFFFFF');
     expect(med16.plainFill).toBe('DAE3F3');
     expect(med16.hasInnerGrid).toBe(true);
+    expect(med16.shadeSingleLevelRowHeaders).toBe(true);
 
     const dark16 = resolvePivotStylePalette('PivotStyleDark16');
     expect(dark16.bodyText).toBe('FFFFFF');

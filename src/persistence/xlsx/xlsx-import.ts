@@ -1191,6 +1191,16 @@ interface ParsedSheetMeta {
   readonly rels: readonly OoxmlRel[];
 }
 
+interface TableDxfOverride {
+  readonly sheetId: DocumentId;
+  readonly area: { readonly row: number; readonly column: number; readonly rows: number; readonly columns: number };
+  readonly headerRow: boolean;
+  readonly totalRow: boolean;
+  readonly headerDxf?: CellStyle;
+  readonly dataDxf?: CellStyle;
+  readonly totalsDxf?: CellStyle;
+}
+
 function importTables(
   sheetMetas: readonly ParsedSheetMeta[],
   parts: ReadonlyMap<string, Uint8Array>,
@@ -1201,11 +1211,13 @@ function importTables(
   readonly tables: readonly WorkbookName[];
   readonly filterBySheetId: ReadonlyMap<DocumentId, SheetFilter>;
   readonly importedTableParts: ReadonlySet<string>;
+  readonly tableDxfOverrides: readonly TableDxfOverride[];
 } {
   const tables: WorkbookName[] = [];
   const usedNames = new Set<string>();
   const filterBySheetId = new Map<DocumentId, SheetFilter>();
   const importedTableParts = new Set<string>();
+  const tableDxfOverrides: TableDxfOverride[] = [];
 
   for (const sheetMeta of sheetMetas) {
     const referencedTableRids = new Set(
@@ -1283,6 +1295,26 @@ function importTables(
         usedNames.add(name.toUpperCase());
         importedTableParts.add(key);
 
+        const parseDxfAttr = (attrName: string): CellStyle | undefined => {
+          const raw = attr(root, attrName);
+          if (raw === undefined || !/^\d+$/u.test(raw)) return undefined;
+          return styles.dxfStyle(Number(raw));
+        };
+        const headerDxf = headerRow ? parseDxfAttr('headerRowDxfId') : undefined;
+        const dataDxf = parseDxfAttr('dataDxfId');
+        const totalsDxf = totalRow ? parseDxfAttr('totalsRowDxfId') : undefined;
+        if (headerDxf || dataDxf || totalsDxf) {
+          tableDxfOverrides.push({
+            sheetId: sheetMeta.id,
+            area,
+            headerRow,
+            totalRow,
+            ...(headerDxf && { headerDxf }),
+            ...(dataDxf && { dataDxf }),
+            ...(totalsDxf && { totalsDxf }),
+          });
+        }
+
         if (headerRow && filterButton && !filterBySheetId.has(sheetMeta.id)) {
           const parsedAf = readAutoFilterElement(firstChild(root, 'autoFilter'), styles, report, firstChild(root, 'sortState'));
           filterBySheetId.set(sheetMeta.id, {
@@ -1300,7 +1332,7 @@ function importTables(
       }
     }
   }
-  return { tables, filterBySheetId, importedTableParts };
+  return { tables, filterBySheetId, importedTableParts, tableDxfOverrides };
 }
 
 const ooxmlPivotAggregationMap: Readonly<Record<string, PivotAggregation>> = {
@@ -2396,17 +2428,43 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
     });
   }
 
-  const { tables, filterBySheetId, importedTableParts } = importTables(sheetMetas, parts, styles, report, makeId);
+  const { tables, filterBySheetId, importedTableParts, tableDxfOverrides } = importTables(sheetMetas, parts, styles, report, makeId);
   const { names: definedNames, printBySheetId } = importDefinedNames(workbook.root, sheetMetas, tables, makeId, report);
   const allNames = [...tables, ...definedNames];
 
   const dynamicArrayCm = readDynamicArrayMetadata(parts.get((sheetMetadataTarget ?? 'xl/metadata.xml').toLowerCase()));
   const counters = { cells: 0, formulas: 0 };
+  const mergeDxfDefaults = (cellStyle: CellStyle | undefined, dxf: CellStyle): CellStyle => {
+    const base = cellStyle ?? {};
+    const out: Record<string, unknown> = { ...base };
+    for (const field of ['fillRgb', 'fillDetails', 'textRgb', 'bold', 'italic', 'underline', 'strikethrough', 'fontFamily', 'fontSize', 'alignment'] as const) {
+      if (out[field] === undefined && dxf[field] !== undefined) {
+        out[field] = dxf[field];
+      }
+    }
+    return out as CellStyle;
+  };
   const sheets: SheetDocument[] = sheetMetas.map(meta => {
     const externalRels = readExternalHyperlinkRelationships(parts, meta.targetPath);
-    const baseSheet = readWorksheet(meta.root, meta.id, meta.name, meta.merges, allNames, filterBySheetId.get(meta.id),
+    const rawSheet = readWorksheet(meta.root, meta.id, meta.name, meta.merges, allNames, filterBySheetId.get(meta.id),
       dynamicArrayCm, shared, styles, themeColors, use1904, report, makeId, counters, externalRels,
       printBySheetId.get(meta.id));
+    const sheetTableDxfs = tableDxfOverrides.filter(o => o.sheetId === meta.id);
+    const baseSheet = sheetTableDxfs.length === 0 ? rawSheet : {
+      ...rawSheet,
+      cells: rawSheet.cells.map(cell => {
+        for (const ov of sheetTableDxfs) {
+          const { row, column, rows, columns } = ov.area;
+          if (cell.row < row || cell.row >= row + rows || cell.column < column || cell.column >= column + columns) continue;
+          const isHeader = ov.headerRow && cell.row === row;
+          const isTotal = ov.totalRow && cell.row === row + rows - 1;
+          const dxf = isHeader ? ov.headerDxf : isTotal ? ov.totalsDxf : ov.dataDxf;
+          if (!dxf) continue;
+          return { ...cell, style: mergeDxfDefaults(cell.style, dxf) };
+        }
+        return cell;
+      }),
+    };
     const commentsRel = meta.rels.find(rel => rel.type === commentsRelType);
     const vmlRel = meta.rels.find(rel => rel.type === vmlDrawingRelType);
     const commentsBytes = commentsRel ? parts.get(commentsRel.target.toLowerCase()) : undefined;

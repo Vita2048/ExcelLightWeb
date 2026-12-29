@@ -1749,3 +1749,48 @@ it('preserves manual cell-level font overrides on imported PivotTable cells', as
   expect(valueCell?.style?.fontFamily).toBe('Times New Roman');
   expect(valueCell?.style?.fontSize).toBe(12);
 });
+
+it('imports Excel Table headerRowDxfId solid bgColor fill overrides', async () => {
+  const pkg = await packageOf({
+    '[Content_Types].xml': contentTypes.replace('</Types>',
+      '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
+      '<Override PartName="/xl/tables/table1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"/>' +
+      '</Types>'),
+    'xl/workbook.xml': workbookXml('<sheet name="Sheet1" sheetId="1" r:id="rId1"/>'),
+    'xl/_rels/workbook.xml.rels': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+      '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+      '</Relationships>',
+    'xl/styles.xml': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      '<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>' +
+      '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>' +
+      '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
+      '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+      '<cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs>' +
+      '<dxfs count="1">' +
+      '<dxf><font><b/><color rgb="FFFFFFFF"/></font><fill><patternFill patternType="solid"><fgColor indexed="64"/><bgColor rgb="FF0CA0A0"/></patternFill></fill></dxf>' +
+      '</dxfs>' +
+      '</styleSheet>',
+    'xl/worksheets/sheet1.xml': worksheetXml(
+      '<row r="1"><c r="A1" t="inlineStr"><is><t>Item</t></is></c><c r="B1" t="inlineStr"><is><t>Price</t></is></c></row>' +
+      '<row r="2"><c r="A2" t="inlineStr"><is><t>Pen</t></is></c><c r="B2"><v>5</v></c></row>',
+    ),
+    'xl/worksheets/_rels/sheet1.xml.rels': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table1.xml"/>' +
+      '</Relationships>',
+    'xl/tables/table1.xml': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="Sales" displayName="Sales" ref="A1:B2" headerRowCount="1" totalsRowShown="0" headerRowDxfId="0">' +
+      '<autoFilter ref="A1:B2"/>' +
+      '<tableColumns count="2"><tableColumn id="1" name="Item"/><tableColumn id="2" name="Price"/></tableColumns>' +
+      '<tableStyleInfo name="TableStyleMedium2" showFirstColumn="0" showLastColumn="0" showRowStripes="1" showColumnStripes="0"/>' +
+      '</table>',
+  });
+  const { document } = await importXlsx(pkg);
+  const sheet = document.sheets[0]!;
+  expect(cell(sheet, 1, 1)?.style?.fillRgb).toBe('0CA0A0');
+  expect(cell(sheet, 1, 1)?.style?.textRgb).toBe('FFFFFF');
+  expect(cell(sheet, 1, 1)?.style?.bold).toBe(true);
+});
