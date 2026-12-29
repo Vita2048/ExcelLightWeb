@@ -457,6 +457,50 @@ function readAxisConfig(axEl: Element | undefined): ChartAxisConfig | undefined 
   };
 }
 
+function resolvePivotSourceId(
+  document: WorkbookDocument,
+  sheetId: DocumentId,
+  pivotSourceName: string,
+): DocumentId | undefined {
+  const pivots = document.pivots;
+  if (!pivots?.length) return undefined;
+  let ref = pivotSourceName.trim();
+  if (!ref) return undefined;
+  // Strip optional leading [workbook.xlsx] prefix.
+  if (ref.startsWith('[')) {
+    const closeIdx = ref.indexOf(']');
+    if (closeIdx >= 0) ref = ref.slice(closeIdx + 1);
+  }
+  const bangIdx = ref.lastIndexOf('!');
+  let sheetName: string | undefined;
+  let pivotName = ref;
+  if (bangIdx >= 0) {
+    let rawSheet = ref.slice(0, bangIdx).trim();
+    if (rawSheet.startsWith("'") && rawSheet.endsWith("'") && rawSheet.length >= 2) {
+      rawSheet = rawSheet.slice(1, -1).replace(/''/gu, "'");
+    }
+    sheetName = rawSheet || undefined;
+    pivotName = ref.slice(bangIdx + 1).trim();
+  }
+  const targetPivotLower = pivotName.toLowerCase();
+  if (!targetPivotLower) return undefined;
+  if (sheetName) {
+    const targetSheetLower = sheetName.toLowerCase();
+    const matchedSheet = document.sheets.find(s => s.name.toLowerCase() === targetSheetLower);
+    if (matchedSheet) {
+      const bySheetAndName = pivots.find(
+        p => p.target.sheetId === matchedSheet.id && p.name.toLowerCase() === targetPivotLower,
+      );
+      if (bySheetAndName) return bySheetAndName.id;
+    }
+  }
+  const onSameSheet = pivots.find(
+    p => p.target.sheetId === sheetId && p.name.toLowerCase() === targetPivotLower,
+  );
+  if (onSameSheet) return onSameSheet.id;
+  return pivots.find(p => p.name.toLowerCase() === targetPivotLower)?.id;
+}
+
 function parseChartXml(
   document: WorkbookDocument,
   chartBytes: Uint8Array,
@@ -593,9 +637,19 @@ function parseChartXml(
     }
   }
 
+  const pivotSourceName = textOf(firstChild(firstChild(root, 'pivotSource'), 'name'));
+  const matchedPivotId = pivotSourceName
+    ? resolvePivotSourceId(document, placement.sheetId, pivotSourceName)
+    : undefined;
+
   const baseElements = defaultChartElements(chartType);
   const autoTitleDeleted = valAttr(chartEl, 'autoTitleDeleted') === '1';
   const parsedTitle = readTitleConfig(firstChild(chartEl, 'title'), autoTitleDeleted);
+  const effectiveTitle = parsedTitle ?? (
+    (matchedPivotId || series.length > 1)
+      ? { show: false }
+      : undefined
+  );
 
   const legendEl = firstChild(chartEl, 'legend');
   const legendPosRaw = valAttr(legendEl, 'legendPos');
@@ -642,12 +696,15 @@ function parseChartXml(
     name: nextChartName(document),
     chartType,
     placement,
-    source: { kind: 'range', formula: sourceFormula },
+    source: matchedPivotId
+      ? { kind: 'pivot', pivotId: matchedPivotId }
+      : { kind: 'range', formula: sourceFormula },
+    ...(matchedPivotId && { showFieldButtons: true }),
     seriesBy,
-    series,
+    series: matchedPivotId ? [] : series,
     elements: {
       ...baseElements,
-      ...(parsedTitle && { title: parsedTitle }),
+      ...(effectiveTitle && { title: effectiveTitle }),
       legend: legendEl ? { show: true, position: legendPosition } : { show: false, position: 'bottom' },
       ...(axes && { axes }),
       ...(gridlines && { gridlines }),

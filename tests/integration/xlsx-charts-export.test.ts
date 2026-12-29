@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { defaultChartElements, type ChartDocument } from '../../src/core/chart';
 import { newWorkbook, type WorkbookDocument } from '../../src/core/workbook';
-import { readProbeParts } from '../../src/persistence/bounded-zip';
+import { readProbeParts, writeProbeParts } from '../../src/persistence/bounded-zip';
 import { exchangeCodes, importXlsx, inspectXlsxExport, writeXlsx } from '../../src/persistence/xlsx';
 
 function makeGuidFactory() {
@@ -325,5 +325,76 @@ describe('XLSX export parity: Live 2D Charts', () => {
     expect(got.placement.offsetY).toBeCloseTo(0, 0);
     expect(got.placement.width).toBe(348);
     expect(got.placement.height).toBe(250);
+  });
+
+  it('ignores auxiliary xl/charts style/colors/rels parts and binds <c:pivotSource> PivotCharts', async () => {
+    const makeId = makeGuidFactory();
+    const base = baseDocWithData(makeId);
+    const sheetId = base.sheets[0]!.id;
+    const pivotId = makeId();
+    const pivotDoc: WorkbookDocument = {
+      ...base,
+      pivots: [{
+        id: pivotId,
+        name: 'PivotTable1',
+        source: { kind: 'range', area: { sheetId, row: 1, column: 1, rows: 4, columns: 3 } },
+        target: { sheetId, row: 1, column: 1 },
+        extent: { row: 1, column: 1, rows: 5, columns: 3 },
+        filters: [],
+        columns: [],
+        rows: [{ fieldName: 'Month' }],
+        values: [{ id: makeId(), fieldName: 'Sales', aggregation: 'sum' }],
+        reportLayout: 'compact',
+        subtotals: 'top',
+        grandTotals: { rows: true, columns: true },
+        showButtons: true,
+        showFieldHeaders: true,
+        style: 'PivotStyleMedium16',
+        styleOptions: { rowHeaders: true, columnHeaders: true, bandedRows: false, bandedColumns: false },
+      }],
+      charts: [{
+        id: makeId(),
+        name: 'Chart 1',
+        chartType: 'lineMarkers',
+        placement: { sheetId, row: 1, column: 5, offsetX: 0, offsetY: 0, width: 320, height: 200 },
+        source: { kind: 'range', formula: '=Data!$A$1:$C$4' },
+        seriesBy: 'columns',
+        series: [
+          { id: makeId(), categoriesRef: '=Data!$A$2:$A$4', valuesRef: '=Data!$B$2:$B$4' },
+          { id: makeId(), categoriesRef: '=Data!$A$2:$A$4', valuesRef: '=Data!$C$2:$C$4' },
+        ],
+        elements: { ...defaultChartElements('lineMarkers'), title: { show: false } },
+        hiddenEmptyMode: 'gaps',
+        showHiddenCells: false,
+        styleId: 1,
+        paletteId: 'colorful-1',
+      }],
+    };
+    const { blob } = await writeXlsx(pivotDoc);
+    const rawParts = await readProbeParts(blob);
+    const encoder = new TextEncoder();
+    const decoder = new TextDecoder();
+    const patchedParts = new Map<string, Uint8Array<ArrayBuffer>>();
+    for (const [name, data] of rawParts) {
+      if (name.toLowerCase() === 'xl/charts/chart1.xml') {
+        const xml = decoder.decode(data)
+          .replace('<c:chart>', '<c:pivotSource><c:name>[book.xlsx]Data!PivotTable1</c:name><c:fmtId val="0"/></c:pivotSource><c:chart>')
+          .replace('<c:autoTitleDeleted val="1"/>', '<c:autoTitleDeleted val="0"/>');
+        patchedParts.set(name, encoder.encode(xml) as Uint8Array<ArrayBuffer>);
+      } else {
+        patchedParts.set(name, data as Uint8Array<ArrayBuffer>);
+      }
+    }
+    patchedParts.set('xl/charts/style1.xml', encoder.encode('<cs:chartStyle xmlns:cs="http://schemas.microsoft.com/office/drawing/2012/chartStyle"/>') as Uint8Array<ArrayBuffer>);
+    patchedParts.set('xl/charts/colors1.xml', encoder.encode('<cs:colorStyle xmlns:cs="http://schemas.microsoft.com/office/drawing/2012/chartStyle"/>') as Uint8Array<ArrayBuffer>);
+    const patchedBlob = await writeProbeParts(patchedParts);
+    const reimported = await importXlsx(patchedBlob, { makeId });
+    expect(reimported.report.has(exchangeCodes.charts)).toBe(false);
+    const importedPivot = reimported.document.pivots![0]!;
+    const importedChart = reimported.document.charts![0]!;
+    expect(importedChart.source).toEqual({ kind: 'pivot', pivotId: importedPivot.id });
+    expect(importedChart.showFieldButtons).toBe(true);
+    expect(importedChart.series).toEqual([]);
+    expect(importedChart.elements.title?.show).toBe(false);
   });
 });

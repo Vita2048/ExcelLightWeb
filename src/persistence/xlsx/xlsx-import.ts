@@ -2404,8 +2404,9 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
     report.add(exchangeCodes.pivots,
       'PivotTable definitions (pivotTableDefinition/pivotCache) were not imported; materialized worksheet cell values and number formats remain.');
   }
+  const chartDefPart = /^xl\/charts\/(?:chart|chartex)\d*\.xml$/iu;
   const hasUnimportedChart = entries.some(name =>
-    name.toLowerCase().startsWith('xl/charts/') && !importedChartParts.has(name.toLowerCase()));
+    chartDefPart.test(name) && !importedChartParts.has(name.toLowerCase()));
   if (hasUnsupportedCharts || hasUnimportedChart) {
     report.add(exchangeCodes.charts, 'Charts or chart sheets that could not be mapped cleanly to 2D charts were omitted.');
   }
