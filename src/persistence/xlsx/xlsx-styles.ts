@@ -596,8 +596,13 @@ export function readStyles(
         if (isTable && (tableStyleElementKeys as readonly string[]).includes(elType)) {
           tableElements[elType as TableStyleElementKey] = fmt;
         }
-        if (isPivot && (pivotStyleElementKeys as readonly string[]).includes(elType)) {
-          pivotElements[elType as PivotStyleElementKey] = fmt;
+        if (isPivot) {
+          // ECMA-376 ST_TableStyleType uses "lastColumn" for PivotTable Grand Total Column;
+          // still accept "grandTotalColumn" for backwards compatibility with older exports.
+          const pivotKey = elType === 'lastColumn' ? 'grandTotalColumn' : elType;
+          if ((pivotStyleElementKeys as readonly string[]).includes(pivotKey)) {
+            pivotElements[pivotKey as PivotStyleElementKey] = fmt;
+          }
         }
       }
       if (isTable) {
@@ -1107,11 +1112,16 @@ export function createStyleWriter(
     const serializeElements = (
       keys: readonly string[],
       elements: Readonly<Record<string, TableElementFormat | undefined>>,
+      mapType?: (key: string) => string,
     ): string[] => {
       const elXmls: string[] = [];
+      const emittedTypes = new Set<string>();
       for (const key of keys) {
         const fmt = elements[key];
         if (!fmt) continue;
+        const xmlType = mapType ? mapType(key) : key;
+        if (emittedTypes.has(xmlType)) continue;
+        emittedTypes.add(xmlType);
         const borderSpec = fmt.borderOuter
           ? {
             top: { style: 'thin' as const, ...(fmt.borderRgb ? { rgb: fmt.borderRgb } : {}) },
@@ -1133,7 +1143,7 @@ export function createStyleWriter(
         const hasDxf = Object.keys(dxfCellStyle).length > 0;
         const dxfAttr = hasDxf ? ` dxfId="${dxfIndexOf(dxfCellStyle)}"` : '';
         const sizeAttr = fmt.stripeSize !== undefined ? ` size="${fmt.stripeSize}"` : '';
-        elXmls.push(`<tableStyleElement type="${key}"${sizeAttr}${dxfAttr}/>`);
+        elXmls.push(`<tableStyleElement type="${xmlType}"${sizeAttr}${dxfAttr}/>`);
       }
       return elXmls;
     };
@@ -1142,7 +1152,12 @@ export function createStyleWriter(
       entries.push(`<tableStyle name="${escapeAttribute(cs.name)}" pivot="0" count="${elXmls.length}">${elXmls.join('')}</tableStyle>`);
     }
     for (const ps of pivotCustoms) {
-      const elXmls = serializeElements(pivotStyleElementKeys, ps.elements);
+      // ECMA-376 §18.18.77 ST_TableStyleType has no "grandTotalColumn"; Excel uses "lastColumn".
+      const elXmls = serializeElements(
+        pivotStyleElementKeys,
+        ps.elements,
+        key => key === 'grandTotalColumn' ? 'lastColumn' : key,
+      );
       entries.push(`<tableStyle name="${escapeAttribute(ps.name)}" pivot="1" table="0" count="${elXmls.length}">${elXmls.join('')}</tableStyle>`);
     }
     const defName = defaultTableStyle

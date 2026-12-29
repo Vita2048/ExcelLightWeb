@@ -82,6 +82,7 @@ describe('Custom PivotTable Styles (Option B)', () => {
       elements: {
         headerRow: { fillRgb: '2563EB', textRgb: 'FFFFFF', bold: true },
         totalRow: { fillRgb: '1E293B', textRgb: 'FFFFFF', bold: true },
+        grandTotalColumn: { fillRgb: '0F172A', textRgb: 'FFFFFF', bold: true },
         firstRowStripe: { fillRgb: 'DBEAFE', stripeSize: 2 },
       },
     };
@@ -106,10 +107,17 @@ describe('Custom PivotTable Styles (Option B)', () => {
     expect(stylesXml).toContain('pivot="1" table="0"');
     expect(stylesXml).toContain('defaultPivotStyle="Exec Pivot"');
     expect(stylesXml).toContain('name="Exec Pivot"');
+    expect(stylesXml).toContain('type="lastColumn"');
+    expect(stylesXml).not.toContain('type="grandTotalColumn"');
 
     const reimported = await importXlsx(blob, { makeId });
     expect(reimported.document.customPivotStyles?.length).toBe(1);
     expect(reimported.document.customPivotStyles![0]!.name).toBe('Exec Pivot');
+    expect(reimported.document.customPivotStyles![0]!.elements.grandTotalColumn).toEqual({
+      fillRgb: '0F172A',
+      textRgb: 'FFFFFF',
+      bold: true,
+    });
     expect(reimported.document.defaultPivotStyle).toBe(reimported.document.customPivotStyles![0]!.id);
     expect(reimported.document.pivots![0]!.style).toBe(reimported.document.customPivotStyles![0]!.id);
 
@@ -174,5 +182,53 @@ describe('Custom PivotTable Styles (Option B)', () => {
     expect(palette.headerFill).toBe('4472C4');
     expect(palette.headerText).toBe('FFFFFF');
     expect(palette.totalFill).toBe('4472C4');
+  });
+
+  it('exports only valid ECMA-376 ST_TableStyleType values for SalesDashboard.exlt', async () => {
+    const validTableStyleTypes = new Set([
+      'wholeTable',
+      'headerRow',
+      'totalRow',
+      'firstColumn',
+      'lastColumn',
+      'firstRowStripe',
+      'secondRowStripe',
+      'firstColumnStripe',
+      'secondColumnStripe',
+      'firstHeaderCell',
+      'lastHeaderCell',
+      'firstTotalCell',
+      'lastTotalCell',
+      'firstSubtotalColumn',
+      'secondSubtotalColumn',
+      'thirdSubtotalColumn',
+      'firstSubtotalRow',
+      'secondSubtotalRow',
+      'thirdSubtotalRow',
+      'blankRow',
+      'firstColumnSubheading',
+      'secondColumnSubheading',
+      'thirdColumnSubheading',
+      'firstRowSubheading',
+      'secondRowSubheading',
+      'thirdRowSubheading',
+      'pageFieldLabels',
+      'pageFieldValues',
+    ]);
+    const { readFileSync } = await import('node:fs');
+    const { resolve } = await import('node:path');
+    const raw = readFileSync(resolve('docs/showcase/SalesDashboard.exlt'));
+    const loaded = await loadNativePackage(new Blob([raw], { type: 'application/zip' }));
+    const { blob } = await writeXlsx(loaded);
+    const parts = await readProbeParts(blob);
+    const stylesXml = new TextDecoder().decode(parts.get('xl/styles.xml')!);
+    const matches = [...stylesXml.matchAll(/<tableStyleElement\b[^>]*\btype="([^"]+)"/g)];
+    expect(matches.length).toBeGreaterThan(0);
+    const types = matches.map(m => m[1]!);
+    for (const type of types) {
+      expect(validTableStyleTypes.has(type), `Unexpected ST_TableStyleType "${type}"`).toBe(true);
+    }
+    expect(types).toContain('lastColumn');
+    expect(types).not.toContain('grandTotalColumn');
   });
 });

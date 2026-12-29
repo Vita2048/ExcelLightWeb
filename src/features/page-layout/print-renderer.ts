@@ -1262,6 +1262,8 @@ export function renderPrintPageToCanvas(
     text: string;
     clipLeftOverride?: number;
     clipRightOverride?: number;
+    clipTopOverride?: number;
+    clipBottomOverride?: number;
   }[] = [];
 
   for (const r of rowIndices) {
@@ -1291,16 +1293,32 @@ export function renderPrintPageToCanvas(
 
       let width = cw;
       let height = rh;
+      let textRect = { x: colX, y: rowY, width, height };
+      let isPartialMerge = false;
       if (merge) {
         width = 0;
         height = 0;
+        let offsetBeforeX = 0;
+        let offsetBeforeY = 0;
+        let fullWidth = 0;
+        let fullHeight = 0;
         for (let mc = merge.column; mc < merge.column + merge.columns; mc++) {
-          if (colLayout.offsets.has(mc)) width += colSize(mc);
+          const sz = colSize(mc);
+          fullWidth += sz;
+          if (mc < c) offsetBeforeX += sz;
+          if (colLayout.offsets.has(mc)) width += sz;
         }
         for (let mr = merge.row; mr < merge.row + merge.rows; mr++) {
-          if (rowLayout.offsets.has(mr)) height += rowSize(mr);
+          const sz = rowSize(mr);
+          fullHeight += sz;
+          if (mr < r) offsetBeforeY += sz;
+          if (rowLayout.offsets.has(mr)) height += sz;
         }
         if (width <= 0 || height <= 0) continue;
+        if (offsetBeforeX > 0 || offsetBeforeY > 0 || fullWidth !== width || fullHeight !== height) {
+          isPartialMerge = true;
+          textRect = { x: colX - offsetBeforeX, y: rowY - offsetBeforeY, width: fullWidth, height: fullHeight };
+        }
       }
 
       const rect = { x: colX, y: rowY, width, height };
@@ -1342,9 +1360,15 @@ export function renderPrintPageToCanvas(
             column: cellPoint.column,
             isMerged: !!merge,
             printStyle,
-            rect,
+            rect: isPartialMerge ? textRect : rect,
             icon: draftQuality ? undefined : cf?.icon,
             text: cellText,
+            ...(isPartialMerge && {
+              clipLeftOverride: rect.x,
+              clipRightOverride: rect.x + rect.width,
+              clipTopOverride: rect.y,
+              clipBottomOverride: rect.y + rect.height,
+            }),
           });
         }
       }
@@ -1467,7 +1491,7 @@ export function renderPrintPageToCanvas(
 
   // Deferred text pass with overflow into empty adjacent cells
   for (const entry of textEntries) {
-    const { cell, row, column, isMerged, printStyle, rect, icon, text, clipLeftOverride, clipRightOverride } = entry;
+    const { cell, row, column, isMerged, printStyle, rect, icon, text, clipLeftOverride, clipRightOverride, clipTopOverride, clipBottomOverride } = entry;
     const valueKind = cell.cache?.kind ?? cell.content.kind;
     let clipLeft = rect.x;
     let clipRight = rect.x + rect.width;
@@ -1525,9 +1549,11 @@ export function renderPrintPageToCanvas(
     }
     if (clipLeftOverride !== undefined) clipLeft = clipLeftOverride;
     if (clipRightOverride !== undefined) clipRight = clipRightOverride;
+    const clipTop = clipTopOverride !== undefined ? clipTopOverride : rect.y;
+    const clipBottom = clipBottomOverride !== undefined ? clipBottomOverride : rect.y + rect.height;
     ctx.save();
     ctx.beginPath();
-    ctx.rect(clipLeft, rect.y, Math.max(0, clipRight - clipLeft), rect.height);
+    ctx.rect(clipLeft, clipTop, Math.max(0, clipRight - clipLeft), Math.max(0, clipBottom - clipTop));
     ctx.clip();
     if (icon) {
       const iconSize = Math.min(14, Math.max(8, rect.height - 6));

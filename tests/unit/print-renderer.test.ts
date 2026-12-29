@@ -757,4 +757,80 @@ describe('page break preview drag helpers and movePageBreak command', () => {
     // PivotTable cell clip width must match column A width (64), not widen into empty column B+
     expect(clips.some(c => c.x === 0 && c.y === 0 && c.w === 64 && c.h === 20)).toBe(true);
   });
+
+  it('centers a cross-page merged banner across the full merge width instead of re-centering on each page', async () => {
+    const { renderPrintPageToCanvas } = await import('../../src/features/page-layout/print-renderer');
+    let n = 0;
+    const base = newWorkbook(() => `mg-${++n}`);
+    const sheet: SheetDocument = {
+      ...base.sheets[0]!,
+      defaultColumnWidth: 100,
+      defaultRowHeight: 30,
+      pageSetup: {
+        paperSize: 'a4',
+        orientation: 'portrait',
+        colBreaks: [5], // Page 1: A..D (400px), Page 2: E..G (300px)
+      },
+      merges: [{ row: 1, column: 1, rows: 1, columns: 7 }],
+      cells: [
+        {
+          id: 'banner',
+          row: 1,
+          column: 1,
+          content: { kind: 'text', value: 'Revenue by category and region' },
+          style: { alignment: 'center', verticalAlignment: 'center', bold: true, fontSize: 16 },
+        } as CellDocument,
+      ],
+    };
+    const wb: WorkbookDocument = { ...base, sheets: [sheet] };
+    const pages = buildPrintJobPages(wb, sheet.id, 'activeSheet');
+    expect(pages).toHaveLength(2);
+
+    const captureDraws = (page: typeof pages[number]) => {
+      const draws: { text: string; x: number }[] = [];
+      const clips: { x: number; y: number; w: number; h: number }[] = [];
+      const fakeCtx = {
+        setTransform: () => {},
+        fillRect: () => {},
+        strokeRect: () => {},
+        beginPath: () => {},
+        rect: (x: number, y: number, w: number, h: number) => { clips.push({ x, y, w, h }); },
+        clip: () => {},
+        save: () => {},
+        restore: () => {},
+        translate: () => {},
+        scale: () => {},
+        moveTo: () => {},
+        lineTo: () => {},
+        stroke: () => {},
+        fill: () => {},
+        setLineDash: () => {},
+        measureText: (t: string) => ({ width: t.length * 8 }),
+        fillText: (text: string, x: number) => { draws.push({ text, x }); },
+        drawImage: () => {},
+        fillStyle: '#000',
+        strokeStyle: '#000',
+        lineWidth: 1,
+        font: '16px sans-serif',
+        textAlign: 'center',
+        textBaseline: 'middle',
+        globalAlpha: 1,
+      };
+      renderPrintPageToCanvas({ width: 0, height: 0, getContext: () => fakeCtx } as unknown as HTMLCanvasElement, page, { workbook: wb }, 1);
+      return { draws, clips };
+    };
+
+    const p1 = captureDraws(pages[0]!);
+    const p2 = captureDraws(pages[1]!);
+    const p1Draw = p1.draws.find(d => d.text === 'Revenue by category and region')!;
+    const p2Draw = p2.draws.find(d => d.text === 'Revenue by category and region')!;
+    expect(p1Draw).toBeDefined();
+    expect(p2Draw).toBeDefined();
+    // Full merge is 700px wide -> centered at x = 350 on Page 1, and x = -50 on Page 2 (350 - 400px)
+    expect(p1Draw.x).toBe(350);
+    expect(p2Draw.x).toBe(-50);
+    // Clips match each page's visible slice of the merge
+    expect(p1.clips.some(c => c.x === 0 && c.y === 0 && c.w === 400 && c.h === 30)).toBe(true);
+    expect(p2.clips.some(c => c.x === 0 && c.y === 0 && c.w === 300 && c.h === 30)).toBe(true);
+  });
 });
