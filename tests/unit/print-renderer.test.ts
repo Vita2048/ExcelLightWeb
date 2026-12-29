@@ -283,7 +283,7 @@ describe('print-renderer pure helpers', () => {
     ]);
   });
 
-  it('matches Excel A4 Portrait vertical row breaks on Dashboard (after row 42) and Pivot (after row 33)', () => {
+  it('matches A4 Portrait vertical row breaks on Dashboard (after row 45) and Pivot (after row 36) at 1.0x row height', () => {
     const base = makeWorkbookWithSheets();
     const ptToPx = (pt: number) => pt / 0.75;
 
@@ -314,8 +314,8 @@ describe('print-renderer pure helpers', () => {
     };
     const dashPagination = computeSheetPagination(dashboard);
     expect(dashPagination.pages.map(p => [p.extent.row, p.extent.row + p.extent.rows - 1])).toEqual([
-      [1, 42],
-      [43, 50],
+      [1, 45],
+      [46, 50],
     ]);
 
     const pivot: SheetDocument = {
@@ -339,8 +339,8 @@ describe('print-renderer pure helpers', () => {
     };
     const pivotPagination = computeSheetPagination(pivot);
     expect(pivotPagination.pages.map(p => [p.extent.row, p.extent.rows])).toEqual([
-      [1, 34],
-      [35, 6],
+      [1, 36],
+      [37, 4],
     ]);
   });
 
@@ -664,5 +664,97 @@ describe('page break preview drag helpers and movePageBreak command', () => {
     expect(svg).toContain('clip-path="url(#picClip)"');
     expect(svg).toContain('rx="8" ry="8"');
     expect(svg).toContain('href="data:image/svg+xml;base64,PHN2Zy8+"');
+  });
+
+  it('preserves PivotTable indent when keepPivotButtonIndent is true and decrements it otherwise', () => {
+    const stripped = sanitizeStyleForPrint({ indent: 1 }, false, true);
+    expect(stripped?.indent).toBeUndefined();
+
+    const stripped2 = sanitizeStyleForPrint({ indent: 2 }, false, true);
+    expect(stripped2?.indent).toBe(1);
+
+    const preserved = sanitizeStyleForPrint({ indent: 1 }, false, true, true);
+    expect(preserved?.indent).toBe(1);
+
+    const preserved2 = sanitizeStyleForPrint({ indent: 2 }, false, true, true);
+    expect(preserved2?.indent).toBe(2);
+  });
+
+  it('fitGeneralNumberText rounds General decimals to fit width, trims trailing zeros, and falls back to E+ and ###', async () => {
+    const { fitGeneralNumberText } = await import('../../src/grid/cell-appearance');
+    const mono = (s: string) => s.length * 7;
+
+    expect(fitGeneralNumberText('49894.9902726', 120, mono)).toBe('49894.9902726');
+    expect(fitGeneralNumberText('49894.9902726', 11 * 7, mono)).toBe('49894.99027');
+    expect(fitGeneralNumberText('54444.1910024', 11 * 7, mono)).toBe('54444.191');
+    expect(fitGeneralNumberText('224077.61183715', 11 * 7, mono)).toBe('224077.6118');
+    expect(fitGeneralNumberText('49894,9902726', 11 * 7, mono)).toBe('49894,99027');
+    expect(fitGeneralNumberText('1234567890', 7 * 7, mono)).toMatch(/^1\.2E\+09$|^1E\+09$/);
+    expect(fitGeneralNumberText('1234567890', 3 * 7, mono)).toBe('###');
+  });
+
+  it('clips PivotTable cell text to its own cell rect and uses workbook.defaultFontFamily when printing', async () => {
+    const { renderPrintPageToCanvas } = await import('../../src/features/page-layout/print-renderer');
+    let n = 0;
+    const base = newWorkbook(() => `pv-${++n}`);
+    const sheet: SheetDocument = {
+      ...base.sheets[0]!,
+      defaultColumnWidth: 64,
+      defaultRowHeight: 20,
+      cells: [
+        {
+          id: 'gt1',
+          row: 1,
+          column: 1,
+          content: { kind: 'text', value: 'Grand Total Long Label' },
+          spillKind: 'pivot',
+          spillOwner: 'p1',
+        } as CellDocument,
+      ],
+    };
+    const wb: WorkbookDocument = { ...base, defaultFontFamily: 'Calibri', defaultFontSize: 11, sheets: [sheet] };
+    const pages = buildPrintJobPages(wb, sheet.id, 'activeSheet');
+
+    const clips: { x: number; y: number; w: number; h: number }[] = [];
+    const fontsUsed: string[] = [];
+    let currentFont = '';
+    const fakeCtx = {
+      setTransform: () => {},
+      fillRect: () => {},
+      strokeRect: () => {},
+      beginPath: () => {},
+      rect: (x: number, y: number, w: number, h: number) => { clips.push({ x, y, w, h }); },
+      clip: () => {},
+      save: () => {},
+      restore: () => {},
+      translate: () => {},
+      scale: () => {},
+      moveTo: () => {},
+      lineTo: () => {},
+      stroke: () => {},
+      fill: () => {},
+      setLineDash: () => {},
+      measureText: (t: string) => ({ width: t.length * 7 }),
+      fillText: () => { fontsUsed.push(currentFont); },
+      drawImage: () => {},
+      fillStyle: '#000',
+      strokeStyle: '#000',
+      lineWidth: 1,
+      get font() { return currentFont; },
+      set font(v: string) { currentFont = v; },
+      textAlign: 'left',
+      textBaseline: 'alphabetic',
+      globalAlpha: 1,
+    };
+    const fakeCanvas = {
+      width: 0,
+      height: 0,
+      getContext: () => fakeCtx,
+    } as unknown as HTMLCanvasElement;
+
+    renderPrintPageToCanvas(fakeCanvas, pages[0]!, { workbook: wb }, 1);
+    expect(fontsUsed.some(f => f.includes('Calibri'))).toBe(true);
+    // PivotTable cell clip width must match column A width (64), not widen into empty column B+
+    expect(clips.some(c => c.x === 0 && c.y === 0 && c.w === 64 && c.h === 20)).toBe(true);
   });
 });

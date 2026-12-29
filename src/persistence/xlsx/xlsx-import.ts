@@ -1867,6 +1867,20 @@ function importPivotTables(
           if (topColPf?.collapsedItems) collapsedKeys.push(...topColPf.collapsedItems);
         }
 
+        const updatedVersionRaw = Number(attr(root, 'updatedVersion') ?? '0');
+        const extLst = firstChild(root, 'extLst');
+        let x14HideValuesRow = false;
+        if (extLst) {
+          for (const ext of childElements(extLst, 'ext')) {
+            const x14Def = firstChild(ext, 'pivotTableDefinition');
+            if (x14Def && attr(x14Def, 'hideValuesRow') === '1') {
+              x14HideValuesRow = true;
+              break;
+            }
+          }
+        }
+        const hideValuesRow = attr(root, 'hideValuesRow') === '1' || (updatedVersionRaw >= 4 && x14HideValuesRow);
+
         const pivotDoc: PivotTableDocument = {
           id: makeId(),
           name: pivotName,
@@ -1903,12 +1917,12 @@ function importPivotTables(
           ...(attr(root, 'showMissing') === '0' && { showEmptyCells: false }),
           ...(attr(root, 'useCustomLists') === '0' && { useCustomLists: false }),
           ...(attr(root, 'showDataTips') === '0' && { showTooltips: false }),
-          ...(attr(root, 'hideValuesRow') === '1' && { hideValuesRow: true }),
+          ...(hideValuesRow && { hideValuesRow: true }),
           ...((attr(root, 'showEmptyRow') === '0' || attr(root, 'showEmptyCol') === '0') && { showEmptyLabels: false }),
           ...(attr(root, 'fieldListSortAscending') === '1' && { fieldListSort: 'alpha' as const }),
           ...(attr(root, 'printDrill') === '1' && { printExpandCollapseButtons: true }),
-          ...(attr(root, 'fieldPrintTitles') === '1' && { repeatRowLabelsOnPrint: true }),
-          ...(attr(root, 'itemPrintTitles') === '1' && { setPrintTitles: true }),
+          ...(attr(root, 'itemPrintTitles') === '1' && { repeatRowLabelsOnPrint: true }),
+          ...(attr(root, 'fieldPrintTitles') === '1' && { setPrintTitles: true }),
           ...(attr(root, 'enableDrill') === '0' && { enableShowDetails: false }),
           ...(refreshOnLoadAttr !== undefined && { refreshOnOpen: refreshOnLoadAttr === '1' || refreshOnLoadAttr === 'true' }),
           ...(altTextTitle && { altTextTitle }),

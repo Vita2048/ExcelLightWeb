@@ -1408,4 +1408,56 @@ describe('pivot engine', () => {
     expect(textAt(3, 1)).toBe('Sum of Revenue');
     expect(textAt(3, 2)).toBe('Sum of Cost');
   });
+
+  it('renders standalone Values banner row for multiple values in Columns with no column fields unless hideValuesRow is true', () => {
+    const doc = sampleWorkbook();
+    const shownPivot = makePivot(doc, {
+      rows: [{ fieldName: 'Region' }],
+      columns: [],
+      values: [
+        { id: 'v1', fieldName: 'Amount', aggregation: 'sum' },
+        { id: 'v2', fieldName: 'Qty', aggregation: 'sum' },
+      ],
+      hideValuesRow: false,
+    });
+    const shown = evaluatePivotTable(doc, shownPivot);
+    const valBanner = shown.cells.find(c => c.role === 'header' && c.rowOffset === 0 && c.colOffset === 1);
+    expect(valBanner?.content).toEqual({ kind: 'text', value: 'Values' });
+    const rowHeader = shown.cells.find(c => c.role === 'header' && c.rowOffset === 1 && c.colOffset === 0);
+    expect(rowHeader?.content).toEqual({ kind: 'text', value: 'Row Labels' });
+
+    const hidden = evaluatePivotTable(doc, { ...shownPivot, hideValuesRow: true });
+    expect(hidden.cells.some(c => c.role === 'header' && c.content.kind === 'text' && c.content.value === 'Values')).toBe(false);
+    const rowHeaderHidden = hidden.cells.find(c => c.role === 'header' && c.rowOffset === 0 && c.colOffset === 0);
+    expect(rowHeaderHidden?.content).toEqual({ kind: 'text', value: 'Row Labels' });
+
+    // Single value field column header must remain visible even when hideValuesRow is true
+    const singleValHidden = evaluatePivotTable(doc, makePivot(doc, {
+      rows: [{ fieldName: 'Region' }],
+      columns: [],
+      values: [{ id: 'v1', fieldName: 'Amount', aggregation: 'sum' }],
+      hideValuesRow: true,
+    }));
+    const singleValHeader = singleValHidden.cells.find(c => c.role === 'header' && c.rowOffset === 0 && c.colOffset === 1);
+    expect(singleValHeader?.content).toEqual({ kind: 'text', value: 'Sum of Amount' });
+  });
+
+  it('emits contextual tooltip overlays on value cells when showTooltips is enabled and omits them when false', () => {
+    const doc = sampleWorkbook();
+    const pivot = makePivot(doc, {
+      rows: [{ fieldName: 'Region' }],
+      columns: [{ fieldName: 'Category' }],
+      values: [{ id: 'v1', fieldName: 'Amount', aggregation: 'sum' }],
+      showTooltips: true,
+    });
+    const enabled = computePivotOverlays({ ...doc, pivots: [pivot] }, pivot.target.sheetId)[0]!;
+    expect(enabled.tooltips && enabled.tooltips.length > 0).toBe(true);
+    const sampleTip = enabled.tooltips!.find(t => t.rowLabel === 'East' && t.colLabel === 'Hardware');
+    expect(sampleTip).toBeDefined();
+    expect(sampleTip!.title).toBe('Sum of Amount');
+    expect(sampleTip!.valueText).toBeTruthy();
+
+    const disabled = computePivotOverlays({ ...doc, pivots: [{ ...pivot, showTooltips: false }] }, pivot.target.sheetId)[0]!;
+    expect(disabled.tooltips).toBeUndefined();
+  });
 });

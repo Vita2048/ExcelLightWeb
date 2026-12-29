@@ -25,7 +25,7 @@ import { describeSparkline } from './sparkline-rendering';
 import { drawGesture, hitBorder, type BorderHit, type DrawGesture } from './border-geometry';
 import { cellKey, findCell, resolvedCellStyle, worksheetViewport, type CellBorder, type CellReference, type Coordinate, type DocumentId, type SheetDocument, type WorkbookDocument, type WorkbookName } from '../core/workbook';
 import { ValidationOverlay } from '../features/validation/ValidationOverlay';
-import type { PivotInteractiveOverlay } from '../calculation/pivot-engine';
+import type { PivotInteractiveOverlay, PivotTooltipOverlay } from '../calculation/pivot-engine';
 import { extentContains, lastColumn, lastRow, tableDesign } from '../core/workbook-names';
 import { filteredRows, headerLabel } from '../application/data-commands';
 import { totalFunction } from '../application/table-commands';
@@ -583,6 +583,18 @@ export function Worksheet(props: WorksheetProps) {
     return new Set(sheet.comments.map(c => cellKey(c)));
   }, [sheet.comments]);
   const [hoveredHyperlinkCoord, setHoveredHyperlinkCoord] = useState<Coordinate | undefined>(undefined);
+  const [hoveredPivotCoord, setHoveredPivotCoord] = useState<Coordinate | undefined>(undefined);
+  const pivotTooltipMap = useMemo(() => {
+    let map: Map<number, PivotTooltipOverlay> | undefined;
+    for (const overlay of props.pivotOverlays ?? []) {
+      if (!overlay.tooltips?.length) continue;
+      if (!map) map = new Map();
+      for (const tip of overlay.tooltips) {
+        map.set(cellKey({ row: tip.row, column: tip.column }), tip);
+      }
+    }
+    return map;
+  }, [props.pivotOverlays]);
   const pendingHyperlinkClick = useRef<{
     readonly pointerId: number;
     readonly coord: Coordinate;
@@ -2397,7 +2409,7 @@ export function Worksheet(props: WorksheetProps) {
       }
     }
     const canHoverCell = !props.rangePicking && !props.editor && !props.editingComment && !props.borderTool && !header && !heading;
-    if (canHoverCell && (commentKeySet || hyperlinkMap)) {
+    if (canHoverCell && (commentKeySet || hyperlinkMap || pivotTooltipMap)) {
       const localX = event.clientX - bounds.left;
       const localY = event.clientY - bounds.top;
       if (localX >= left && localY >= top && localX < node.clientWidth && localY < node.clientHeight) {
@@ -2415,13 +2427,20 @@ export function Worksheet(props: WorksheetProps) {
         if (nextLinkHover && !hoverCursor) hoverCursor = 'pointer';
         setHoveredHyperlinkCoord(prev =>
           prev?.row === nextLinkHover?.row && prev?.column === nextLinkHover?.column ? prev : nextLinkHover);
+        const nextPivotHover = !props.paintActive && anchorKey !== undefined && pivotTooltipMap?.has(anchorKey)
+          ? { row: anchorPt!.row, column: anchorPt!.column }
+          : undefined;
+        setHoveredPivotCoord(prev =>
+          prev?.row === nextPivotHover?.row && prev?.column === nextPivotHover?.column ? prev : nextPivotHover);
       } else {
         if (hoveredCommentCoord) setHoveredCommentCoord(undefined);
         if (hoveredHyperlinkCoord) setHoveredHyperlinkCoord(undefined);
+        if (hoveredPivotCoord) setHoveredPivotCoord(undefined);
       }
     } else {
       if (hoveredCommentCoord) setHoveredCommentCoord(undefined);
       if (hoveredHyperlinkCoord) setHoveredHyperlinkCoord(undefined);
+      if (hoveredPivotCoord) setHoveredPivotCoord(undefined);
     }
     node.style.cursor = hoverCursor;
   }
@@ -3167,6 +3186,7 @@ export function Worksheet(props: WorksheetProps) {
           if (!resize.current) event.currentTarget.style.cursor = '';
           setHoveredCommentCoord(undefined);
           setHoveredHyperlinkCoord(undefined);
+          setHoveredPivotCoord(undefined);
         }}
         onCopy={event => props.onClipboard(event, 'copy')} onCut={event => props.onClipboard(event, 'cut')}
         onPaste={event => props.onClipboard(event, 'paste')}
@@ -3940,6 +3960,28 @@ export function Worksheet(props: WorksheetProps) {
             {!tipText && (
               <div className="hyperlink-tooltip-hint">Click once to follow. Click and hold to select this cell.</div>
             )}
+          </div>
+        );
+      })()}
+      {!props.rangePicking && !props.editor && !hoveredCommentCoord && !hoveredHyperlinkCoord && hoveredPivotCoord && pivotTooltipMap && (() => {
+        const tip = pivotTooltipMap.get(cellKey(hoveredPivotCoord));
+        if (!tip) return null;
+        const bounds = cellBounds(hoveredPivotCoord.row, hoveredPivotCoord.column);
+        if (!bounds) return null;
+        const tooltipLeft = Math.max(left + 4, Math.min(bounds.left, Math.max(left + 4, view.width - 260)));
+        const estimatedH = 38 + (tip.rowLabel ? 18 : 0) + (tip.colLabel ? 18 : 0);
+        const placeAbove = bounds.bottom + estimatedH + 8 > view.height && bounds.top - estimatedH - 8 >= top;
+        const tooltipTop = placeAbove ? Math.max(top + 4, bounds.top - estimatedH - 4) : bounds.bottom + 4;
+        return (
+          <div
+            className="pivot-contextual-tooltip"
+            role="tooltip"
+            style={{ left: tooltipLeft, top: tooltipTop }}
+          >
+            <div className="pivot-tooltip-title">{tip.title}</div>
+            <div>Value: {tip.valueText}</div>
+            {tip.rowLabel && <div>Row: {tip.rowLabel}</div>}
+            {tip.colLabel && <div>Column: {tip.colLabel}</div>}
           </div>
         );
       })()}

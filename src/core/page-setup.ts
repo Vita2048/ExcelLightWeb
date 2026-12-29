@@ -908,10 +908,59 @@ function sumRange(start: number, end: number, sizeAt: (index: number) => number)
   return total;
 }
 
-/** Excel prints 96-DPI screen columns ~5% wider than nominal screen px due to printer font/padding metrics. */
-const excelPrintColumnOverhead = 1.05;
-/** Excel prints 96-DPI screen rows ~5% taller than nominal screen px due to printer line/gridline rounding. */
-const excelPrintRowOverhead = 1.05;
+/** Excel prints 96-DPI screen columns ~2% wider than nominal screen px due to printer font/padding metrics. */
+const excelPrintColumnOverhead = 1.02;
+/** Printed row height matches nominal 96-DPI screen px (1.0×) for Excel A4/Letter parity. */
+const excelPrintRowOverhead = 1;
+
+/** Computes default repeatRows / repeatColumns from the first PivotTable with `setPrintTitles` enabled on the sheet. */
+function resolvePivotPrintTitles(
+  sheet: SheetDocument,
+  workbook: WorkbookDocument | undefined,
+): { readonly titles: PrintTitles; readonly extentEndRow: number; readonly extentEndCol: number } | undefined {
+  const pivot = workbook?.pivots?.find(p => p.target.sheetId === sheet.id && p.setPrintTitles === true && p.extent);
+  if (!pivot || !pivot.extent) return undefined;
+
+  let filterRows = 0;
+  if (pivot.filters.length > 0) {
+    const wrapRaw = Math.max(0, Math.floor(pivot.filterFieldsPerColumn ?? 0));
+    const overThenDown = pivot.filterLayout === 'overThenDown';
+    const wrap = wrapRaw > 0 ? wrapRaw : pivot.filters.length;
+    let maxFilterRow = 0;
+    for (let i = 0; i < pivot.filters.length; i++) {
+      const fRow = overThenDown ? Math.floor(i / wrap) : (i % wrap);
+      if (fRow > maxFilterRow) maxFilterRow = fRow;
+    }
+    filterRows = maxFilterRow + 2;
+  }
+
+  const hasColumnHierarchy = pivot.columns.length > 0;
+  const hasMultipleValues = pivot.values.length > 1;
+  const valuesInRows = pivot.valuesInRows === true;
+  const showFieldHeaders = pivot.showFieldHeaders !== false;
+  const hideValuesRow = pivot.hideValuesRow === true;
+  const showStandaloneValuesRow = !hasColumnHierarchy && !valuesInRows && hasMultipleValues && showFieldHeaders && !hideValuesRow;
+  const headerRows = hasColumnHierarchy
+    ? (showFieldHeaders ? 1 : 0) + Math.max(1, pivot.columns.length) + (!valuesInRows && hasMultipleValues ? 1 : 0)
+    : (showStandaloneValuesRow ? 2 : 1);
+
+  const extentEndRow = pivot.extent.row + pivot.extent.rows - 1;
+  const extentEndCol = pivot.extent.column + pivot.extent.columns - 1;
+  const headerStartRow = pivot.target.row + filterRows;
+  const headerEndRow = Math.min(extentEndRow, headerStartRow + headerRows - 1);
+  const labelCols = pivot.rows.length === 0 && !(valuesInRows && hasMultipleValues)
+    ? 0
+    : (pivot.reportLayout === 'compact' ? 1 : pivot.rows.length + (valuesInRows && hasMultipleValues ? 1 : 0));
+
+  return {
+    titles: {
+      repeatRows: { start: headerStartRow, end: headerEndRow },
+      ...(labelCols > 0 ? { repeatColumns: { start: pivot.target.column, end: pivot.target.column + labelCols - 1 } } : {}),
+    },
+    extentEndRow,
+    extentEndCol,
+  };
+}
 
 /**
  * Pure pagination engine for worksheet print preview, Page Break Preview, and printing.
@@ -958,8 +1007,13 @@ export function computeSheetPagination(sheet: SheetDocument, options?: Paginatio
   const pageContentW = Math.max(1, (contentWidthPx / scale - headingWidthPx) / excelPrintColumnOverhead);
   const pageContentH = Math.max(1, (contentHeightPx / scale - headingHeightPx) / excelPrintRowOverhead);
 
-  const repeatRows = setup.printTitles?.repeatRows;
-  const repeatColumns = setup.printTitles?.repeatColumns;
+  const pivotPrint = (!setup.printTitles?.repeatRows || !setup.printTitles?.repeatColumns)
+    ? resolvePivotPrintTitles(sheet, options?.workbook)
+    : undefined;
+  const explicitRepeatRows = setup.printTitles?.repeatRows;
+  const explicitRepeatCols = setup.printTitles?.repeatColumns;
+  const repeatRows = explicitRepeatRows ?? pivotPrint?.titles.repeatRows;
+  const repeatColumns = explicitRepeatCols ?? pivotPrint?.titles.repeatColumns;
 
   const rowSplit = partitionAxis(
     printableArea.row,
@@ -981,6 +1035,17 @@ export function computeSheetPagination(sheet: SheetDocument, options?: Paginatio
   const pages: PrintPageSpec[] = [];
   let pageNumber = 1;
 
+  const shouldRepeatRows = (bandStart: number): boolean => {
+    if (!repeatRows || bandStart <= repeatRows.end) return false;
+    if (explicitRepeatRows) return true;
+    return pivotPrint !== undefined && bandStart <= pivotPrint.extentEndRow;
+  };
+  const shouldRepeatCols = (bandStart: number): boolean => {
+    if (!repeatColumns || bandStart <= repeatColumns.end) return false;
+    if (explicitRepeatCols) return true;
+    return pivotPrint !== undefined && bandStart <= pivotPrint.extentEndCol;
+  };
+
   if (setup.sheetOptions.pageOrder === 'overThenDown') {
     for (let r = 0; r < rowSplit.bands.length; r++) {
       const rowBand = rowSplit.bands[r]!;
@@ -996,8 +1061,8 @@ export function computeSheetPagination(sheet: SheetDocument, options?: Paginatio
             rows: rowBand.end - rowBand.start + 1,
             columns: colBand.end - colBand.start + 1,
           },
-          ...(repeatRows && rowBand.start > repeatRows.end ? { repeatRows } : {}),
-          ...(repeatColumns && colBand.start > repeatColumns.end ? { repeatColumns } : {}),
+          ...(repeatRows && shouldRepeatRows(rowBand.start) ? { repeatRows } : {}),
+          ...(repeatColumns && shouldRepeatCols(colBand.start) ? { repeatColumns } : {}),
         });
       }
     }
@@ -1016,8 +1081,8 @@ export function computeSheetPagination(sheet: SheetDocument, options?: Paginatio
             rows: rowBand.end - rowBand.start + 1,
             columns: colBand.end - colBand.start + 1,
           },
-          ...(repeatRows && rowBand.start > repeatRows.end ? { repeatRows } : {}),
-          ...(repeatColumns && colBand.start > repeatColumns.end ? { repeatColumns } : {}),
+          ...(repeatRows && shouldRepeatRows(rowBand.start) ? { repeatRows } : {}),
+          ...(repeatColumns && shouldRepeatCols(colBand.start) ? { repeatColumns } : {}),
         });
       }
     }

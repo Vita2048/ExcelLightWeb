@@ -1,4 +1,5 @@
 import type { SheetConditionalFormatResult } from '../../calculation/conditional-format';
+import { computePivotOverlays } from '../../calculation/pivot-engine';
 import type { SheetSparklineResult } from '../../calculation/sparkline';
 import {
   computeSheetPagination,
@@ -35,6 +36,7 @@ import {
   drawCellFill,
   effectiveCellStyle,
   usesLightPaper,
+  type DefaultCellFont,
   type RichTextDrawOptions,
 } from '../../grid/cell-appearance';
 import {
@@ -921,6 +923,7 @@ export function sanitizeStyleForPrint(
   style: CellStyle | undefined,
   blackAndWhite: boolean,
   isPivotCell = false,
+  keepPivotButtonIndent = false,
 ): CellStyle | undefined {
   if (!style) return undefined;
   const { fillRgb: rawFill, fillDetails: prevDetails, indent: rawIndent, ...rest } = style;
@@ -930,7 +933,7 @@ export function sanitizeStyleForPrint(
   const fillCheckStyle = mappedFill !== undefined ? { ...rest, fillRgb: mappedFill } : rest;
   const hasDarkFill = mappedFill !== undefined && !usesLightPaper(fillCheckStyle);
   const textRgb = resolvePrintInkColor(style.textRgb, 'text', blackAndWhite, hasDarkFill)?.replace(/^#/, '');
-  const nextIndent = isPivotCell && rawIndent !== undefined && rawIndent > 0
+  const nextIndent = isPivotCell && !keepPivotButtonIndent && rawIndent !== undefined && rawIndent > 0
     ? rawIndent - 1
     : rawIndent;
   return {
@@ -1098,6 +1101,13 @@ export function renderPrintPageToCanvas(
   ctx.fillRect(0, 0, paperW, paperH);
 
   const fontFamily = "'Segoe UI', system-ui, -apple-system, sans-serif";
+  const defaultCellFont: DefaultCellFont | undefined =
+    renderContext.workbook.defaultFontFamily || renderContext.workbook.defaultFontSize !== undefined
+      ? {
+          ...(renderContext.workbook.defaultFontFamily ? { fontFamily: renderContext.workbook.defaultFontFamily } : {}),
+          ...(renderContext.workbook.defaultFontSize !== undefined ? { fontSize: renderContext.workbook.defaultFontSize } : {}),
+        }
+      : undefined;
   const marginLeft = resolvedSetup.margins.left * ppi;
   const marginRight = resolvedSetup.margins.right * ppi;
   const marginTop = resolvedSetup.margins.top * ppi;
@@ -1231,6 +1241,12 @@ export function renderPrintPageToCanvas(
   const rowBlockersMap = getSheetRowBlockers(sheet);
   const rowMergesMap = getSheetRowMerges(sheet);
   const drawnMerges = new Set<CellExtent>();
+  const printablePivots = (renderContext.workbook.pivots ?? []).filter(p => p.target.sheetId === sheet.id && p.extent);
+  const buttonPivotIds = new Set(
+    printablePivots
+      .filter(p => p.printExpandCollapseButtons === true && p.showButtons !== false)
+      .map(p => p.id),
+  );
   const borderedEntries: {
     cellStyle: CellStyle;
     rect: { x: number; y: number; width: number; height: number };
@@ -1270,7 +1286,8 @@ export function renderPrintPageToCanvas(
       const tableStyle = effectiveCellStyle(authoredStyle, cellPoint, tables, renderContext.workbook.theme, renderContext.workbook.customTableStyles);
       const cf = cfResult?.get(cellPoint.row, cellPoint.column);
       const effectiveRaw = applyConditionalFormatStyle(tableStyle, cf);
-      const printStyle = sanitizeStyleForPrint(effectiveRaw, blackAndWhite, cell?.spillKind === 'pivot');
+      const keepBtnIndent = cell?.spillKind === 'pivot' && cell.spillOwner !== undefined && buttonPivotIds.has(cell.spillOwner);
+      const printStyle = sanitizeStyleForPrint(effectiveRaw, blackAndWhite, cell?.spillKind === 'pivot', keepBtnIndent);
 
       let width = cw;
       let height = rh;
@@ -1454,7 +1471,7 @@ export function renderPrintPageToCanvas(
     const valueKind = cell.cache?.kind ?? cell.content.kind;
     let clipLeft = rect.x;
     let clipRight = rect.x + rect.width;
-    const overflowDir = canCellOverflow(printStyle, valueKind, isMerged, false);
+    const overflowDir = cell.spillKind === 'pivot' ? undefined : canCellOverflow(printStyle, valueKind, isMerged, false);
     if (overflowDir) {
       const blockers = rowBlockersMap.get(row);
       const merges = rowMergesMap.get(row);
@@ -1545,8 +1562,106 @@ export function renderPrintPageToCanvas(
       undefined,
       undefined,
       richOptions,
+      defaultCellFont,
     );
     ctx.restore();
+  }
+
+  // PivotTable printing options: repeated outer row labels on continuation pages & expand/collapse buttons
+  if (printablePivots.length > 0 && pageSpec.rowPageIndex > 0) {
+    const firstBodyRow = pageSpec.extent.row;
+    const firstBodyY = rowLayout.offsets.get(firstBodyRow);
+    const firstBodyH = rowSize(firstBodyRow);
+    if (firstBodyY !== undefined && firstBodyH > 0) {
+      for (const pivot of printablePivots) {
+        if (!pivot.repeatRowLabelsOnPrint || !pivot.extent) continue;
+        const pivotEndRow = pivot.extent.row + pivot.extent.rows - 1;
+        if (firstBodyRow <= pivot.target.row || firstBodyRow > pivotEndRow) continue;
+        const valuesInRows = pivot.valuesInRows === true;
+        const hasMultipleValues = pivot.values.length > 1;
+        const labelCols = pivot.rows.length === 0 && !(valuesInRows && hasMultipleValues)
+          ? 0
+          : (pivot.reportLayout === 'compact' ? 1 : pivot.rows.length + (valuesInRows && hasMultipleValues ? 1 : 0));
+        if (labelCols <= 0) continue;
+        for (let offset = 0; offset < labelCols; offset++) {
+          const col = pivot.target.column + offset;
+          const colX = colLayout.offsets.get(col);
+          const colW = colSize(col);
+          if (colX === undefined || colW <= 0) continue;
+          const existing = findCell(sheet, { row: firstBodyRow, column: col });
+          const hasText = existing && (
+            (existing.content.kind === 'text' && existing.content.value.trim().length > 0) ||
+            existing.content.kind === 'number' ||
+            existing.content.kind === 'boolean' ||
+            (existing.cache !== undefined && existing.cache.kind !== 'error')
+          );
+          if (hasText) continue;
+          for (let r = firstBodyRow - 1; r > pivot.target.row; r--) {
+            const candidate = findCell(sheet, { row: r, column: col });
+            if (candidate && candidate.content.kind === 'text' && candidate.content.value.trim().length > 0) {
+              const eff = effectiveCellStyle(candidate.style, { row: r, column: col }, []);
+              const printStyle = sanitizeStyleForPrint(eff, blackAndWhite, true);
+              const rect = { x: dataStartX + colX, y: headingH + firstBodyY, width: colW, height: firstBodyH };
+              ctx.save();
+              ctx.beginPath();
+              ctx.rect(rect.x, rect.y, rect.width, rect.height);
+              ctx.clip();
+              ctx.fillStyle = resolvePrintInkColor(printStyle?.textRgb, 'text', blackAndWhite, false) ?? '#000000';
+              drawAlignedText(
+                ctx,
+                candidate.content.value,
+                printStyle,
+                fontFamily,
+                1,
+                rect,
+                'text',
+                undefined,
+                undefined,
+                undefined,
+                defaultCellFont,
+              );
+              ctx.restore();
+              break;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if (buttonPivotIds.size > 0) {
+    const overlays = computePivotOverlays(renderContext.workbook, sheet.id);
+    for (const overlay of overlays) {
+      if (!buttonPivotIds.has(overlay.pivotId)) continue;
+      for (const toggle of overlay.toggles) {
+        const rx = colLayout.offsets.get(toggle.column);
+        const ry = rowLayout.offsets.get(toggle.row);
+        if (rx === undefined || ry === undefined) continue;
+        const cw = colSize(toggle.column);
+        const ch = rowSize(toggle.row);
+        if (cw <= 0 || ch <= 0) continue;
+        const boxSize = 9;
+        const indentPx = Math.max(0, toggle.level) * 10;
+        const bx = dataStartX + rx + 2 + indentPx;
+        const by = headingH + ry + (ch - boxSize) / 2;
+        if (bx + boxSize > dataStartX + rx + cw) continue;
+        ctx.save();
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(bx, by, boxSize, boxSize);
+        ctx.strokeStyle = '#444444';
+        ctx.lineWidth = 0.85;
+        ctx.strokeRect(bx, by, boxSize, boxSize);
+        ctx.beginPath();
+        ctx.moveTo(bx + 2, by + boxSize / 2);
+        ctx.lineTo(bx + boxSize - 2, by + boxSize / 2);
+        if (toggle.collapsed) {
+          ctx.moveTo(bx + boxSize / 2, by + 2);
+          ctx.lineTo(bx + boxSize / 2, by + boxSize - 2);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
   }
 
   // Borders

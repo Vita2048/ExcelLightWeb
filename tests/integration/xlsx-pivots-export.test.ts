@@ -431,6 +431,31 @@ describe('XLSX export parity: Live PivotTables & PivotCaches', () => {
     expect(rePivot.altTextDescription).toBe('Pivot Alt Desc');
     expect(ptXml).toContain('preserveFormatting="1"');
 
+    // Verify itemPrintTitles (repeatRowLabelsOnPrint) and fieldPrintTitles (setPrintTitles) map independently without swapping
+    session.execute(updatePivotLayout(session.capture(), pivotId, {
+      repeatRowLabelsOnPrint: true,
+      setPrintTitles: false,
+    }, makeId));
+    const repeatOnlyParts = await partsOf((await writeXlsx(session.active)).blob);
+    const repeatOnlyXml = repeatOnlyParts.get('xl/pivotTables/pivotTable1.xml')!;
+    expect(repeatOnlyXml).toContain('itemPrintTitles="1"');
+    expect(repeatOnlyXml).not.toContain('fieldPrintTitles="1"');
+    const repeatOnlyImport = (await importXlsx((await writeXlsx(session.active)).blob)).document.pivots![0]!;
+    expect(repeatOnlyImport.repeatRowLabelsOnPrint).toBe(true);
+    expect(repeatOnlyImport.setPrintTitles).toBeUndefined();
+
+    session.execute(updatePivotLayout(session.capture(), pivotId, {
+      repeatRowLabelsOnPrint: false,
+      setPrintTitles: true,
+    }, makeId));
+    const titlesOnlyBlob = (await writeXlsx(session.active)).blob;
+    const titlesOnlyXml = (await partsOf(titlesOnlyBlob)).get('xl/pivotTables/pivotTable1.xml')!;
+    expect(titlesOnlyXml).toContain('fieldPrintTitles="1"');
+    expect(titlesOnlyXml).not.toContain('itemPrintTitles="1"');
+    const titlesOnlyImport = (await importXlsx(titlesOnlyBlob)).document.pivots![0]!;
+    expect(titlesOnlyImport.setPrintTitles).toBe(true);
+    expect(titlesOnlyImport.repeatRowLabelsOnPrint).toBeUndefined();
+
     // Verify preserveFormatting="0" round-trips cleanly
     session.execute(updatePivotLayout(session.capture(), pivotId, { preserveFormatting: false }, makeId));
     const { blob: blobOff } = await writeXlsx(session.active);

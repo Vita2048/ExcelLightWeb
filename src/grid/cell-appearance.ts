@@ -58,6 +58,41 @@ export function drawCellText(context: CanvasRenderingContext2D, text: string, st
 
 interface TextBox { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
 
+/**
+ * Rounds a General-formatted decimal number (trimming trailing zeros) to fit inside `maxWidth`,
+ * falling back to scientific notation and then `###` when the integer part is too wide.
+ */
+export function fitGeneralNumberText(
+  text: string,
+  maxWidth: number,
+  measureWidth: (value: string) => number,
+): string {
+  if (maxWidth <= 0 || measureWidth(text) <= maxWidth) return text;
+  const match = /^([+-]?\d+)(?:([.,])(\d+))?$/u.exec(text);
+  if (!match) return text;
+  const decSep = match[2] ?? '.';
+  const num = Number(text.replace(',', '.'));
+  if (!Number.isFinite(num)) return text;
+
+  if (match[3]) {
+    for (let d = match[3].length - 1; d >= 0; d--) {
+      let cand = num.toFixed(d);
+      if (d > 0) cand = cand.replace(/\.?0+$/u, '');
+      if (decSep !== '.') cand = cand.replace('.', decSep);
+      if (measureWidth(cand) <= maxWidth) return cand;
+    }
+  }
+
+  for (let d = 5; d >= 0; d--) {
+    let cand = num.toExponential(d).replace(/e([+-])(\d+)$/u, (_, s: string, e: string) => 'E' + s + e.padStart(2, '0'));
+    if (decSep !== '.') cand = cand.replace('.', decSep);
+    if (measureWidth(cand) <= maxWidth) return cand;
+  }
+
+  const hashWidth = Math.max(1, measureWidth('#'));
+  return '#'.repeat(Math.max(1, Math.floor(maxWidth / hashWidth)));
+}
+
 export function drawAlignedText(ctx: CanvasRenderingContext2D, text: string, style: CellStyle | undefined,
   fallback: string, scale: number, box: TextBox, valueKind: string,
   inheritedFont?: string, inheritedDirection?: CanvasDirection, richText?: RichTextDrawOptions,
@@ -95,17 +130,19 @@ export function drawAlignedText(ctx: CanvasRenderingContext2D, text: string, sty
   if (!stacked && !angle && !wrap && !style?.shrinkToFit && !style?.underline && !style?.strikethrough &&
       align !== 'fill' && align !== 'distributed' && align !== 'justify' &&
       vertical !== 'distributed' && vertical !== 'justify' && !text.includes('\n') && !text.includes('\r')) {
+    const isGeneralNum = valueKind === 'number' && (!style?.numberFormat || style.numberFormat.trim().toLowerCase() === 'general');
+    const displayText = isGeneralNum ? fitGeneralNumberText(text, width, value => ctx.measureText(value).width) : text;
     ctx.textAlign = horizontal;
     if (vertical === 'bottom') {
       const baselineY = box.y + box.height - Math.round(normal.size * 0.27) - 1 * scale + normal.shift;
       ctx.textBaseline = 'alphabetic';
-      ctx.fillText(text, x, baselineY);
+      ctx.fillText(displayText, x, baselineY);
       ctx.textBaseline = 'middle';
     } else {
       const start = baseHeight > height && vertical !== 'top'
         ? box.y + (box.height - baseHeight) / 2
         : top + (vertical === 'top' ? 0 : (height - baseHeight) / 2);
-      ctx.fillText(text, x, start + baseHeight / 2 + normal.shift);
+      ctx.fillText(displayText, x, start + baseHeight / 2 + normal.shift);
     }
     return;
   }

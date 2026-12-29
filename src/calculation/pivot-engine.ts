@@ -1,4 +1,4 @@
-import { formatNumber } from '../core/formats/cell-format';
+import { formatCellValue, formatNumber } from '../core/formats/cell-format';
 import { resolvePivotStylePalette } from '../core/pivot-style';
 import {
   defaultPivotValueLabel,
@@ -14,14 +14,16 @@ import {
   type PivotValueField,
   type PivotValueFilter,
 } from '../core/pivot';
-import type {
-  CellCache,
-  CellContent,
-  CellDocument,
-  CellReference,
-  CellStyle,
-  DocumentId,
-  WorkbookDocument,
+import {
+  cellKey,
+  findCell,
+  type CellCache,
+  type CellContent,
+  type CellDocument,
+  type CellReference,
+  type CellStyle,
+  type DocumentId,
+  type WorkbookDocument,
 } from '../core/workbook';
 
 export type PivotScalar = string | number | boolean | null | Extract<CellCache, { kind: 'error' }>;
@@ -46,10 +48,20 @@ export interface PivotFilterOverlay {
   readonly label: string;
 }
 
+export interface PivotTooltipOverlay {
+  readonly row: number;
+  readonly column: number;
+  readonly title: string;
+  readonly valueText: string;
+  readonly rowLabel?: string;
+  readonly colLabel?: string;
+}
+
 export interface PivotInteractiveOverlay {
   readonly pivotId: DocumentId;
   readonly toggles: readonly PivotToggleOverlay[];
   readonly filters: readonly PivotFilterOverlay[];
+  readonly tooltips?: readonly PivotTooltipOverlay[];
 }
 
 export interface ActivePivotFieldInfo {
@@ -74,6 +86,11 @@ export interface PivotCellOutput {
   readonly fieldName?: string;
   readonly valueFieldId?: string;
   readonly formatKey?: string;
+  readonly tooltip?: {
+    readonly title: string;
+    readonly rowLabel?: string;
+    readonly colLabel?: string;
+  };
 }
 
 export interface PivotMergeRange {
@@ -1576,6 +1593,7 @@ function evaluatePivotInternal(
 
   const hasColumnHierarchy = pivot.columns.length > 0;
   const hasColValuesBand = hasColumnHierarchy && !valuesInRows && hasMultipleValues;
+  const showStandaloneValuesRow = !hasColumnHierarchy && !valuesInRows && hasMultipleValues && showFieldHeaders && !hideValuesRow;
   const colHeaderRows = hasColumnHierarchy
     ? Math.max(1, pivot.columns.length) + (hasColValuesBand ? 1 : 0)
     : 1;
@@ -1589,18 +1607,18 @@ function evaluatePivotInternal(
     });
   }
   const headerBannerRow = rowCursor;
-  if (hasColumnHierarchy && showFieldHeaders) {
+  if ((hasColumnHierarchy && showFieldHeaders) || showStandaloneValuesRow) {
     const colField = pivot.columns[0]?.fieldName;
     cells.push({
       rowOffset: headerBannerRow, colOffset: dataStartCol,
-      content: { kind: 'text', value: colCaption },
+      content: { kind: 'text', value: showStandaloneValuesRow ? 'Values' : colCaption },
       style: headerStyle, role: 'header', ...(colField && { fieldName: colField }),
     });
   }
   const rowHeaderRowOffset = hasColumnHierarchy
     ? (showFieldHeaders ? rowCursor + colHeaderRows : rowCursor + colHeaderRows - 1)
-    : rowCursor;
-  if (headerBannerRow < rowHeaderRowOffset && hasColumnHierarchy && showFieldHeaders) {
+    : (showStandaloneValuesRow ? rowCursor + 1 : rowCursor);
+  if (headerBannerRow < rowHeaderRowOffset && ((hasColumnHierarchy && showFieldHeaders) || showStandaloneValuesRow)) {
     for (let col = dataStartCol + 1; col < dataStartCol + colLines.length; col++) {
       cells.push({
         rowOffset: headerBannerRow, colOffset: col,
@@ -1609,7 +1627,7 @@ function evaluatePivotInternal(
       });
     }
   }
-  if (headerBannerRow < rowHeaderRowOffset && (singleValueBannerOccupied || (hasColumnHierarchy && showFieldHeaders))) {
+  if (headerBannerRow < rowHeaderRowOffset && (singleValueBannerOccupied || (hasColumnHierarchy && showFieldHeaders) || showStandaloneValuesRow)) {
     for (let r = headerBannerRow; r < rowHeaderRowOffset; r++) {
       const fillStart = r === headerBannerRow && singleValueBannerOccupied ? 1 : 0;
       for (let col = fillStart; col < dataStartCol; col++) {
@@ -1858,7 +1876,7 @@ function evaluatePivotInternal(
         style: headerStyle, role: 'colLabel', fieldName: vf.fieldName, valueFieldId: vf.id,
         formatKey: `header:${colIndex}:${vf.id}`,
       });
-    } else if (pivot.values.length === 1 && !hideValuesRow) {
+    } else if (pivot.values.length === 1) {
       const vf = pivot.values[0]!;
       cells.push({
         rowOffset: rowHeaderRowOffset, colOffset: colIndex,
@@ -2253,6 +2271,21 @@ function evaluatePivotInternal(
         dataBuckets.set(`${dataRowCursor}:${dataStartCol + c}`, bucketMatrix[r]![c]!);
       }
       if (effectiveContent.kind !== 'blank' || effectiveCache || style) {
+        const tooltip = vf && effectiveContent.kind !== 'blank' && !isParentHeaderOnly
+          ? {
+              title: vf.customName ?? defaultPivotValueLabel(vf.fieldName, vf.aggregation),
+              ...(pivot.rows.length > 0 && {
+                rowLabel: rLine.kind === 'grandTotal'
+                  ? 'Grand Total'
+                  : rLine.path.map(n => n.item.displayLabel).join(' - '),
+              }),
+              ...(pivot.columns.length > 0 && {
+                colLabel: cLine.kind === 'grandTotal'
+                  ? 'Grand Total'
+                  : cLine.path.map(n => n.item.displayLabel).join(' - '),
+              }),
+            }
+          : undefined;
         cells.push({
           rowOffset: dataRowCursor, colOffset: dataStartCol + c,
           content: effectiveContent, ...(effectiveCache && { cache: effectiveCache }), ...(style && { style }),
@@ -2260,6 +2293,7 @@ function evaluatePivotInternal(
             : rLine.kind === 'subtotal' || cLine.kind === 'subtotal' ? 'subtotal' : 'data',
           ...(vf && { fieldName: vf.fieldName, valueFieldId: vf.id }),
           formatKey: `data:${axisPathKey(rLine)}::${axisPathKey(cLine)}::${vf?.id ?? ''}`,
+          ...(tooltip && { tooltip }),
         });
       }
     }
@@ -2458,7 +2492,43 @@ export function computePivotOverlays(
       }
     }
 
-    overlays.push({ pivotId: pivot.id, toggles, filters });
+    const targetSheet = document.sheets.find(s => s.id === sheetId);
+    const tooltips: PivotTooltipOverlay[] = [];
+    if (pivot.showTooltips !== false) {
+      for (const cell of cells) {
+        if (!cell.tooltip) continue;
+        const row = pivot.target.row + cell.rowOffset;
+        const column = pivot.target.column + cell.colOffset;
+        const sheetCell = targetSheet ? findCell(targetSheet, { row, column }) : undefined;
+        let valueText = '';
+        if (sheetCell) {
+          valueText = formatCellValue(sheetCell, sheetCell.style?.numberFormat).text;
+        }
+        if (!valueText) {
+          if (cell.content.kind === 'number') {
+            valueText = cell.style?.numberFormat
+              ? formatNumber(cell.content.value, cell.style.numberFormat).text
+              : String(cell.content.value);
+          } else if (cell.content.kind === 'text') {
+            valueText = cell.content.value;
+          } else if (cell.content.kind === 'boolean') {
+            valueText = cell.content.value ? 'TRUE' : 'FALSE';
+          } else if (cell.cache?.kind === 'error') {
+            valueText = cell.cache.value;
+          }
+        }
+        tooltips.push({
+          row,
+          column,
+          title: cell.tooltip.title,
+          valueText,
+          ...(cell.tooltip.rowLabel && { rowLabel: cell.tooltip.rowLabel }),
+          ...(cell.tooltip.colLabel && { colLabel: cell.tooltip.colLabel }),
+        });
+      }
+    }
+
+    overlays.push({ pivotId: pivot.id, toggles, filters, ...(tooltips.length > 0 && { tooltips }) });
   }
   return overlays;
 }

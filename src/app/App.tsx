@@ -1960,6 +1960,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         const latest = (document.pivots ?? []).find(p => p.id === pivot.id) ?? pivot;
         try {
           document = materializePivotDocument(document, latest, makeId, {
+            preserveColumnWidths: true,
             ...(preferences.customSortLists?.length && { customSortLists: preferences.customSortLists }),
           });
         } catch {
@@ -1989,6 +1990,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         const latest = (document.pivots ?? []).find(p => p.id === pivot.id) ?? pivot;
         try {
           document = materializePivotDocument(document, latest, makeId, {
+            preserveColumnWidths: true,
             ...(preferences.customSortLists?.length && { customSortLists: preferences.customSortLists }),
           });
         } catch {
@@ -10300,22 +10302,22 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           <button
             type="button"
             className="status-view-button"
-            aria-label="Page Break Preview"
-            title="Page Break Preview"
-            aria-pressed={view.workbookView === 'pageBreakPreview'}
-            onClick={() => { onView({ workbookView: 'pageBreakPreview' }); scheduleFocusGrid(); }}
-          >
-            <RibbonGlyph name="Page Break Preview" size={14} />
-          </button>
-          <button
-            type="button"
-            className="status-view-button"
             aria-label="Page Layout"
             title="Page Layout"
             aria-pressed={view.workbookView === 'pageLayout'}
             onClick={() => { onView({ workbookView: 'pageLayout' }); scheduleFocusGrid(); }}
           >
             <RibbonGlyph name="Page Layout" size={14} />
+          </button>
+          <button
+            type="button"
+            className="status-view-button"
+            aria-label="Page Break Preview"
+            title="Page Break Preview"
+            aria-pressed={view.workbookView === 'pageBreakPreview'}
+            onClick={() => { onView({ workbookView: 'pageBreakPreview' }); scheduleFocusGrid(); }}
+          >
+            <RibbonGlyph name="Page Break Preview" size={14} />
           </button>
         </div>
         <div className="zoom-controls" role="group" aria-label="Sheet zoom">

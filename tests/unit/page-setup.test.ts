@@ -413,4 +413,81 @@ describe('validateWorkbook pageSetup checks', () => {
     expect(res.colPageCount).toBe(3);
     expect(res.pages).toHaveLength(3);
   });
+
+  it('applies PivotTable setPrintTitles on continuation pages unless overridden by sheet printTitles', () => {
+    const base = emptySheet(makeId(), 'PivotPrint');
+    const sheet: SheetDocument = {
+      ...base,
+      rows: Array.from({ length: 60 }, (_, idx) => ({ index: idx + 1, size: 22 })),
+      cells: Array.from({ length: 60 }, (_, idx) => ({
+        id: makeId(),
+        row: idx + 1,
+        column: 1,
+        content: { kind: 'text' as const, value: `Row ${idx + 1}` },
+      })),
+    };
+    const wbBase = newWorkbook(makeId);
+    const pivot = {
+      id: makeId(),
+      name: 'Pivot1',
+      source: { kind: 'range' as const, area: { sheetId: sheet.id, row: 1, column: 1, rows: 10, columns: 2 } },
+      target: { sheetId: sheet.id, row: 1, column: 1 },
+      extent: { row: 1, column: 1, rows: 60, columns: 3 },
+      filters: [],
+      rows: [{ fieldName: 'Category' }],
+      columns: [],
+      values: [
+        { id: 'v1', fieldName: 'Sales', aggregation: 'sum' as const },
+        { id: 'v2', fieldName: 'Profit', aggregation: 'sum' as const },
+      ],
+      reportLayout: 'compact' as const,
+      subtotals: 'off' as const,
+      grandTotals: { rows: true, columns: true },
+      setPrintTitles: true,
+      style: 'PivotStyleLight16' as const,
+      styleOptions: { rowHeaders: true, columnHeaders: true, bandedRows: false, bandedColumns: false },
+    };
+    const wb = { ...wbBase, sheets: [sheet], pivots: [pivot] };
+    const res = computeSheetPagination(sheet, { workbook: wb });
+    expect(res.pages.length).toBeGreaterThan(1);
+    expect(res.pages[1]?.repeatRows).toEqual({ start: 1, end: 2 });
+
+    const overridden = computeSheetPagination(
+      { ...sheet, pageSetup: { printTitles: { repeatRows: { start: 1, end: 1 } } } },
+      { workbook: wb },
+    );
+    expect(overridden.pages[1]?.repeatRows).toEqual({ start: 1, end: 1 });
+
+    // A short PivotTable ending at Row 8 must not repeat its headers onto Page 2 starting past Row 8
+    const shortPivotWb = {
+      ...wbBase,
+      sheets: [sheet],
+      pivots: [{ ...pivot, target: { sheetId: sheet.id, row: 3, column: 1 }, extent: { row: 3, column: 1, rows: 6, columns: 3 } }],
+    };
+    const shortRes = computeSheetPagination(sheet, { workbook: shortPivotWb });
+    expect(shortRes.pages.length).toBeGreaterThan(1);
+    expect(shortRes.pages[1]?.repeatRows).toBeUndefined();
+  });
+
+  it('paginates A4 Basic Pivot 1 geometry (A..G = 643 px, 53 rows at 14.4 pt) with A..G on Page 1 and 2 pages vertically', () => {
+    const base = emptySheet(makeId(), 'Basic Pivot 1');
+    const colWidths = [104, 90, 93, 64, 64, 136, 92]; // sum = 643 px <= A4 659.52 / 1.02 = 646.6 px
+    const sheet: SheetDocument = {
+      ...base,
+      defaultRowHeight: 19.2, // 14.4 pt
+      defaultColumnWidth: 64,
+      pageSetup: { paperSize: 'a4' },
+      columns: colWidths.map((size, idx) => ({ index: idx + 1, size })),
+      cells: [
+        { id: makeId(), row: 3, column: 1, content: { kind: 'text', value: 'Row Labels' } },
+        { id: makeId(), row: 53, column: 7, content: { kind: 'text', value: 'Grand Total' } },
+      ],
+    };
+    const res = computeSheetPagination(sheet);
+    expect(res.colPageCount).toBe(1);
+    expect(res.rowPageCount).toBe(2);
+    expect(res.pages).toHaveLength(2);
+    expect(res.pages[0]?.extent).toEqual({ row: 1, column: 1, rows: 50, columns: 7 });
+    expect(res.pages[1]?.extent).toEqual({ row: 51, column: 1, rows: 3, columns: 7 });
+  });
 });

@@ -883,10 +883,10 @@ export function buildWorkbookPivotsExport(
       defAttrs.push('printDrill="1"');
     }
     if (pivot.repeatRowLabelsOnPrint) {
-      defAttrs.push('fieldPrintTitles="1"');
+      defAttrs.push('itemPrintTitles="1"');
     }
     if (pivot.setPrintTitles) {
-      defAttrs.push('itemPrintTitles="1"');
+      defAttrs.push('fieldPrintTitles="1"');
     }
     if (pivot.enableShowDetails === false) {
       defAttrs.push('enableDrill="0"');

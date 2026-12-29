@@ -4724,6 +4724,26 @@ button.cell-style-tile {
   color: var(--muted);
   font-size: 11px;
 }
+.pivot-contextual-tooltip {
+  position: absolute;
+  z-index: 30;
+  max-width: 260px;
+  padding: 6px 9px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.4;
+  pointer-events: none;
+  white-space: normal;
+  word-break: break-word;
+}
+.pivot-tooltip-title {
+  font-weight: 600;
+  margin-bottom: 1px;
+}
 @media (forced-colors: active) {
   .hyperlink-link-to button.active,
   .hyperlink-tree-leaf.selected {
@@ -4731,7 +4751,8 @@ button.cell-style-tile {
     color: HighlightText;
     border-color: Highlight;
   }
-  .hyperlink-tooltip {
+  .hyperlink-tooltip,
+  .pivot-contextual-tooltip {
     background: Canvas;
     color: CanvasText;
     border-color: ButtonBorder;

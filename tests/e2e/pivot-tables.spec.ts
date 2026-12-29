@@ -770,8 +770,9 @@ test('supports Excel-style Insert Calculated Field dialog with Add/Modify/Delete
   // Confirm with OK closes dialog and PivotTable renders the calculated field
   await dialog.getByRole('button', { name: 'OK', exact: true }).click();
   await expect(dialog).toBeHidden();
-  await expect(page.getByRole('gridcell', { name: 'G1, Sum of DoubleSales' })).toBeAttached();
-  await expect(page.getByRole('gridcell', { name: 'G4, 1000' })).toBeAttached();
+  await expect(page.getByRole('gridcell', { name: 'F1, Values' })).toBeAttached();
+  await expect(page.getByRole('gridcell', { name: 'G2, Sum of DoubleSales' })).toBeAttached();
+  await expect(page.getByRole('gridcell', { name: 'G5, 1000' })).toBeAttached();
 });
 
 test('keeps PivotTable filter overlays synced on vertical and horizontal scroll', async ({ page }) => {
