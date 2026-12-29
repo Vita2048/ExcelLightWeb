@@ -30,6 +30,7 @@ export interface HomeStylesControlsProps {
   readonly onFormatAsTable?: ((style: TableStyleId) => void) | undefined;
   readonly onApplyAndClearStyle?: ((style: TableStyleId) => void) | undefined;
   readonly onOpenNewTableStyle?: (() => void) | undefined;
+  readonly onOpenNewPivotStyle?: (() => void) | undefined;
   readonly onOpenNewCellStyle?: (() => void) | undefined;
   readonly onModifyCustomStyle?: ((style: CustomTableStyle) => void) | undefined;
   readonly onDuplicateTableStyle?: ((styleId: TableStyleId) => void) | undefined;
@@ -119,6 +120,7 @@ export function HomeStylesControls({
   onFormatAsTable,
   onApplyAndClearStyle,
   onOpenNewTableStyle,
+  onOpenNewPivotStyle,
   onOpenNewCellStyle,
   onModifyCustomStyle,
   onDuplicateTableStyle,
@@ -398,6 +400,18 @@ export function HomeStylesControls({
             >
               <NewTableStyleIcon />
               <span>New Table Style...</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="table-style-footer-btn"
+              onClick={() => {
+                setTableMenuOpen(false);
+                onOpenNewPivotStyle?.();
+              }}
+            >
+              <NewTableStyleIcon />
+              <span>New PivotTable Style...</span>
             </button>
           </div>
         </div>,

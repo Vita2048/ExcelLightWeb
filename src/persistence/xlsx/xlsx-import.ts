@@ -32,6 +32,7 @@ import { isValidWorkbookIdentifier, newTableDesign, normalizeAnchorArrayFormula 
 import { ordinalNameKey, overlaps, validateExtent, validateWorkbook } from '../../core/workbook-validation';
 import { materializePivotDocument } from '../../application/pivot-commands';
 import { supportedFunctions } from '../../calculation/formula-functions';
+import { evaluatePivotTable } from '../../calculation/pivot-engine';
 import { desktopZipBudget } from '../bounded-zip';
 import { PackageException } from '../native';
 import { commentsRelType, readSheetComments, vmlDrawingRelType } from './xlsx-comments';
@@ -1165,9 +1166,12 @@ function mapOoxmlTableStyle(
 function mapOoxmlPivotStyle(
   styleName: string,
   customTableStyles?: readonly CustomTableStyle[],
+  customPivotStyles?: readonly import('../../core/pivot-style').CustomPivotStyle[],
 ): PivotStyleId {
   const trimmed = styleName.trim();
   if (!trimmed) return 'PivotStyleMedium16';
+  const customPivot = customPivotStyles?.find(s => s.name.toLowerCase() === trimmed.toLowerCase());
+  if (customPivot) return customPivot.id;
   const custom = customTableStyles?.find(s => s.name.toLowerCase() === trimmed.toLowerCase());
   if (custom) return custom.id;
   const exact = normalizeOoxmlPivotStyle(trimmed);
@@ -1792,7 +1796,7 @@ function importPivotTables(
           return fieldIdx >= 0 && parsedFields[fieldIdx]?.subtotalBottom;
         }) ? 'bottom' : 'top';
         const styleInfo = firstChild(root, 'pivotTableStyleInfo');
-        const style = mapOoxmlPivotStyle(attr(styleInfo, 'name') ?? '', styles.customTableStyles);
+        const style = mapOoxmlPivotStyle(attr(styleInfo, 'name') ?? '', styles.customTableStyles, styles.customPivotStyles);
         const rawPivotName = attr(root, 'name')?.trim();
         const usedPivotNames = new Set((document.pivots ?? [])
           .filter(p => p.target.sheetId === sheetMeta.id)
@@ -1886,6 +1890,58 @@ function importPivotTables(
           },
         };
 
+        // Capture manual cell-level font overrides from static XLSX PivotTable cells before stripping them.
+        const staticFontOverrides = new Map<number, CellStyle>();
+        const targetSheet = document.sheets.find(sheet => sheet.id === sheetMeta.id);
+        if (targetSheet) {
+          for (const cell of targetSheet.cells) {
+            if (
+              cell.row < locArea.row || cell.row >= locArea.row + locArea.rows ||
+              cell.column < locArea.column || cell.column >= locArea.column + locArea.columns
+            ) {
+              continue;
+            }
+            const st = cell.style;
+            if (!st) continue;
+            const fontOverride: {
+              fontFamily?: string;
+              fontSize?: number;
+              italic?: boolean;
+              underline?: boolean;
+              strikethrough?: boolean;
+            } = {};
+            if (st.fontFamily !== undefined) fontOverride.fontFamily = st.fontFamily;
+            if (st.fontSize !== undefined) fontOverride.fontSize = st.fontSize;
+            if (st.italic !== undefined) fontOverride.italic = st.italic;
+            if (st.underline !== undefined) fontOverride.underline = st.underline;
+            if (st.strikethrough !== undefined) fontOverride.strikethrough = st.strikethrough;
+            if (Object.keys(fontOverride).length > 0) {
+              staticFontOverrides.set(cellKey({ row: cell.row, column: cell.column }), fontOverride);
+            }
+          }
+        }
+        let importedFormatOverrides: Record<string, CellStyle> | undefined;
+        if (staticFontOverrides.size > 0) {
+          try {
+            const previewEval = evaluatePivotTable(document, pivotDoc);
+            const map: Record<string, CellStyle> = {};
+            for (const item of previewEval.cells) {
+              if (!item.formatKey) continue;
+              const fo = staticFontOverrides.get(cellKey({
+                row: locArea.row + item.rowOffset,
+                column: locArea.column + item.colOffset,
+              }));
+              if (fo) map[item.formatKey] = fo;
+            }
+            if (Object.keys(map).length > 0) importedFormatOverrides = map;
+          } catch {
+            // Skip font overrides if pre-evaluation fails.
+          }
+        }
+        const pivotToMaterialize: PivotTableDocument = importedFormatOverrides
+          ? { ...pivotDoc, formatOverrides: importedFormatOverrides }
+          : pivotDoc;
+
         // Strip static materialized cells inside the XLSX PivotTable location so live materialization adopts clean cells.
         const strippedDoc: WorkbookDocument = {
           ...document,
@@ -1900,7 +1956,7 @@ function importPivotTables(
             };
           }),
         };
-        document = materializePivotDocument(strippedDoc, pivotDoc, makeId, { preserveColumnWidths: true });
+        document = materializePivotDocument(strippedDoc, pivotToMaterialize, makeId, { preserveColumnWidths: true });
         importedPivotParts.add(pivotPartKey);
       } catch {
         // Preserve static worksheet cells untouched if live PivotTable materialization fails; caller will report pivots omission.
@@ -2004,7 +2060,16 @@ function importPivotTables(
         if (!drwBytes) continue;
         try {
           const drwRoot = parseXmlPart(drwBytes, `Drawing ${rel.target}`).root;
-          for (const anchorEl of childElements(drwRoot, 'twoCellAnchor')) {
+          let anchorIndex = 0;
+          for (const anchorEl of childElements(drwRoot)) {
+            if (
+              anchorEl.localName !== 'twoCellAnchor' &&
+              anchorEl.localName !== 'oneCellAnchor' &&
+              anchorEl.localName !== 'absoluteAnchor'
+            ) {
+              continue;
+            }
+            anchorIndex++;
             const cNvPrs = childElements(anchorEl, 'AlternateContent').flatMap(ac => {
               const choice = firstChild(ac, 'Choice');
               const gf = firstChild(choice, 'graphicFrame');
@@ -2042,6 +2107,7 @@ function importPivotTables(
                   width: Math.max(140, (toCol - fromCol) * 80),
                   height: Math.max(160, (toRow - fromRow) * 22),
                 },
+                zIndex: anchorIndex,
                 columns: def.columns,
                 style: def.style,
                 ...(cache.selectedItems.length > 0 && { selectedItems: cache.selectedItems }),
@@ -2359,6 +2425,7 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
     names: allNames,
     ...(workbookTheme ? { theme: workbookTheme } : {}),
     ...(styles.customTableStyles?.length ? { customTableStyles: styles.customTableStyles } : {}),
+    ...(styles.customPivotStyles?.length ? { customPivotStyles: styles.customPivotStyles } : {}),
     ...(workbookProtection ? { protection: workbookProtection } : {}),
   };
 
@@ -2443,7 +2510,9 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
       defaultFontSize: styles.defaultFontSize ?? 11,
       ...(workbookTheme ? { theme: workbookTheme } : {}),
       ...(styles.customTableStyles?.length ? { customTableStyles: styles.customTableStyles } : {}),
+      ...(styles.customPivotStyles?.length ? { customPivotStyles: styles.customPivotStyles } : {}),
       ...(styles.defaultTableStyle !== undefined ? { defaultTableStyle: styles.defaultTableStyle } : {}),
+      ...(styles.defaultPivotStyle !== undefined ? { defaultPivotStyle: styles.defaultPivotStyle } : {}),
       ...(defaultShapeStyle ? { defaultShapeStyle } : {}),
       ...(styles.customCellStyles?.length ? { customCellStyles: styles.customCellStyles } : {}),
     },

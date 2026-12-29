@@ -77,6 +77,7 @@ import {
   type SparklineGroup, type SparklineItem, type SparklineType,
 } from '../../core/sparkline';
 import type { CustomCellStyle } from '../../core/cell-styles';
+import { isValidPivotStyle } from '../../core/pivot-style';
 import { isValidTableStyle, type CustomTableStyle, type TableStyleId } from '../../core/table-style';
 import {
   isThemeColorSlot,
@@ -351,7 +352,7 @@ function readDocument(
   }
 
   const workbookRoot = requireObject(workbook, 'workbook.json');
-  rejectUnknown(workbookRoot, 'workbookId', 'sheets', 'names', 'pivots', 'slicers', 'charts', 'media', 'drawings', 'protection', 'theme', 'customTableStyles', 'customCellStyles', 'customSlicerStyles', 'defaultTableStyle', 'defaultSlicerStyle', 'defaultShapeStyle', 'defaultFontFamily', 'defaultFontSize');
+  rejectUnknown(workbookRoot, 'workbookId', 'sheets', 'names', 'pivots', 'slicers', 'charts', 'media', 'drawings', 'protection', 'theme', 'customTableStyles', 'customPivotStyles', 'customCellStyles', 'customSlicerStyles', 'defaultTableStyle', 'defaultPivotStyle', 'defaultSlicerStyle', 'defaultShapeStyle', 'defaultFontFamily', 'defaultFontSize');
 
   if (requireGuid(requireProperty(workbookRoot, 'workbookId'), 'workbookId') !== workbookId) {
     throw new PackageException('Workbook id does not match the manifest.');
@@ -556,12 +557,19 @@ function readDocument(
   const customTableStyles = Array.isArray(workbookRoot.customTableStyles)
     ? (workbookRoot.customTableStyles as CustomTableStyle[])
     : undefined;
+  const customPivotStyles = Array.isArray(workbookRoot.customPivotStyles)
+    ? (workbookRoot.customPivotStyles as import('../../core/pivot-style').CustomPivotStyle[])
+    : undefined;
   const customCellStyles = Array.isArray(workbookRoot.customCellStyles)
     ? (workbookRoot.customCellStyles as CustomCellStyle[])
     : undefined;
   const defaultTableStyle = typeof workbookRoot.defaultTableStyle === 'string' &&
     isValidTableStyle(workbookRoot.defaultTableStyle, customTableStyles)
     ? (workbookRoot.defaultTableStyle as TableStyleId)
+    : undefined;
+  const defaultPivotStyle = typeof workbookRoot.defaultPivotStyle === 'string' &&
+    isValidPivotStyle(workbookRoot.defaultPivotStyle, customTableStyles, customPivotStyles)
+    ? (workbookRoot.defaultPivotStyle as import('../../core/pivot-style').PivotStyleId)
     : undefined;
   const rawDefaultShape = workbookRoot.defaultShapeStyle;
   const defaultShapeStyle = rawDefaultShape && typeof rawDefaultShape === 'object' &&
@@ -598,9 +606,11 @@ function readDocument(
     ...(protection !== undefined ? { protection } : {}),
     ...(theme !== undefined ? { theme } : {}),
     ...(customTableStyles && customTableStyles.length > 0 ? { customTableStyles } : {}),
+    ...(customPivotStyles && customPivotStyles.length > 0 ? { customPivotStyles } : {}),
     ...(customCellStyles && customCellStyles.length > 0 ? { customCellStyles } : {}),
     ...(customSlicerStyles && customSlicerStyles.length > 0 ? { customSlicerStyles } : {}),
     ...(defaultTableStyle !== undefined ? { defaultTableStyle } : {}),
+    ...(defaultPivotStyle !== undefined ? { defaultPivotStyle } : {}),
     ...(defaultSlicerStyle !== undefined ? { defaultSlicerStyle } : {}),
     ...(defaultShapeStyle !== undefined ? { defaultShapeStyle } : {}),
     ...(defaultFontFamily !== undefined ? { defaultFontFamily } : {}),
@@ -3033,6 +3043,9 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
     if (owned.customTableStyles && owned.customTableStyles.length > 0) {
       workbookObj.customTableStyles = owned.customTableStyles;
     }
+    if (owned.customPivotStyles && owned.customPivotStyles.length > 0) {
+      workbookObj.customPivotStyles = owned.customPivotStyles;
+    }
     if (owned.customCellStyles && owned.customCellStyles.length > 0) {
       workbookObj.customCellStyles = owned.customCellStyles;
     }
@@ -3041,6 +3054,9 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
     }
     if (owned.defaultTableStyle !== undefined) {
       workbookObj.defaultTableStyle = owned.defaultTableStyle;
+    }
+    if (owned.defaultPivotStyle !== undefined) {
+      workbookObj.defaultPivotStyle = owned.defaultPivotStyle;
     }
     if (owned.defaultSlicerStyle !== undefined) {
       workbookObj.defaultSlicerStyle = owned.defaultSlicerStyle;

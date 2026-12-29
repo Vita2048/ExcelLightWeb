@@ -37,6 +37,14 @@ import { SelectObjectsMenuItemIcon, SelectionPaneMenuItemIcon } from '../drawing
 import { PictureFormatRibbon, type PictureFormatRibbonProps } from '../drawings/PictureFormatRibbon';
 import { ShapeFormatRibbon, type ShapeFormatRibbonProps } from '../drawings/ShapeFormatRibbon';
 import { DrawRibbon, type DrawRibbonProps } from '../draw/DrawRibbon';
+
+function GoToMenuItemIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M2.5 8h10.5M9 4l4 4-4 4" stroke="#4EA1FF" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
 import { PageLayoutRibbon, type PageLayoutRibbonProps } from '../page-layout/PageLayoutRibbon';
 import { InsertSparklinesRibbon } from '../sparklines/InsertSparklinesRibbon';
 import { SparklineRibbon, type SparklineRibbonProps } from '../sparklines/SparklineRibbon';
@@ -116,15 +124,22 @@ interface RibbonProps {
   readonly onTableResize?: () => void;
   readonly onTableChangeDesign?: (patch: Partial<TableDesign>) => void;
   readonly customTableStyles?: readonly CustomTableStyle[] | undefined;
+  readonly customPivotStyles?: readonly import('../../core/pivot-style').CustomPivotStyle[] | undefined;
   readonly customCellStyles?: readonly CustomCellStyle[] | undefined;
   readonly defaultTableStyle?: TableStyleId | undefined;
+  readonly defaultPivotStyle?: import('../../core/pivot-style').PivotStyleId | undefined;
   readonly onApplyAndClearStyle?: ((style: TableStyleId) => void) | undefined;
   readonly onOpenNewTableStyle?: (() => void) | undefined;
+  readonly onOpenNewPivotStyle?: (() => void) | undefined;
   readonly onOpenNewCellStyle?: (() => void) | undefined;
   readonly onModifyCustomStyle?: ((style: CustomTableStyle) => void) | undefined;
+  readonly onModifyCustomPivotStyle?: ((style: import('../../core/pivot-style').CustomPivotStyle) => void) | undefined;
   readonly onDuplicateTableStyle?: ((styleId: TableStyleId) => void) | undefined;
+  readonly onDuplicatePivotStyle?: ((styleId: import('../../core/pivot-style').PivotStyleId) => void) | undefined;
   readonly onDeleteCustomStyle?: ((styleId: CustomTableStyleId) => void) | undefined;
+  readonly onDeleteCustomPivotStyle?: ((styleId: import('../../core/pivot-style').CustomPivotStyleId) => void) | undefined;
   readonly onSetDefaultTableStyle?: ((styleId: TableStyleId) => void) | undefined;
+  readonly onSetDefaultPivotStyle?: ((styleId: import('../../core/pivot-style').PivotStyleId) => void) | undefined;
   readonly onFormatAsTable?: ((style: TableStyleId) => void) | undefined;
   readonly onApplyCellStyle?: ((preset: CellStylePreset) => void) | undefined;
   readonly onModifyCellStyle?: ((preset: CellStylePreset) => void) | undefined;
@@ -176,6 +191,9 @@ interface RibbonProps {
   readonly outline?: OutlineRibbonProps;
   readonly onFind: () => void;
   readonly onReplace: () => void;
+  readonly onGoTo?: () => void;
+  readonly onGoToSpecial?: () => void;
+  readonly onQuickSelectSpecial?: (kind: 'formulas' | 'comments' | 'conditionalFormats' | 'constants' | 'dataValidation') => void;
   readonly conditionalFormatting?: ConditionalFormattingRibbonProps;
   readonly dataValidation?: {
     readonly circlesVisible: boolean;
@@ -427,9 +445,9 @@ function AutoSum({ onEdit }: { onEdit: RibbonProps['onEdit'] }) {
 
 export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBackstage, onFocusGrid, onAlign, onMerge, merged, view, onView, onZoomToSelection, onZoomDialog, frozen, onFreeze, onEdit, hasRichClipboard = false, isExternalClipboard = false, canPaste = true, onPasteSpecial, onStructure, calculationMode,
   onCalculationMode, onCalculate, pythonOpen, onPython, recentFunctions, onInsertFunction, onOpenInsertFunctionDialog, cell, getCell, style = cell?.style, fontMixed, defaultFontFamily, defaultFontSize, onNumberFormat, onAppearance, onStepFontSize, onAppearanceError, onFormatDialog, painter, onPainter, borders, conditionalFormatting,
-  activeTable, onTableRename, onTableResize, onTableChangeDesign, customTableStyles, customCellStyles, defaultTableStyle, onApplyAndClearStyle, onOpenNewTableStyle, onOpenNewCellStyle, onModifyCustomStyle, onDuplicateTableStyle, onDeleteCustomStyle, onSetDefaultTableStyle, onFormatAsTable, onApplyCellStyle, onModifyCellStyle, onDuplicateCellStyle, onDeleteCustomCellStyle, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onInsertPictureFile, onSelectShapeTool, activeShapeToolId, onRecommendedCharts, onAllCharts, onInsertSparkline, onInsertHyperlink, sparklineRibbon, headerFooterRibbon, chartRibbon, pictureRibbon, shapeRibbon, drawRibbon, pageLayout, onExitDrawTab, selectionPaneOpen, onToggleSelectionPane, selectObjectsMode, onToggleSelectObjects, pivotRibbon, slicerRibbon,
+  activeTable, onTableRename, onTableResize, onTableChangeDesign, customTableStyles, customPivotStyles, customCellStyles, defaultTableStyle, defaultPivotStyle, onApplyAndClearStyle, onOpenNewTableStyle, onOpenNewPivotStyle, onOpenNewCellStyle, onModifyCustomStyle, onModifyCustomPivotStyle, onDuplicateTableStyle, onDuplicatePivotStyle, onDeleteCustomStyle, onDeleteCustomPivotStyle, onSetDefaultTableStyle, onSetDefaultPivotStyle, onFormatAsTable, onApplyCellStyle, onModifyCellStyle, onDuplicateCellStyle, onDeleteCustomCellStyle, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onInsertPictureFile, onSelectShapeTool, activeShapeToolId, onRecommendedCharts, onAllCharts, onInsertSparkline, onInsertHyperlink, sparklineRibbon, headerFooterRibbon, chartRibbon, pictureRibbon, shapeRibbon, drawRibbon, pageLayout, onExitDrawTab, selectionPaneOpen, onToggleSelectionPane, selectObjectsMode, onToggleSelectObjects, pivotRibbon, slicerRibbon,
   definedNames, activeSheetId, onNameManagerClick, onDefineNameClick, onApplyNamesClick, onUseInFormula, onPasteNamesClick, onCreateFromSelectionClick,
-  filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter, onFlashFill, onRemoveDuplicates, onTextToColumns, outline, onFind, onReplace, dataValidation, comments, protection, reviewInk, sheetProtection, auditing }: RibbonProps) {
+  filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter, onFlashFill, onRemoveDuplicates, onTextToColumns, outline, onFind, onReplace, onGoTo, onGoToSpecial, onQuickSelectSpecial, dataValidation, comments, protection, reviewInk, sheetProtection, auditing }: RibbonProps) {
   const [active, setActive] = useState<string>('Home');
   const [trackedTableId, setTrackedTableId] = useState<string | undefined>(undefined);
   const [knownTables, setKnownTables] = useState<ReadonlySet<string>>(() => new Set());
@@ -865,12 +883,19 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
               pivot={pivotRibbon.pivot}
               theme={pageLayout?.themes?.theme}
               customTableStyles={customTableStyles}
+              customPivotStyles={customPivotStyles}
               defaultTableStyle={defaultTableStyle}
+              defaultPivotStyle={defaultPivotStyle}
               onUpdateLayout={pivotRibbon.onUpdateLayout}
+              onOpenNewPivotStyle={onOpenNewPivotStyle}
               onModifyCustomStyle={onModifyCustomStyle}
+              onModifyCustomPivotStyle={onModifyCustomPivotStyle}
               onDuplicateTableStyle={onDuplicateTableStyle}
+              onDuplicatePivotStyle={onDuplicatePivotStyle}
               onDeleteCustomStyle={onDeleteCustomStyle}
+              onDeleteCustomPivotStyle={onDeleteCustomPivotStyle}
               onSetDefaultTableStyle={onSetDefaultTableStyle}
+              onSetDefaultPivotStyle={onSetDefaultPivotStyle}
               onFocusGrid={onFocusGrid}
             />
           ) : name === 'Chart Design' && chartRibbon ? (
@@ -1068,6 +1093,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
                   onFormatAsTable={onFormatAsTable}
                   onApplyAndClearStyle={onApplyAndClearStyle}
                   onOpenNewTableStyle={onOpenNewTableStyle}
+                  onOpenNewPivotStyle={onOpenNewPivotStyle}
                   onOpenNewCellStyle={onOpenNewCellStyle}
                   onModifyCustomStyle={onModifyCustomStyle}
                   onDuplicateTableStyle={onDuplicateTableStyle}
@@ -1101,6 +1127,13 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
               <RibbonFlyout label="Find & Select" captionLines={['Find &', 'Select']} icon="Find & Select" large items={[
                 { label: 'Find...', icon: 'Find...', select: onFind },
                 { label: 'Replace...', icon: 'Replace...', select: onReplace },
+                { label: 'Go To...', iconNode: <GoToMenuItemIcon />, select: () => onGoTo?.() },
+                { label: 'Go To Special...', select: () => onGoToSpecial?.() },
+                { label: 'Formulas', divider: true, select: () => onQuickSelectSpecial?.('formulas') },
+                { label: 'Comments', select: () => onQuickSelectSpecial?.('comments') },
+                { label: 'Conditional Formatting', select: () => onQuickSelectSpecial?.('conditionalFormats') },
+                { label: 'Constants', select: () => onQuickSelectSpecial?.('constants') },
+                { label: 'Data Validation', select: () => onQuickSelectSpecial?.('dataValidation') },
                 { label: 'Select Objects', divider: true, iconNode: <SelectObjectsMenuItemIcon />, checked: Boolean(selectObjectsMode), disabled: !canObjects, select: () => onToggleSelectObjects?.() },
                 { label: 'Selection Pane...', iconNode: <SelectionPaneMenuItemIcon />, checked: Boolean(selectionPaneOpen), select: () => onToggleSelectionPane?.() },
               ]} />

@@ -53,9 +53,13 @@ export interface WorkbookPivotsExport {
 function toOoxmlPivotStyleName(
   style: PivotStyleId,
   customTableStyles?: readonly CustomTableStyle[],
+  customPivotStyles?: readonly import('../../core/pivot-style').CustomPivotStyle[],
 ): string | undefined {
   if (style === 'None') return undefined;
   if (/^PivotStyle(Light|Medium|Dark)\d+$/u.test(style)) return style;
+  if (style.startsWith('CustomPivotStyle_')) {
+    return customPivotStyles?.find(s => s.id === style)?.name ?? 'PivotStyleMedium16';
+  }
   if (style.startsWith('CustomTableStyle_')) {
     return customTableStyles?.find(s => s.id === style)?.name ?? 'PivotStyleMedium16';
   }
@@ -894,7 +898,7 @@ export function buildWorkbookPivotsExport(
       defAttrs.push(`altTextDescription="${escapeAttribute(pivot.altTextDescription.trim())}"`);
     }
 
-    const styleName = toOoxmlPivotStyleName(pivot.style, document.customTableStyles);
+    const styleName = toOoxmlPivotStyleName(pivot.style, document.customTableStyles, document.customPivotStyles);
     const styleInfoXml =
       '<pivotTableStyleInfo' +
       (styleName ? ` name="${escapeAttribute(styleName)}"` : '') +

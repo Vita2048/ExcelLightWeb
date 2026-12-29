@@ -33,7 +33,10 @@ test('finds sheet and workbook cells in values and formulas with case, whole-cel
   const menu = page.getByRole('button', { name: 'Find & Select', exact: true });
   await expect(menu).toHaveClass(/ribbon-large/);
   await menu.click();
-  await expect(page.getByRole('menuitem')).toHaveText(['Find...', 'Replace...']);
+  await expect(page.getByRole('menuitem')).toHaveText([
+    'Find...', 'Replace...', 'Go To...', 'Go To Special...',
+    'Formulas', 'Comments', 'Conditional Formatting', 'Constants', 'Data Validation',
+  ]);
   await expect(page.getByRole('menuitem', { name: 'Replace...', exact: true }).locator('svg path').nth(1))
     .toHaveAttribute('d', /M5 7 C1 8 1 16 6 17 H10 M7 14 L10 17 L7 20/);
   await page.getByRole('menuitem', { name: 'Find...', exact: true }).click();
@@ -324,4 +327,72 @@ test('freezes and unfreezes panes per worksheet from the View tab and keeps froz
   await expect(page.locator('.edit-status')).toContainText('Froze panes.');
   await grid.evaluate(node => { node.scrollTop = 300; node.scrollLeft = 300; });
   await expect.poll(sample).toEqual([21, 96, 130, 255]);
+});
+
+test('exposes full Find & Select menu, Go To (Ctrl+G), and Go To Special', async ({ page }) => {
+  await page.goto(path);
+  await go(page, 'A1', '10');
+  await go(page, 'B2', '=A1*2');
+  await go(page, 'D4', '=A1+5');
+
+  await page.getByRole('tab', { name: 'Home', exact: true }).click();
+  await page.getByRole('button', { name: 'Find & Select' }).click();
+  for (const label of ['Find...', 'Replace...', 'Go To...', 'Go To Special...', 'Formulas', 'Comments', 'Conditional Formatting', 'Constants', 'Data Validation']) {
+    await expect(page.getByRole('menuitem', { name: label, exact: true })).toBeVisible();
+  }
+  await expect(page.getByRole('menuitem', { name: 'Go To...', exact: true }).locator('svg')).toBeVisible();
+  for (const label of ['Select Objects', 'Selection Pane...']) {
+    await expect(page.getByRole('menuitemcheckbox', { name: label, exact: true })).toBeVisible();
+  }
+  await page.getByRole('menuitem', { name: 'Formulas', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: 'Name box' })).toHaveValue('D4, B2');
+  // Both disjoint formula cells (B2 and D4) must stay selected (not collapsed to B2).
+  await page.keyboard.press('Delete');
+  await go(page, 'B2');
+  await expect(page.getByRole('textbox', { name: 'Formula bar' })).toHaveValue('');
+  await go(page, 'D4');
+  await expect(page.getByRole('textbox', { name: 'Formula bar' })).toHaveValue('');
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await go(page, 'D4');
+  await expect(page.getByRole('textbox', { name: 'Formula bar' })).toHaveValue('=A1+5');
+
+  // Ctrl+G opens Go To dialog, invalid input shows error, Special... opens Go To Special
+  await page.keyboard.press('Control+g');
+  const goTo = page.getByRole('dialog', { name: 'Go To' });
+  await expect(goTo).toBeVisible();
+  await goTo.getByLabel('Reference:').fill('NonExistentName');
+  await goTo.getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(goTo.getByRole('alert')).toHaveText('That reference is not valid.');
+  await goTo.getByLabel('Reference:').fill('D4');
+  await goTo.getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(goTo).toBeHidden();
+  await expect(page.getByRole('textbox', { name: 'Name box' })).toHaveValue('D4');
+
+  // Define a name and navigate to it from Go To offered items
+  await go(page, 'C3');
+  await page.getByRole('tab', { name: 'Formulas', exact: true }).click();
+  await page.getByRole('button', { name: 'Define Name', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Define Name...' }).click();
+  const defineName = page.getByRole('dialog', { name: 'New Name' });
+  await defineName.getByRole('textbox', { name: 'Name', exact: true }).fill('MyTargetCell');
+  await defineName.getByRole('textbox', { name: 'Refers to' }).fill('=Sheet1!$A$1');
+  await defineName.getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(defineName).toBeHidden();
+
+  await page.keyboard.press('Control+g');
+  await expect(goTo).toBeVisible();
+  await goTo.getByLabel('Go to:').selectOption('MyTargetCell');
+  await goTo.getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(goTo).toBeHidden();
+  await expect(page.getByRole('textbox', { name: 'Name box' })).toHaveValue('A1');
+
+  await page.keyboard.press('Control+g');
+  await expect(goTo).toBeVisible();
+  await goTo.getByRole('button', { name: 'Special...' }).click();
+  const special = page.getByRole('dialog', { name: 'Go To Special' });
+  await expect(special).toBeVisible();
+  await special.getByRole('radio', { name: 'Formulas' }).check();
+  await special.getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(special).toBeHidden();
+  await expect(page.getByRole('textbox', { name: 'Name box' })).toHaveValue('D4, B2');
 });

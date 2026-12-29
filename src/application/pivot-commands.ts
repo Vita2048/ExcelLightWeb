@@ -380,7 +380,7 @@ export function createPivotTable(
     showFieldHeaders: input.showFieldHeaders ?? true,
     ...(input.emptyCellText !== undefined && input.emptyCellText !== '' && { emptyCellText: input.emptyCellText }),
     ...(input.autoFitColumns !== undefined && { autoFitColumns: input.autoFitColumns }),
-    style: input.style ?? 'PivotStyleMedium16',
+    style: input.style ?? basis.document.defaultPivotStyle ?? 'PivotStyleMedium16',
     styleOptions: input.styleOptions ?? {
       rowHeaders: true,
       columnHeaders: true,
@@ -944,5 +944,78 @@ export function drillDownPivotCell(
       document: tableCmd.document,
     },
     sheetId: newSheetId,
+  };
+}
+
+export function saveCustomPivotStyle(
+  basis: WorkbookSnapshot,
+  style: import('../core/pivot-style').CustomPivotStyle,
+  makeId: IdFactory,
+  options?: { readonly applyToPivotId?: DocumentId; readonly setAsDefault?: boolean },
+): StructureCommand {
+  const existing = basis.document.customPivotStyles ?? [];
+  const exists = existing.some(s => s.id === style.id);
+  const nextStyles = exists
+    ? existing.map(s => (s.id === style.id ? style : s))
+    : [...existing, style];
+  let doc: WorkbookDocument = {
+    ...basis.document,
+    customPivotStyles: nextStyles,
+    ...(options?.setAsDefault && { defaultPivotStyle: style.id }),
+  };
+  if (options?.applyToPivotId) {
+    const target = (doc.pivots ?? []).find(p => p.id === options.applyToPivotId);
+    if (target) {
+      doc = materializePivotDocument(doc, { ...target, style: style.id }, makeId);
+    }
+  } else {
+    for (const pivot of doc.pivots ?? []) {
+      if (pivot.style === style.id) {
+        doc = materializePivotDocument(doc, pivot, makeId);
+      }
+    }
+  }
+  return {
+    kind: 'structure',
+    label: exists ? 'Modify PivotTable Style' : 'New PivotTable Style',
+    document: doc,
+  };
+}
+
+export function deleteCustomPivotStyle(
+  basis: WorkbookSnapshot,
+  styleId: import('../core/pivot-style').CustomPivotStyleId,
+  makeId: IdFactory,
+): StructureCommand {
+  const remaining = (basis.document.customPivotStyles ?? []).filter(s => s.id !== styleId);
+  const { customPivotStyles: _prev, defaultPivotStyle: prevDefault, ...rest } = basis.document;
+  let doc: WorkbookDocument = {
+    ...rest,
+    ...(remaining.length > 0 && { customPivotStyles: remaining }),
+    ...(prevDefault !== undefined && prevDefault !== styleId && { defaultPivotStyle: prevDefault }),
+  };
+  for (const pivot of doc.pivots ?? []) {
+    if (pivot.style === styleId) {
+      doc = materializePivotDocument(doc, { ...pivot, style: 'PivotStyleMedium16' }, makeId);
+    }
+  }
+  return {
+    kind: 'structure',
+    label: 'Delete PivotTable Style',
+    document: doc,
+  };
+}
+
+export function setDefaultPivotStyle(
+  basis: WorkbookSnapshot,
+  styleId: PivotStyleId,
+): StructureCommand {
+  return {
+    kind: 'structure',
+    label: 'Set Default PivotTable Style',
+    document: {
+      ...basis.document,
+      defaultPivotStyle: styleId,
+    },
   };
 }

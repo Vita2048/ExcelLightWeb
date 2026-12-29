@@ -1605,3 +1605,147 @@ it('imports PivotTable collapsed items (sd="0") and ISO date sharedItems (<d>) a
   expect(pvt.filters[0]!.hiddenItems).toEqual(['42864']);
   expect(pvt.collapsedKeys).toEqual(['Croissant']);
 });
+
+it('preserves drawing anchor z-order for imported slicers relative to shapes', async () => {
+  const pkg = await packageOf({
+    '[Content_Types].xml': contentTypes.replace('</Types>',
+      '<Override PartName="/xl/pivotTables/pivotTable1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.pivotTable+xml"/>' +
+      '<Override PartName="/xl/pivotCache/pivotCacheDefinition1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheDefinition+xml"/>' +
+      '<Override PartName="/xl/slicers/slicer1.xml" ContentType="application/vnd.ms-excel.slicer+xml"/>' +
+      '<Override PartName="/xl/slicerCaches/slicerCache1.xml" ContentType="application/vnd.ms-excel.slicerCache+xml"/>' +
+      '<Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>' +
+      '</Types>'),
+    'xl/workbook.xml': workbookXml('<sheet name="Sheet1" sheetId="1" r:id="rId1"/>'),
+    'xl/_rels/workbook.xml.rels': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+      '</Relationships>',
+    'xl/worksheets/sheet1.xml': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+      '<sheetData>' +
+      '<row r="1"><c r="A1" t="inlineStr"><is><t>Product</t></is></c><c r="B1" t="inlineStr"><is><t>Sales</t></is></c></row>' +
+      '<row r="2"><c r="A2" t="inlineStr"><is><t>Pen</t></is></c><c r="B2"><v>10</v></c></row>' +
+      '</sheetData>' +
+      '<drawing r:id="rId2"/>' +
+      '</worksheet>',
+    'xl/worksheets/_rels/sheet1.xml.rels': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotTable" Target="../pivotTables/pivotTable1.xml"/>' +
+      '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/>' +
+      '</Relationships>',
+    'xl/pivotTables/pivotTable1.xml': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<pivotTableDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" name="PivotTable1" cacheId="1">' +
+      '<location ref="D1:E3" firstHeaderRow="1" firstDataRow="1" firstDataCol="1"/>' +
+      '<pivotFields count="2"><pivotField axis="axisRow"/><pivotField dataField="1"/></pivotFields>' +
+      '<rowFields count="1"><field x="0"/></rowFields>' +
+      '<dataFields count="1"><dataField name="Sum of Sales" fld="1"/></dataFields>' +
+      '</pivotTableDefinition>',
+    'xl/pivotTables/_rels/pivotTable1.xml.rels': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotCacheDefinition" Target="../pivotCache/pivotCacheDefinition1.xml"/>' +
+      '</Relationships>',
+    'xl/pivotCache/pivotCacheDefinition1.xml': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" recordCount="1">' +
+      '<cacheSource type="worksheet"><worksheetSource sheet="Sheet1" ref="A1:B2"/></cacheSource>' +
+      '<cacheFields count="2">' +
+      '<cacheField name="Product" numFmtId="0"><sharedItems count="1"><s v="Pen"/></sharedItems></cacheField>' +
+      '<cacheField name="Sales" numFmtId="0"><sharedItems/></cacheField>' +
+      '</cacheFields></pivotCacheDefinition>',
+    'xl/slicers/slicer1.xml': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<slicers xmlns="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main">' +
+      '<slicer name="Product" cache="Slicer_Product" caption="Product" columnCount="1" style="SlicerStyleLight1"/>' +
+      '</slicers>',
+    'xl/slicerCaches/slicerCache1.xml': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<slicerCacheDefinition xmlns="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" name="Slicer_Product" sourceName="Product">' +
+      '<pivotTables><pivotTable tabId="1" name="PivotTable1"/></pivotTables>' +
+      '</slicerCacheDefinition>',
+    'xl/drawings/drawing1.xml': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">' +
+      '<xdr:twoCellAnchor>' +
+      '<xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>4</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>' +
+      '<xdr:to><xdr:col>2</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>8</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>' +
+      '<xdr:sp><xdr:nvSpPr><xdr:cNvPr id="2" name="Oval 1"/><xdr:cNvSpPr/></xdr:nvSpPr><xdr:spPr><a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom></xdr:spPr></xdr:sp>' +
+      '<xdr:clientData/>' +
+      '</xdr:twoCellAnchor>' +
+      '<xdr:twoCellAnchor>' +
+      '<xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>4</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>' +
+      '<xdr:to><xdr:col>2</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>10</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>' +
+      '<mc:AlternateContent><mc:Choice Requires="sle"><xdr:graphicFrame><xdr:nvGraphicFramePr><xdr:cNvPr id="3" name="Product"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/drawing/2010/slicer"/></a:graphic></xdr:graphicFrame></mc:Choice></mc:AlternateContent>' +
+      '<xdr:clientData/>' +
+      '</xdr:twoCellAnchor>' +
+      '</xdr:wsDr>',
+  });
+  const { document } = await importXlsx(pkg);
+  expect(document.drawings).toHaveLength(1);
+  expect(document.slicers).toHaveLength(1);
+  expect(document.drawings![0]!.placement.zIndex).toBe(1);
+  expect(document.slicers![0]!.zIndex).toBe(2);
+});
+
+it('preserves manual cell-level font overrides on imported PivotTable cells', async () => {
+  const pkg = await packageOf({
+    '[Content_Types].xml': contentTypes.replace('</Types>',
+      '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
+      '<Override PartName="/xl/pivotTables/pivotTable1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.pivotTable+xml"/>' +
+      '<Override PartName="/xl/pivotCache/pivotCacheDefinition1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheDefinition+xml"/>' +
+      '</Types>'),
+    'xl/workbook.xml': workbookXml('<sheet name="Sheet1" sheetId="1" r:id="rId1"/>'),
+    'xl/_rels/workbook.xml.rels': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+      '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+      '</Relationships>',
+    'xl/styles.xml': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      '<fonts count="2">' +
+      '<font><sz val="11"/><name val="Calibri"/></font>' +
+      '<font><sz val="12"/><name val="Times New Roman"/></font>' +
+      '</fonts>' +
+      '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>' +
+      '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
+      '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+      '<cellXfs count="2">' +
+      '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+      '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>' +
+      '</cellXfs>' +
+      '</styleSheet>',
+    'xl/worksheets/sheet1.xml': worksheetXml(
+      '<row r="1"><c r="A1" t="inlineStr"><is><t>Product</t></is></c><c r="B1" t="inlineStr"><is><t>Sales</t></is></c><c r="D1" s="1" t="inlineStr"><is><t>Row Labels</t></is></c><c r="E1" s="1" t="inlineStr"><is><t>Sum of Sales</t></is></c></row>' +
+      '<row r="2"><c r="A2" t="inlineStr"><is><t>Pen</t></is></c><c r="B2"><v>10</v></c><c r="D2" s="1" t="inlineStr"><is><t>Pen</t></is></c><c r="E2" s="1"><v>10</v></c></row>' +
+      '<row r="3"><c r="D3" s="1" t="inlineStr"><is><t>Grand Total</t></is></c><c r="E3" s="1"><v>10</v></c></row>',
+    ),
+    'xl/worksheets/_rels/sheet1.xml.rels': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotTable" Target="../pivotTables/pivotTable1.xml"/>' +
+      '</Relationships>',
+    'xl/pivotTables/pivotTable1.xml': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<pivotTableDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" name="PivotTable1" cacheId="1">' +
+      '<location ref="D1:E3" firstHeaderRow="1" firstDataRow="1" firstDataCol="1"/>' +
+      '<pivotFields count="2"><pivotField axis="axisRow"/><pivotField dataField="1"/></pivotFields>' +
+      '<rowFields count="1"><field x="0"/></rowFields>' +
+      '<dataFields count="1"><dataField name="Sum of Sales" fld="1"/></dataFields>' +
+      '<pivotTableStyleInfo name="PivotStyleLight14" showRowHeaders="1" showColHeaders="1" showRowStripes="0" showColStripes="0"/>' +
+      '</pivotTableDefinition>',
+    'xl/pivotTables/_rels/pivotTable1.xml.rels': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotCacheDefinition" Target="../pivotCache/pivotCacheDefinition1.xml"/>' +
+      '</Relationships>',
+    'xl/pivotCache/pivotCacheDefinition1.xml': '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" recordCount="1">' +
+      '<cacheSource type="worksheet"><worksheetSource sheet="Sheet1" ref="A1:B2"/></cacheSource>' +
+      '<cacheFields count="2">' +
+      '<cacheField name="Product" numFmtId="0"><sharedItems count="1"><s v="Pen"/></sharedItems></cacheField>' +
+      '<cacheField name="Sales" numFmtId="0"><sharedItems/></cacheField>' +
+      '</cacheFields></pivotCacheDefinition>',
+  });
+  const { document } = await importXlsx(pkg);
+  const sheet = document.sheets[0]!;
+  const pivot = document.pivots![0]!;
+  expect(pivot.formatOverrides).toBeDefined();
+  const labelCell = cell(sheet, 2, 4);
+  const valueCell = cell(sheet, 2, 5);
+  expect(labelCell?.style?.fontFamily).toBe('Times New Roman');
+  expect(labelCell?.style?.fontSize).toBe(12);
+  expect(valueCell?.style?.fontFamily).toBe('Times New Roman');
+  expect(valueCell?.style?.fontSize).toBe(12);
+});

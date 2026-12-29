@@ -822,3 +822,45 @@ test('keeps PivotTable filter overlays synced on vertical and horizontal scroll'
   const afterH = (await filterBtn.boundingBox())!;
   expect(afterH.x).toBeLessThan(beforeH.x);
 });
+
+test('supports New PivotTable Style and Clear in Design gallery and New PivotTable Style in Format as Table', async ({ page }) => {
+  await page.goto(path);
+  await seedSalesData(page);
+
+  // Verify Format as Table footer includes New PivotTable Style...
+  await page.getByRole('tab', { name: 'Home', exact: true }).click();
+  await page.getByRole('button', { name: 'Format as Table' }).click();
+  await expect(page.getByRole('menuitem', { name: 'New PivotTable Style...' })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await go(page, 'A1');
+  const createDialog = await openCreatePivotDialog(page);
+  await createDialog.getByRole('radio', { name: 'Existing Worksheet' }).check();
+  await createDialog.getByLabel('Location:').fill("='Sheet1'!$E$1");
+  await createDialog.getByRole('button', { name: 'OK' }).click();
+
+  const pane = page.getByRole('complementary', { name: 'PivotTable Fields' });
+  await pane.getByRole('checkbox', { name: 'Region' }).check();
+  await pane.getByRole('checkbox', { name: 'Sales' }).check();
+
+  // Open Design -> More PivotTable Styles -> New PivotTable Style...
+  await page.getByRole('tab', { name: 'Design', exact: true }).click();
+  await page.getByRole('button', { name: 'More PivotTable Styles' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Clear', exact: true })).toBeVisible();
+  await page.getByRole('menuitem', { name: 'New PivotTable Style...' }).click();
+
+  const styleDialog = page.getByRole('dialog', { name: 'New PivotTable Style' });
+  await expect(styleDialog).toBeVisible();
+  const hasHorizontalOverflow = await styleDialog.locator('.el-dialog-body').evaluate(el => el.scrollWidth > el.clientWidth);
+  expect(hasHorizontalOverflow).toBe(false);
+  await styleDialog.getByLabel('PivotTable style name').fill('My Custom Pivot');
+  await styleDialog.getByRole('option', { name: 'Header Row' }).click();
+  await expect(styleDialog.getByText('No formatting set.')).toBeVisible();
+  await styleDialog.getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(styleDialog).toBeHidden();
+
+  // Verify custom style appears under Custom in More PivotTable Styles, then Clear resets to None
+  await page.getByRole('button', { name: 'More PivotTable Styles' }).click();
+  await expect(page.getByRole('menuitemradio', { name: /My Custom Pivot/ })).toBeVisible();
+  await page.getByRole('menuitem', { name: 'Clear', exact: true }).click();
+});

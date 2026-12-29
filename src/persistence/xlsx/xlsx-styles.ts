@@ -2,6 +2,14 @@ import type { Element } from '@xmldom/xmldom';
 import type { CustomCellStyle } from '../../core/cell-styles';
 import { normalizeDxfStyle } from '../../core/conditional-format';
 import {
+  normalizeOoxmlPivotStyle,
+  pivotStyleElementKeys,
+  type CustomPivotStyle,
+  type CustomPivotStyleId,
+  type PivotStyleElementKey,
+  type PivotStyleId,
+} from '../../core/pivot-style';
+import {
   normalizeOoxmlTableStyle,
   tableStyleElementKeys,
   type CustomTableStyle,
@@ -369,8 +377,12 @@ export interface ReadStyles {
   readonly indexedPalette?: readonly string[];
   /** Custom `<tableStyles>` definitions imported from `xl/styles.xml`. */
   readonly customTableStyles?: readonly CustomTableStyle[];
+  /** Custom `<tableStyle pivot="1">` definitions imported from `xl/styles.xml`. */
+  readonly customPivotStyles?: readonly CustomPivotStyle[];
   /** Default table style name/id from `<tableStyles defaultTableStyle="..."/>`. */
   readonly defaultTableStyle?: TableStyleId;
+  /** Default pivot style name/id from `<tableStyles defaultPivotStyle="..."/>`. */
+  readonly defaultPivotStyle?: PivotStyleId;
   /** Custom `<cellStyles>` definitions (without `builtinId`) imported from `xl/styles.xml`. */
   readonly customCellStyles?: readonly CustomCellStyle[];
   /** Workbook default font family read from `fontId="0"` (defaults to `Calibri`). */
@@ -539,15 +551,19 @@ export function readStyles(
 
   const tableStylesEl = firstChild(root, 'tableStyles');
   const customTableStyles: CustomTableStyle[] = [];
+  const customPivotStyles: CustomPivotStyle[] = [];
   if (tableStylesEl) {
     for (const tsEl of childElements(tableStylesEl, 'tableStyle')) {
-      if (attr(tsEl, 'table') === '0') continue;
+      const isTable = attr(tsEl, 'table') !== '0';
+      const isPivot = attr(tsEl, 'pivot') === '1';
+      if (!isTable && !isPivot) continue;
       const rawName = (attr(tsEl, 'name') ?? '').trim();
       if (!rawName) continue;
-      const elements: Partial<Record<TableStyleElementKey, TableElementFormat>> = {};
+      const tableElements: Partial<Record<TableStyleElementKey, TableElementFormat>> = {};
+      const pivotElements: Partial<Record<PivotStyleElementKey, TableElementFormat>> = {};
       for (const elNode of childElements(tsEl, 'tableStyleElement')) {
         const elType = attr(elNode, 'type');
-        if (!elType || !(tableStyleElementKeys as readonly string[]).includes(elType)) continue;
+        if (!elType) continue;
         const dxfIdAttr = attr(elNode, 'dxfId');
         const dxf = dxfIdAttr !== undefined ? dxfStyle(Number(dxfIdAttr)) : undefined;
         const sizeAttr = attr(elNode, 'size');
@@ -576,18 +592,33 @@ export function readStyles(
           ...(borderRgb ? { borderRgb } : {}),
           ...(stripeSize !== undefined ? { stripeSize } : {}),
         };
-        if (Object.keys(fmt).length > 0) {
-          elements[elType as TableStyleElementKey] = fmt;
+        if (Object.keys(fmt).length === 0) continue;
+        if (isTable && (tableStyleElementKeys as readonly string[]).includes(elType)) {
+          tableElements[elType as TableStyleElementKey] = fmt;
+        }
+        if (isPivot && (pivotStyleElementKeys as readonly string[]).includes(elType)) {
+          pivotElements[elType as PivotStyleElementKey] = fmt;
         }
       }
-      const id = `CustomTableStyle_xlsx_${customTableStyles.length + 1}` as CustomTableStyleId;
-      customTableStyles.push({ id, name: rawName.slice(0, 128), elements });
+      if (isTable) {
+        const id = `CustomTableStyle_xlsx_${customTableStyles.length + 1}` as CustomTableStyleId;
+        customTableStyles.push({ id, name: rawName.slice(0, 128), elements: tableElements });
+      }
+      if (isPivot) {
+        const id = `CustomPivotStyle_xlsx_${customPivotStyles.length + 1}` as CustomPivotStyleId;
+        customPivotStyles.push({ id, name: rawName.slice(0, 128), elements: pivotElements });
+      }
     }
   }
   const rawDefaultTableStyle = attr(tableStylesEl, 'defaultTableStyle')?.trim();
   const defaultTableStyle: TableStyleId | undefined = rawDefaultTableStyle
     ? customTableStyles.find(s => s.name.toLowerCase() === rawDefaultTableStyle.toLowerCase())?.id ??
       normalizeOoxmlTableStyle(rawDefaultTableStyle)
+    : undefined;
+  const rawDefaultPivotStyle = attr(tableStylesEl, 'defaultPivotStyle')?.trim();
+  const defaultPivotStyle: PivotStyleId | undefined = rawDefaultPivotStyle
+    ? customPivotStyles.find(s => s.name.toLowerCase() === rawDefaultPivotStyle.toLowerCase())?.id ??
+      normalizeOoxmlPivotStyle(rawDefaultPivotStyle)
     : undefined;
 
   const cellStyleXfEls = childElements(firstChild(root, 'cellStyleXfs'), 'xf');
@@ -642,7 +673,9 @@ export function readStyles(
     numberFormatForId: (id: number | undefined) => numberFormatForId(id, false),
     ...(colorContext.indexedPalette ? { indexedPalette: colorContext.indexedPalette } : {}),
     ...(customTableStyles.length > 0 ? { customTableStyles } : {}),
+    ...(customPivotStyles.length > 0 ? { customPivotStyles } : {}),
     ...(defaultTableStyle !== undefined ? { defaultTableStyle } : {}),
+    ...(defaultPivotStyle !== undefined ? { defaultPivotStyle } : {}),
     ...(customCellStyles.length > 0 ? { customCellStyles } : {}),
     defaultFontFamily,
     defaultFontSize,
@@ -787,8 +820,13 @@ export interface StyleWriter {
   dxfIndexOf(style: CellStyle): number;
   /** Register a number format code (or return built-in / 0 for General). */
   numberFormatIdOf(format: string | undefined): number;
-  /** Register custom table styles and default table style for `<tableStyles>` emission. */
-  registerTableStyles(customTableStyles?: readonly CustomTableStyle[], defaultTableStyle?: TableStyleId): void;
+  /** Register custom table/pivot styles and defaults for `<tableStyles>` emission. */
+  registerTableStyles(
+    customTableStyles?: readonly CustomTableStyle[],
+    defaultTableStyle?: TableStyleId,
+    customPivotStyles?: readonly CustomPivotStyle[],
+    defaultPivotStyle?: PivotStyleId,
+  ): void;
   /** Register custom cell styles for `<cellStyleXfs>` and `<cellStyles>` emission. */
   registerCellStyles(customCellStyles?: readonly CustomCellStyle[]): void;
   /** Serialize the styles part after all cell styles were registered. */
@@ -1056,24 +1094,30 @@ export function createStyleWriter(
   const registerTableStyles = (
     customTableStyles?: readonly CustomTableStyle[],
     defaultTableStyle?: TableStyleId,
+    customPivotStyles?: readonly CustomPivotStyle[],
+    defaultPivotStyle?: PivotStyleId,
   ): void => {
     const customs = customTableStyles ?? [];
-    if (customs.length === 0 && !defaultTableStyle) {
+    const pivotCustoms = customPivotStyles ?? [];
+    if (customs.length === 0 && pivotCustoms.length === 0 && !defaultTableStyle && !defaultPivotStyle) {
       tableStylesXml = '';
       return;
     }
     const entries: string[] = [];
-    for (const cs of customs) {
+    const serializeElements = (
+      keys: readonly string[],
+      elements: Readonly<Record<string, TableElementFormat | undefined>>,
+    ): string[] => {
       const elXmls: string[] = [];
-      for (const key of tableStyleElementKeys) {
-        const fmt = cs.elements[key];
+      for (const key of keys) {
+        const fmt = elements[key];
         if (!fmt) continue;
         const borderSpec = fmt.borderOuter
           ? {
-            top: { style: 'thin', ...(fmt.borderRgb ? { rgb: fmt.borderRgb } : {}) },
-            bottom: { style: 'thin', ...(fmt.borderRgb ? { rgb: fmt.borderRgb } : {}) },
-            left: { style: 'thin', ...(fmt.borderRgb ? { rgb: fmt.borderRgb } : {}) },
-            right: { style: 'thin', ...(fmt.borderRgb ? { rgb: fmt.borderRgb } : {}) },
+            top: { style: 'thin' as const, ...(fmt.borderRgb ? { rgb: fmt.borderRgb } : {}) },
+            bottom: { style: 'thin' as const, ...(fmt.borderRgb ? { rgb: fmt.borderRgb } : {}) },
+            left: { style: 'thin' as const, ...(fmt.borderRgb ? { rgb: fmt.borderRgb } : {}) },
+            right: { style: 'thin' as const, ...(fmt.borderRgb ? { rgb: fmt.borderRgb } : {}) },
           }
           : undefined;
         const dxfCellStyle: CellStyle = {
@@ -1091,15 +1135,30 @@ export function createStyleWriter(
         const sizeAttr = fmt.stripeSize !== undefined ? ` size="${fmt.stripeSize}"` : '';
         elXmls.push(`<tableStyleElement type="${key}"${sizeAttr}${dxfAttr}/>`);
       }
+      return elXmls;
+    };
+    for (const cs of customs) {
+      const elXmls = serializeElements(tableStyleElementKeys, cs.elements);
       entries.push(`<tableStyle name="${escapeAttribute(cs.name)}" pivot="0" count="${elXmls.length}">${elXmls.join('')}</tableStyle>`);
+    }
+    for (const ps of pivotCustoms) {
+      const elXmls = serializeElements(pivotStyleElementKeys, ps.elements);
+      entries.push(`<tableStyle name="${escapeAttribute(ps.name)}" pivot="1" table="0" count="${elXmls.length}">${elXmls.join('')}</tableStyle>`);
     }
     const defName = defaultTableStyle
       ? (defaultTableStyle.startsWith('CustomTableStyle_')
         ? (customs.find(c => c.id === defaultTableStyle)?.name ?? 'TableStyleMedium2')
         : defaultTableStyle === 'None' ? '' : defaultTableStyle)
       : 'TableStyleMedium2';
+    const defPivotName = defaultPivotStyle
+      ? (defaultPivotStyle.startsWith('CustomPivotStyle_')
+        ? (pivotCustoms.find(c => c.id === defaultPivotStyle)?.name ?? 'PivotStyleLight16')
+        : defaultPivotStyle.startsWith('CustomTableStyle_')
+          ? (customs.find(c => c.id === defaultPivotStyle)?.name ?? 'PivotStyleLight16')
+          : defaultPivotStyle === 'None' ? '' : defaultPivotStyle)
+      : 'PivotStyleLight16';
     tableStylesXml =
-      `<tableStyles count="${entries.length}" defaultTableStyle="${escapeAttribute(defName)}" defaultPivotStyle="PivotStyleLight16">` +
+      `<tableStyles count="${entries.length}" defaultTableStyle="${escapeAttribute(defName)}" defaultPivotStyle="${escapeAttribute(defPivotName)}">` +
       entries.join('') +
       '</tableStyles>';
   };

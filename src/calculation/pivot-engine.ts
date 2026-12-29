@@ -1333,7 +1333,7 @@ function evaluatePivotInternal(
   const valuesInRows = Boolean(pivot.valuesInRows);
   const hasMultipleValues = pivot.values.length > 1;
   const repeatLabels = Boolean(pivot.repeatLabels);
-  const palette = resolvePivotStylePalette(pivot.style, document.theme, document.customTableStyles);
+  const palette = resolvePivotStylePalette(pivot.style, document.theme, document.customTableStyles, document.customPivotStyles);
   const styleOptions = pivot.styleOptions;
   const showButtons = pivot.showButtons !== false;
   const showFieldHeaders = pivot.showFieldHeaders !== false;

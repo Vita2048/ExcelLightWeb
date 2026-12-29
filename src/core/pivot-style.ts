@@ -3,9 +3,74 @@ import {
   normalizeOoxmlTableStyle,
   resolveTableStylePalette,
   type CustomTableStyle,
+  type TableElementFormat,
   type TableStyleId,
 } from './table-style';
 import { applyThemeTint, defaultWorkbookTheme, type WorkbookTheme } from './theme';
+
+export const pivotStyleElementKeys = [
+  'wholeTable',
+  'pageFieldLabels',
+  'pageFieldValues',
+  'firstColumnStripe',
+  'secondColumnStripe',
+  'firstRowStripe',
+  'secondRowStripe',
+  'firstColumn',
+  'headerRow',
+  'totalRow',
+  'grandTotalColumn',
+  'firstSubtotalRow',
+  'secondSubtotalRow',
+  'thirdSubtotalRow',
+  'firstSubtotalColumn',
+  'secondSubtotalColumn',
+  'thirdSubtotalColumn',
+  'firstRowSubheading',
+  'secondRowSubheading',
+  'thirdRowSubheading',
+  'firstColumnSubheading',
+  'secondColumnSubheading',
+  'thirdColumnSubheading',
+  'blankRow',
+] as const;
+
+export type PivotStyleElementKey = (typeof pivotStyleElementKeys)[number];
+
+export const pivotStyleElementLabels: Readonly<Record<PivotStyleElementKey, string>> = Object.freeze({
+  wholeTable: 'Whole Table',
+  pageFieldLabels: 'Report Filter Labels',
+  pageFieldValues: 'Report Filter Values',
+  firstColumnStripe: 'First Column Stripe',
+  secondColumnStripe: 'Second Column Stripe',
+  firstRowStripe: 'First Row Stripe',
+  secondRowStripe: 'Second Row Stripe',
+  firstColumn: 'First Column',
+  headerRow: 'Header Row',
+  totalRow: 'Grand Total Row',
+  grandTotalColumn: 'Grand Total Column',
+  firstSubtotalRow: 'First Subtotal Row',
+  secondSubtotalRow: 'Second Subtotal Row',
+  thirdSubtotalRow: 'Third Subtotal Row',
+  firstSubtotalColumn: 'First Subtotal Column',
+  secondSubtotalColumn: 'Second Subtotal Column',
+  thirdSubtotalColumn: 'Third Subtotal Column',
+  firstRowSubheading: 'First Row Subheading',
+  secondRowSubheading: 'Second Row Subheading',
+  thirdRowSubheading: 'Third Row Subheading',
+  firstColumnSubheading: 'First Column Subheading',
+  secondColumnSubheading: 'Second Column Subheading',
+  thirdColumnSubheading: 'Third Column Subheading',
+  blankRow: 'Blank Row',
+});
+
+export type CustomPivotStyleId = `CustomPivotStyle_${string}`;
+
+export interface CustomPivotStyle {
+  readonly id: CustomPivotStyleId;
+  readonly name: string;
+  readonly elements: Readonly<Partial<Record<PivotStyleElementKey, TableElementFormat>>>;
+}
 
 export type PivotStyleCategory = 'Light' | 'Medium' | 'Dark';
 
@@ -14,7 +79,7 @@ export type ExcelPivotStyleId =
   | `PivotStyleMedium${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 | 28}`
   | `PivotStyleDark${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 | 28}`;
 
-export type PivotStyleId = ExcelPivotStyleId | TableStyleId;
+export type PivotStyleId = ExcelPivotStyleId | CustomPivotStyleId | TableStyleId;
 
 export interface PivotStyleSpec {
   readonly id: ExcelPivotStyleId;
@@ -76,12 +141,16 @@ export function normalizeOoxmlPivotStyle(name: string | undefined): PivotStyleId
 
 export function isValidPivotStyle(
   style: string,
-  customStyles?: readonly CustomTableStyle[],
+  customTableStyles?: readonly CustomTableStyle[],
+  customPivotStyles?: readonly CustomPivotStyle[],
 ): style is PivotStyleId {
   if (excelPivotStyleByLower.has(style.toLowerCase()) && /^PivotStyle(Light|Medium|Dark)([1-9]|1\d|2[0-8])$/u.test(style)) {
     return true;
   }
-  return isValidTableStyle(style, customStyles);
+  if (style.startsWith('CustomPivotStyle_')) {
+    return Boolean(customPivotStyles?.some(s => s.id === style));
+  }
+  return isValidTableStyle(style, customTableStyles);
 }
 
 function contrastTextRgb(hex: string): string {
@@ -111,8 +180,49 @@ export function resolvePivotStylePalette(
   styleId: PivotStyleId,
   theme?: WorkbookTheme,
   customStyles?: readonly CustomTableStyle[],
+  customPivotStyles?: readonly CustomPivotStyle[],
 ): ResolvedPivotStylePalette {
   if (styleId === 'None') return {};
+
+  if (styleId.startsWith('CustomPivotStyle_')) {
+    const custom = customPivotStyles?.find(s => s.id === styleId);
+    if (!custom) return {};
+    const el = custom.elements;
+    const headerFill = el.headerRow?.fillRgb ?? el.wholeTable?.fillRgb;
+    const headerText = el.headerRow?.textRgb ?? el.wholeTable?.textRgb ?? (headerFill ? contrastTextRgb(headerFill) : undefined);
+    const rowHeaderFill = el.firstRowSubheading?.fillRgb ?? el.firstColumn?.fillRgb ?? el.wholeTable?.fillRgb;
+    const rowHeaderText = el.firstRowSubheading?.textRgb ?? el.firstColumn?.textRgb ?? el.wholeTable?.textRgb ?? (rowHeaderFill ? contrastTextRgb(rowHeaderFill) : undefined);
+    const subtotalFill = el.firstSubtotalRow?.fillRgb ?? el.firstRowSubheading?.fillRgb ?? el.wholeTable?.fillRgb;
+    const subtotalText = el.firstSubtotalRow?.textRgb ?? el.firstRowSubheading?.textRgb ?? el.wholeTable?.textRgb ?? (subtotalFill ? contrastTextRgb(subtotalFill) : undefined);
+    const totalFill = el.totalRow?.fillRgb ?? el.grandTotalColumn?.fillRgb ?? headerFill;
+    const totalText = el.totalRow?.textRgb ?? el.grandTotalColumn?.textRgb ?? (totalFill ? contrastTextRgb(totalFill) : undefined);
+    const bandFill = el.firstRowStripe?.fillRgb ?? el.firstColumnStripe?.fillRgb ?? el.wholeTable?.fillRgb;
+    const plainFill = el.secondRowStripe?.fillRgb ?? el.wholeTable?.fillRgb;
+    const bodyText = el.wholeTable?.textRgb ?? el.secondRowStripe?.textRgb ?? el.firstRowStripe?.textRgb;
+    const filterFill = el.pageFieldValues?.fillRgb ?? el.pageFieldLabels?.fillRgb ?? plainFill;
+    const filterText = el.pageFieldValues?.textRgb ?? el.pageFieldLabels?.textRgb ?? bodyText;
+    const accentBorder = el.headerRow?.borderRgb ?? el.totalRow?.borderRgb ?? el.wholeTable?.borderRgb;
+    const hasInnerGrid = Boolean(el.wholeTable?.borderInner);
+    const dividerColor = el.wholeTable?.borderRgb ?? accentBorder;
+    return {
+      ...(headerFill && { headerFill }),
+      ...(headerText && { headerText }),
+      ...(rowHeaderFill && { rowHeaderFill }),
+      ...(rowHeaderText && { rowHeaderText }),
+      ...(subtotalFill && { subtotalFill }),
+      ...(subtotalText && { subtotalText }),
+      ...(totalFill && { totalFill }),
+      ...(totalText && { totalText }),
+      ...(bandFill && { bandFill }),
+      ...(plainFill && { plainFill }),
+      ...(bodyText && { bodyText }),
+      ...(accentBorder && { accentBorder }),
+      ...(filterFill && { filterFill }),
+      ...(filterText && { filterText }),
+      ...(hasInnerGrid && { hasInnerGrid: true }),
+      ...(dividerColor && { dividerColor }),
+    };
+  }
 
   const match = /^PivotStyle(Light|Medium|Dark)(\d+)$/u.exec(styleId);
   if (!match) {
@@ -155,13 +265,14 @@ export function resolvePivotStylePalette(
 
   if (category === 'Light') {
     if (idx <= 7) {
+      // Light 1–7: white header, body, row labels, and total; accent borders & light tinted band
       const tint = colIdx === 0 ? (idx === 1 ? 'FFFFFF' : 'E7E6E6') : applyThemeTint(slot, 0.8);
       return {
         headerFill: 'FFFFFF',
         headerText: slot,
-        rowHeaderFill: tint,
+        rowHeaderFill: 'FFFFFF',
         rowHeaderText: '172B4D',
-        subtotalFill: tint,
+        subtotalFill: 'FFFFFF',
         subtotalText: '172B4D',
         totalFill: 'FFFFFF',
         totalText: slot,
@@ -171,30 +282,34 @@ export function resolvePivotStylePalette(
         accentBorder: slot,
         filterFill: tint,
         filterText: '172B4D',
-        ...(idx > 1 && { hasHorizontalLines: true }),
+        ...(idx > 1 && { hasHorizontalLines: true, dividerColor: slot }),
       };
     }
     if (idx <= 14) {
+      // Light 8–14 (incl. PivotStyleLight14): white header, row labels & grand total with colored borders and accent-tinted body text
       const tint = colIdx === 0 ? 'E7E6E6' : applyThemeTint(slot, 0.8);
+      const accentText = colIdx === 0 ? '595959' : applyThemeTint(slot, -0.25);
       return {
-        headerFill: tint,
+        headerFill: 'FFFFFF',
         headerText: '172B4D',
-        rowHeaderFill: tint,
-        rowHeaderText: '172B4D',
-        subtotalFill: tint,
+        rowHeaderFill: 'FFFFFF',
+        rowHeaderText: accentText,
+        subtotalFill: 'FFFFFF',
         subtotalText: '172B4D',
-        totalFill: tint,
+        totalFill: 'FFFFFF',
         totalText: '172B4D',
         bandFill: colIdx === 0 ? 'F2F2F2' : applyThemeTint(slot, 0.9),
         plainFill: 'FFFFFF',
-        bodyText: '172B4D',
+        bodyText: accentText,
         accentBorder: slot,
         filterFill: tint,
-        filterText: '172B4D',
+        filterText: accentText,
         hasHorizontalLines: true,
+        dividerColor: slot,
       };
     }
     if (idx <= 21) {
+      // Light 15–21 (incl. Excel default PivotStyleLight16): pastel header & total, white body, no inner grid
       const hdrFill = colIdx === 0 ? 'D9D9D9' : applyThemeTint(slot, 0.8);
       const band = colIdx === 0 ? 'F2F2F2' : applyThemeTint(slot, 0.9);
       return {
@@ -214,17 +329,16 @@ export function resolvePivotStylePalette(
         filterText: '172B4D',
       };
     }
-    // Light 22..28: solid accent header, white body with crisp grid
-    const hdrText = contrastTextRgb(slot);
+    // Light 22–28: white header, total, and body with crisp colored full inner grid
     const band = colIdx === 0 ? 'E7E6E6' : applyThemeTint(slot, 0.85);
     return {
-      headerFill: slot,
-      headerText: hdrText,
+      headerFill: 'FFFFFF',
+      headerText: '172B4D',
       rowHeaderFill: band,
       rowHeaderText: '172B4D',
       subtotalFill: band,
       subtotalText: '172B4D',
-      totalFill: band,
+      totalFill: 'FFFFFF',
       totalText: '172B4D',
       bandFill: band,
       plainFill: 'FFFFFF',
@@ -233,19 +347,22 @@ export function resolvePivotStylePalette(
       filterFill: band,
       filterText: '172B4D',
       hasInnerGrid: true,
+      dividerColor: slot,
     };
   }
 
   if (category === 'Medium') {
-    const hdrText = contrastTextRgb(slot);
     if (idx <= 7) {
+      // Medium 1–7: solid shaded accent header, medium-light subtotal/row-header, white body & total
+      const headerFill = colIdx === 0 ? '7F7F7F' : applyThemeTint(slot, -0.25);
+      const subFill = colIdx === 0 ? 'BFBFBF' : applyThemeTint(slot, 0.4);
       const band = colIdx === 0 ? 'D9D9D9' : applyThemeTint(slot, 0.8);
       return {
-        headerFill: slot,
-        headerText: hdrText,
-        rowHeaderFill: band,
+        headerFill,
+        headerText: 'FFFFFF',
+        rowHeaderFill: subFill,
         rowHeaderText: '172B4D',
-        subtotalFill: band,
+        subtotalFill: subFill,
         subtotalText: '172B4D',
         totalFill: 'FFFFFF',
         totalText: '172B4D',
@@ -259,15 +376,19 @@ export function resolvePivotStylePalette(
       };
     }
     if (idx <= 14) {
-      const band = colIdx === 0 ? 'D9D9D9' : applyThemeTint(slot, 0.8);
+      // Medium 8–14: solid accent header, light tinted subtotal/row-header, white body & total
+      const headerFill = colIdx === 0 ? '7F7F7F' : slot;
+      const hdrText = contrastTextRgb(headerFill);
+      const subFill = colIdx === 0 ? 'D9D9D9' : applyThemeTint(slot, 0.8);
+      const band = colIdx === 0 ? 'E7E6E6' : applyThemeTint(slot, 0.8);
       return {
-        headerFill: slot,
+        headerFill,
         headerText: hdrText,
-        rowHeaderFill: band,
+        rowHeaderFill: subFill,
         rowHeaderText: '172B4D',
-        subtotalFill: band,
+        subtotalFill: subFill,
         subtotalText: '172B4D',
-        totalFill: band,
+        totalFill: 'FFFFFF',
         totalText: '172B4D',
         bandFill: band,
         plainFill: 'FFFFFF',
@@ -279,37 +400,40 @@ export function resolvePivotStylePalette(
       };
     }
     if (idx <= 21) {
+      // Medium 15–21 (incl. PivotStyleMedium16): solid black header & grand total, light accent-tinted body & grid
       const band = colIdx === 0 ? 'BFBFBF' : applyThemeTint(slot, 0.6);
-      const plain = colIdx === 0 ? 'E6E6E6' : applyThemeTint(slot, 0.8);
+      const plain = colIdx === 0 ? 'FFFFFF' : applyThemeTint(slot, 0.8);
+      const divider = colIdx === 0 ? 'BFBFBF' : applyThemeTint(slot, 0.4);
       return {
-        headerFill: slot,
-        headerText: hdrText,
+        headerFill: c.dk1,
+        headerText: 'FFFFFF',
         rowHeaderFill: band,
         rowHeaderText: '172B4D',
         subtotalFill: band,
         subtotalText: '172B4D',
-        totalFill: slot,
-        totalText: hdrText,
+        totalFill: c.dk1,
+        totalText: 'FFFFFF',
         bandFill: band,
         plainFill: plain,
         bodyText: '172B4D',
-        accentBorder: slot,
+        accentBorder: c.dk1,
         filterFill: plain,
         filterText: '172B4D',
         hasInnerGrid: true,
-        dividerColor: 'FFFFFF',
+        dividerColor: divider,
       };
     }
-    // Medium 22..28: soft pastel header, tinted body with crisp grid
+    // Medium 22–28: soft pastel header & total, deeper subtotal/row-header, pastel body with white grid
     const hdrFill = colIdx === 0 ? 'BFBFBF' : applyThemeTint(slot, 0.6);
-    const band = colIdx === 0 ? 'D9D9D9' : applyThemeTint(slot, 0.8);
-    const plain = colIdx === 0 ? 'EFEFEF' : applyThemeTint(slot, 0.9);
+    const subFill = colIdx === 0 ? 'A6A6A6' : applyThemeTint(slot, 0.4);
+    const band = colIdx === 0 ? 'D9D9D9' : applyThemeTint(slot, 0.6);
+    const plain = colIdx === 0 ? 'E6E6E6' : applyThemeTint(slot, 0.8);
     return {
       headerFill: hdrFill,
       headerText: '172B4D',
-      rowHeaderFill: band,
+      rowHeaderFill: subFill,
       rowHeaderText: '172B4D',
-      subtotalFill: band,
+      subtotalFill: subFill,
       subtotalText: '172B4D',
       totalFill: hdrFill,
       totalText: '172B4D',
@@ -320,10 +444,11 @@ export function resolvePivotStylePalette(
       filterFill: plain,
       filterText: '172B4D',
       hasInnerGrid: true,
+      dividerColor: 'FFFFFF',
     };
   }
 
-  // Dark 1..28
+  // Dark 1–28
   if (idx === 1) {
     return {
       headerFill: c.dk1,
@@ -345,7 +470,7 @@ export function resolvePivotStylePalette(
     };
   }
   if (idx <= 7) {
-    // Dark 2..7: dark-shaded accent header & Grand Total row, light-tinted subtotal/row-header, soft tinted body
+    // Dark 2–7: dark-shaded accent header & Grand Total row, light-tinted subtotal/row-header, soft tinted body
     const headerFill = applyThemeTint(slot, -0.5);
     const subtotalFill = applyThemeTint(slot, 0.8);
     const plainFill = applyThemeTint(slot, 0.6);
@@ -370,34 +495,36 @@ export function resolvePivotStylePalette(
     };
   }
   if (idx <= 14) {
-    // Dark 8..14: solid dark header & total, white body with accent divider
-    const headerFill = colIdx === 0 ? c.dk1 : applyThemeTint(slot, -0.25);
-    const hdrText = contrastTextRgb(headerFill);
-    const subFill = colIdx === 0 ? 'BFBFBF' : applyThemeTint(slot, 0.7);
+    // Dark 8–14: dark shaded header & total, medium-light subtotal/row-header, soft tinted body, white dividers
+    const headerFill = colIdx === 0 ? c.dk1 : applyThemeTint(slot, -0.5);
+    const subFill = colIdx === 0 ? 'BFBFBF' : applyThemeTint(slot, 0.6);
+    const bandFill = colIdx === 0 ? 'BFBFBF' : applyThemeTint(slot, 0.6);
+    const plainFill = colIdx === 0 ? 'D9D9D9' : applyThemeTint(slot, 0.8);
     return {
       headerFill,
-      headerText: hdrText,
+      headerText: 'FFFFFF',
       rowHeaderFill: subFill,
       rowHeaderText: '172B4D',
       subtotalFill: subFill,
       subtotalText: '172B4D',
       totalFill: headerFill,
-      totalText: hdrText,
-      bandFill: colIdx === 0 ? 'D9D9D9' : applyThemeTint(slot, 0.85),
-      plainFill: 'FFFFFF',
+      totalText: 'FFFFFF',
+      bandFill,
+      plainFill,
       bodyText: '172B4D',
       accentBorder: slot,
       filterFill: subFill,
       filterText: '172B4D',
       hasHorizontalLines: true,
+      dividerColor: 'FFFFFF',
     };
   }
   if (idx <= 21) {
-    // Dark 15..21: dark header & total with crisp mid-dark stripes
-    const headerFill = colIdx === 0 ? c.dk1 : applyThemeTint(slot, -0.4);
-    const subFill = colIdx === 0 ? '595959' : applyThemeTint(slot, -0.2);
-    const bandFill = colIdx === 0 ? '404040' : applyThemeTint(slot, -0.3);
-    const plainFill = colIdx === 0 ? '262626' : applyThemeTint(slot, -0.5);
+    // Dark 15–21: solid rich accent table with white text & white horizontal lines (no inner vertical grid)
+    const headerFill = colIdx === 0 ? '404040' : applyThemeTint(slot, -0.25);
+    const subFill = colIdx === 0 ? '595959' : applyThemeTint(slot, -0.15);
+    const bandFill = colIdx === 0 ? '595959' : applyThemeTint(slot, -0.15);
+    const plainFill = colIdx === 0 ? '7F7F7F' : slot;
     return {
       headerFill,
       headerText: 'FFFFFF',
@@ -413,30 +540,111 @@ export function resolvePivotStylePalette(
       accentBorder: slot,
       filterFill: subFill,
       filterText: 'FFFFFF',
-      hasInnerGrid: true,
+      hasHorizontalLines: true,
       dividerColor: 'FFFFFF',
     };
   }
-  // Dark 22..28: dark header, light-tinted subtotal, medium-tinted striped body
-  const headerFill = colIdx === 0 ? c.dk1 : applyThemeTint(slot, -0.35);
-  const subFill = colIdx === 0 ? 'D9D9D9' : applyThemeTint(slot, 0.6);
-  const bandFill = colIdx === 0 ? 'E7E6E6' : applyThemeTint(slot, 0.8);
-  const plainFill = colIdx === 0 ? 'F2F2F2' : applyThemeTint(slot, 0.9);
+  // Dark 22–28: solid rich accent table with white text & white full inner grid
+  const headerFill = colIdx === 0 ? '595959' : applyThemeTint(slot, -0.25);
+  const subFill = colIdx === 0 ? '595959' : applyThemeTint(slot, -0.2);
+  const bandFill = colIdx === 0 ? '666666' : applyThemeTint(slot, -0.15);
+  const plainFill = colIdx === 0 ? '7F7F7F' : slot;
   return {
     headerFill,
     headerText: 'FFFFFF',
     rowHeaderFill: subFill,
-    rowHeaderText: '172B4D',
+    rowHeaderText: 'FFFFFF',
     subtotalFill: subFill,
-    subtotalText: '172B4D',
+    subtotalText: 'FFFFFF',
     totalFill: headerFill,
     totalText: 'FFFFFF',
     bandFill,
     plainFill,
-    bodyText: '172B4D',
+    bodyText: 'FFFFFF',
     accentBorder: slot,
     filterFill: subFill,
-    filterText: '172B4D',
+    filterText: 'FFFFFF',
     hasInnerGrid: true,
+    dividerColor: 'FFFFFF',
   };
+}
+
+export function clonePivotStyleToCustom(
+  styleId: PivotStyleId,
+  newId: CustomPivotStyleId,
+  name: string,
+  theme?: WorkbookTheme,
+  customTableStyles?: readonly CustomTableStyle[],
+  customPivotStyles?: readonly CustomPivotStyle[],
+): CustomPivotStyle {
+  if (styleId.startsWith('CustomPivotStyle_')) {
+    const existing = customPivotStyles?.find(s => s.id === styleId);
+    if (existing) {
+      return {
+        id: newId,
+        name,
+        elements: { ...existing.elements },
+      };
+    }
+  }
+  const p = resolvePivotStylePalette(styleId, theme, customTableStyles, customPivotStyles);
+  const elements: Partial<Record<PivotStyleElementKey, TableElementFormat>> = {};
+  if (p.plainFill || p.bodyText || p.dividerColor || p.hasInnerGrid) {
+    elements.wholeTable = {
+      ...(p.plainFill && { fillRgb: p.plainFill }),
+      ...(p.bodyText && { textRgb: p.bodyText }),
+      ...(p.dividerColor && { borderRgb: p.dividerColor }),
+      ...(p.hasInnerGrid && { borderInner: true }),
+    };
+  }
+  if (p.headerFill || p.headerText || p.accentBorder) {
+    elements.headerRow = {
+      ...(p.headerFill && { fillRgb: p.headerFill }),
+      ...(p.headerText && { textRgb: p.headerText }),
+      ...(p.accentBorder && { borderRgb: p.accentBorder }),
+      bold: true,
+    };
+  }
+  if (p.totalFill || p.totalText || p.accentBorder) {
+    elements.totalRow = {
+      ...(p.totalFill && { fillRgb: p.totalFill }),
+      ...(p.totalText && { textRgb: p.totalText }),
+      ...(p.accentBorder && { borderRgb: p.accentBorder }),
+      bold: true,
+    };
+    elements.grandTotalColumn = {
+      ...(p.totalFill && { fillRgb: p.totalFill }),
+      ...(p.totalText && { textRgb: p.totalText }),
+      bold: true,
+    };
+  }
+  if (p.subtotalFill || p.subtotalText) {
+    elements.firstSubtotalRow = {
+      ...(p.subtotalFill && { fillRgb: p.subtotalFill }),
+      ...(p.subtotalText && { textRgb: p.subtotalText }),
+      bold: true,
+    };
+  }
+  if (p.rowHeaderFill || p.rowHeaderText) {
+    elements.firstRowSubheading = {
+      ...(p.rowHeaderFill && { fillRgb: p.rowHeaderFill }),
+      ...(p.rowHeaderText && { textRgb: p.rowHeaderText }),
+      bold: true,
+    };
+  }
+  if (p.bandFill) {
+    elements.firstRowStripe = { fillRgb: p.bandFill, stripeSize: 1 };
+  }
+  if (p.filterFill || p.filterText) {
+    elements.pageFieldLabels = {
+      ...(p.filterFill && { fillRgb: p.filterFill }),
+      ...(p.filterText && { textRgb: p.filterText }),
+      bold: true,
+    };
+    elements.pageFieldValues = {
+      ...(p.filterFill && { fillRgb: p.filterFill }),
+      ...(p.filterText && { textRgb: p.filterText }),
+    };
+  }
+  return { id: newId, name, elements };
 }

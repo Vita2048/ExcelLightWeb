@@ -4,6 +4,8 @@ import type { PivotTableDocument } from '../../core/pivot';
 import {
   excelPivotStyles,
   resolvePivotStylePalette,
+  type CustomPivotStyle,
+  type CustomPivotStyleId,
   type ExcelPivotStyleId,
   type PivotStyleId,
   type PivotStyleSpec,
@@ -18,17 +20,26 @@ import type { WorkbookTheme } from '../../core/theme';
 import { PagerChevronIcon } from '../drawings/DrawingRibbonShared';
 import { positionRibbonPopup, RibbonFlyout } from '../shell/RibbonFlyout';
 import { CustomTableStylePreview } from '../tables/NewTableStyleDialog';
+import { NewTableStyleIcon } from '../tables/TableDesignRibbon';
+import { CustomPivotStylePreview } from './NewPivotStyleDialog';
 
 export interface PivotDesignRibbonProps {
   readonly pivot: PivotTableDocument;
   readonly theme?: WorkbookTheme | undefined;
   readonly customTableStyles?: readonly CustomTableStyle[] | undefined;
+  readonly customPivotStyles?: readonly CustomPivotStyle[] | undefined;
   readonly defaultTableStyle?: TableStyleId | undefined;
+  readonly defaultPivotStyle?: PivotStyleId | undefined;
   readonly onUpdateLayout: (patch: Partial<Omit<PivotTableDocument, 'id' | 'extent'>>) => void;
+  readonly onOpenNewPivotStyle?: (() => void) | undefined;
   readonly onModifyCustomStyle?: ((style: CustomTableStyle) => void) | undefined;
+  readonly onModifyCustomPivotStyle?: ((style: CustomPivotStyle) => void) | undefined;
   readonly onDuplicateTableStyle?: ((styleId: TableStyleId) => void) | undefined;
+  readonly onDuplicatePivotStyle?: ((styleId: PivotStyleId) => void) | undefined;
   readonly onDeleteCustomStyle?: ((styleId: CustomTableStyleId) => void) | undefined;
+  readonly onDeleteCustomPivotStyle?: ((styleId: CustomPivotStyleId) => void) | undefined;
   readonly onSetDefaultTableStyle?: ((styleId: TableStyleId) => void) | undefined;
+  readonly onSetDefaultPivotStyle?: ((styleId: PivotStyleId) => void) | undefined;
   readonly onFocusGrid?: (() => void) | undefined;
 }
 
@@ -107,6 +118,13 @@ function PivotStyleSwatch({
           </g>
         );
       })}
+      {p.hasInnerGrid && (
+        <g stroke={gridStroke} strokeWidth="0.6" strokeOpacity="0.65">
+          {[10, 19, 28, 37].map(x => (
+            <line key={x} x1={x} y1={7} x2={x} y2={25} />
+          ))}
+        </g>
+      )}
       <rect x="1" y="25" width="44" height="6" fill={totBg} />
       <g stroke={totLine} strokeWidth="1" strokeOpacity="0.85">
         <line x1="3" y1="28" x2="8" y2="28" />
@@ -127,12 +145,19 @@ export function PivotDesignRibbon({
   pivot,
   theme,
   customTableStyles,
+  customPivotStyles,
   defaultTableStyle,
+  defaultPivotStyle,
   onUpdateLayout,
+  onOpenNewPivotStyle,
   onModifyCustomStyle,
+  onModifyCustomPivotStyle,
   onDuplicateTableStyle,
+  onDuplicatePivotStyle,
   onDeleteCustomStyle,
+  onDeleteCustomPivotStyle,
   onSetDefaultTableStyle,
+  onSetDefaultPivotStyle,
   onFocusGrid,
 }: PivotDesignRibbonProps) {
   const { styleOptions, grandTotals } = pivot;
@@ -409,11 +434,32 @@ export function PivotDesignRibbon({
           aria-label="More PivotTable Styles"
           className="ribbon-flyout table-styles-flyout"
         >
-          {customTableStyles && customTableStyles.length > 0 && (
+          {((customPivotStyles && customPivotStyles.length > 0) || (customTableStyles && customTableStyles.length > 0)) && (
             <>
               <div className="table-styles-section-title">Custom</div>
               <div className="table-styles-grid">
-                {customTableStyles.map(cs => {
+                {(customPivotStyles ?? []).map(ps => {
+                  const selected = pivot.style === ps.id;
+                  return (
+                    <button
+                      key={ps.id}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={selected}
+                      className={`table-style-preview-btn${selected ? ' selected' : ''}`}
+                      aria-label={`${ps.name} (${ps.id})`}
+                      title={ps.name}
+                      onClick={() => {
+                        setMoreStylesOpen(false);
+                        onUpdateLayout({ style: ps.id });
+                      }}
+                      onContextMenu={event => openStyleContextMenu(event, ps.id)}
+                    >
+                      <CustomPivotStylePreview elements={ps.elements} width={42} height={29} />
+                    </button>
+                  );
+                })}
+                {(customTableStyles ?? []).map(cs => {
                   const selected = pivot.style === cs.id;
                   return (
                     <button
@@ -448,6 +494,36 @@ export function PivotDesignRibbon({
           <div className="table-styles-section-title">Dark</div>
           <div className="table-styles-grid">
             {darkStyles.map(spec => renderStyleButton(spec, 'menuitemradio'))}
+          </div>
+          <div className="table-styles-flyout-footer">
+            <button
+              type="button"
+              role="menuitem"
+              className="table-style-footer-btn"
+              onClick={() => {
+                setMoreStylesOpen(false);
+                onOpenNewPivotStyle?.();
+              }}
+            >
+              <NewTableStyleIcon />
+              <span>New PivotTable Style...</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="table-style-footer-btn"
+              onClick={() => {
+                setMoreStylesOpen(false);
+                onUpdateLayout({ style: 'None' });
+                onFocusGrid?.();
+              }}
+            >
+              <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+                <rect x="2" y="2" width="12" height="12" rx="1" fill="none" stroke="currentColor" strokeWidth="1.2" />
+                <path d="M4.5 11.5 L11.5 4.5" stroke="#F472B6" strokeWidth="1.4" strokeLinecap="round" />
+              </svg>
+              <span>Clear</span>
+            </button>
           </div>
         </div>,
         document.body,
@@ -490,9 +566,10 @@ export function PivotDesignRibbon({
           </button>
           <div className="table-style-context-divider" role="separator" />
           {(() => {
+            const customPivot = customPivotStyles?.find(s => s.id === contextMenu.styleId);
             const custom = customTableStyles?.find(s => s.id === contextMenu.styleId);
-            const isCustom = Boolean(custom);
-            const isDefault = defaultTableStyle === contextMenu.styleId;
+            const isCustom = Boolean(customPivot || custom);
+            const isDefault = defaultPivotStyle === contextMenu.styleId || defaultTableStyle === contextMenu.styleId;
             return (
               <>
                 <button
@@ -501,6 +578,12 @@ export function PivotDesignRibbon({
                   disabled={!isCustom}
                   className="table-style-context-item"
                   onClick={() => {
+                    if (customPivot) {
+                      setContextMenu(undefined);
+                      setMoreStylesOpen(false);
+                      onModifyCustomPivotStyle?.(customPivot);
+                      return;
+                    }
                     if (!custom) return;
                     setContextMenu(undefined);
                     setMoreStylesOpen(false);
@@ -517,7 +600,8 @@ export function PivotDesignRibbon({
                     const target = contextMenu.styleId;
                     setContextMenu(undefined);
                     setMoreStylesOpen(false);
-                    onDuplicateTableStyle?.(toFallbackTableStyleId(target));
+                    if (onDuplicatePivotStyle) onDuplicatePivotStyle(target);
+                    else onDuplicateTableStyle?.(toFallbackTableStyleId(target));
                   }}
                 >
                   Duplicate...
@@ -528,6 +612,13 @@ export function PivotDesignRibbon({
                   disabled={!isCustom}
                   className="table-style-context-item"
                   onClick={() => {
+                    if (customPivot) {
+                      setContextMenu(undefined);
+                      setMoreStylesOpen(false);
+                      onDeleteCustomPivotStyle?.(customPivot.id);
+                      onFocusGrid?.();
+                      return;
+                    }
                     if (!custom) return;
                     setContextMenu(undefined);
                     setMoreStylesOpen(false);
@@ -546,7 +637,8 @@ export function PivotDesignRibbon({
                     const target = contextMenu.styleId;
                     setContextMenu(undefined);
                     setMoreStylesOpen(false);
-                    onSetDefaultTableStyle?.(toFallbackTableStyleId(target));
+                    if (onSetDefaultPivotStyle) onSetDefaultPivotStyle(target);
+                    else onSetDefaultTableStyle?.(toFallbackTableStyleId(target));
                     onFocusGrid?.();
                   }}
                 >

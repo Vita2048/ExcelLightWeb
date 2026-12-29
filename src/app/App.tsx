@@ -116,10 +116,15 @@ import {
   setTotalFunction, type ApplyNamesOptions,
 } from '../application/table-commands';
 import {
-  changePivotSource, clearPivotTable, createPivotTableWithSheet, deletePivotSelection, drillDownPivotCell,
+  changePivotSource, clearPivotTable, createPivotTableWithSheet, deleteCustomPivotStyle, deletePivotSelection, drillDownPivotCell,
   expandCollapsePivotField, findPivotAt, materializePivotDocument, movePivotTableWithSheet, parsePivotRangeReference, parsePivotTargetCell,
-  refreshAllPivotTables, refreshPivotTable, renamePivotTable, togglePivotCollapse, updatePivotLayout,
+  refreshAllPivotTables, refreshPivotTable, renamePivotTable, saveCustomPivotStyle, setDefaultPivotStyle, togglePivotCollapse, updatePivotLayout,
 } from '../application/pivot-commands';
+import { clonePivotStyleToCustom, type CustomPivotStyle, type CustomPivotStyleId, type PivotStyleId } from '../core/pivot-style';
+import { NewPivotStyleDialog } from '../features/pivot/NewPivotStyleDialog';
+import { resolveGoToSpecial, type GoToSpecialKind, type GoToSpecialOptions } from '../application/go-to-special';
+import { GoToDialog, type GoToTargetItem } from '../features/search/GoToDialog';
+import { GoToSpecialDialog } from '../features/search/GoToSpecialDialog';
 import { computePivotOverlays, extractPivotRecords, resolveActivePivotField, resolvePivotCellSortContext, type PivotCellSortContext } from '../calculation/pivot-engine';
 import { CreatePivotTableDialog, type PivotPlacement } from '../features/pivot/CreatePivotTableDialog';
 import { FieldSettingsDialog, type FieldSettingsRequest } from '../features/pivot/FieldSettingsDialog';
@@ -1110,6 +1115,13 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     readonly mode: 'new' | 'modify' | 'duplicate';
     readonly initialStyle?: CustomTableStyle;
   } | undefined>(undefined);
+  const [pivotStyleDialog, setPivotStyleDialog] = useState<{
+    readonly mode: 'new' | 'modify' | 'duplicate';
+    readonly initialStyle?: CustomPivotStyle;
+  } | undefined>(undefined);
+  const [goToDialogOpen, setGoToDialogOpen] = useState(false);
+  const [goToSpecialDialogOpen, setGoToSpecialDialogOpen] = useState(false);
+  const [goToHistory, setGoToHistory] = useState<readonly string[]>([]);
   const pendingTableStyleRef = useRef<TableStyleId | undefined>(undefined);
   const [cellStyleDialog, setCellStyleDialog] = useState<{
     readonly mode: 'new' | 'modify' | 'duplicate';
@@ -6103,8 +6115,130 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     setSearchDialog({ replace, sheetId: sheet.id });
   }
 
+  function openGoTo() {
+    if (!editing.commit()) return;
+    if (root.current?.querySelector('dialog[open]')) return;
+    setGoToDialogOpen(true);
+  }
+
+  function openGoToSpecial() {
+    if (!editing.commit()) return;
+    if (!goToDialogOpen && root.current?.querySelector('dialog[open]')) return;
+    setGoToDialogOpen(false);
+    setGoToSpecialDialogOpen(true);
+  }
+
+  function handleApplyGoToSpecial(options: GoToSpecialOptions) {
+    setGoToSpecialDialogOpen(false);
+    if (!editing.commit()) return;
+    const basis = session.capture();
+    const res = resolveGoToSpecial(basis.document, sheet.id, {
+      anchor: selection.anchor,
+      areas: selectionAreas(selection),
+    }, options);
+    if (res.kind === 'none') {
+      editing.reject(new Error('No cells were found.'));
+      scheduleFocusGrid();
+      return;
+    }
+    if (res.kind === 'objects') {
+      const drawingIds = (basis.document.drawings ?? [])
+        .filter(d => d.placement.sheetId === sheet.id && !d.hidden)
+        .map(d => d.id);
+      const chartIds = (basis.document.charts ?? [])
+        .filter(c => c.placement.sheetId === sheet.id)
+        .map(c => c.id);
+      const inkIds = (sheet.inkStrokes ?? []).map(s => s.id);
+      setSelectedDrawingIds(drawingIds);
+      setSelectedChartIds(chartIds);
+      setSelectedInkIds(inkIds);
+      scheduleFocusGrid();
+      return;
+    }
+    const [first, ...rest] = res.areas;
+    if (!first) return;
+    const nextAnchor = res.anchor ?? { row: first.top, column: first.left };
+    setSelectedDrawingIds([]);
+    setSelectedChartIds([]);
+    setSelectedInkIds([]);
+    setSelections(current => new Map(current).set(sheet.id, {
+      kind: 'cells',
+      anchor: nextAnchor,
+      end: { row: first.bottom, column: first.right },
+      additional: rest,
+    }));
+    worksheet.current?.reveal(nextAnchor);
+    scheduleFocusGrid();
+  }
+
+  function handleGoToReference(raw: string): string | undefined {
+    const trimmed = raw.trim();
+    if (!trimmed) return 'Enter a valid reference or name.';
+    const basis = session.capture();
+    const resolvedName = resolveWorkbookNameAreas(basis.document, trimmed, sheet.id);
+    if (resolvedName) {
+      const destSheet = basis.document.sheets.find(s => s.id === resolvedName.sheetId);
+      if (!destSheet || destSheet.hidden) return 'The target worksheet is hidden or no longer exists.';
+      const areas: Area[] = resolvedName.areas.map(a => ({
+        top: a.row,
+        left: a.column,
+        bottom: a.row + a.rows - 1,
+        right: a.column + a.columns - 1,
+      }));
+      const first = areas[0];
+      if (!first) return 'That reference is not valid.';
+      setGoToHistory(prev => [trimmed, ...prev.filter(item => item.toLowerCase() !== trimmed.toLowerCase())].slice(0, 15));
+      setGoToDialogOpen(false);
+      const nextSel: GridSelection = {
+        kind: 'cells',
+        anchor: { row: first.top, column: first.left },
+        end: { row: first.bottom, column: first.right },
+        additional: areas.slice(1),
+      };
+      setSelections(current => new Map(current).set(destSheet.id, nextSel));
+      if (destSheet.id !== sheet.id) {
+        setActiveSheetId(destSheet.id);
+      } else {
+        worksheet.current?.reveal(nextSel.anchor, true);
+      }
+      scheduleFocusGrid();
+      return undefined;
+    }
+    let target;
+    try {
+      target = parseNameExtent(basis.document, sheet.id, trimmed);
+    } catch {
+      return 'That reference is not valid.';
+    }
+    if (!target || target.invalid) {
+      return 'That reference is not valid.';
+    }
+    const destSheet = basis.document.sheets.find(s => s.id === target.sheetId);
+    if (!destSheet || destSheet.hidden) return 'The target worksheet is hidden or no longer exists.';
+    setGoToHistory(prev => [trimmed, ...prev.filter(item => item.toLowerCase() !== trimmed.toLowerCase())].slice(0, 15));
+    setGoToDialogOpen(false);
+    const nextSel = {
+      kind: 'cells' as const,
+      anchor: { row: target.row, column: target.column },
+      end: { row: target.row + target.rows - 1, column: target.column + target.columns - 1 },
+      additional: [],
+    };
+    setSelections(current => new Map(current).set(destSheet.id, nextSel));
+    if (destSheet.id !== sheet.id) {
+      setActiveSheetId(destSheet.id);
+    } else {
+      worksheet.current?.reveal({ row: target.row, column: target.column });
+    }
+    scheduleFocusGrid();
+    return undefined;
+  }
+
   const searchRequest = useRef<(replace: boolean) => void>(() => {});
   searchRequest.current = openSearch;
+  const goToRequest = useRef<() => void>(() => {});
+  goToRequest.current = openGoTo;
+  const visibleCellsRequest = useRef<() => void>(() => {});
+  visibleCellsRequest.current = () => handleApplyGoToSpecial({ kind: 'visibleCells' });
   const flashFillRequest = useRef<() => void>(() => {});
   flashFillRequest.current = runFlashFill;
   const hyperlinkRequest = useRef<() => void>(() => {});
@@ -6114,10 +6248,32 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   useEffect(() => {
     function keydown(event: globalThis.KeyboardEvent) {
       const key = event.key.toLowerCase();
+      if (event.key === 'F5' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+        if (flashFillBlocked.current || document.querySelector('dialog[open]')) return;
+        const target = event.target;
+        if (target instanceof Element && target.closest('input, textarea, select, [contenteditable], .monaco-editor')) return;
+        event.preventDefault();
+        goToRequest.current();
+        return;
+      }
+      if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.key === ';') {
+        if (flashFillBlocked.current || document.querySelector('dialog[open]')) return;
+        const target = event.target;
+        if (target instanceof Element && target.closest('input, textarea, select, [contenteditable], .monaco-editor')) return;
+        event.preventDefault();
+        visibleCellsRequest.current();
+        return;
+      }
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
       if (key === 'f' || key === 'h') {
         event.preventDefault();
         searchRequest.current(key === 'h');
+        return;
+      }
+      if (key === 'g') {
+        if (flashFillBlocked.current || document.querySelector('dialog[open]')) return;
+        event.preventDefault();
+        goToRequest.current();
         return;
       }
       if (key === 'e') {
@@ -9153,6 +9309,39 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           }
         }}
         onOpenNewTableStyle={() => setTableStyleDialog({ mode: 'new' })}
+        onOpenNewPivotStyle={() => setPivotStyleDialog({ mode: 'new' })}
+        customPivotStyles={snapshot.document.customPivotStyles}
+        defaultPivotStyle={snapshot.document.defaultPivotStyle}
+        onModifyCustomPivotStyle={(style: CustomPivotStyle) => setPivotStyleDialog({ mode: 'modify', initialStyle: style })}
+        onDuplicatePivotStyle={(styleId: PivotStyleId) => {
+          const cloned = clonePivotStyleToCustom(
+            styleId,
+            'CustomPivotStyle_dup' as CustomPivotStyleId,
+            styleId.startsWith('CustomPivotStyle_')
+              ? (snapshot.document.customPivotStyles?.find(s => s.id === styleId)?.name ?? 'Pivot Style')
+              : styleId,
+            snapshot.document.theme,
+            snapshot.document.customTableStyles,
+            snapshot.document.customPivotStyles,
+          );
+          setPivotStyleDialog({ mode: 'duplicate', initialStyle: cloned });
+        }}
+        onDeleteCustomPivotStyle={(styleId: CustomPivotStyleId) => {
+          try {
+            const basis = session.capture();
+            applyStructure(basis, deleteCustomPivotStyle(basis, styleId, makeId));
+          } catch (error) {
+            editing.reject(error);
+          }
+        }}
+        onSetDefaultPivotStyle={(styleId: PivotStyleId) => {
+          try {
+            const basis = session.capture();
+            applyStructure(basis, setDefaultPivotStyle(basis, styleId));
+          } catch (error) {
+            editing.reject(error);
+          }
+        }}
         onOpenNewCellStyle={() => setCellStyleDialog({ mode: 'new' })}
         onModifyCustomStyle={(style: CustomTableStyle) => setTableStyleDialog({ mode: 'modify', initialStyle: style })}
         onDuplicateTableStyle={(styleId: TableStyleId) => {
@@ -9306,7 +9495,11 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             };
           })(),
         } : {})}
-        onFind={ribbonHandlers.onFind} onReplace={ribbonHandlers.onReplace}
+        onFind={ribbonHandlers.onFind}
+        onReplace={ribbonHandlers.onReplace}
+        onGoTo={openGoTo}
+        onGoToSpecial={openGoToSpecial}
+        onQuickSelectSpecial={(kind: GoToSpecialKind) => handleApplyGoToSpecial({ kind })}
         definedNames={snapshot.document.names}
         activeSheetId={sheet.id}
         onNameManagerClick={ribbonHandlers.onNameManagerClick}
@@ -10910,6 +11103,66 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           }}
           onCancel={() => {
             setTableStyleDialog(undefined);
+            scheduleFocusGrid();
+          }}
+        />
+      )}
+      {pivotStyleDialog && (
+        <NewPivotStyleDialog
+          theme={session.active.theme}
+          existingCount={(session.active.customPivotStyles ?? []).length}
+          mode={pivotStyleDialog.mode}
+          initialStyle={pivotStyleDialog.initialStyle}
+          initialSetAsDefault={
+            pivotStyleDialog.mode === 'modify' &&
+            pivotStyleDialog.initialStyle !== undefined &&
+            session.active.defaultPivotStyle === pivotStyleDialog.initialStyle.id
+          }
+          onSubmit={(customStyle, setAsDefault) => {
+            try {
+              const basis = session.capture();
+              applyStructure(
+                basis,
+                saveCustomPivotStyle(basis, customStyle, makeId, {
+                  ...(activePivot ? { applyToPivotId: activePivot.id } : {}),
+                  setAsDefault,
+                }),
+              );
+              setPivotStyleDialog(undefined);
+              scheduleFocusGrid();
+            } catch (error) {
+              editing.reject(error);
+            }
+          }}
+          onCancel={() => {
+            setPivotStyleDialog(undefined);
+            scheduleFocusGrid();
+          }}
+        />
+      )}
+      {goToDialogOpen && (
+        <GoToDialog
+          items={[
+            ...snapshot.document.names
+              .filter(n => !n.area.invalid)
+              .map<GoToTargetItem>(n => ({ label: n.name, reference: n.name })),
+            ...goToHistory
+              .filter(h => !snapshot.document.names.some(n => n.name.toLowerCase() === h.toLowerCase()))
+              .map<GoToTargetItem>(h => ({ label: h, reference: h })),
+          ]}
+          onGoTo={handleGoToReference}
+          onOpenSpecial={openGoToSpecial}
+          onCancel={() => {
+            setGoToDialogOpen(false);
+            scheduleFocusGrid();
+          }}
+        />
+      )}
+      {goToSpecialDialogOpen && (
+        <GoToSpecialDialog
+          onApply={handleApplyGoToSpecial}
+          onCancel={() => {
+            setGoToSpecialDialogOpen(false);
             scheduleFocusGrid();
           }}
         />

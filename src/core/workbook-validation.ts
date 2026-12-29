@@ -1,5 +1,5 @@
 import { isValidChartType, type ChartSeries } from './chart';
-import { isValidPivotStyle } from './pivot-style';
+import { isValidPivotStyle, pivotStyleElementKeys } from './pivot-style';
 import { isCustomSlicerStyle, isValidSlicerStyle, slicerStyleElementKeys } from './slicer';
 import { isValidTableStyle, tableStyleElementKeys } from './table-style';
 import {
@@ -1620,7 +1620,7 @@ function validatePivots(document: WorkbookDocument, addId: (id: DocumentId) => v
 
     requireDocument(pivotReportLayouts.includes(pivot.reportLayout), 'Invalid PivotTable report layout.');
     requireDocument(pivotSubtotalPositions.includes(pivot.subtotals), 'Invalid PivotTable subtotals position.');
-    requireDocument(isValidPivotStyle(pivot.style, document.customTableStyles), 'Invalid PivotTable style.');
+    requireDocument(isValidPivotStyle(pivot.style, document.customTableStyles, document.customPivotStyles), 'Invalid PivotTable style.');
     for (const af of [...pivot.rows, ...pivot.columns]) {
       requireDocument(
         af.numberFormat === undefined ||
@@ -2448,6 +2448,36 @@ export function validateWorkbook(document: WorkbookDocument): void {
   }
   if (document.defaultTableStyle !== undefined) {
     requireDocument(isValidTableStyle(document.defaultTableStyle, document.customTableStyles), 'Invalid default table style.');
+  }
+  if (document.customPivotStyles !== undefined) {
+    requireDocument(Array.isArray(document.customPivotStyles), 'Custom PivotTable styles must be an array.');
+    const seenIds = new Set<string>();
+    const hex6 = /^[0-9a-fA-F]{6}$/u;
+    for (const cs of document.customPivotStyles) {
+      requireDocument(cs && typeof cs === 'object', 'Invalid custom PivotTable style.');
+      requireDocument(typeof cs.id === 'string' && /^CustomPivotStyle_[A-Za-z0-9_-]{1,64}$/u.test(cs.id), 'Invalid custom PivotTable style id.');
+      requireDocument(!seenIds.has(cs.id), 'Duplicate custom PivotTable style id.');
+      seenIds.add(cs.id);
+      requireDocument(typeof cs.name === 'string' && cs.name.trim().length > 0 && cs.name.length <= 128, 'Invalid custom PivotTable style name.');
+      requireDocument(cs.elements && typeof cs.elements === 'object', 'Invalid custom PivotTable style elements.');
+      for (const [k, rawFmt] of Object.entries(cs.elements)) {
+        requireDocument((pivotStyleElementKeys as readonly string[]).includes(k), `Invalid PivotTable style element '${k}'.`);
+        if (!rawFmt) continue;
+        const fmt = rawFmt as { fillRgb?: string; textRgb?: string; borderRgb?: string; stripeSize?: number };
+        if (fmt.fillRgb !== undefined) requireDocument(hex6.test(fmt.fillRgb), 'Invalid PivotTable element fillRgb.');
+        if (fmt.textRgb !== undefined) requireDocument(hex6.test(fmt.textRgb), 'Invalid PivotTable element textRgb.');
+        if (fmt.borderRgb !== undefined) requireDocument(hex6.test(fmt.borderRgb), 'Invalid PivotTable element borderRgb.');
+        if (fmt.stripeSize !== undefined) {
+          requireDocument(
+            typeof fmt.stripeSize === 'number' && Number.isInteger(fmt.stripeSize) && fmt.stripeSize >= 1 && fmt.stripeSize <= 9,
+            'Invalid PivotTable element stripeSize.',
+          );
+        }
+      }
+    }
+  }
+  if (document.defaultPivotStyle !== undefined) {
+    requireDocument(isValidPivotStyle(document.defaultPivotStyle, document.customTableStyles, document.customPivotStyles), 'Invalid default PivotTable style.');
   }
   if (document.defaultShapeStyle !== undefined) {
     const ds = document.defaultShapeStyle;
