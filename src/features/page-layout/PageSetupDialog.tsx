@@ -106,12 +106,14 @@ function CustomHeaderFooterDialog({
   mode,
   hf,
   sheetName,
+  userName,
   onSave,
   onCancel,
 }: {
   mode: 'header' | 'footer';
   hf: PageHeaderFooter;
   sheetName: string;
+  userName?: string | undefined;
   onSave: (next: PageHeaderFooter) => void;
   onCancel: () => void;
 }) {
@@ -131,7 +133,7 @@ function CustomHeaderFooterDialog({
   const [slot, setSlot] = useState<SectionSlot>(defaultSlot);
   const focusedPart = useRef<'left' | 'center' | 'right'>('center');
   const section = draft[slot] ?? {};
-  const previewCtx = { page: 1, pages: 3, tabName: sheetName, fileName: 'Workbook' };
+  const previewCtx = { page: 1, pages: 3, tabName: sheetName, fileName: 'Workbook', ...(userName !== undefined ? { userName } : {}) };
 
   function updatePart(part: 'left' | 'center' | 'right', value: string) {
     setDraft(prev => ({
@@ -452,7 +454,7 @@ export function PageSetupDialog({
     if (nextSetup) onPrintPreview?.(nextSetup);
   }
 
-  const previewCtx = { page: 1, pages: 3, tabName: sheetName, fileName: 'Workbook' };
+  const previewCtx = { page: 1, pages: 3, tabName: sheetName, fileName: 'Workbook', ...(userName !== undefined ? { userName } : {}) };
   const headerPresetVal = matchingPresetIndex(hf.oddHeader, headerPresets);
   const footerPresetVal = matchingPresetIndex(hf.oddFooter, headerPresets);
 
@@ -1039,6 +1041,7 @@ export function PageSetupDialog({
           mode={customHfMode}
           hf={hf}
           sheetName={sheetName}
+          userName={userName}
           onSave={next => {
             setHf(next);
             setCustomHfMode(undefined);

@@ -114,6 +114,7 @@ test('commits font, number and pattern changes together and keeps nested color a
   await dialog.getByRole('checkbox', { name: 'Subscript' }).check();
   await expect(dialog.getByRole('checkbox', { name: 'Superscript' })).not.toBeChecked();
   await dialog.getByRole('button', { name: 'Font Color' }).click();
+  await page.getByRole('group', { name: 'Font Color', exact: true }).getByRole('button', { name: 'More Colors…' }).click();
   const fontColor = page.getByRole('dialog', { name: 'Font Color', exact: true });
   await fontColor.getByRole('tab', { name: 'Custom' }).click();
   await fontColor.getByRole('textbox', { name: 'Custom color hex' }).fill('#GG1234');
@@ -122,6 +123,7 @@ test('commits font, number and pattern changes together and keeps nested color a
   await expect(fontColor).toHaveCount(0);
   await expect(dialog).toBeVisible();
   await dialog.getByRole('button', { name: 'Font Color' }).click();
+  await page.getByRole('group', { name: 'Font Color', exact: true }).getByRole('button', { name: 'More Colors…' }).click();
   await color(fontColor, '#ff0000');
   const fontColorTrigger = dialog.getByRole('button', { name: 'Font Color' });
   await expect(fontColorTrigger).toHaveText('');
@@ -135,6 +137,7 @@ test('commits font, number and pattern changes together and keeps nested color a
   await dialog.getByRole('tab', { name: 'Fill', exact: true }).click();
   await dialog.getByRole('group', { name: 'Background Color' }).getByRole('button', { name: 'Color #FFFFFF' }).first().click();
   await dialog.getByRole('button', { name: 'Pattern Color' }).click();
+  await page.getByRole('group', { name: 'Pattern Color', exact: true }).getByRole('button', { name: 'More Colors…' }).click();
   await color(page.getByRole('dialog', { name: 'Pattern Color' }), '#0070C0');
   await dialog.getByLabel('Pattern Style: None').click();
   await dialog.getByRole('button', { name: 'Dark vertical', exact: true }).click();

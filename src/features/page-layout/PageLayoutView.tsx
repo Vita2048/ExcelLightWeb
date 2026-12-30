@@ -66,12 +66,14 @@ export interface PageLayoutViewProps {
   readonly selection: GridSelection;
   readonly view: PageLayoutViewOptions;
   readonly fileName?: string | undefined;
+  readonly userName?: string | undefined;
   readonly locale?: string | undefined;
   readonly rulerUnits?: import('../../core/page-setup').RulerUnitsPreference | undefined;
   readonly separator?: ',' | ';' | undefined;
   readonly conditionalFormatsBySheet?: ReadonlyMap<DocumentId, SheetConditionalFormatResult> | undefined;
   readonly sparklinesBySheet?: ReadonlyMap<DocumentId, SheetSparklineResult> | undefined;
   readonly inkHidden?: boolean | undefined;
+  readonly showAllComments?: boolean | undefined;
   readonly headerFooterEdit?: HeaderFooterEditState | undefined;
   readonly headerFooterInsertRequest?: HeaderFooterInsertRequest | undefined;
   readonly onHeaderFooterEditChange: (next: HeaderFooterEditState | undefined) => void;
@@ -264,12 +266,14 @@ export function PageLayoutView({
   selection,
   view,
   fileName,
+  userName,
   locale,
   rulerUnits,
   separator,
   conditionalFormatsBySheet,
   sparklinesBySheet,
   inkHidden,
+  showAllComments,
   headerFooterEdit,
   headerFooterInsertRequest,
   onHeaderFooterEditChange,
@@ -464,15 +468,17 @@ export function PageLayoutView({
   const renderContext = useMemo<PrintRenderContext>(() => ({
     workbook,
     fileName,
+    userName,
     separator,
     showMargins: false,
     ...(inkHidden ? { hideInk: true } : {}),
+    ...(showAllComments ? { showAllComments: true } : {}),
     conditionalFormatsBySheet: evaluatedConditionalFormats,
     sparklinesBySheet: evaluatedSparklines,
     mediaImages,
     drawingImages,
     chartImages,
-  }), [workbook, fileName, separator, inkHidden, evaluatedConditionalFormats, evaluatedSparklines, mediaImages, drawingImages, chartImages]);
+  }), [workbook, fileName, userName, separator, inkHidden, showAllComments, evaluatedConditionalFormats, evaluatedSparklines, mediaImages, drawingImages, chartImages]);
 
   const pageMatrix = useMemo(() => {
     const byKey = new Map<string, PrintPageSpec>();
@@ -1250,6 +1256,8 @@ export function PageLayoutView({
                     totalPages: pagination.pages.length,
                   },
                   fileName,
+                  undefined,
+                  userName,
                 );
 
                 // Active cell / selection overlay rectangle on this page

@@ -140,12 +140,12 @@ test('Home Format menu matches Excel layout, supports Default Width..., Tab Colo
   expect(tabStyle.borderBottomWidth).toBe('0px');
   expect(tabStyle.backgroundColor).toBe('rgb(50, 50, 50)');
   await expect(colorsDialog.getByLabel('Color preview')).toBeVisible();
-  // Grayscale row must not overlap the preview column ("Current" label)
+  // Grayscale row must not overlap the bottom horizontal preview bar
   const grayBox = await colorsDialog.getByRole('group', { name: 'Grayscale colors' }).boundingBox();
   const previewBox = await colorsDialog.getByLabel('Color preview').boundingBox();
   expect(grayBox).not.toBeNull();
   expect(previewBox).not.toBeNull();
-  expect(grayBox!.x + grayBox!.width).toBeLessThanOrEqual(previewBox!.x);
+  expect(grayBox!.y + grayBox!.height).toBeLessThanOrEqual(previewBox!.y);
   // Transparency slider is omitted for Tab Color
   await expect(colorsDialog.getByRole('slider', { name: 'Transparency' })).toHaveCount(0);
   // Switching between Standard and Custom must not resize the dialog

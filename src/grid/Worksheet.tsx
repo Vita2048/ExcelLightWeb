@@ -185,6 +185,7 @@ interface WorksheetProps {
   readonly customTableStyles?: WorkbookDocument['customTableStyles'] | undefined;
   readonly defaultFont?: { readonly fontFamily?: string | undefined; readonly fontSize?: number | undefined } | undefined;
   readonly rangePicking?: boolean;
+  readonly rangePickMode?: 'rows' | 'columns' | undefined;
   readonly onRangePickFinish?: (accept: boolean) => void;
   readonly onResizeTable?: (table: WorkbookName, rows: number, columns: number) => void;
   readonly onTotalFunction?: (tableId: string, column: number, code: number) => void;
@@ -2234,7 +2235,7 @@ export function Worksheet(props: WorksheetProps) {
       }
       props.onExitBorder();
     }
-    const header = headerAt(x, y, true);
+    const header = props.rangePickMode ? undefined : headerAt(x, y, true);
     if (header && event.pointerType !== 'touch') {
       const apply = props.onHeaderResize(header.axis, header.track.index);
       if (!apply) return;
@@ -2246,7 +2247,7 @@ export function Worksheet(props: WorksheetProps) {
       node.setPointerCapture(event.pointerId);
       return;
     }
-    const kind: AreaKind = y < top ? x < left ? 'sheet' : 'columns' : x < left ? 'rows' : 'cells';
+    const kind: AreaKind = props.rangePickMode ?? (y < top ? x < left ? 'sheet' : 'columns' : x < left ? 'rows' : 'cells');
     const point = pointAt(x, y, kind);
     if (!point) return;
     const reference = kind === 'cells' && event.pointerType !== 'touch'
@@ -2370,7 +2371,10 @@ export function Worksheet(props: WorksheetProps) {
     const header = headerAt(event.clientX - bounds.left, event.clientY - bounds.top, true);
     const axis = header?.axis;
     const heading = header ?? headerAt(event.clientX - bounds.left, event.clientY - bounds.top, false);
-    const baseCursor = axis === 'row' ? 'row-resize' : axis === 'column' ? 'col-resize' :
+    const baseCursor =
+      props.rangePickMode === 'rows' ? `url("${selectRowCursor}") 14 8, default` :
+      props.rangePickMode === 'columns' ? `url("${selectColumnCursor}") 8 14, default` :
+      axis === 'row' ? 'row-resize' : axis === 'column' ? 'col-resize' :
       heading?.axis === 'row' ? `url("${selectRowCursor}") 14 8, default` :
       heading?.axis === 'column' ? `url("${selectColumnCursor}") 8 14, default` : props.borderTool === 'erase' ? `url("${eraseBorderCursor}") 7 17, cell` :
       props.borderTool ? `url("${drawBorderCursor}") 2 18, crosshair` :

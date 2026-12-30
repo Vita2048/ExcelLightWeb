@@ -9281,7 +9281,7 @@ button.cell-style-tile {
 
 /* Excel-style Colors modal dialog (Standard hex honeycomb + Custom spectrum) */
 .colors-dialog {
-  width: min(444px, calc(100vw - 24px));
+  width: min(360px, calc(100vw - 24px));
 }
 
 .colors-dialog-pane {
@@ -9290,29 +9290,31 @@ button.cell-style-tile {
   flex-direction: column;
   gap: 10px;
   padding: 12px 16px 14px;
-  height: 324px;
+  height: 318px;
   box-sizing: border-box;
   overflow: hidden;
 }
 
 .colors-dialog-pane.has-transparency {
-  height: 368px;
-}
-
-.colors-dialog-top {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  gap: 16px;
-  align-items: stretch;
+  height: 356px;
 }
 
 .colors-dialog-main {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.colors-standard-panel,
+.colors-custom-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  min-height: 0;
 }
 
 .colors-section-label {
@@ -9374,7 +9376,8 @@ button.cell-style-tile {
 
 .colors-spectrum-box {
   position: relative;
-  width: 210px;
+  flex: 1;
+  min-width: 0;
   height: 160px;
   border: 1px solid var(--dialog-divider);
   background:
@@ -9382,7 +9385,6 @@ button.cell-style-tile {
     linear-gradient(to right, #ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000);
   cursor: crosshair;
   touch-action: none;
-  flex: none;
 }
 
 .colors-spectrum-marker {
@@ -9398,7 +9400,7 @@ button.cell-style-tile {
 
 .colors-lum-bar {
   position: relative;
-  width: 18px;
+  width: 20px;
   height: 160px;
   border: 1px solid var(--dialog-divider);
   cursor: ns-resize;
@@ -9417,29 +9419,44 @@ button.cell-style-tile {
   pointer-events: none;
 }
 
-.colors-fields-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px 10px;
-  margin-top: 4px;
+.colors-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
 }
 
-.colors-fields-grid label {
+.colors-fields-meta {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.colors-fields-channels {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.colors-fields label {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 6px;
   font-size: 12px;
   color: var(--text);
+  min-width: 0;
 }
 
-.colors-fields-grid label span {
+.colors-fields label span {
   white-space: nowrap;
+  flex: none;
 }
 
-.colors-fields-grid input,
-.colors-fields-grid select {
-  width: 78px;
+.colors-fields input,
+.colors-fields select {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
   padding: 3px 6px;
   background: var(--top-field);
   color: var(--text);
@@ -9448,26 +9465,27 @@ button.cell-style-tile {
   font-size: 12px;
 }
 
-.colors-preview-col {
-  width: 68px;
+.colors-preview-bar {
   flex: none;
   display: flex;
-  flex-direction: column;
   align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
+  justify-content: center;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--dialog-divider);
   font-size: 12px;
   color: var(--text);
 }
 
-.colors-preview-box {
-  width: 60px;
-  height: 60px;
+.colors-preview-split {
+  width: 112px;
+  height: 24px;
   border: 1px solid var(--dialog-divider);
+  border-radius: 3px;
+  overflow: hidden;
   display: flex;
-  flex-direction: column;
   background-image: conic-gradient(#555 25%, #2b2b2b 0 50%, #555 0 75%, #2b2b2b 0);
-  background-size: 10px 10px;
+  background-size: 8px 8px;
 }
 
 .colors-preview-new,

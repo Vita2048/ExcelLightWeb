@@ -44,15 +44,35 @@ export function useRibbonPopover(anchor: RefObject<HTMLElement | null>, panel: R
       const button = anchor.current;
       if (button && popup?.matches(':popover-open')) positionRibbonPopup(button, popup, beside);
     }
+    function onBeforeToggle(event: Event) {
+      const nextState = (event as ToggleEvent).newState;
+      if (nextState === 'open') {
+        popup!.style.visibility = 'hidden';
+        queueMicrotask(() => {
+          if (popup!.matches(':popover-open')) {
+            position();
+            popup!.style.visibility = '';
+          }
+        });
+      } else {
+        popup!.style.visibility = '';
+      }
+    }
+    function onToggle() {
+      position();
+      popup!.style.visibility = '';
+    }
     function onScroll(event: Event) {
       if (event.target instanceof Node && popup?.contains(event.target)) return;
       position();
     }
-    popup.addEventListener('toggle', position);
+    popup.addEventListener('beforetoggle', onBeforeToggle);
+    popup.addEventListener('toggle', onToggle);
     window.addEventListener('resize', position);
     document.addEventListener('scroll', onScroll, true);
     return () => {
-      popup.removeEventListener('toggle', position);
+      popup.removeEventListener('beforetoggle', onBeforeToggle);
+      popup.removeEventListener('toggle', onToggle);
       window.removeEventListener('resize', position);
       document.removeEventListener('scroll', onScroll, true);
     };

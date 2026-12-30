@@ -178,7 +178,10 @@ export function parseOoxmlHeaderFooterString(raw: string, report: XlsxReport): H
 }
 
 function encodeOoxmlHeaderFooterPart(text: string): string {
-  return text.replace(/&(\[Page\]|\[Pages\]|\[Date\]|\[Time\]|\[Tab\]|\[File\]|\[Path\])|&/g, (_match, token?: string) => {
+  return text.replace(/&(\[Page\]|\[Pages\]|\[Date\]|\[Time\]|\[Tab\]|\[File\]|\[Path\]|\[Author\])|&/g, (_match, token?: string) => {
+    if (token === '[Author]') {
+      return 'User';
+    }
     if (token !== undefined) {
       return hfTokenToCode[token] ?? '&&';
     }

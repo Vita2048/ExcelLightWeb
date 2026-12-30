@@ -17,11 +17,17 @@ export function resolveSparklineColor(
   group: SparklineGroup,
   key: SparklineColorKey,
   forced: boolean,
+  monochrome = false,
 ): string {
   if (forced) {
     if (key === 'axis') return 'GrayText';
     if (key === 'series' || key === 'markers') return 'CanvasText';
     return 'Highlight';
+  }
+  if (monochrome) {
+    if (key === 'axis') return '#666666';
+    if (key === 'series' || key === 'markers') return '#000000';
+    return '#333333';
   }
   const authored = group.colors?.[key];
   return authored ? `#${authored}` : defaultSparklineColors[key];
@@ -47,6 +53,7 @@ export function drawSparkline(
   rect: CellRect,
   scale: number,
   forced: boolean,
+  monochrome = false,
 ): void {
   const { group, points, minValue, maxValue } = sparkline;
   if (points.length === 0) return;
@@ -72,7 +79,7 @@ export function drawSparkline(
 
   if (group.displayXAxis && minValue <= 0 && maxValue >= 0) {
     const axisY = yOf(0);
-    ctx.strokeStyle = resolveSparklineColor(group, 'axis', forced);
+    ctx.strokeStyle = resolveSparklineColor(group, 'axis', forced, monochrome);
     ctx.lineWidth = Math.max(1, scale);
     ctx.beginPath();
     ctx.moveTo(innerX, axisY);
@@ -117,7 +124,7 @@ export function drawSparkline(
     if (current.length > 0) segments.push(current);
 
     const lineW = Math.max(1, (group.lineWeight ?? 0.75) * scale);
-    const seriesColor = resolveSparklineColor(group, 'series', forced);
+    const seriesColor = resolveSparklineColor(group, 'series', forced, monochrome);
     ctx.strokeStyle = seriesColor;
     ctx.fillStyle = seriesColor;
     ctx.lineWidth = lineW;
@@ -148,7 +155,7 @@ export function drawSparkline(
       if (py === null) continue;
       const key = pointColorKey(group, points[i]!, true);
       if (!key) continue;
-      ctx.fillStyle = resolveSparklineColor(group, key, forced);
+      ctx.fillStyle = resolveSparklineColor(group, key, forced, monochrome);
       ctx.fillRect(xs[i]! - halfMarker, py - halfMarker, markerSize, markerSize);
     }
   } else {
@@ -176,7 +183,7 @@ export function drawSparkline(
         const top = Math.min(zeroY, py);
         const barH = Math.max(1, Math.abs(py - zeroY));
         const key = pointColorKey(group, pt, false) ?? 'series';
-        ctx.fillStyle = resolveSparklineColor(group, key, forced);
+        ctx.fillStyle = resolveSparklineColor(group, key, forced, monochrome);
         ctx.fillRect(barLeft(i), top, barW, barH);
       }
     } else {
@@ -188,7 +195,7 @@ export function drawSparkline(
         if (pt.value === null || pt.value === 0) continue;
         const top = pt.value > 0 ? midY - halfH : midY;
         const key = pointColorKey(group, pt, false) ?? 'series';
-        ctx.fillStyle = resolveSparklineColor(group, key, forced);
+        ctx.fillStyle = resolveSparklineColor(group, key, forced, monochrome);
         ctx.fillRect(barLeft(i), top, barW, halfH);
       }
     }

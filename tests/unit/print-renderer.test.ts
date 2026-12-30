@@ -833,4 +833,308 @@ describe('page break preview drag helpers and movePageBreak command', () => {
     expect(p1.clips.some(c => c.x === 0 && c.y === 0 && c.w === 400 && c.h === 30)).toBe(true);
     expect(p2.clips.some(c => c.x === 0 && c.y === 0 && c.w === 300 && c.h === 30)).toBe(true);
   });
+
+  it('appends sorted comment appendix pages only for printComments="atEnd"', () => {
+    const base = makeWorkbookWithSheets();
+    const withComments: WorkbookDocument = {
+      ...base,
+      sheets: base.sheets.map((s, idx) => idx !== 0 ? s : {
+        ...s,
+        cells: [
+          { id: 'c1', row: 1, column: 1, content: { kind: 'text', value: 'Data' } } as CellDocument,
+        ],
+        comments: [
+          { row: 5, column: 2, author: 'Bob', text: 'Later note' },
+          { row: 1, column: 1, author: 'Alice', text: 'First note', visible: true },
+        ],
+      }),
+    };
+    const sheetId = withComments.sheets[0]!.id;
+
+    const nonePages = buildPrintJobPages(withComments, sheetId, 'activeSheet', {
+      setupOverride: { sheetOptions: { printComments: 'none' } },
+    });
+    expect(nonePages).toHaveLength(1);
+    expect(nonePages[0]!.commentsPage).toBeUndefined();
+
+    const asDisplayedPages = buildPrintJobPages(withComments, sheetId, 'activeSheet', {
+      setupOverride: { sheetOptions: { printComments: 'asDisplayed' } },
+    });
+    expect(asDisplayedPages).toHaveLength(1);
+    expect(asDisplayedPages[0]!.commentsPage).toBeUndefined();
+
+    const atEndPages = buildPrintJobPages(withComments, sheetId, 'activeSheet', {
+      setupOverride: { sheetOptions: { printComments: 'atEnd' } },
+    });
+    expect(atEndPages).toHaveLength(2);
+    expect(atEndPages[0]!.totalPages).toBe(2);
+    expect(atEndPages[0]!.globalPageNumber).toBe(1);
+    expect(atEndPages[1]!.totalPages).toBe(2);
+    expect(atEndPages[1]!.globalPageNumber).toBe(2);
+    expect(atEndPages[1]!.commentsPage?.map(c => c.text)).toEqual(['First note', 'Later note']);
+  });
+
+  it('uses grayscale filter and monochrome hex colors for data bars and sparklines when blackAndWhite is enabled', async () => {
+    const { renderPrintPageToCanvas } = await import('../../src/features/page-layout/print-renderer');
+    const base = makeWorkbookWithSheets();
+    const sheet: SheetDocument = {
+      ...base.sheets[0]!,
+      cells: [
+        { id: 'c1', row: 1, column: 1, content: { kind: 'number', value: 50 } } as CellDocument,
+        { id: 'c2', row: 1, column: 2, content: { kind: 'text', value: 'Spark' } } as CellDocument,
+      ],
+      pageSetup: { sheetOptions: { blackAndWhite: true } },
+    };
+    const wb: WorkbookDocument = { ...base, sheets: [sheet] };
+    const pages = buildPrintJobPages(wb, sheet.id, 'activeSheet');
+
+    const filtersByText: { text: string; filter: string }[] = [];
+    const fillsUsed: string[] = [];
+    const strokesUsed: string[] = [];
+    const filterStack: string[] = [];
+    const fakeCtx = {
+      setTransform: () => {},
+      fillRect: () => { fillsUsed.push(String(fakeCtx.fillStyle)); },
+      strokeRect: () => { strokesUsed.push(String(fakeCtx.strokeStyle)); },
+      beginPath: () => {},
+      rect: () => {},
+      clip: () => {},
+      save: () => { filterStack.push(fakeCtx.filter); },
+      restore: () => { fakeCtx.filter = filterStack.pop() ?? 'none'; },
+      translate: () => {},
+      scale: () => {},
+      moveTo: () => {},
+      lineTo: () => {},
+      arc: () => {},
+      stroke: () => { strokesUsed.push(String(fakeCtx.strokeStyle)); },
+      fill: () => { fillsUsed.push(String(fakeCtx.fillStyle)); },
+      setLineDash: () => {},
+      measureText: (t: string) => ({ width: t.length * 7 }),
+      fillText: (text: string) => { filtersByText.push({ text, filter: fakeCtx.filter }); },
+      drawImage: () => {},
+      createLinearGradient: () => ({ addColorStop: () => {} }),
+      fillStyle: '#000',
+      strokeStyle: '#000',
+      filter: 'none',
+      lineWidth: 1,
+      lineJoin: 'miter',
+      lineCap: 'butt',
+      font: '11px sans-serif',
+      textAlign: 'left',
+      textBaseline: 'top',
+      globalAlpha: 1,
+    };
+
+    const cfMap = new Map([
+      [sheet.id, {
+        get: (row: number, col: number) => row === 1 && col === 1
+          ? {
+              dataBar: {
+                fillRatio: 0.5,
+                axisRatio: 0,
+                negative: false,
+                direction: 'leftToRight' as const,
+                fillType: 'solid' as const,
+                color: '3B82F6',
+                borderColor: '1D4ED8',
+                showValue: true,
+              },
+            }
+          : undefined,
+      }],
+    ]);
+    const sparkMap = new Map([
+      [sheet.id, {
+        get: (row: number, col: number) => row === 1 && col === 2
+          ? {
+              group: {
+                id: 'sg-1',
+                type: 'line' as const,
+                target: { row: 1, column: 2, rows: 1, columns: 1 },
+                source: { sheetId: sheet.id, row: 1, column: 1, rows: 1, columns: 2 },
+                markers: true,
+                colors: { series: '38BDF8', markers: '2563EB' },
+              },
+              points: [
+                { value: 1, isFirst: true, isLast: false, isHigh: false, isLow: true, isNegative: false },
+                { value: 5, isFirst: false, isLast: true, isHigh: true, isLow: false, isNegative: false },
+              ],
+              minValue: 1,
+              maxValue: 5,
+              hasDateAxis: false,
+            }
+          : undefined,
+      }],
+    ]);
+
+    renderPrintPageToCanvas(
+      { width: 0, height: 0, getContext: () => fakeCtx } as unknown as HTMLCanvasElement,
+      pages[0]!,
+      {
+        workbook: wb,
+        conditionalFormatsBySheet: cfMap as never,
+        sparklinesBySheet: sparkMap as never,
+      },
+      1,
+    );
+
+    // Normal cells avoid the expensive outer ctx.filter
+    expect(filtersByText.every(entry => entry.filter === 'none')).toBe(true);
+    expect(fillsUsed).not.toContain('Highlight');
+    expect(fillsUsed).not.toContain('CanvasText');
+    expect(strokesUsed).not.toContain('CanvasText');
+    expect(fillsUsed).toContain('#D0D0D0');
+    expect(strokesUsed).toContain('#000000');
+
+    // Color emoji text still triggers a targeted grayscale filter
+    const emojiSheet: SheetDocument = {
+      ...sheet,
+      cells: [
+        { id: 'c1', row: 1, column: 1, content: { kind: 'text', value: 'Plain' } } as CellDocument,
+        { id: 'c2', row: 1, column: 2, content: { kind: 'text', value: '⚡ Peak Month' } } as CellDocument,
+      ],
+    };
+    const emojiWb: WorkbookDocument = { ...base, sheets: [emojiSheet] };
+    const emojiPages = buildPrintJobPages(emojiWb, emojiSheet.id, 'activeSheet');
+    filtersByText.length = 0;
+    fakeCtx.filter = 'none';
+    renderPrintPageToCanvas(
+      { width: 0, height: 0, getContext: () => fakeCtx } as unknown as HTMLCanvasElement,
+      emojiPages[0]!,
+      { workbook: emojiWb },
+      1,
+    );
+    expect(filtersByText.find(entry => entry.text === 'Plain')?.filter).toBe('none');
+    expect(filtersByText.find(entry => entry.text.includes('⚡'))?.filter).toBe('grayscale(100%)');
+  });
+
+  it('renders hidden comments for printComments="asDisplayed" when showAllComments is true', async () => {
+    const { renderPrintPageToCanvas } = await import('../../src/features/page-layout/print-renderer');
+    const base = makeWorkbookWithSheets();
+    const sheet: SheetDocument = {
+      ...base.sheets[0]!,
+      cells: [{ id: 'c1', row: 1, column: 1, content: { kind: 'text', value: 'Data' } } as CellDocument],
+      comments: [{ row: 1, column: 1, author: 'Vita1024', text: 'Hidden note' }],
+      pageSetup: { sheetOptions: { printComments: 'asDisplayed' } },
+    };
+    const wb: WorkbookDocument = { ...base, sheets: [sheet] };
+    const pages = buildPrintJobPages(wb, sheet.id, 'activeSheet');
+
+    const renderWith = (showAllComments: boolean) => {
+      const texts: string[] = [];
+      const fakeCtx = {
+        setTransform: () => {},
+        fillRect: () => {},
+        strokeRect: () => {},
+        beginPath: () => {},
+        rect: () => {},
+        clip: () => {},
+        save: () => {},
+        restore: () => {},
+        translate: () => {},
+        scale: () => {},
+        moveTo: () => {},
+        lineTo: () => {},
+        closePath: () => {},
+        stroke: () => {},
+        fill: () => {},
+        setLineDash: () => {},
+        measureText: (t: string) => ({ width: t.length * 6 }),
+        fillText: (text: string) => { texts.push(text); },
+        drawImage: () => {},
+        fillStyle: '#000',
+        strokeStyle: '#000',
+        filter: 'none',
+        lineWidth: 1,
+        font: '10px sans-serif',
+        textAlign: 'left',
+        textBaseline: 'top',
+        globalAlpha: 1,
+      };
+      renderPrintPageToCanvas(
+        { width: 0, height: 0, getContext: () => fakeCtx } as unknown as HTMLCanvasElement,
+        pages[0]!,
+        { workbook: wb, ...(showAllComments ? { showAllComments: true } : {}) },
+        1,
+      );
+      return texts;
+    };
+
+    expect(renderWith(false)).not.toContain('Hidden note');
+    expect(renderWith(true)).toContain('Hidden note');
+  });
+
+  it('formats printComments="atEnd" using Excel two-column layout with author on its own line', async () => {
+    const { renderPrintPageToCanvas } = await import('../../src/features/page-layout/print-renderer');
+    const base = makeWorkbookWithSheets();
+    const sheet: SheetDocument = {
+      ...base.sheets[0]!,
+      cells: [{ id: 'c1', row: 1, column: 1, content: { kind: 'text', value: 'Data' } } as CellDocument],
+      comments: [
+        { row: 6, column: 22, author: 'Vítězslav Vacek', text: 'MyComment' },
+        { row: 16, column: 7, author: 'Vítězslav Vacek', text: 'My Test' },
+      ],
+      pageSetup: { sheetOptions: { printComments: 'atEnd' } },
+    };
+    const wb: WorkbookDocument = { ...base, sheets: [sheet] };
+    const pages = buildPrintJobPages(wb, sheet.id, 'activeSheet');
+    expect(pages).toHaveLength(2);
+
+    const draws: { text: string; x: number; y: number; align: string; font: string }[] = [];
+    const fakeCtx = {
+      setTransform: () => {},
+      fillRect: () => {},
+      strokeRect: () => {},
+      beginPath: () => {},
+      rect: () => {},
+      clip: () => {},
+      save: () => {},
+      restore: () => {},
+      translate: () => {},
+      scale: () => {},
+      moveTo: () => {},
+      lineTo: () => {},
+      stroke: () => {},
+      fill: () => {},
+      setLineDash: () => {},
+      measureText: (t: string) => ({ width: t.length * 6.5 }),
+      fillText: (text: string, x: number, y: number) => {
+        draws.push({ text, x, y, align: fakeCtx.textAlign, font: fakeCtx.font });
+      },
+      drawImage: () => {},
+      fillStyle: '#000',
+      strokeStyle: '#000',
+      filter: 'none',
+      lineWidth: 1,
+      font: '11px sans-serif',
+      textAlign: 'left',
+      textBaseline: 'top',
+      globalAlpha: 1,
+    };
+
+    renderPrintPageToCanvas(
+      { width: 0, height: 0, getContext: () => fakeCtx } as unknown as HTMLCanvasElement,
+      pages[1]!,
+      { workbook: wb },
+      1,
+    );
+
+    const cellLabel = draws.find(d => d.text === 'Cell:')!;
+    const commentLabel = draws.find(d => d.text === 'Comment:')!;
+    const cellRef = draws.find(d => d.text === 'V6')!;
+    const author = draws.find(d => d.text === 'Vítězslav Vacek:')!;
+    const body = draws.find(d => d.text === 'MyComment')!;
+
+    expect(cellLabel.align).toBe('right');
+    expect(commentLabel.align).toBe('right');
+    expect(cellLabel.x).toBe(commentLabel.x);
+    expect(cellRef.align).toBe('left');
+    expect(author.align).toBe('left');
+    expect(body.align).toBe('left');
+    expect(cellRef.x).toBe(author.x);
+    expect(body.x).toBe(author.x);
+    expect(author.y).toBe(commentLabel.y);
+    expect(body.y).toBeGreaterThan(author.y);
+    expect(draws.every(d => !d.font.startsWith('700 '))).toBe(true);
+  });
 });

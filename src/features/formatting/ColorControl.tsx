@@ -177,6 +177,7 @@ export function ColorControl({ label, value, automatic, automaticColor, ribbon =
   const id = useId();
   const asFlyout = ribbon || dropdown;
   const combo = display === 'value' || display === 'bar';
+  const hasPalettePopover = asFlyout || combo;
   const bar = display === 'bar' || (display === 'value' && value !== undefined);
   useRibbonPopover(button, popup, dropdown);
   function choose(color?: string) {
@@ -192,15 +193,17 @@ export function ColorControl({ label, value, automatic, automaticColor, ribbon =
     </button> : <button type="button" ref={button} className={'appearance-color' + (combo ? ' appearance-combo' : '')} aria-label={label}
       disabled={disabled}
       aria-description={combo ? value ? 'Selected color #' + value : automatic ? 'Automatic' : 'No Color' : undefined}
-      aria-haspopup="dialog" aria-expanded={open} onClick={() => { if (!disabled) setOpen(true); }}>
+      {...(hasPalettePopover
+        ? { popoverTarget: id }
+        : { 'aria-haspopup': 'dialog' as const, 'aria-expanded': open, onClick: () => { if (!disabled) setOpen(true); } })}>
       {display !== 'text' && <span aria-hidden="true" className={'color-swatch' + (bar ? ' color-swatch-bar' : '')}
         style={{ background: value ? '#' + value : display === 'bar' && automaticColor ? '#' + automaticColor : display === 'value' ? '#fff' : undefined }} />}
       {!combo ? label : !bar && (automatic ? 'Automatic' : 'No Color')}
     </button>}
-    {asFlyout && <div ref={popup} popover="auto" id={id} className="ribbon-palette" role="group" aria-label={label}>
+    {hasPalettePopover && <div ref={popup} popover="auto" id={id} className="ribbon-palette" role="group" aria-label={label}>
       <RibbonColorPalette
         value={value}
-        topAction={{ label: automatic ? 'Automatic' : 'No Fill', onSelect: () => choose() }}
+        topAction={{ label: automatic ? 'Automatic' : ribbon ? 'No Fill' : 'No Color', onSelect: () => choose() }}
         {...(recentColors && { recentColors })}
         onSelect={choose}
         onMoreColors={() => { popup.current?.hidePopover(); setOpen(true); }}
@@ -441,8 +444,7 @@ export function ColorPickerDialog({ label, value, automatic, ribbon, recentColor
       }
     >
       <div className={'el-dialog-tabpane colors-dialog-pane' + (showTransparency ? ' has-transparency' : '')}>
-        <div className="colors-dialog-top">
-          <div className="colors-dialog-main">
+        <div className="colors-dialog-main">
           {tab === 'standard' ? (
             <div className="colors-standard-panel">
               <span className="colors-section-label">Colors:</span>
@@ -524,74 +526,63 @@ export function ColorPickerDialog({ label, value, automatic, ribbon, recentColor
                   />
                 </div>
               </div>
-              <div className="colors-fields-grid">
-                <label>
-                  <span>Color model:</span>
-                  <select value={colorModel} onChange={e => setColorModel(e.currentTarget.value as 'RGB' | 'HSL')}>
-                    <option value="RGB">RGB</option>
-                    <option value="HSL">HSL</option>
-                  </select>
-                </label>
-                {colorModel === 'RGB' ? (
-                  <>
-                    <label>
-                      <span>Red:</span>
-                      <input type="number" min={0} max={255} value={rVal} onChange={e => setFromRgb(Number(e.currentTarget.value), gVal, bVal)} />
-                    </label>
-                    <label>
-                      <span>Green:</span>
-                      <input type="number" min={0} max={255} value={gVal} onChange={e => setFromRgb(rVal, Number(e.currentTarget.value), bVal)} />
-                    </label>
-                    <label>
-                      <span>Blue:</span>
-                      <input type="number" min={0} max={255} value={bVal} onChange={e => setFromRgb(rVal, gVal, Number(e.currentTarget.value))} />
-                    </label>
-                  </>
-                ) : (
-                  <>
-                    <label>
-                      <span>Hue:</span>
-                      <input type="number" min={0} max={359} value={hVal} onChange={e => setFromHsl(Number(e.currentTarget.value), sVal, lVal)} />
-                    </label>
-                    <label>
-                      <span>Sat:</span>
-                      <input type="number" min={0} max={100} value={sVal} onChange={e => setFromHsl(hVal, Number(e.currentTarget.value), lVal)} />
-                    </label>
-                    <label>
-                      <span>Lum:</span>
-                      <input type="number" min={0} max={100} value={lVal} onChange={e => setFromHsl(hVal, sVal, Number(e.currentTarget.value))} />
-                    </label>
-                  </>
-                )}
-                <label>
-                  <span>Hex:</span>
-                  <input
-                    type="text"
-                    aria-label="Custom color hex"
-                    maxLength={7}
-                    placeholder="#RRGGBB"
-                    value={hexText}
-                    onChange={e => setHexText(e.currentTarget.value)}
-                  />
-                </label>
+              <div className="colors-fields">
+                <div className="colors-fields-meta">
+                  <label>
+                    <span>Model:</span>
+                    <select aria-label="Color model" value={colorModel} onChange={e => setColorModel(e.currentTarget.value as 'RGB' | 'HSL')}>
+                      <option value="RGB">RGB</option>
+                      <option value="HSL">HSL</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span>Hex:</span>
+                    <input
+                      type="text"
+                      aria-label="Custom color hex"
+                      maxLength={7}
+                      placeholder="#RRGGBB"
+                      value={hexText}
+                      onChange={e => setHexText(e.currentTarget.value)}
+                    />
+                  </label>
+                </div>
+                <div className="colors-fields-channels">
+                  {colorModel === 'RGB' ? (
+                    <>
+                      <label>
+                        <span>R:</span>
+                        <input type="number" aria-label="Red" min={0} max={255} value={rVal} onChange={e => setFromRgb(Number(e.currentTarget.value), gVal, bVal)} />
+                      </label>
+                      <label>
+                        <span>G:</span>
+                        <input type="number" aria-label="Green" min={0} max={255} value={gVal} onChange={e => setFromRgb(rVal, Number(e.currentTarget.value), bVal)} />
+                      </label>
+                      <label>
+                        <span>B:</span>
+                        <input type="number" aria-label="Blue" min={0} max={255} value={bVal} onChange={e => setFromRgb(rVal, gVal, Number(e.currentTarget.value))} />
+                      </label>
+                    </>
+                  ) : (
+                    <>
+                      <label>
+                        <span>H:</span>
+                        <input type="number" aria-label="Hue" min={0} max={359} value={hVal} onChange={e => setFromHsl(Number(e.currentTarget.value), sVal, lVal)} />
+                      </label>
+                      <label>
+                        <span>S:</span>
+                        <input type="number" aria-label="Saturation" min={0} max={100} value={sVal} onChange={e => setFromHsl(hVal, Number(e.currentTarget.value), lVal)} />
+                      </label>
+                      <label>
+                        <span>L:</span>
+                        <input type="number" aria-label="Luminance" min={0} max={100} value={lVal} onChange={e => setFromHsl(hVal, sVal, Number(e.currentTarget.value))} />
+                      </label>
+                    </>
+                  )}
+                </div>
               </div>
             </div>
           )}
-        </div>
-        <div className="colors-preview-col" aria-label="Color preview">
-          <span>New</span>
-          <div className="colors-preview-box">
-            <div
-              className="colors-preview-new"
-              style={{ background: showTransparency ? applyColorTransparency('#' + currentHex, transVal) : '#' + currentHex }}
-            />
-            <div
-              className="colors-preview-current"
-              style={{ background: showTransparency ? applyColorTransparency('#' + initialHex, initialTransparency) : '#' + initialHex }}
-            />
-          </div>
-          <span>Current</span>
-        </div>
         </div>
         {showTransparency && (
           <div className="colors-transparency-row">
@@ -628,6 +619,20 @@ export function ColorPickerDialog({ label, value, automatic, ribbon, recentColor
             </div>
           </div>
         )}
+        <div className="colors-preview-bar" aria-label="Color preview">
+          <span>Current</span>
+          <div className="colors-preview-split">
+            <div
+              className="colors-preview-current"
+              style={{ background: showTransparency ? applyColorTransparency('#' + initialHex, initialTransparency) : '#' + initialHex }}
+            />
+            <div
+              className="colors-preview-new"
+              style={{ background: showTransparency ? applyColorTransparency('#' + currentHex, transVal) : '#' + currentHex }}
+            />
+          </div>
+          <span>New</span>
+        </div>
       </div>
     </ModalDialog>
   );

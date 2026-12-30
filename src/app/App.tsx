@@ -75,7 +75,7 @@ import {
   type SheetPageSetup,
 } from '../core/page-setup';
 import {
-  clearPrintArea, insertPageBreak, movePageBreak, removePageBreak, resetAllPageBreaks,
+  clearPrintArea, insertPageBreak, movePageBreak, parseRepeatColumns, parseRepeatRows, removePageBreak, resetAllPageBreaks,
   setPageMargins, setPageOrientation, setPageScaleMode, setPageSetup,
   setPageSheetOptions, setPaperSize, setPrintArea,
 } from '../application/page-setup-commands';
@@ -447,7 +447,7 @@ import { buildPythonInputs } from '../python/python-inputs';
 import { figureCacheKey, figureCanvasForPlacement } from '../python/figure-rendering';
 import { StructureDialog, StructureMenu, type DialogAction, type StructureAction, type StructureInput, type StructureSubmenuAction } from '../features/structure/StructureControls';
 import { fitDimensions } from '../grid/autofit';
-import { address, clamp, gridMetrics } from '../grid/grid-geometry';
+import { address, clamp, columnName, gridMetrics } from '../grid/grid-geometry';
 import {
   includes, mergeSelection, parseAddress, presentCell, primaryArea, selectionAddress, selectionAreas, selectionStatistics, singleSelection, type Area, type GridSelection,
 } from '../grid/grid-selection';
@@ -1204,6 +1204,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const [rangePicker, setRangePicker] = useState<{
     initial: string;
     multiArea?: boolean;
+    axisMode?: 'rows' | 'columns';
     onDone: (result: string | null) => void;
   }>();
   const [createPivotDraft, setCreatePivotDraft] = useState<{
@@ -2327,19 +2328,32 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       if (!canSelectCell(sheet, next.anchor)) return false;
     }
     if (rangePicker) {
-      setSelections(current => new Map(current).set(sheet.id, next));
-      const pickedAreas = selectionAreas(next);
+      const normalized: GridSelection = rangePicker.axisMode === 'rows'
+        ? { ...next, kind: 'rows', additional: [] }
+        : rangePicker.axisMode === 'columns'
+          ? { ...next, kind: 'columns', additional: [] }
+          : next;
+      setSelections(current => new Map(current).set(sheet.id, normalized));
+      const pickedAreas = selectionAreas(normalized);
       if (pickedAreas.length > 0) {
-        const formatArea = (selArea: Area) => refersTo(snapshot.document, {
-          sheetId: sheet.id,
-          row: selArea.top,
-          column: selArea.left,
-          rows: selArea.bottom - selArea.top + 1,
-          columns: selArea.right - selArea.left + 1,
-        });
-        const refText = rangePicker.multiArea && pickedAreas.length > 1
-          ? '=' + pickedAreas.map(area => formatArea(area).replace(/^=/u, '')).join(',')
-          : formatArea(pickedAreas[0]!);
+        const first = pickedAreas[0]!;
+        let refText: string;
+        if (rangePicker.axisMode === 'rows') {
+          refText = `$${first.top}:$${first.bottom}`;
+        } else if (rangePicker.axisMode === 'columns') {
+          refText = `$${columnName(first.left)}:$${columnName(first.right)}`;
+        } else {
+          const formatArea = (selArea: Area) => refersTo(snapshot.document, {
+            sheetId: sheet.id,
+            row: selArea.top,
+            column: selArea.left,
+            rows: selArea.bottom - selArea.top + 1,
+            columns: selArea.right - selArea.left + 1,
+          });
+          refText = rangePicker.multiArea && pickedAreas.length > 1
+            ? '=' + pickedAreas.map(area => formatArea(area).replace(/^=/u, '')).join(',')
+            : formatArea(first);
+        }
         setRangePicker(prev => prev ? { ...prev, initial: refText } : undefined);
       }
       return true;
@@ -2563,6 +2577,20 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const marqueeAreas = useMemo<readonly Area[]>(() => {
     const previewText = rangePicker ? rangePicker.initial : namePreviewRefersTo;
     if (!previewText) return [];
+    if (rangePicker?.axisMode === 'rows') {
+      const span = parseRepeatRows(previewText);
+      if (span && span !== 'invalid') {
+        return [{ top: span.start, left: 1, bottom: span.end, right: documentLimits.columns }];
+      }
+      return [];
+    }
+    if (rangePicker?.axisMode === 'columns') {
+      const span = parseRepeatColumns(previewText);
+      if (span && span !== 'invalid') {
+        return [{ top: 1, left: span.start, bottom: documentLimits.rows, right: span.end }];
+      }
+      return [];
+    }
     return parseRefersToAreas(snapshot.document, previewText, sheet.id)
       .filter(item => item.sheetId === sheet.id)
       .map(item => ({
@@ -10021,6 +10049,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             staleCells={calculation.stale} calculatingCells={calculatingCells} separator={separator}
             tables={tables}
             rangePicking={rangePicker !== undefined}
+            rangePickMode={rangePicker?.axisMode}
             onRangePickFinish={accept => rangePicker?.onDone(accept ? rangePicker.initial : null)}
             onResizeTable={handleTableResize}
             onTotalFunction={handleTotalFunction}
@@ -10064,10 +10093,12 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
               selection={selection}
               view={{ zoom: view.zoom, headings: view.headings, gridlines: view.gridlines }}
               fileName={activeFile.name}
+              userName={preferences.userName}
               locale={locale}
               rulerUnits={preferences.rulerUnits}
               separator={separator}
               inkHidden={inkHidden}
+              showAllComments={showAllComments}
               onSelectCell={coord => setSelection(singleSelection(coord))}
               onContextMenuCell={(x, y, coord) => openGridMenu(x, y, undefined, undefined, coord)}
               onFillHandleDrag={handleFillHandleDrag}
@@ -10572,10 +10603,12 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           activeSheetId: sheet.id,
           selection: ranges()[0],
           fileName: activeFile.name,
+          userName: preferences.userName,
           locale,
           rulerUnits: preferences.rulerUnits,
           separator,
           inkHidden,
+          showAllComments,
           onOrientation: orientation => {
             try {
               const basis = session.capture();
@@ -12208,6 +12241,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           onPickRepeatRows={current => {
             setRangePicker({
               initial: current,
+              axisMode: 'rows',
               onDone: picked => {
                 setRangePicker(undefined);
                 if (picked) {
@@ -12219,6 +12253,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           onPickRepeatCols={current => {
             setRangePicker({
               initial: current,
+              axisMode: 'columns',
               onDone: picked => {
                 setRangePicker(undefined);
                 if (picked) {

@@ -296,12 +296,21 @@ describe('validateWorkbook pageSetup checks', () => {
     expect(presets[5]).toEqual({ label: 'Example workbook.xlsx', section: { center: '&[File]' } });
     expect(presets[11]).toEqual({
       label: `Vítězslav Vacek; Page 1; ${dateText}`,
-      section: { left: 'Vítězslav Vacek', center: 'Page &[Page]', right: '&[Date]' },
+      section: { left: '&[Author]', center: 'Page &[Page]', right: '&[Date]' },
     });
     expect(presets[12]).toEqual({
       label: `Prepared by Vítězslav Vacek ${dateText}; Page 1`,
-      section: { left: 'Prepared by Vítězslav Vacek &[Date]', right: 'Page &[Page]' },
+      section: { left: 'Prepared by &[Author] &[Date]', right: 'Page &[Page]' },
     });
+    expect(
+      expandHeaderFooterText('Prepared by &[Author] &[Date]', {
+        page: 1,
+        pages: 2,
+        tabName: 'Pivot',
+        userName: 'Alice Smith',
+        date: fixedDate,
+      }),
+    ).toBe(`Prepared by Alice Smith ${dateText}`);
   });
 
   it('expands printableArea for overflowing text cells up to the nearest blocker so extra pages appear', () => {

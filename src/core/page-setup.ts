@@ -313,6 +313,7 @@ export interface HeaderFooterContext {
   readonly pages: number;
   readonly tabName: string;
   readonly fileName?: string;
+  readonly userName?: string;
   readonly date?: Date;
 }
 
@@ -321,12 +322,14 @@ export function expandHeaderFooterText(raw: string, ctx: HeaderFooterContext): s
   const now = ctx.date ?? new Date();
   const dateText = now.toLocaleDateString();
   const timeText = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const author = ctx.userName?.trim() || 'User';
   return raw
     .replaceAll('&[Page]', String(ctx.page))
     .replaceAll('&[Pages]', String(ctx.pages))
     .replaceAll('&[Date]', dateText)
     .replaceAll('&[Time]', timeText)
     .replaceAll('&[Tab]', ctx.tabName)
+    .replaceAll('&[Author]', author)
     .replaceAll('&[Path]', '')
     .replaceAll('&[File]', ctx.fileName ?? '');
 }
@@ -371,11 +374,11 @@ export function buildHeaderFooterPresets(options: {
     { label: `Page 1; ${file}`, section: { center: 'Page &[Page]', right: '&[File]' } },
     {
       label: `${author}; Page 1; ${dateText}`,
-      section: { left: author, center: 'Page &[Page]', right: '&[Date]' },
+      section: { left: '&[Author]', center: 'Page &[Page]', right: '&[Date]' },
     },
     {
       label: `Prepared by ${author} ${dateText}; Page 1`,
-      section: { left: `Prepared by ${author} &[Date]`, right: 'Page &[Page]' },
+      section: { left: 'Prepared by &[Author] &[Date]', right: 'Page &[Page]' },
     },
   ];
 }

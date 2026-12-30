@@ -340,4 +340,43 @@ test.describe('Page Break Preview & Print Preview (Sprint 4.2)', () => {
     await expect(page.getByRole('gridcell', { name: 'A3, 3' })).toBeAttached();
     await expect(page.getByRole('gridcell', { name: 'A4, 4' })).toBeAttached();
   });
+
+  test('picks whole rows/columns with header arrow cursors for repeat print titles', async ({ page }) => {
+    await page.goto(appPath);
+    const grid = page.getByRole('grid');
+    await expect(grid).toBeVisible();
+
+    await page.getByRole('tab', { name: 'Page Layout', exact: true }).click();
+    await page.locator('.page-layout-group-dialog-btn, button[aria-label="Page Setup"]').first().click();
+    const dialog = page.getByRole('dialog', { name: 'Page Setup' });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('tab', { name: 'Sheet' }).click();
+
+    // Pick Rows to repeat at top -> whole-row selection ($2:$3)
+    await dialog.getByRole('button', { name: 'Pick rows to repeat at top' }).click();
+    const gridBox = await grid.boundingBox();
+    if (!gridBox) throw new Error('Grid has no bounding box');
+    // Hover over cell area (B2) and verify row-select cursor is active
+    await page.mouse.move(gridBox.x + 180, gridBox.y + 66);
+    const rowCursor = await grid.evaluate(el => getComputedStyle(el).cursor);
+    expect(rowCursor).toContain('url(');
+    await page.mouse.down();
+    await page.mouse.move(gridBox.x + 180, gridBox.y + 92);
+    await page.mouse.up();
+    await page.keyboard.press('Enter');
+    await expect(dialog.getByRole('textbox', { name: 'Rows to repeat at top' })).toHaveValue(/^\$\d+:\$\d+$/);
+
+    // Pick Columns to repeat at left -> whole-column selection ($B:$C)
+    await dialog.getByRole('button', { name: 'Pick columns to repeat at left' }).click();
+    await page.mouse.move(gridBox.x + 180, gridBox.y + 66);
+    const colCursor = await grid.evaluate(el => getComputedStyle(el).cursor);
+    expect(colCursor).toContain('url(');
+    await page.mouse.down();
+    await page.mouse.move(gridBox.x + 280, gridBox.y + 66);
+    await page.mouse.up();
+    await page.keyboard.press('Enter');
+    await expect(dialog.getByRole('textbox', { name: 'Columns to repeat at left' })).toHaveValue(/^\$[A-Z]+:\$[A-Z]+$/);
+
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+  });
 });

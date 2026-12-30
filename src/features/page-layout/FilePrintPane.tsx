@@ -35,11 +35,13 @@ export interface FilePrintPaneProps {
   readonly activeSheetId: DocumentId;
   readonly selection?: CellExtent | undefined;
   readonly fileName?: string | undefined;
+  readonly userName?: string | undefined;
   readonly locale?: string | undefined;
   readonly rulerUnits?: import('../../core/page-setup').RulerUnitsPreference | undefined;
   readonly separator?: ',' | ';' | undefined;
   readonly conditionalFormatsBySheet?: ReadonlyMap<DocumentId, SheetConditionalFormatResult> | undefined;
   readonly inkHidden?: boolean | undefined;
+  readonly showAllComments?: boolean | undefined;
   readonly sparklinesBySheet?: ReadonlyMap<DocumentId, SheetSparklineResult> | undefined;
   readonly onOrientation: (orientation: PageOrientation) => void;
   readonly onPaperSize: (paperSize: PaperSizeCode) => void;
@@ -277,12 +279,14 @@ export function FilePrintPane({
   activeSheetId,
   selection,
   fileName,
+  userName,
   locale,
   rulerUnits,
   separator,
   conditionalFormatsBySheet,
   sparklinesBySheet,
   inkHidden,
+  showAllComments,
   onOrientation,
   onPaperSize,
   onMargins,
@@ -481,32 +485,36 @@ export function FilePrintPane({
     () => ({
       workbook,
       fileName,
+      userName,
       separator,
       showMargins,
       ...(inkHidden ? { hideInk: true } : {}),
+      ...(showAllComments ? { showAllComments: true } : {}),
       conditionalFormatsBySheet: evaluatedConditionalFormats,
       sparklinesBySheet: evaluatedSparklines,
       mediaImages,
       drawingImages,
       chartImages,
     }),
-    [workbook, fileName, separator, showMargins, inkHidden, evaluatedConditionalFormats, evaluatedSparklines, mediaImages, drawingImages, chartImages],
+    [workbook, fileName, userName, separator, showMargins, inkHidden, showAllComments, evaluatedConditionalFormats, evaluatedSparklines, mediaImages, drawingImages, chartImages],
   );
 
   const exportRenderContext = useMemo<PrintRenderContext>(
     () => ({
       workbook,
       fileName,
+      userName,
       separator,
       showMargins: false,
       ...(inkHidden ? { hideInk: true } : {}),
+      ...(showAllComments ? { showAllComments: true } : {}),
       conditionalFormatsBySheet: evaluatedConditionalFormats,
       sparklinesBySheet: evaluatedSparklines,
       mediaImages,
       drawingImages,
       chartImages,
     }),
-    [workbook, fileName, separator, inkHidden, evaluatedConditionalFormats, evaluatedSparklines, mediaImages, drawingImages, chartImages],
+    [workbook, fileName, userName, separator, inkHidden, showAllComments, evaluatedConditionalFormats, evaluatedSparklines, mediaImages, drawingImages, chartImages],
   );
 
   useEffect(() => {

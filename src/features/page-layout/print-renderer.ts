@@ -14,7 +14,7 @@ import {
   type SheetPagination,
 } from '../../core/page-setup';
 import { cellBorders } from '../../core/formats/borders';
-import { commentDefaults } from '../../core/comment';
+import { commentDefaults, type CellComment } from '../../core/comment';
 import { mergeAt } from '../../application/border-commands';
 import { buildConnectorSvgPath, buildShapeSvgPaths } from '../../core/shape-geometry';
 import { buildChiselHighlighterPath } from '../../core/ink';
@@ -66,6 +66,7 @@ export interface PrintJobPage {
   readonly globalPageNumber: number;
   readonly totalPages: number;
   readonly resolvedSetup: ResolvedSheetPageSetup;
+  readonly commentsPage?: readonly CellComment[] | undefined;
 }
 
 export interface BuildPrintJobOptions {
@@ -121,6 +122,51 @@ export function filterAndCollatePrintPages(
 /**
  * Builds the ordered list of printable pages across active sheet, entire workbook, or selection.
  */
+function commentCellRef(row: number, column: number): string {
+  let n = column;
+  let letters = '';
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    letters = String.fromCharCode(65 + rem) + letters;
+    n = Math.floor((n - 1) / 26);
+  }
+  return `${letters || 'A'}${row}`;
+}
+
+function chunkCommentsForPages(
+  comments: readonly CellComment[],
+  contentBoxW: number,
+  contentBoxH: number,
+): readonly (readonly CellComment[])[] {
+  const sorted = [...comments].sort((a, b) => a.row - b.row || a.column - b.column);
+  const usableH = Math.max(80, contentBoxH - 12);
+  const lineH = 15;
+  const valueW = Math.max(60, contentBoxW - 76);
+  const charsPerLine = Math.max(20, Math.floor(valueW / 6.5));
+  const pages: CellComment[][] = [];
+  let current: CellComment[] = [];
+  let usedH = 0;
+
+  for (const comment of sorted) {
+    const paragraphs = (comment.text || '').split('\n');
+    let textLines = 0;
+    for (const p of paragraphs) {
+      textLines += Math.max(1, Math.ceil(p.length / charsPerLine));
+    }
+    const authorLines = comment.author ? 1 : 0;
+    const entryH = lineH * (1 + authorLines + textLines) + lineH;
+    if (current.length > 0 && usedH + entryH > usableH) {
+      pages.push(current);
+      current = [];
+      usedH = 0;
+    }
+    current.push(comment);
+    usedH += entryH;
+  }
+  if (current.length > 0) pages.push(current);
+  return pages;
+}
+
 export function buildPrintJobPages(
   workbook: WorkbookDocument,
   activeSheetId: DocumentId,
@@ -161,10 +207,23 @@ export function buildPrintJobPages(
     return { ...entry, pagination, resolvedSetup };
   });
 
-  const totalPages = perSheet.reduce((sum, item) => sum + item.pagination.pages.length, 0);
+  const ppiForComments = options?.pixelsPerInch ?? pageSetupLimits.pixelsPerInch;
+  const sheetCommentPages = perSheet.map(item => {
+    if (item.resolvedSetup.sheetOptions.printComments !== 'atEnd' || !item.sheet.comments?.length) {
+      return [] as readonly (readonly CellComment[])[];
+    }
+    const contentW = Math.max(80, item.pagination.paperWidthPx - (item.resolvedSetup.margins.left + item.resolvedSetup.margins.right) * ppiForComments);
+    const contentH = Math.max(80, item.pagination.paperHeightPx - (item.resolvedSetup.margins.top + item.resolvedSetup.margins.bottom) * ppiForComments);
+    return chunkCommentsForPages(item.sheet.comments, contentW, contentH);
+  });
+
+  const totalPages = perSheet.reduce(
+    (sum, item, idx) => sum + item.pagination.pages.length + (sheetCommentPages[idx]?.length ?? 0),
+    0,
+  );
   const result: PrintJobPage[] = [];
   let globalPageNumber = 1;
-  for (const item of perSheet) {
+  perSheet.forEach((item, idx) => {
     for (const pageSpec of item.pagination.pages) {
       result.push({
         sheet: item.sheet,
@@ -176,7 +235,23 @@ export function buildPrintJobPages(
         resolvedSetup: item.resolvedSetup,
       });
     }
-  }
+    const lastSpec = item.pagination.pages[item.pagination.pages.length - 1];
+    const commentChunks = sheetCommentPages[idx] ?? [];
+    if (lastSpec && commentChunks.length > 0) {
+      commentChunks.forEach((commentsChunk, chunkIdx) => {
+        result.push({
+          sheet: item.sheet,
+          sheetIndex: item.sheetIndex,
+          pageSpec: { ...lastSpec, pageNumber: item.pagination.pages.length + chunkIdx + 1 },
+          pagination: item.pagination,
+          globalPageNumber: globalPageNumber++,
+          totalPages,
+          resolvedSetup: item.resolvedSetup,
+          commentsPage: commentsChunk,
+        });
+      });
+    }
+  });
   return result;
 }
 
@@ -257,6 +332,7 @@ export function resolveHeaderFooterForPage(
   page: Pick<PrintJobPage, 'sheet' | 'globalPageNumber' | 'totalPages'>,
   fileName?: string,
   date?: Date,
+  userName?: string,
 ): ResolvedHeaderFooter {
   const header = pickSection(setup, 'header', page.globalPageNumber);
   const footer = pickSection(setup, 'footer', page.globalPageNumber);
@@ -266,6 +342,7 @@ export function resolveHeaderFooterForPage(
     pages: page.totalPages,
     tabName: page.sheet.name,
     ...(fileName !== undefined ? { fileName } : {}),
+    ...(userName !== undefined ? { userName } : {}),
     ...(date !== undefined ? { date } : {}),
   };
   return {
@@ -309,10 +386,12 @@ export function buildPageAxisIndices(
 export interface PrintRenderContext {
   readonly workbook: WorkbookDocument;
   readonly fileName?: string | undefined;
+  readonly userName?: string | undefined;
   readonly separator?: ',' | ';' | undefined;
   readonly date?: Date | undefined;
   readonly showMargins?: boolean | undefined;
   readonly hideInk?: boolean | undefined;
+  readonly showAllComments?: boolean | undefined;
   readonly conditionalFormatsBySheet?: ReadonlyMap<DocumentId, SheetConditionalFormatResult> | undefined;
   readonly sparklinesBySheet?: ReadonlyMap<DocumentId, SheetSparklineResult> | undefined;
   readonly mediaImages?: ReadonlyMap<DocumentId, HTMLImageElement> | undefined;
@@ -1074,6 +1153,12 @@ function drawShapeTextRuns(
   }
 }
 
+const emojiGlyphPattern = /\p{Extended_Pictographic}/u;
+
+function hasColorEmoji(text: string | undefined): boolean {
+  return !!text && emojiGlyphPattern.test(text);
+}
+
 /**
  * Renders one PrintJobPage onto a Canvas 2D surface as crisp white paper with high-DPI scaling.
  */
@@ -1115,14 +1200,23 @@ export function renderPrintPageToCanvas(
   const contentBoxW = Math.max(1, paperW - marginLeft - marginRight);
   const contentBoxH = Math.max(1, paperH - marginTop - marginBottom);
 
+  const blackAndWhite = resolvedSetup.sheetOptions.draftQuality || resolvedSetup.sheetOptions.blackAndWhite;
+
   // Header & Footer
-  const hf = resolveHeaderFooterForPage(resolvedSetup, page, renderContext.fileName, renderContext.date);
+  const hf = resolveHeaderFooterForPage(resolvedSetup, page, renderContext.fileName, renderContext.date, renderContext.userName);
   const hfScale = resolvedSetup.headerFooter?.scaleWithDoc === false ? 1 : pagination.scale;
   const hfFontSize = Math.max(7, Math.min(18, 11 * hfScale));
   const hfFont = `${hfFontSize}px ${fontFamily}`;
   const hfAlignWithMargins = resolvedSetup.headerFooter?.alignWithMargins !== false;
   const hfLeftX = hfAlignWithMargins ? marginLeft : 0.3 * ppi;
   const hfRightX = hfAlignWithMargins ? paperW - marginRight : paperW - 0.3 * ppi;
+  const hfHasEmoji = blackAndWhite && hasColorEmoji(
+    hf.headerLeft + hf.headerCenter + hf.headerRight + hf.footerLeft + hf.footerCenter + hf.footerRight,
+  );
+  if (hfHasEmoji) {
+    ctx.save();
+    ctx.filter = 'grayscale(100%)';
+  }
   drawThreePartText(
     ctx,
     hf.headerLeft,
@@ -1143,6 +1237,99 @@ export function renderPrintPageToCanvas(
     paperH - resolvedSetup.margins.footer * ppi,
     hfFont,
   );
+  if (hfHasEmoji) {
+    ctx.restore();
+  }
+
+  const drawMarginGuides = () => {
+    if (!renderContext.showMargins) return;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(0, 120, 212, 0.55)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.moveTo(marginLeft, 0);
+    ctx.lineTo(marginLeft, paperH);
+    ctx.moveTo(paperW - marginRight, 0);
+    ctx.lineTo(paperW - marginRight, paperH);
+    ctx.moveTo(0, marginTop);
+    ctx.lineTo(paperW, marginTop);
+    ctx.moveTo(0, paperH - marginBottom);
+    ctx.lineTo(paperW, paperH - marginBottom);
+    const headerY = resolvedSetup.margins.header * ppi;
+    const footerY = paperH - resolvedSetup.margins.footer * ppi;
+    ctx.moveTo(0, headerY);
+    ctx.lineTo(paperW, headerY);
+    ctx.moveTo(0, footerY);
+    ctx.lineTo(paperW, footerY);
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  if (page.commentsPage) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(marginLeft, marginTop, contentBoxW, contentBoxH);
+    ctx.clip();
+    if (blackAndWhite && page.commentsPage.some(c => hasColorEmoji(c.author) || hasColorEmoji(c.text))) {
+      ctx.filter = 'grayscale(100%)';
+    }
+    ctx.fillStyle = '#000000';
+    ctx.font = `11px ${fontFamily}`;
+    ctx.textBaseline = 'top';
+    let y = marginTop + 4;
+    const lineH = 15;
+    const labelRightX = marginLeft + Math.ceil(ctx.measureText('Comment:').width) + 6;
+    const valueX = labelRightX + 6;
+    const maxValueW = Math.max(40, marginLeft + contentBoxW - valueX);
+    for (const comment of page.commentsPage) {
+      if (y > marginTop + contentBoxH) break;
+      ctx.textAlign = 'right';
+      ctx.fillText('Cell:', labelRightX, y);
+      ctx.textAlign = 'left';
+      ctx.fillText(commentCellRef(comment.row, comment.column), valueX, y, maxValueW);
+      y += lineH;
+
+      if (y > marginTop + contentBoxH) break;
+      ctx.textAlign = 'right';
+      ctx.fillText('Comment:', labelRightX, y);
+      ctx.textAlign = 'left';
+      if (comment.author) {
+        ctx.fillText(`${comment.author}:`, valueX, y, maxValueW);
+        y += lineH;
+      }
+
+      const paragraphs = (comment.text || '').split('\n');
+      for (const para of paragraphs) {
+        if (y > marginTop + contentBoxH) break;
+        if (!para) {
+          y += lineH;
+          continue;
+        }
+        const words = para.split(/\s+/);
+        let line = '';
+        for (const word of words) {
+          const candidate = line ? `${line} ${word}` : word;
+          if (line && ctx.measureText(candidate).width > maxValueW) {
+            ctx.fillText(line, valueX, y);
+            y += lineH;
+            line = word;
+            if (y > marginTop + contentBoxH) break;
+          } else {
+            line = candidate;
+          }
+        }
+        if (line && y <= marginTop + contentBoxH) {
+          ctx.fillText(line, valueX, y);
+          y += lineH;
+        }
+      }
+      y += lineH;
+    }
+    ctx.restore();
+    drawMarginGuides();
+    return;
+  }
 
   // Visible rows & columns for this page (including repeat titles)
   const { rowSize, colSize, hiddenRows, hiddenCols } = buildSizeMap(sheet);
@@ -1154,7 +1341,6 @@ export function renderPrintPageToCanvas(
   const printHeadings = resolvedSetup.sheetOptions.printHeadings;
   const draftQuality = resolvedSetup.sheetOptions.draftQuality;
   const printGridlines = !draftQuality && resolvedSetup.sheetOptions.printGridlines;
-  const blackAndWhite = draftQuality || resolvedSetup.sheetOptions.blackAndWhite;
   const cellErrorsAs = resolvedSetup.sheetOptions.cellErrorsAs;
   const printComments = resolvedSetup.sheetOptions.printComments;
   const headingW = printHeadings ? 44 : 0;
@@ -1330,7 +1516,7 @@ export function renderPrintPageToCanvas(
 
       // Conditional formatting Data Bar
       if (cf?.dataBar) {
-        drawDataBar(ctx, cf.dataBar, rect, 1, blackAndWhite);
+        drawDataBar(ctx, cf.dataBar, rect, 1, false, blackAndWhite);
       }
 
       // Borders collected for crisp post-fill stroke
@@ -1341,7 +1527,7 @@ export function renderPrintPageToCanvas(
       // Sparkline
       const sparkline = sparkResult?.get(cellPoint.row, cellPoint.column);
       if (sparkline) {
-        drawSparkline(ctx, sparkline, rect, 1, blackAndWhite);
+        drawSparkline(ctx, sparkline, rect, 1, false, blackAndWhite);
         continue;
       }
 
@@ -1557,7 +1743,7 @@ export function renderPrintPageToCanvas(
     ctx.clip();
     if (icon) {
       const iconSize = Math.min(14, Math.max(8, rect.height - 6));
-      drawConditionalIcon(ctx, icon, rect.x + 3, rect.y + (rect.height - iconSize) / 2, iconSize, blackAndWhite);
+      drawConditionalIcon(ctx, icon, rect.x + 3, rect.y + (rect.height - iconSize) / 2, iconSize, false, blackAndWhite);
     }
     const hasDarkFill = printStyle?.fillRgb !== undefined && !usesLightPaper(printStyle);
     const ink = resolvePrintInkColor(printStyle?.textRgb, 'text', blackAndWhite, hasDarkFill) ?? '#000000';
@@ -1577,6 +1763,9 @@ export function renderPrintPageToCanvas(
             forcedColors: blackAndWhite,
           }
         : undefined;
+    if (blackAndWhite && hasColorEmoji(text)) {
+      ctx.filter = 'grayscale(100%)';
+    }
     drawAlignedText(
       ctx,
       text,
@@ -1633,6 +1822,9 @@ export function renderPrintPageToCanvas(
               ctx.rect(rect.x, rect.y, rect.width, rect.height);
               ctx.clip();
               ctx.fillStyle = resolvePrintInkColor(printStyle?.textRgb, 'text', blackAndWhite, false) ?? '#000000';
+              if (blackAndWhite && hasColorEmoji(candidate.content.value)) {
+                ctx.filter = 'grayscale(100%)';
+              }
               drawAlignedText(
                 ctx,
                 candidate.content.value,
@@ -1771,7 +1963,14 @@ export function renderPrintPageToCanvas(
       } else {
         const img = renderContext.mediaImages?.get(drawing.mediaId);
         if (img && img.complete && img.naturalWidth > 0) {
-          ctx.drawImage(img, 0, 0, w, h);
+          if (blackAndWhite) {
+            ctx.save();
+            ctx.filter = 'grayscale(100%)';
+            ctx.drawImage(img, 0, 0, w, h);
+            ctx.restore();
+          } else {
+            ctx.drawImage(img, 0, 0, w, h);
+          }
         }
       }
     } else if (drawing.kind === 'shape') {
@@ -1837,6 +2036,7 @@ export function renderPrintPageToCanvas(
               if (fillImg && fillImg.complete && fillImg.naturalWidth > 0) {
                 ctx.save();
                 ctx.clip(path2d);
+                if (blackAndWhite) ctx.filter = 'grayscale(100%)';
                 ctx.drawImage(fillImg, 0, 0, w, h);
                 ctx.restore();
               }
@@ -1851,6 +2051,14 @@ export function renderPrintPageToCanvas(
         ctx.globalAlpha = prevAlpha;
       }
       if (drawing.text || drawing.textRuns?.length) {
+        const shapeHasEmoji = blackAndWhite && (
+          hasColorEmoji(drawing.text) ||
+          (drawing.textRuns?.some(r => hasColorEmoji(r.text)) ?? false)
+        );
+        if (shapeHasEmoji) {
+          ctx.save();
+          ctx.filter = 'grayscale(100%)';
+        }
         drawShapeTextRuns(
           ctx,
           drawing.text ?? '',
@@ -1862,6 +2070,9 @@ export function renderPrintPageToCanvas(
           blackAndWhite,
           geom.textInsets,
         );
+        if (shapeHasEmoji) {
+          ctx.restore();
+        }
       }
     } else if (drawing.kind === 'connector') {
       const d = buildConnectorSvgPath(
@@ -1898,7 +2109,14 @@ export function renderPrintPageToCanvas(
     if (pos.x + w < 0 || pos.x > colLayout.total || pos.y + h < 0 || pos.y > rowLayout.total) continue;
     const img = renderContext.chartImages?.get(chart.id);
     if (img && img.complete && img.naturalWidth > 0) {
-      ctx.drawImage(img, pos.x, pos.y, w, h);
+      if (blackAndWhite) {
+        ctx.save();
+        ctx.filter = 'grayscale(100%)';
+        ctx.drawImage(img, pos.x, pos.y, w, h);
+        ctx.restore();
+      } else {
+        ctx.drawImage(img, pos.x, pos.y, w, h);
+      }
     } else {
       ctx.save();
       ctx.fillStyle = '#fafafa';
@@ -1959,20 +2177,22 @@ export function renderPrintPageToCanvas(
   ctx.restore(); // floating clip
   }
 
-  // Optional Comments / Notes printing
+  // Optional Comments / Notes printing (As displayed on sheet; At end of sheet uses separate appendix pages)
   if (printComments === 'asDisplayed' && sheet.comments?.length) {
     const rowAbsOffset = createAbsoluteOffsetFn(sheet, 'row');
     const colAbsOffset = createAbsoluteOffsetFn(sheet, 'col');
     const originRowPx = rowAbsOffset(pageSpec.extent.row);
     const originColPx = colAbsOffset(pageSpec.extent.column);
+    const maxContentW = Math.max(colLayout.total, contentBoxW / scale - headingW);
+    const maxContentH = Math.max(rowLayout.total, contentBoxH / scale - headingH);
 
     ctx.save();
     ctx.beginPath();
-    ctx.rect(0, 0, colLayout.total, rowLayout.total);
+    ctx.rect(0, 0, maxContentW, maxContentH);
     ctx.clip();
 
     for (const comment of sheet.comments) {
-      if (comment.visible !== true) continue;
+      if (!renderContext.showAllComments && comment.visible !== true) continue;
       const merge = mergeAt(sheet, comment.row, comment.column);
       const anchorRightCol = merge ? merge.column + merge.columns - 1 : comment.column;
       const anchorRightX = colAbsOffset(anchorRightCol) + colSize(anchorRightCol) - originColPx;
@@ -1983,7 +2203,7 @@ export function renderPrintPageToCanvas(
       const bw = comment.width ?? commentDefaults.width;
       const bh = comment.height ?? commentDefaults.height;
 
-      if (bx + bw < 0 || bx > colLayout.total || by + bh < 0 || by > rowLayout.total) continue;
+      if (bx + bw < 0 || bx > maxContentW || by + bh < 0 || by > maxContentH) continue;
 
       // Connector line + small arrowhead toward anchor cell's top-right corner
       const connStartX = bx + bw < anchorRightX ? bx + bw : bx;
@@ -2025,6 +2245,9 @@ export function renderPrintPageToCanvas(
       ctx.rect(bx + 3, by + 3, Math.max(0, bw - 6), Math.max(0, bh - 6));
       ctx.clip();
       ctx.fillStyle = '#000000';
+      if (blackAndWhite && (hasColorEmoji(comment.author) || hasColorEmoji(comment.text))) {
+        ctx.filter = 'grayscale(100%)';
+      }
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
       const lineHeight = 13;
@@ -2066,52 +2289,13 @@ export function renderPrintPageToCanvas(
       ctx.restore();
     }
     ctx.restore();
-  } else if (printComments === 'atEnd' && sheet.comments?.length && page.pageSpec.pageNumber === pagination.pages.length) {
-    const startY = rowLayout.total + 18;
-    ctx.save();
-    ctx.fillStyle = '#000000';
-    ctx.font = `700 10px ${fontFamily}`;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.fillText('Notes:', 0, startY);
-    ctx.font = `10px ${fontFamily}`;
-    sheet.comments.slice(0, 12).forEach((comment, idx) => {
-      const label = `Cell R${comment.row}C${comment.column}${comment.author ? ` (${comment.author})` : ''}: ${comment.text.replace(/\s+/g, ' ').slice(0, 90)}`;
-      ctx.fillText(label, 0, startY + 14 + idx * 13);
-    });
-    ctx.restore();
   }
 
   ctx.restore(); // heading translate
   ctx.restore(); // margin clip
 
   // Optional Show Margins preview guides
-  if (renderContext.showMargins) {
-    ctx.save();
-    ctx.strokeStyle = 'rgba(0, 120, 212, 0.55)';
-    ctx.lineWidth = 1;
-    ctx.setLineDash([4, 3]);
-    ctx.beginPath();
-    // Vertical left/right margin guides
-    ctx.moveTo(marginLeft, 0);
-    ctx.lineTo(marginLeft, paperH);
-    ctx.moveTo(paperW - marginRight, 0);
-    ctx.lineTo(paperW - marginRight, paperH);
-    // Horizontal top/bottom margin guides
-    ctx.moveTo(0, marginTop);
-    ctx.lineTo(paperW, marginTop);
-    ctx.moveTo(0, paperH - marginBottom);
-    ctx.lineTo(paperW, paperH - marginBottom);
-    // Header/Footer guides
-    const headerY = resolvedSetup.margins.header * ppi;
-    const footerY = paperH - resolvedSetup.margins.footer * ppi;
-    ctx.moveTo(0, headerY);
-    ctx.lineTo(paperW, headerY);
-    ctx.moveTo(0, footerY);
-    ctx.lineTo(paperW, footerY);
-    ctx.stroke();
-    ctx.restore();
-  }
+  drawMarginGuides();
 }
 
 /**
