@@ -10070,6 +10070,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
               inkHidden={inkHidden}
               onSelectCell={coord => setSelection(singleSelection(coord))}
               onContextMenuCell={(x, y, coord) => openGridMenu(x, y, undefined, undefined, coord)}
+              onFillHandleDrag={handleFillHandleDrag}
+              previewFillHandle={handlePreviewFillHandle}
               headerFooterEdit={headerFooterEdit}
               headerFooterInsertRequest={headerFooterInsertRequest}
               onHeaderFooterEditChange={setHeaderFooterEdit}
@@ -10908,6 +10910,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           const targetSheet = snapshot.document.sheets.find(s => s.id === menu.target.id);
           return {
             current: targetSheet?.tabColor,
+            disabled: workbookProtected,
             onSelect: color => {
               if (!python.barrier() || !editing.commit()) return;
               try {

@@ -4061,7 +4061,7 @@ export function Worksheet(props: WorksheetProps) {
           );
         }),
       ])}
-      {!props.rangePicking && !props.borderTool && !props.paintActive && !props.editor &&
+      {!props.rangePicking && props.workbookView !== 'pageLayout' && !props.borderTool && !props.paintActive && !props.editor &&
         props.onFillHandleDrag && selection.kind === 'cells' && areas.length === 1 && (() => {
         const hideSel = Boolean(
           sheet.protection?.enabled &&
@@ -4070,6 +4070,13 @@ export function Worksheet(props: WorksheetProps) {
         );
         if (hideSel) return null;
         const area = areas[0]!;
+        const onTableCorner = Boolean(props.tables?.some(t =>
+          !t.area.invalid &&
+          t.area.sheetId === sheet.id &&
+          lastRow(t.area) === area.bottom &&
+          lastColumn(t.area) === area.right,
+        ));
+        if (onTableCorner) return null;
         const bounds = cellBounds(area.bottom, area.right);
         if (!bounds) return null;
         if (bounds.right <= left + 4 || bounds.right > view.width + 4 ||
@@ -4102,7 +4109,7 @@ export function Worksheet(props: WorksheetProps) {
           {fillDragState.tooltip}
         </div>
       )}
-      {!props.rangePicking && props.tables?.filter(t => !t.area.invalid && t.area.sheetId === sheet.id).map(table => {
+      {!props.rangePicking && props.workbookView !== 'pageLayout' && props.tables?.filter(t => !t.area.invalid && t.area.sheetId === sheet.id).map(table => {
         const lastR = lastRow(table.area);
         const lastC = lastColumn(table.area);
         const bounds = cellBounds(lastR, lastC);

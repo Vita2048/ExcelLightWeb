@@ -55,6 +55,8 @@ test.describe('Page Break Preview & Print Preview (Sprint 4.2)', () => {
     // Verify Excel-style Page Layout View overlay, rulers, header/footer bands, and ghost pages
     const pageLayoutView = page.locator('.page-layout-view');
     await expect(pageLayoutView).toBeVisible();
+    await expect(page.locator('[data-testid="fill-handle"]')).toHaveCount(0);
+    await expect(pageLayoutView.locator('[data-testid="page-layout-fill-handle"]')).toHaveCount(1);
     await expect(pageLayoutView.locator('.page-layout-ruler-h').first()).toBeVisible();
     await expect(pageLayoutView.locator('.page-layout-ruler-v').first()).toBeVisible();
     await expect(pageLayoutView.locator('.page-layout-sheet:not(.is-ghost)').first()).toBeVisible();
@@ -137,6 +139,7 @@ test.describe('Page Break Preview & Print Preview (Sprint 4.2)', () => {
     await page.getByRole('tab', { name: 'View', exact: true }).click();
     await statusNormal.click();
     await expect(pageLayoutView).toHaveCount(0);
+    await expect(page.locator('[data-testid="fill-handle"]')).toHaveCount(1);
     await expect(ribbonNormal).toHaveAttribute('aria-pressed', 'true');
     await expect(statusNormal).toHaveAttribute('aria-pressed', 'true');
     await expect(grid).toBeFocused();
@@ -295,5 +298,46 @@ test.describe('Page Break Preview & Print Preview (Sprint 4.2)', () => {
     // Confirm Normal view horizontal scrollbar still scrolls the worksheet
     await scrollRightBtn.click();
     await expect.poll(() => page.locator('.worksheet-scroll').evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+  });
+
+  test('supports dragging the Fill Handle on the active cell caret in Page Layout View', async ({ page }) => {
+    await page.goto(appPath);
+    const grid = page.getByRole('grid');
+    await expect(grid).toBeVisible();
+
+    // Seed A1=1 and A2=2 so dragging creates a series
+    const nameBox = page.getByLabel('Name Box');
+    const formulaBar = page.getByRole('textbox', { name: 'Formula bar' });
+    await nameBox.fill('A1');
+    await nameBox.press('Enter');
+    await formulaBar.fill('1');
+    await formulaBar.press('Enter');
+    await nameBox.fill('A2');
+    await nameBox.press('Enter');
+    await formulaBar.fill('2');
+    await formulaBar.press('Enter');
+    await nameBox.fill('A1');
+    await nameBox.press('Enter');
+    await page.keyboard.press('Shift+ArrowDown');
+
+    await page.locator('.status-view-controls').getByRole('button', { name: 'Page Layout', exact: true }).click();
+    const pageLayoutView = page.locator('.page-layout-view');
+    await expect(pageLayoutView).toBeVisible();
+    await expect(page.locator('[data-testid="fill-handle"]')).toHaveCount(0);
+
+    const handle = pageLayoutView.locator('[data-testid="page-layout-fill-handle"]');
+    await expect(handle).toBeVisible();
+    const box = await handle.boundingBox();
+    if (!box) throw new Error('Page Layout fill handle has no bounding box');
+    const startX = box.x + box.width / 2;
+    const startY = box.y + box.height / 2;
+
+    await page.mouse.move(startX, startY);
+    await page.mouse.down();
+    await page.mouse.move(startX, startY + 50, { steps: 6 });
+    await page.mouse.up();
+
+    await expect(page.getByRole('gridcell', { name: 'A3, 3' })).toBeAttached();
+    await expect(page.getByRole('gridcell', { name: 'A4, 4' })).toBeAttached();
   });
 });

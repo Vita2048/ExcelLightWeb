@@ -41,11 +41,14 @@ test('Home Format menu matches Excel layout, supports Default Width..., Tab Colo
   await expect(widthDialog).toBeHidden();
   await expect(grid).toBeFocused();
 
-  // 2. Tab Color submenu sets sheet tab color, clears via No Color, and supports Undo
+  // 2. Tab Color submenu opens on hover, renders square swatches, sets sheet tab color, clears via No Color, and supports Undo
   await formatBtn.click();
-  await formatMenu.getByRole('menuitem', { name: 'Tab Color', exact: true }).click();
+  await formatMenu.getByRole('menuitem', { name: 'Tab Color', exact: true }).hover();
   const tabColorMenu = page.getByRole('menu', { name: 'Tab Color', exact: true });
   await expect(tabColorMenu).toBeVisible();
+  const firstSwatchBox = await tabColorMenu.locator('.color-swatch').first().boundingBox();
+  expect(firstSwatchBox).not.toBeNull();
+  expect(Math.abs(firstSwatchBox!.width - firstSwatchBox!.height)).toBeLessThanOrEqual(2);
   await tabColorMenu.getByRole('button', { name: 'Color #FF0000' }).click();
   await expect(grid).toBeFocused();
 

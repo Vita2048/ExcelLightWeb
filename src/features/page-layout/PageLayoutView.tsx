@@ -1,4 +1,15 @@
-import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type Ref } from 'react';
+import {
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type Ref,
+} from 'react';
+import type { AutoFillDirection } from '../../application/fill-commands';
 import {
   computeSheetPagination,
   pageSetupLimits,
@@ -13,7 +24,7 @@ import type { Coordinate, DocumentId, SheetDocument, WorkbookDocument } from '..
 import { evaluateSheetConditionalFormats, type SheetConditionalFormatResult } from '../../calculation/conditional-format';
 import { evaluateSheetSparklines, type SheetSparklineResult } from '../../calculation/sparkline';
 import { columnName } from '../../grid/grid-geometry';
-import { includes, selectionAreas, type GridSelection } from '../../grid/grid-selection';
+import { includes, selectionAreas, type Area, type GridSelection } from '../../grid/grid-selection';
 import type { HorizontalScrollMetrics } from '../../grid/Worksheet';
 import { resolveMeasurementUnit } from './measurement-unit';
 import { PrintChartRasterizer } from './PrintChartRasterizer';
@@ -67,6 +78,8 @@ export interface PageLayoutViewProps {
   readonly onUpdateHeaderFooter: (next: PageHeaderFooter) => void;
   readonly onSelectCell: (coord: Coordinate) => void;
   readonly onContextMenuCell?: (x: number, y: number, coord: Coordinate) => void;
+  readonly onFillHandleDrag?: (source: Area, target: Area, direction: AutoFillDirection, ctrlKey: boolean) => void;
+  readonly previewFillHandle?: (source: Area, target: Area, direction: AutoFillDirection, ctrlKey: boolean) => string | undefined;
   readonly onFocusGrid: () => void;
   readonly onHorizontalScrollChange?: (metrics: HorizontalScrollMetrics) => void;
 }
@@ -263,12 +276,22 @@ export function PageLayoutView({
   onUpdateHeaderFooter,
   onSelectCell,
   onContextMenuCell,
+  onFillHandleDrag,
+  previewFillHandle,
   onFocusGrid,
   onHorizontalScrollChange,
 }: PageLayoutViewProps) {
   const [mediaImages, setMediaImages] = useState<ReadonlyMap<DocumentId, HTMLImageElement>>(() => new Map());
   const [drawingImages, setDrawingImages] = useState<ReadonlyMap<DocumentId, { readonly img: HTMLImageElement; readonly pad: number }>>(() => new Map());
   const [chartImages, setChartImages] = useState<ReadonlyMap<DocumentId, HTMLImageElement>>(() => new Map());
+  const [fillDragState, setFillDragState] = useState<{
+    readonly source: Area;
+    readonly target: Area;
+    readonly tooltip?: string | undefined;
+    readonly tipX: number;
+    readonly tipY: number;
+  } | null>(null);
+  const paperMapRef = useRef<Map<number, { el: HTMLDivElement; pageSpec: PrintPageSpec; geom: PageGeometry }>>(new Map());
   const activeHfInputRef = useRef<HTMLInputElement | null>(null);
   const lastInsertIdRef = useRef<number>(0);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -616,14 +639,15 @@ export function PageLayoutView({
     });
   }, [headerFooterInsertRequest, headerFooterEdit, resolvedSetup.headerFooter, onUpdateHeaderFooter]);
 
-  const hitTestPaperCell = (
-    e: MouseEvent<HTMLDivElement>,
+  const hitTestPaperPoint = (
+    clientX: number,
+    clientY: number,
+    rect: DOMRect,
     pageSpec: PrintPageSpec,
     geom: PageGeometry,
   ): Coordinate => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const xPaper = (e.clientX - rect.left) / zoomScale;
-    const yPaper = (e.clientY - rect.top) / zoomScale;
+    const xPaper = (clientX - rect.left) / zoomScale;
+    const yPaper = (clientY - rect.top) / zoomScale;
     const xContent = (xPaper - geom.offsetX) / geom.scale;
     const yContent = (yPaper - geom.offsetY) / geom.scale;
 
@@ -664,13 +688,147 @@ export function PageLayoutView({
     return { row: clickedRow, column: clickedCol };
   };
 
+  const hitTestPaperCell = (
+    e: MouseEvent<HTMLDivElement>,
+    pageSpec: PrintPageSpec,
+    geom: PageGeometry,
+  ): Coordinate => hitTestPaperPoint(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect(), pageSpec, geom);
+
+  const areaRectOnPage = (area: Area, geom: PageGeometry) => {
+    const visibleCols = geom.colLayout.indices.filter(c => c >= area.left && c <= area.right);
+    const visibleRows = geom.rowLayout.indices.filter(r => r >= area.top && r <= area.bottom);
+    if (visibleCols.length === 0 || visibleRows.length === 0) return undefined;
+    const firstCol = visibleCols[0]!;
+    const lastCol = visibleCols[visibleCols.length - 1]!;
+    const firstRow = visibleRows[0]!;
+    const lastRow = visibleRows[visibleRows.length - 1]!;
+    const colStart = geom.colLayout.offsets.get(firstCol)!;
+    const colEnd = geom.colLayout.offsets.get(lastCol)! + geom.colLayout.sizes.get(lastCol)!;
+    const rowStart = geom.rowLayout.offsets.get(firstRow)!;
+    const rowEnd = geom.rowLayout.offsets.get(lastRow)! + geom.rowLayout.sizes.get(lastRow)!;
+    return {
+      left: (geom.offsetX + colStart * geom.scale) * zoomScale,
+      top: (geom.offsetY + rowStart * geom.scale) * zoomScale,
+      width: (colEnd - colStart) * geom.scale * zoomScale,
+      height: (rowEnd - rowStart) * geom.scale * zoomScale,
+    };
+  };
+
+  const computeFillTarget = (source: Area, coord: Coordinate): { target: Area; direction: AutoFillDirection } => {
+    const dDown = coord.row > source.bottom ? coord.row - source.bottom : 0;
+    const dUp = coord.row < source.top ? source.top - coord.row : 0;
+    const dRight = coord.column > source.right ? coord.column - source.right : 0;
+    const dLeft = coord.column < source.left ? source.left - coord.column : 0;
+    const vMax = Math.max(dDown, dUp);
+    const hMax = Math.max(dRight, dLeft);
+    if (vMax === 0 && hMax === 0) return { target: source, direction: 'down' };
+    if (vMax >= hMax) {
+      if (dDown >= dUp) return { target: { ...source, bottom: coord.row }, direction: 'down' };
+      return { target: { ...source, top: coord.row }, direction: 'up' };
+    }
+    if (dRight >= dLeft) return { target: { ...source, right: coord.column }, direction: 'right' };
+    return { target: { ...source, left: coord.column }, direction: 'left' };
+  };
+
+  const startFillHandleDrag = (
+    event: ReactPointerEvent<HTMLDivElement>,
+    source: Area,
+    startPageNumber: number,
+  ) => {
+    if (event.button !== 0 || !onFillHandleDrag) return;
+    event.stopPropagation();
+    event.preventDefault();
+    const handleEl = event.currentTarget;
+    handleEl.setPointerCapture(event.pointerId);
+    const pointerId = event.pointerId;
+    let currentTarget: Area = source;
+    let currentDir: AutoFillDirection = 'down';
+    let lastClientX = event.clientX;
+    let lastClientY = event.clientY;
+    let currentCtrl = event.ctrlKey || event.metaKey;
+
+    setFillDragState({ source, target: source, tipX: lastClientX, tipY: lastClientY });
+
+    const findPaperAt = (cx: number, cy: number) => {
+      for (const entry of paperMapRef.current.values()) {
+        const rect = entry.el.getBoundingClientRect();
+        if (cx >= rect.left && cx <= rect.right && cy >= rect.top && cy <= rect.bottom) {
+          return { ...entry, rect };
+        }
+      }
+      const fallback = paperMapRef.current.get(startPageNumber);
+      return fallback ? { ...fallback, rect: fallback.el.getBoundingClientRect() } : undefined;
+    };
+
+    const update = () => {
+      const hit = findPaperAt(lastClientX, lastClientY);
+      if (!hit) return;
+      const coord = hitTestPaperPoint(lastClientX, lastClientY, hit.rect, hit.pageSpec, hit.geom);
+      const { target, direction } = computeFillTarget(source, coord);
+      currentTarget = target;
+      currentDir = direction;
+      const same = target.top === source.top && target.bottom === source.bottom &&
+        target.left === source.left && target.right === source.right;
+      const tooltip = same ? undefined : previewFillHandle?.(source, target, direction, currentCtrl);
+      setFillDragState({ source, target, tooltip, tipX: lastClientX, tipY: lastClientY });
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove, true);
+      window.removeEventListener('pointerup', onUp, true);
+      window.removeEventListener('pointercancel', onCancel, true);
+      window.removeEventListener('keydown', onKey, true);
+      setFillDragState(null);
+      try { handleEl.releasePointerCapture(pointerId); } catch { /* ignore */ }
+    };
+
+    const onMove = (ev: globalThis.PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      lastClientX = ev.clientX;
+      lastClientY = ev.clientY;
+      currentCtrl = ev.ctrlKey || ev.metaKey;
+      update();
+    };
+    const onUp = (ev: globalThis.PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      const same = currentTarget.top === source.top && currentTarget.bottom === source.bottom &&
+        currentTarget.left === source.left && currentTarget.right === source.right;
+      const target = currentTarget;
+      const dir = currentDir;
+      const ctrl = ev.ctrlKey || ev.metaKey;
+      cleanup();
+      if (!same) {
+        onFillHandleDrag(source, target, dir, ctrl);
+        onFocusGrid();
+      }
+    };
+    const onCancel = (ev: globalThis.PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      cleanup();
+    };
+    const onKey = (ev: globalThis.KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        cleanup();
+      } else if (ev.key === 'Control' || ev.key === 'Meta') {
+        currentCtrl = ev.ctrlKey || ev.metaKey;
+        update();
+      }
+    };
+
+    window.addEventListener('pointermove', onMove, true);
+    window.addEventListener('pointerup', onUp, true);
+    window.addEventListener('pointercancel', onCancel, true);
+    window.addEventListener('keydown', onKey, true);
+  };
+
   const handlePaperClick = (
     e: MouseEvent<HTMLDivElement>,
     pageSpec: PrintPageSpec,
     geom: PageGeometry,
   ) => {
-    // Ignore clicks on header/footer interactive zones/editors
-    if ((e.target as HTMLElement).closest('.page-layout-hf-zone, .page-layout-hf-editor')) return;
+    // Ignore clicks on header/footer interactive zones/editors or fill handle
+    if ((e.target as HTMLElement).closest('.page-layout-hf-zone, .page-layout-hf-editor, .page-layout-fill-handle')) return;
     if (headerFooterEdit) onHeaderFooterEditChange(undefined);
     onSelectCell(hitTestPaperCell(e, pageSpec, geom));
     onFocusGrid();
@@ -681,7 +839,7 @@ export function PageLayoutView({
     pageSpec: PrintPageSpec,
     geom: PageGeometry,
   ) => {
-    if ((e.target as HTMLElement).closest('.page-layout-hf-zone, .page-layout-hf-editor')) return;
+    if ((e.target as HTMLElement).closest('.page-layout-hf-zone, .page-layout-hf-editor, .page-layout-fill-handle')) return;
     if (!onContextMenuCell) return;
     e.preventDefault();
     if (headerFooterEdit) onHeaderFooterEditChange(undefined);
@@ -836,6 +994,8 @@ export function PageLayoutView({
   };
 
   const active = selection.anchor;
+  const areas = selectionAreas(selection);
+  const singleArea = selection.kind === 'cells' && areas.length === 1 ? areas[0] : undefined;
   const totalColsToRender = colPageCount + 1; // +1 ghost column
   const totalRowsToRender = rowPageCount + 1; // +1 ghost row
 
@@ -1092,7 +1252,7 @@ export function PageLayoutView({
                   fileName,
                 );
 
-                // Active cell overlay rectangle on this page
+                // Active cell / selection overlay rectangle on this page
                 const activeRowOff = geom.rowLayout.offsets.get(active.row);
                 const activeColOff = geom.colLayout.offsets.get(active.column);
                 const activeCellRect = activeRowOff !== undefined && activeColOff !== undefined
@@ -1103,10 +1263,30 @@ export function PageLayoutView({
                       height: geom.rowLayout.sizes.get(active.row)! * geom.scale * zoomScale,
                     }
                   : undefined;
+                const selRect = singleArea ? areaRectOnPage(singleArea, geom) : activeCellRect;
+                const hasFillCorner = Boolean(
+                  !headerFooterEdit &&
+                  onFillHandleDrag &&
+                  singleArea &&
+                  geom.rowLayout.offsets.has(singleArea.bottom) &&
+                  geom.colLayout.offsets.has(singleArea.right),
+                );
+                const fillPreviewRect = fillDragState && (
+                  fillDragState.target.top !== fillDragState.source.top ||
+                  fillDragState.target.bottom !== fillDragState.source.bottom ||
+                  fillDragState.target.left !== fillDragState.source.left ||
+                  fillDragState.target.right !== fillDragState.source.right
+                )
+                  ? areaRectOnPage(fillDragState.target, geom)
+                  : undefined;
 
                 return (
                   <div
                     key={`sheet-${rPage}-${cPage}`}
+                    ref={el => {
+                      if (el) paperMapRef.current.set(pageSpec.pageNumber, { el, pageSpec, geom });
+                      else paperMapRef.current.delete(pageSpec.pageNumber);
+                    }}
                     className="page-layout-sheet"
                     data-page-number={pageSpec.pageNumber}
                     style={{ width: `${paperW}px`, height: `${paperH}px` }}
@@ -1121,17 +1301,45 @@ export function PageLayoutView({
                     />
                     {renderHeaderFooterBand(pageSpec.pageNumber, 'header', hf.headerLeft, hf.headerCenter, hf.headerRight)}
                     {renderHeaderFooterBand(pageSpec.pageNumber, 'footer', hf.footerLeft, hf.footerCenter, hf.footerRight)}
-                    {activeCellRect && (
+                    {fillPreviewRect && (
                       <div
-                        className="page-layout-active-cell"
+                        className="page-layout-fill-preview"
                         style={{
-                          left: `${activeCellRect.left}px`,
-                          top: `${activeCellRect.top}px`,
-                          width: `${activeCellRect.width}px`,
-                          height: `${activeCellRect.height}px`,
+                          left: `${fillPreviewRect.left}px`,
+                          top: `${fillPreviewRect.top}px`,
+                          width: `${fillPreviewRect.width}px`,
+                          height: `${fillPreviewRect.height}px`,
                         }}
                         aria-hidden="true"
                       />
+                    )}
+                    {selRect && (
+                      <div
+                        className="page-layout-active-cell"
+                        style={{
+                          left: `${selRect.left}px`,
+                          top: `${selRect.top}px`,
+                          width: `${selRect.width}px`,
+                          height: `${selRect.height}px`,
+                        }}
+                        aria-hidden="true"
+                      />
+                    )}
+                    {hasFillCorner && selRect && singleArea && (
+                      <div
+                        className="page-layout-fill-handle"
+                        data-testid="page-layout-fill-handle"
+                        role="presentation"
+                        title="Drag to fill (hold Ctrl to toggle copy/series)"
+                        style={{
+                          left: `${Math.round(selRect.left + selRect.width - 7)}px`,
+                          top: `${Math.round(selRect.top + selRect.height - 7)}px`,
+                        }}
+                        onPointerDown={e => startFillHandleDrag(e, singleArea, pageSpec.pageNumber)}
+                        onClick={e => e.stopPropagation()}
+                      >
+                        <span className="page-layout-fill-handle-box" aria-hidden="true" />
+                      </div>
                     )}
                   </div>
                 );
@@ -1140,6 +1348,19 @@ export function PageLayoutView({
           );
         })}
       </div>
+      {fillDragState?.tooltip && (
+        <div
+          className="fill-handle-tooltip"
+          role="status"
+          aria-live="off"
+          style={{
+            left: `${Math.min(Math.max(8, fillDragState.tipX + 14), window.innerWidth - 160)}px`,
+            top: `${Math.min(Math.max(8, fillDragState.tipY + 14), window.innerHeight - 32)}px`,
+          }}
+        >
+          {fillDragState.tooltip}
+        </div>
+      )}
     </div>
   );
 }

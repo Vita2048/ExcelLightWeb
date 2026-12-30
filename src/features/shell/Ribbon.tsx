@@ -1121,6 +1121,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
               onAction={onStructure}
               disabledActions={disabledStructureActions}
               sheetProtected={isSheetProtected}
+              workbookProtected={Boolean(protection?.workbookProtected)}
               onProtectSheet={() => protection?.onProtectSheet()}
               selectionLocked={selectionLocked ?? true}
               onToggleLockCell={onToggleLockCell}

@@ -81,7 +81,7 @@ export function RibbonFlyout({ label, caption, captionLines, icon, iconSize, ico
 }) {
   const id = useId();
   const [open, setOpen] = useState(false);
-  const [submenu, setSubmenu] = useState<{ item: RibbonItem; anchor: HTMLButtonElement }>();
+  const [submenu, setSubmenu] = useState<{ item: RibbonItem; anchor: HTMLButtonElement; focusChild: boolean }>();
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const childMenu = useRef<HTMLDivElement>(null);
@@ -127,7 +127,7 @@ export function RibbonFlyout({ label, caption, captionLines, icon, iconSize, ico
       position();
     }
     position();
-    panel.querySelector('button')?.focus({ preventScroll: true });
+    if (submenu.focusChild) panel.querySelector('button')?.focus({ preventScroll: true });
     window.addEventListener('resize', position);
     document.addEventListener('scroll', onScroll, true);
     return () => {
@@ -146,7 +146,7 @@ export function RibbonFlyout({ label, caption, captionLines, icon, iconSize, ico
   }
 
   function enter(item: RibbonItem, anchor: HTMLButtonElement) {
-    if (item.children || item.submenuContent) setSubmenu({ item, anchor });
+    if (item.children || item.submenuContent) setSubmenu({ item, anchor, focusChild: true });
     else {
       close();
       item.select?.();
@@ -174,7 +174,7 @@ export function RibbonFlyout({ label, caption, captionLines, icon, iconSize, ico
     if (event.key === 'Tab') close();
   }
 
-  function rows(choices: readonly RibbonItem[]) {
+  function rows(choices: readonly RibbonItem[], isChild = false) {
     return choices.map((item, index) => {
       const { label: text, icon: glyph, detail, group, checked } = item;
       const newGroup = group !== choices[index - 1]?.group;
@@ -185,6 +185,13 @@ export function RibbonFlyout({ label, caption, captionLines, icon, iconSize, ico
           role={checked === undefined ? 'menuitem' : 'menuitemcheckbox'} aria-checked={checked} disabled={item.disabled}
           aria-haspopup={hasSubmenu ? 'menu' : undefined} aria-expanded={hasSubmenu ? submenu?.item === item : undefined}
           {...(preserveFocus && { onMouseDown: e => e.preventDefault() })}
+          onMouseEnter={!isChild ? event => {
+            if (hasSubmenu && !item.disabled) {
+              setSubmenu({ item, anchor: event.currentTarget, focusChild: false });
+            } else if (submenu) {
+              setSubmenu(undefined);
+            }
+          } : undefined}
           onClick={event => enter(item, event.currentTarget)}>
           <span className="ribbon-flyout-glyph" aria-hidden="true">{item.iconNode ? item.iconNode : glyph ? <RibbonGlyph name={glyph} size={detail !== undefined ? 32 : 22} /> :
             checked && <span className="ribbon-flyout-check">✓</span>}</span>
@@ -229,7 +236,7 @@ export function RibbonFlyout({ label, caption, captionLines, icon, iconSize, ico
         {rows(resolvedItems)}
       </div>
       {submenu?.item.children && <div ref={childMenu} role="menu" aria-label={submenu.item.label} className="ribbon-flyout"
-        onKeyDown={event => handleMenu(event, submenu.item.children!, true)}>{rows(submenu.item.children)}</div>}
+        onKeyDown={event => handleMenu(event, submenu.item.children!, true)}>{rows(submenu.item.children, true)}</div>}
       {submenu?.item.submenuContent && <div ref={childMenu} role="menu" aria-label={submenu.item.label} className="ribbon-flyout ribbon-palette tab-color-submenu"
         onKeyDown={event => {
           if (event.key === 'Escape' || event.key === 'ArrowLeft') {

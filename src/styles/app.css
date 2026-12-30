@@ -1153,7 +1153,7 @@ button:disabled { cursor: default; opacity: .5; }
 .ribbon-palette fieldset { border: 0; border-top: 1px solid var(--border); margin: 7px 0; min-width: 0; padding: 4px 0 0; }
 .ribbon-palette legend { font-size: 13px; font-weight: 600; padding: 0 3px; }
 .ribbon-palette .color-palette { column-gap: 4px; row-gap: 0; }
-.ribbon-palette .color-palette button { width: 100%; height: auto; aspect-ratio: 1; border-radius: 0; }
+.ribbon-palette .color-palette button { width: 100%; height: auto; min-width: 0; min-height: 0; padding: 0; aspect-ratio: 1; border-radius: 0; }
 .ribbon-theme-colors .color-palette button:nth-child(-n+10) { margin-bottom: 7px; }
 .ribbon-palette-action { border-color: transparent; }
 
@@ -1729,7 +1729,7 @@ button.cell-style-tile {
 .range-picker-action-btn { padding: 4px 12px; background: var(--top-field); border: 1px solid var(--border); color: var(--text); border-radius: 3px; cursor: pointer; }
 
 /* Table Resize Handle & Total Button */
-.table-resize-handle { position: absolute; left: 0; top: 0; width: 9px; height: 9px; padding: 0; margin: 0; border: none; background: transparent; cursor: nwse-resize; line-height: 0; }
+.table-resize-handle { position: absolute; left: 0; top: 0; width: 9px; height: 9px; padding: 0; margin: 0; border: none; background: transparent; cursor: nwse-resize; line-height: 0; z-index: 5; }
 .total-button-container { position: absolute; }
 .total-button { display: flex; align-items: center; justify-content: center; background: var(--sheet); border: 1px solid var(--border); color: var(--text); border-radius: 2px; padding: 0; cursor: pointer; }
 .total-button:hover { background: var(--raised); }
@@ -8296,6 +8296,36 @@ button.cell-style-tile {
   box-sizing: border-box;
 }
 
+.page-layout-fill-handle {
+  position: absolute;
+  width: 13px;
+  height: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: crosshair;
+  z-index: 3;
+  touch-action: none;
+  user-select: none;
+}
+
+.page-layout-fill-handle-box {
+  width: 7px;
+  height: 7px;
+  background: #217346;
+  border: 1.5px solid #ffffff;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+.page-layout-fill-preview {
+  position: absolute;
+  border: 2px dashed #217346;
+  background: rgba(33, 115, 70, 0.08);
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
 .page-layout-sheet.is-ghost {
   background: #e2e2e2;
   border-color: #3a3a3a;
@@ -8341,6 +8371,17 @@ button.cell-style-tile {
 
   .page-layout-active-cell {
     border-color: Highlight;
+  }
+
+  .page-layout-fill-handle-box {
+    forced-color-adjust: none;
+    background: Highlight;
+    border-color: Canvas;
+  }
+
+  .page-layout-fill-preview {
+    border-color: Highlight;
+    background: transparent;
   }
 
   .page-layout-axis-label.is-active {

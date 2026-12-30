@@ -25,6 +25,7 @@ export function StructureRibbon({
   onAction,
   disabledActions,
   sheetProtected = false,
+  workbookProtected = false,
   onProtectSheet,
   selectionLocked = true,
   onToggleLockCell,
@@ -36,6 +37,7 @@ export function StructureRibbon({
   onAction: (action: StructureAction) => void;
   disabledActions?: ReadonlySet<StructureAction>;
   sheetProtected?: boolean;
+  workbookProtected?: boolean;
   onProtectSheet?: (() => void) | undefined;
   selectionLocked?: boolean;
   onToggleLockCell?: (() => void) | undefined;
@@ -44,9 +46,18 @@ export function StructureRibbon({
   onOpenTabColorPicker?: (() => void) | undefined;
   hasHiddenSheets?: boolean;
 }) {
+  const sheetStructureActions = new Set<StructureAction>([
+    'insert-sheet',
+    'delete-sheet',
+    'rename-sheet',
+    'place-sheet',
+    'hide-sheet',
+    'unhide-sheet',
+  ]);
   function entry(action: StructureAction, group?: string, opts?: { label?: string; iconless?: boolean; divider?: boolean; disabled?: boolean }): RibbonItem {
     const label = opts?.label ?? structureLabels[action];
-    const disabled = opts?.disabled ?? (disabledActions?.has(action) ?? false);
+    const lockedByWorkbook = workbookProtected && sheetStructureActions.has(action);
+    const disabled = opts?.disabled ?? (lockedByWorkbook || (disabledActions?.has(action) ?? false));
     const iconName = opts?.iconless ? undefined : label.replace('…', '...');
     return {
       label,
@@ -75,7 +86,7 @@ export function StructureRibbon({
           entry('hide-sheet', undefined, { label: 'Hide Sheet', iconless: true }),
           entry('show-row', undefined, { iconless: true, divider: true }),
           entry('show-column', undefined, { iconless: true }),
-          entry('unhide-sheet', undefined, { label: 'Unhide Sheet…', iconless: true, disabled: !hasHiddenSheets || (disabledActions?.has('unhide-sheet') ?? false) }),
+          entry('unhide-sheet', undefined, { label: 'Unhide Sheet…', iconless: true, disabled: !hasHiddenSheets || workbookProtected || (disabledActions?.has('unhide-sheet') ?? false) }),
         ],
       },
       entry('rename-sheet', 'Organize Sheets'),
@@ -83,6 +94,7 @@ export function StructureRibbon({
       {
         label: 'Tab Color',
         group: 'Organize Sheets',
+        ...(workbookProtected && { disabled: true }),
         submenuContent: closeAll => (
           <TabColorPalette
             value={tabColor}
@@ -211,6 +223,7 @@ export function StructureMenu({ x, y, actions, disabledActions, pasteSpecialActi
   pageBreakActions?: readonly StructureSubmenuAction[] | undefined;
   tabColorSubmenu?: {
     readonly current?: string | undefined;
+    readonly disabled?: boolean | undefined;
     readonly onSelect: (color?: string) => void;
     readonly onMoreColors: () => void;
   } | undefined;
@@ -355,9 +368,10 @@ export function StructureMenu({ x, y, actions, disabledActions, pasteSpecialActi
           ref={tabColorTriggerRef}
           type="button"
           className="structure-submenu-trigger"
+          disabled={tabColorSubmenu.disabled}
           aria-haspopup="menu"
           aria-expanded={openSubmenu === 'tabColor'}
-          onClick={() => setOpenSubmenu(cur => cur === 'tabColor' ? null : 'tabColor')}
+          onClick={() => { if (!tabColorSubmenu.disabled) setOpenSubmenu(cur => cur === 'tabColor' ? null : 'tabColor'); }}
         >
           <span>Tab Color</span>
           <span className="ribbon-submenu-chevron" aria-hidden="true" />
