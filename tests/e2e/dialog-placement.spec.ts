@@ -25,6 +25,7 @@ test('drags the main and nested dialogs independently from their title bars', as
   const effects = page.getByRole('dialog', { name: 'Fill Effects' });
   await moveDialog(page, effects, -70, -40);
   await effects.getByRole('button', { name: 'Color 1', exact: true }).click();
+  await page.getByRole('group', { name: 'Color 1', exact: true }).getByRole('button', { name: 'More Colors…' }).click();
   const picker = page.getByRole('dialog', { name: 'Color 1', exact: true });
   await moveDialog(page, picker, 40, 30);
   await picker.getByRole('button', { name: 'Cancel', exact: true }).click();
