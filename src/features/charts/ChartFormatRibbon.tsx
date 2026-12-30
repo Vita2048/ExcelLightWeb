@@ -3,7 +3,8 @@ import { createPortal } from 'react-dom';
 import type { ChartDocument, ChartLineDash, ChartPlacement } from '../../core/chart';
 import type { ChartReorderAction, ChartUpdatePatch } from '../../application/chart-commands';
 import type { ResolvedChartData } from '../../charts/chart-data';
-import { ColorPalette, ColorPickerDialog, ribbonColors, standards } from '../formatting/ColorControl';
+import { ColorPickerDialog, DashesIcon, MoreLinesIcon, RibbonColorPalette, WeightIcon } from '../formatting/ColorControl';
+import { RibbonWeightSubmenu } from '../formatting/RibbonWeightSubmenu';
 import { RibbonLargeSplitButton } from '../shell/RibbonControls';
 import { positionRibbonPopup, RibbonFlyout } from '../shell/RibbonFlyout';
 import {
@@ -34,18 +35,6 @@ export interface ChartFormatRibbonProps {
   readonly onOpenFormatPane: (element?: ChartSelectedElement) => void;
   readonly onResetToStyle: () => void;
 }
-
-const outlineWeights: readonly { readonly pt: number; readonly label: string }[] = [
-  { pt: 0.25, label: '¼ pt' },
-  { pt: 0.5, label: '½ pt' },
-  { pt: 0.75, label: '¾ pt' },
-  { pt: 1, label: '1 pt' },
-  { pt: 1.5, label: '1½ pt' },
-  { pt: 2.25, label: '2¼ pt' },
-  { pt: 3, label: '3 pt' },
-  { pt: 4.5, label: '4½ pt' },
-  { pt: 6, label: '6 pt' },
-];
 
 const outlineDashes: readonly { readonly id: ChartLineDash; readonly label: string }[] = [
   { id: 'solid', label: 'Solid' },
@@ -161,15 +150,24 @@ export function ChartFormatRibbon({
     if (anchor && subPanel) positionRibbonPopup(anchor, subPanel, true);
   }, [outlineSub, outlineOpen]);
 
-  function applyShapeColor(mode: 'fill' | 'border', value: string | undefined) {
+  function applyShapeColor(mode: 'fill' | 'border', value: string | undefined, transparency?: number) {
+    const cleanTrans = transparency !== undefined && transparency > 0 ? transparency : undefined;
     if (selectedElement.kind === 'plotArea') {
       const current = chart.plotAreaStyle ?? {};
       if (mode === 'fill') {
-        const { fillRgb: _prev, ...rest } = current;
-        onUpdateChart({ plotAreaStyle: value !== undefined ? { ...rest, fillRgb: value } : rest });
+        const { fillRgb: _prev, fillTransparency: _prevT, ...rest } = current;
+        onUpdateChart({
+          plotAreaStyle: value !== undefined
+            ? { ...rest, fillRgb: value, ...(cleanTrans !== undefined ? { fillTransparency: cleanTrans } : {}) }
+            : rest,
+        });
       } else {
-        const { borderRgb: _prev, ...rest } = current;
-        onUpdateChart({ plotAreaStyle: value !== undefined ? { ...rest, borderRgb: value } : rest });
+        const { borderRgb: _prev, borderTransparency: _prevT, ...rest } = current;
+        onUpdateChart({
+          plotAreaStyle: value !== undefined
+            ? { ...rest, borderRgb: value, ...(cleanTrans !== undefined ? { borderTransparency: cleanTrans } : {}) }
+            : rest,
+        });
       }
       return;
     }
@@ -178,22 +176,34 @@ export function ChartFormatRibbon({
         series: chart.series.map(s => {
           if (s.id !== selectedElement.seriesId) return s;
           if (mode === 'fill') {
-            const { fillRgb: _prev, ...rest } = s;
-            return value && value !== 'none' ? { ...rest, fillRgb: value } : rest;
+            const { fillRgb: _prev, fillTransparency: _prevT, ...rest } = s;
+            return value && value !== 'none'
+              ? { ...rest, fillRgb: value, ...(cleanTrans !== undefined ? { fillTransparency: cleanTrans } : {}) }
+              : rest;
           }
-          const { borderRgb: _prev, ...rest } = s;
-          return value && value !== 'none' ? { ...rest, borderRgb: value } : rest;
+          const { borderRgb: _prev, borderTransparency: _prevT, ...rest } = s;
+          return value && value !== 'none'
+            ? { ...rest, borderRgb: value, ...(cleanTrans !== undefined ? { borderTransparency: cleanTrans } : {}) }
+            : rest;
         }),
       });
       return;
     }
     const current = chart.chartAreaStyle ?? {};
     if (mode === 'fill') {
-      const { fillRgb: _prev, ...rest } = current;
-      onUpdateChart({ chartAreaStyle: value !== undefined ? { ...rest, fillRgb: value } : rest });
+      const { fillRgb: _prev, fillTransparency: _prevT, ...rest } = current;
+      onUpdateChart({
+        chartAreaStyle: value !== undefined
+          ? { ...rest, fillRgb: value, ...(cleanTrans !== undefined ? { fillTransparency: cleanTrans } : {}) }
+          : rest,
+      });
     } else {
-      const { borderRgb: _prev, ...rest } = current;
-      onUpdateChart({ chartAreaStyle: value !== undefined ? { ...rest, borderRgb: value } : rest });
+      const { borderRgb: _prev, borderTransparency: _prevT, ...rest } = current;
+      onUpdateChart({
+        chartAreaStyle: value !== undefined
+          ? { ...rest, borderRgb: value, ...(cleanTrans !== undefined ? { borderTransparency: cleanTrans } : {}) }
+          : rest,
+      });
     }
   }
 
@@ -241,11 +251,18 @@ export function ChartFormatRibbon({
     return raw && raw !== 'none' ? raw.replace(/^#/, '') : undefined;
   }
 
-  function activeOutlineInfo(): { readonly hex?: string; readonly width: number; readonly dash: ChartLineDash } {
+  function activeFillTransparency(): number {
+    if (selectedElement.kind === 'plotArea') return chart.plotAreaStyle?.fillTransparency ?? 0;
+    if (selectedElement.kind === 'series') return chart.series.find(s => s.id === selectedElement.seriesId)?.fillTransparency ?? 0;
+    return chart.chartAreaStyle?.fillTransparency ?? 0;
+  }
+
+  function activeOutlineInfo(): { readonly hex?: string; readonly transparency: number; readonly width: number; readonly dash: ChartLineDash } {
     if (selectedElement.kind === 'plotArea') {
       const rgb = chart.plotAreaStyle?.borderRgb;
       return {
         ...(rgb && rgb !== 'none' ? { hex: rgb.replace(/^#/, '') } : {}),
+        transparency: chart.plotAreaStyle?.borderTransparency ?? 0,
         width: chart.plotAreaStyle?.borderWidth ?? 1,
         dash: chart.plotAreaStyle?.borderDash ?? 'solid',
       };
@@ -255,6 +272,7 @@ export function ChartFormatRibbon({
       const rgb = ser?.borderRgb;
       return {
         ...(rgb && rgb !== 'none' ? { hex: rgb.replace(/^#/, '') } : {}),
+        transparency: ser?.borderTransparency ?? 0,
         width: ser?.lineWidth ?? 2,
         dash: ser?.lineDash ?? 'solid',
       };
@@ -262,6 +280,7 @@ export function ChartFormatRibbon({
     const rgb = chart.chartAreaStyle?.borderRgb;
     return {
       ...(rgb && rgb !== 'none' ? { hex: rgb.replace(/^#/, '') } : {}),
+      transparency: chart.chartAreaStyle?.borderTransparency ?? 0,
       width: chart.chartAreaStyle?.borderWidth ?? 1,
       dash: chart.chartAreaStyle?.borderDash ?? 'solid',
     };
@@ -345,58 +364,37 @@ export function ChartFormatRibbon({
               aria-label="Shape Fill"
               className="ribbon-palette chart-shape-palette"
             >
-              <button
-                type="button"
-                className="ribbon-palette-action"
-                onClick={() => {
+            <RibbonColorPalette
+              value={fillHex}
+              topAction={{
+                label: 'Automatic',
+                onSelect: () => {
                   applyShapeColor('fill', undefined);
                   setFillOpen(false);
-                }}
-              >
-                Automatic
-              </button>
-              <fieldset className="ribbon-theme-colors">
-                <legend>Theme Colors</legend>
-                <ColorPalette
-                  colors={ribbonColors}
-                  value={fillHex}
-                  onChange={hex => {
-                    applyShapeColor('fill', '#' + hex);
+                },
+              }}
+              onSelect={hex => {
+                applyShapeColor('fill', '#' + hex);
+                setFillOpen(false);
+              }}
+              moreColorsLabel="More Fill Colors…"
+              onMoreColors={() => {
+                setFillOpen(false);
+                setFillCustomOpen(true);
+              }}
+              footerSlot={
+                <button
+                  type="button"
+                  className="ribbon-palette-action"
+                  onClick={() => {
+                    applyShapeColor('fill', 'none');
                     setFillOpen(false);
                   }}
-                />
-              </fieldset>
-              <fieldset>
-                <legend>Standard Colors</legend>
-                <ColorPalette
-                  colors={standards}
-                  value={fillHex}
-                  onChange={hex => {
-                    applyShapeColor('fill', '#' + hex);
-                    setFillOpen(false);
-                  }}
-                />
-              </fieldset>
-              <button
-                type="button"
-                className="ribbon-palette-action"
-                onClick={() => {
-                  applyShapeColor('fill', 'none');
-                  setFillOpen(false);
-                }}
-              >
-                No Fill
-              </button>
-              <button
-                type="button"
-                className="ribbon-palette-action"
-                onClick={() => {
-                  setFillOpen(false);
-                  setFillCustomOpen(true);
-                }}
-              >
-                More Fill Colors…
-              </button>
+                >
+                  No Fill
+                </button>
+              }
+            />
             </div>,
             document.body,
           )}
@@ -405,14 +403,15 @@ export function ChartFormatRibbon({
             <ColorPickerDialog
               label="More Fill Colors"
               value={fillHex}
+              transparency={activeFillTransparency()}
               automatic={false}
               ribbon
               customOnly
               recentColors={recentFillColors}
               onClose={() => setFillCustomOpen(false)}
-              onChange={(hex, custom) => {
+              onChange={(hex, custom, trans) => {
                 if (hex && custom) setRecentFillColors(c => [hex, ...c.filter(x => x !== hex)].slice(0, 8));
-                applyShapeColor('fill', hex ? '#' + hex : undefined);
+                applyShapeColor('fill', hex ? '#' + hex : undefined, trans);
                 setFillCustomOpen(false);
               }}
             />
@@ -445,80 +444,61 @@ export function ChartFormatRibbon({
                 aria-label="Shape Outline"
                 className="ribbon-palette chart-shape-palette"
               >
-                <button
-                  type="button"
-                  className="ribbon-palette-action"
-                  onClick={() => {
-                    applyShapeColor('border', undefined);
+                <RibbonColorPalette
+                  value={outlineInfo.hex}
+                  topAction={{
+                    label: 'Automatic',
+                    onSelect: () => {
+                      applyShapeColor('border', undefined);
+                      setOutlineOpen(false);
+                    },
+                  }}
+                  onSelect={hex => {
+                    applyShapeColor('border', '#' + hex);
                     setOutlineOpen(false);
                   }}
-                >
-                  Automatic
-                </button>
-                <fieldset className="ribbon-theme-colors">
-                  <legend>Theme Colors</legend>
-                  <ColorPalette
-                    colors={ribbonColors}
-                    value={outlineInfo.hex}
-                    onChange={hex => {
-                      applyShapeColor('border', '#' + hex);
-                      setOutlineOpen(false);
-                    }}
-                  />
-                </fieldset>
-                <fieldset>
-                  <legend>Standard Colors</legend>
-                  <ColorPalette
-                    colors={standards}
-                    value={outlineInfo.hex}
-                    onChange={hex => {
-                      applyShapeColor('border', '#' + hex);
-                      setOutlineOpen(false);
-                    }}
-                  />
-                </fieldset>
-                <button
-                  type="button"
-                  className="ribbon-palette-action"
-                  onClick={() => {
-                    applyShapeColor('border', 'none');
-                    setOutlineOpen(false);
-                  }}
-                >
-                  No Outline
-                </button>
-                <button
-                  type="button"
-                  className="ribbon-palette-action"
-                  onClick={() => {
+                  moreColorsLabel="More Outline Colors…"
+                  onMoreColors={() => {
                     setOutlineOpen(false);
                     setOutlineCustomOpen(true);
                   }}
-                >
-                  More Outline Colors…
-                </button>
+                  footerSlot={
+                    <button
+                      type="button"
+                      className="ribbon-palette-action"
+                      onClick={() => {
+                        applyShapeColor('border', 'none');
+                        setOutlineOpen(false);
+                      }}
+                    >
+                      No Outline
+                    </button>
+                  }
+                />
                 <div className="ribbon-flyout-divider">
                   <button
                     ref={weightTrigger}
                     type="button"
-                    className="ribbon-palette-action chart-outline-subtrigger"
+                    className="ribbon-palette-action chart-outline-subtrigger has-icon"
                     aria-haspopup="menu"
                     aria-expanded={outlineSub === 'weight'}
                     onMouseEnter={() => setOutlineSub('weight')}
                     onClick={() => setOutlineSub('weight')}
                   >
+                    <span className="ribbon-palette-action-icon" aria-hidden="true"><WeightIcon /></span>
                     <span>Weight</span>
                     <span className="ribbon-submenu-chevron" aria-hidden="true" />
                   </button>
                   <button
                     ref={dashesTrigger}
                     type="button"
-                    className="ribbon-palette-action chart-outline-subtrigger"
+                    className="ribbon-palette-action chart-outline-subtrigger has-icon"
                     aria-haspopup="menu"
                     aria-expanded={outlineSub === 'dashes'}
                     onMouseEnter={() => setOutlineSub('dashes')}
                     onClick={() => setOutlineSub('dashes')}
                   >
+                    <span className="ribbon-palette-action-icon" aria-hidden="true"><DashesIcon /></span>
                     <span>Dashes</span>
                     <span className="ribbon-submenu-chevron" aria-hidden="true" />
                   </button>
@@ -532,25 +512,22 @@ export function ChartFormatRibbon({
                   aria-label={outlineSub === 'weight' ? 'Outline Weight' : 'Outline Dashes'}
                   className="ribbon-flyout chart-outline-submenu"
                 >
-                  {outlineSub === 'weight'
-                    ? outlineWeights.map(w => (
-                      <button
-                        key={w.pt}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={Math.abs(outlineInfo.width - w.pt) < 0.05}
-                        onClick={() => {
-                          applyOutlineStroke({ width: w.pt });
-                          setOutlineOpen(false);
-                        }}
-                      >
-                        <span className="chart-weight-label">{w.label}</span>
-                        <svg width="90" height="12" viewBox="0 0 90 12" aria-hidden="true">
-                          <line x1="2" y1="6" x2="88" y2="6" stroke="currentColor" strokeWidth={Math.min(6, w.pt)} />
-                        </svg>
-                      </button>
-                    ))
-                    : outlineDashes.map(d => (
+                    {outlineSub === 'weight'
+                      ? (
+                        <RibbonWeightSubmenu
+                          currentWeight={outlineInfo.width}
+                          onSelectWeight={pt => {
+                            applyOutlineStroke({ width: pt });
+                            setOutlineOpen(false);
+                          }}
+                          footerLabel="More Lines…"
+                          onFooterAction={() => {
+                            setOutlineOpen(false);
+                            onOpenFormatPane(selectedElement);
+                          }}
+                        />
+                      )
+                      : outlineDashes.map(d => (
                       <button
                         key={d.id}
                         type="button"
@@ -575,18 +552,22 @@ export function ChartFormatRibbon({
                         </svg>
                       </button>
                     ))}
-                  <div className="ribbon-flyout-divider" role="none">
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setOutlineOpen(false);
-                        onOpenFormatPane(selectedElement);
-                      }}
-                    >
-                      More Lines…
-                    </button>
-                  </div>
+                  {outlineSub === 'dashes' && (
+                    <div className="ribbon-flyout-divider" role="none">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="ribbon-weight-footer"
+                        onClick={() => {
+                          setOutlineOpen(false);
+                          onOpenFormatPane(selectedElement);
+                        }}
+                      >
+                        <span className="ribbon-palette-action-icon" aria-hidden="true"><MoreLinesIcon /></span>
+                        <span>More Lines…</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </>,
@@ -597,14 +578,15 @@ export function ChartFormatRibbon({
             <ColorPickerDialog
               label="More Outline Colors"
               value={outlineInfo.hex}
+              transparency={outlineInfo.transparency}
               automatic
               ribbon
               customOnly
               recentColors={recentOutlineColors}
               onClose={() => setOutlineCustomOpen(false)}
-              onChange={(hex, custom) => {
+              onChange={(hex, custom, trans) => {
                 if (hex && custom) setRecentOutlineColors(c => [hex, ...c.filter(x => x !== hex)].slice(0, 8));
-                applyShapeColor('border', hex ? '#' + hex : undefined);
+                applyShapeColor('border', hex ? '#' + hex : undefined, trans);
                 setOutlineCustomOpen(false);
               }}
             />

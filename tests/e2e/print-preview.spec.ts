@@ -228,4 +228,72 @@ test.describe('Page Break Preview & Print Preview (Sprint 4.2)', () => {
     await page.keyboard.press('Control+p');
     await expect(page.getByRole('dialog', { name: 'Print' })).toBeVisible();
   });
+
+  test('shares the single sheet-strip horizontal scrollbar in Page Layout View without a native horizontal scrollbar', async ({ page }) => {
+    await page.goto(appPath);
+    const grid = page.getByRole('grid');
+    await expect(grid).toBeVisible();
+
+    const statusNormal = page.locator('.status-view-controls').getByRole('button', { name: 'Normal', exact: true });
+    const statusPageLayout = page.locator('.status-view-controls').getByRole('button', { name: 'Page Layout', exact: true });
+    const hTrack = page.locator('.h-scrollbar-track');
+    const scrollRightBtn = page.locator('.h-scrollbar').getByRole('button', { name: 'Scroll right' });
+    const scrollLeftBtn = page.locator('.h-scrollbar').getByRole('button', { name: 'Scroll left' });
+
+    await statusPageLayout.click();
+    const pageLayoutView = page.locator('.page-layout-view');
+    await expect(pageLayoutView).toBeVisible();
+    await expect(grid).toBeFocused();
+
+    // No native horizontal scrollbar on .page-layout-view
+    const overflowMetrics = await pageLayoutView.evaluate(el => ({
+      overflowX: getComputedStyle(el).overflowX,
+      nativeHScrollbarHeight: (el as HTMLElement).offsetHeight - el.clientHeight,
+    }));
+    expect(overflowMetrics.overflowX).toBe('hidden');
+    expect(overflowMetrics.nativeHScrollbarHeight).toBe(0);
+
+    // Sheet-strip horizontal scrollbar reflects Page Layout width (page + ghost page)
+    await expect.poll(async () => Number(await hTrack.getAttribute('aria-valuemax'))).toBeGreaterThan(0);
+    await expect(hTrack).toHaveAttribute('aria-valuenow', '0');
+
+    // Clicking "Scroll right" scrolls Page Layout View, not the hidden worksheet underneath
+    await scrollRightBtn.click();
+    await expect.poll(() => pageLayoutView.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+    const afterArrowScroll = await pageLayoutView.evaluate(el => {
+      const ws = document.querySelector<HTMLElement>('.worksheet-scroll');
+      const corner = document.querySelector<HTMLElement>('.page-layout-corner');
+      return {
+        pageScrollLeft: el.scrollLeft,
+        worksheetScrollLeft: ws?.scrollLeft ?? -1,
+        cornerLeftDelta: corner ? Math.abs(corner.getBoundingClientRect().left - el.getBoundingClientRect().left) : -1,
+      };
+    });
+    expect(afterArrowScroll.worksheetScrollLeft).toBe(0);
+    expect(afterArrowScroll.cornerLeftDelta).toBeLessThanOrEqual(8);
+    await expect(hTrack).toHaveAttribute('aria-valuenow', String(Math.round(afterArrowScroll.pageScrollLeft)));
+    await expect(grid).toBeFocused();
+
+    // Horizontal wheel event scrolls Page Layout View and updates the sheet-strip scrollbar
+    const beforeWheel = afterArrowScroll.pageScrollLeft;
+    await pageLayoutView.evaluate(el => {
+      el.dispatchEvent(new WheelEvent('wheel', { deltaX: 120, bubbles: true, cancelable: true }));
+    });
+    await expect.poll(() => pageLayoutView.evaluate(el => el.scrollLeft)).toBeGreaterThan(beforeWheel);
+    const afterWheel = await pageLayoutView.evaluate(el => el.scrollLeft);
+    await expect(hTrack).toHaveAttribute('aria-valuenow', String(Math.round(afterWheel)));
+
+    // Scroll left works and switching back to Normal restores worksheet scrollbar state
+    await scrollLeftBtn.click();
+    await expect.poll(() => pageLayoutView.evaluate(el => el.scrollLeft)).toBeLessThan(afterWheel);
+
+    await statusNormal.click();
+    await expect(pageLayoutView).toHaveCount(0);
+    await expect(hTrack).toHaveAttribute('aria-valuenow', '0');
+    await expect(page.locator('.worksheet-scroll')).toHaveJSProperty('scrollLeft', 0);
+
+    // Confirm Normal view horizontal scrollbar still scrolls the worksheet
+    await scrollRightBtn.click();
+    await expect.poll(() => page.locator('.worksheet-scroll').evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+  });
 });

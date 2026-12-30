@@ -233,16 +233,22 @@
       "trigger": "Format",
       "iconlessItems": [
         "AutoFit Row Height",
-        "AutoFit Column Width"
+        "AutoFit Column Width",
+        "Default Width…",
+        "Move or Copy Sheet…"
       ],
       "items": [
         "Row Height…",
         "AutoFit Row Height",
         "Column Width…",
         "AutoFit Column Width",
+        "Default Width…",
         "Hide & Unhide",
         "Rename Sheet",
         "Move or Copy Sheet…",
+        "Tab Color",
+        "Protect Sheet…",
+        "Lock Cell",
         "Format Cells…"
       ]
     },
@@ -266,11 +272,18 @@
     {
       "tab": "Home",
       "trigger": "Fill",
+      "iconlessItems": [
+        "Series...",
+        "Justify"
+      ],
       "items": [
         "Down",
         "Right",
         "Up",
-        "Left"
+        "Left",
+        "Series...",
+        "Justify",
+        "Flash Fill"
       ]
     },
     {
@@ -917,14 +930,18 @@
       "iconlessItems": [
         "Hide Rows",
         "Hide Columns",
+        "Hide Sheet",
         "Unhide Rows",
-        "Unhide Columns"
+        "Unhide Columns",
+        "Unhide Sheet…"
       ],
       "items": [
         "Hide Rows",
         "Hide Columns",
+        "Hide Sheet",
         "Unhide Rows",
-        "Unhide Columns"
+        "Unhide Columns",
+        "Unhide Sheet…"
       ]
     },
     {

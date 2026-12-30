@@ -152,7 +152,10 @@ test('restyles and removes every visible side of a ribbon outline from Format Ce
 
   await border.getByRole('button', { name: 'Thick', exact: true }).click();
   await border.getByRole('button', { name: 'Border Color', exact: true }).click();
-  await page.getByRole('group', { name: 'Standard colors' }).getByRole('button', { name: 'Color #FF0000', exact: true }).click();
+  const borderColor = page.getByRole('dialog', { name: 'Border Color', exact: true });
+  await borderColor.getByRole('tab', { name: 'Custom' }).click();
+  await borderColor.getByRole('textbox', { name: 'Custom color hex' }).fill('#FF0000');
+  await borderColor.getByRole('button', { name: 'Apply custom color' }).click();
   await border.getByRole('button', { name: 'Outline', exact: true }).click();
   await dialog.getByRole('button', { name: 'OK', exact: true }).click();
   await go(page, 'A1');

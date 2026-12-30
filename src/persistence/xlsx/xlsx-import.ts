@@ -50,7 +50,7 @@ import {
 import { readProtectedRanges, readSheetProtection, readWorkbookProtection } from './xlsx-protection';
 import { readSheetSparklines } from './xlsx-sparklines';
 import { readOoxmlRichText, readStyles, type OoxmlRichText } from './xlsx-styles';
-import { readThemeColors } from './xlsx-colors';
+import { readThemeColors, resolveOoxmlColor } from './xlsx-colors';
 import { readDefaultShapeStyle, readWorkbookTheme } from './xlsx-theme';
 import {
   attr, childElements, firstChild, isTruthyAttribute, parseInvariantNumber, parseXmlPart,
@@ -858,6 +858,9 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
   const pageSetup = readSheetPageSetup(raw, report, definedPrint);
 
   const sheetPr = firstChild(raw, 'sheetPr');
+  const tabColorEl = firstChild(sheetPr, 'tabColor');
+  const resolvedTabColor = resolveOoxmlColor(tabColorEl, themeColors);
+  const tabColor = resolvedTabColor !== 'default' && resolvedTabColor !== 'loss' ? resolvedTabColor.rgb : undefined;
   const outlinePr = firstChild(sheetPr, 'outlinePr');
   const summaryBelowAttr = attr(outlinePr, 'summaryBelow');
   const summaryRightAttr = attr(outlinePr, 'summaryRight');
@@ -884,6 +887,7 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
     ...(outlineSettings ? { outline: outlineSettings } : {}),
     ...(dimensions.defaultRowHeight !== undefined ? { defaultRowHeight: dimensions.defaultRowHeight } : {}),
     ...(dimensions.defaultColumnWidth !== undefined ? { defaultColumnWidth: dimensions.defaultColumnWidth } : {}),
+    ...(tabColor !== undefined ? { tabColor } : {}),
     merges,
     frozenPanes: freeze,
     ...(resolvedFilter ? { filter: resolvedFilter } : {}),

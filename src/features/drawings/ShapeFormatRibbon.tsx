@@ -22,7 +22,8 @@ import {
   type ShapePreset,
 } from '../../core/shape-geometry';
 import type { ConnectorPatch, DrawingReorderAction, DrawingTextStylePatch, ShapeStylePatch } from '../../application/drawing-commands';
-import { ColorPalette, ColorPickerDialog, ribbonColors, standards } from '../formatting/ColorControl';
+import { ColorPickerDialog, RibbonColorPalette } from '../formatting/ColorControl';
+import { RibbonWeightSubmenu } from '../formatting/RibbonWeightSubmenu';
 import { positionRibbonPopup } from '../shell/RibbonFlyout';
 import { dashArrayFor } from '../charts/chart-chrome';
 import {
@@ -87,6 +88,7 @@ export interface ShapeFormatRibbonProps {
   readonly onRegroupDrawings: () => void;
   readonly onUngroupDrawings: () => void;
   readonly onOpenAltText: () => void;
+  readonly onOpenFormatPane?: (category: 'fillLine', section?: 'line') => void;
   readonly onSetDefaultShapeStyle?: (style: {
     readonly fill: DrawingFillStyle;
     readonly outline: DrawingBorderStyle;
@@ -445,6 +447,7 @@ export function ShapeFormatRibbon({
   onRegroupDrawings,
   onUngroupDrawings,
   onOpenAltText,
+  onOpenFormatPane,
   onSetDefaultShapeStyle,
 }: ShapeFormatRibbonProps) {
   const [miniPage, setMiniPage] = useState(0);
@@ -1339,48 +1342,25 @@ export function ShapeFormatRibbon({
             className="ribbon-flyout ribbon-palette chart-shape-palette"
             onPointerDown={event => event.stopPropagation()}
           >
-            <fieldset className="ribbon-theme-colors">
-              <legend>Theme Colors</legend>
-              <ColorPalette
-                colors={ribbonColors}
-                value={currentFillHex}
-                onChange={hex => {
-                  onUpdateShapeStyle({ fill: { kind: 'solid', colorRgb: hex } });
+            <RibbonColorPalette
+              value={currentFillHex}
+              topAction={{
+                label: 'No Fill',
+                onSelect: () => {
+                  onUpdateShapeStyle({ fill: { kind: 'none' } });
                   setPopup(undefined);
-                }}
-              />
-            </fieldset>
-            <fieldset>
-              <legend>Standard Colors</legend>
-              <ColorPalette
-                colors={standards}
-                value={currentFillHex}
-                onChange={hex => {
-                  onUpdateShapeStyle({ fill: { kind: 'solid', colorRgb: hex } });
-                  setPopup(undefined);
-                }}
-              />
-            </fieldset>
-            <button
-              type="button"
-              className="ribbon-palette-action"
-              onClick={() => {
-                onUpdateShapeStyle({ fill: { kind: 'none' } });
+                },
+              }}
+              onSelect={hex => {
+                onUpdateShapeStyle({ fill: { kind: 'solid', colorRgb: hex } });
                 setPopup(undefined);
               }}
-            >
-              No Fill
-            </button>
-            <button
-              type="button"
-              className="ribbon-palette-action"
-              onClick={() => {
+              moreColorsLabel="More Fill Colors…"
+              onMoreColors={() => {
                 setPopup(undefined);
                 setCustomColorTarget('fill');
               }}
-            >
-              More Fill Colors…
-            </button>
+            />
             <div className="ribbon-flyout-divider">
               <button
                 type="button"
@@ -1530,50 +1510,27 @@ export function ShapeFormatRibbon({
             className="ribbon-flyout ribbon-palette chart-shape-palette"
             onPointerDown={event => event.stopPropagation()}
           >
-            <fieldset className="ribbon-theme-colors">
-              <legend>Theme Colors</legend>
-              <ColorPalette
-                colors={ribbonColors}
-                value={currentOutlineHex}
-                onChange={hex => {
-                  applyOutlinePatch({ colorRgb: hex });
-                  setPopup(undefined);
-                }}
-              />
-            </fieldset>
-            <fieldset>
-              <legend>Standard Colors</legend>
-              <ColorPalette
-                colors={standards}
-                value={currentOutlineHex}
-                onChange={hex => {
-                  applyOutlinePatch({ colorRgb: hex });
-                  setPopup(undefined);
-                }}
-              />
-            </fieldset>
-            {!isInkSelected && (
-              <button
-                type="button"
-                className="ribbon-palette-action"
-                onClick={() => {
-                  onUpdateShapeStyle({ outline: null });
-                  setPopup(undefined);
-                }}
-              >
-                No Outline
-              </button>
-            )}
-            <button
-              type="button"
-              className="ribbon-palette-action"
-              onClick={() => {
+            <RibbonColorPalette
+              value={currentOutlineHex}
+              {...(!isInkSelected && {
+                topAction: {
+                  label: 'No Outline',
+                  onSelect: () => {
+                    onUpdateShapeStyle({ outline: null });
+                    setPopup(undefined);
+                  },
+                },
+              })}
+              onSelect={hex => {
+                applyOutlinePatch({ colorRgb: hex });
+                setPopup(undefined);
+              }}
+              moreColorsLabel="More Outline Colors…"
+              onMoreColors={() => {
                 setPopup(undefined);
                 setCustomColorTarget('outline');
               }}
-            >
-              More Outline Colors…
-            </button>
+            />
             <div className="ribbon-flyout-divider">
               <button
                 ref={el => { outlineSubTriggers.current.weight = el; }}
@@ -1640,23 +1597,20 @@ export function ShapeFormatRibbon({
               onPointerDown={event => event.stopPropagation()}
             >
               {outlineSub === 'weight'
-                ? outlineWeights.map(w => (
-                  <button
-                    key={w.pt}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={Math.abs(currentOutlineWidth - w.pt) < 0.05}
-                    onClick={() => {
-                      applyOutlinePatch({ width: w.pt });
+                ? (
+                  <RibbonWeightSubmenu
+                    currentWeight={currentOutlineWidth}
+                    onSelectWeight={pt => {
+                      applyOutlinePatch({ width: pt });
                       setPopup(undefined);
                     }}
-                  >
-                    <span className="chart-weight-label">{w.label}</span>
-                    <svg width="90" height="12" viewBox="0 0 90 12" aria-hidden="true">
-                      <line x1="2" y1="6" x2="88" y2="6" stroke="currentColor" strokeWidth={Math.max(0.5, Math.min(6, w.pt))} />
-                    </svg>
-                  </button>
-                ))
+                    footerLabel="More Lines…"
+                    onFooterAction={() => {
+                      setPopup(undefined);
+                      onOpenFormatPane?.('fillLine', 'line');
+                    }}
+                  />
+                )
                 : outlineSub === 'sketched'
                   ? outlineSketches.map(sk => (
                     <button
@@ -1788,55 +1742,30 @@ export function ShapeFormatRibbon({
           className="ribbon-flyout ribbon-palette chart-shape-palette"
           onPointerDown={event => event.stopPropagation()}
         >
-          <fieldset className="ribbon-theme-colors">
-            <legend>Theme Colors</legend>
-            <ColorPalette
-              colors={ribbonColors}
-              value={popup === 'textFill' ? currentTextFillHex : currentTextOutlineHex}
-              onChange={hex => {
-                onUpdateShapeStyle({
-                  textStyle: popup === 'textFill' ? { colorRgb: hex } : { outlineColorRgb: hex },
-                });
-                setPopup(undefined);
-              }}
-            />
-          </fieldset>
-          <fieldset>
-            <legend>Standard Colors</legend>
-            <ColorPalette
-              colors={standards}
-              value={popup === 'textFill' ? currentTextFillHex : currentTextOutlineHex}
-              onChange={hex => {
-                onUpdateShapeStyle({
-                  textStyle: popup === 'textFill' ? { colorRgb: hex } : { outlineColorRgb: hex },
-                });
-                setPopup(undefined);
-              }}
-            />
-          </fieldset>
-          {popup === 'textOutline' && (
-            <button
-              type="button"
-              className="ribbon-palette-action"
-              onClick={() => {
-                onUpdateShapeStyle({ textStyle: { outlineColorRgb: undefined } });
-                setPopup(undefined);
-              }}
-            >
-              No Outline
-            </button>
-          )}
-          <button
-            type="button"
-            className="ribbon-palette-action"
-            onClick={() => {
+          <RibbonColorPalette
+            value={popup === 'textFill' ? currentTextFillHex : currentTextOutlineHex}
+            {...(popup === 'textOutline' && {
+              topAction: {
+                label: 'No Outline',
+                onSelect: () => {
+                  onUpdateShapeStyle({ textStyle: { outlineColorRgb: undefined } });
+                  setPopup(undefined);
+                },
+              },
+            })}
+            onSelect={hex => {
+              onUpdateShapeStyle({
+                textStyle: popup === 'textFill' ? { colorRgb: hex } : { outlineColorRgb: hex },
+              });
+              setPopup(undefined);
+            }}
+            moreColorsLabel={popup === 'textFill' ? 'More Fill Colors…' : 'More Outline Colors…'}
+            onMoreColors={() => {
               const target = popup;
               setPopup(undefined);
               setCustomColorTarget(target);
             }}
-          >
-            {popup === 'textFill' ? 'More Fill Colors…' : 'More Outline Colors…'}
-          </button>
+          />
         </div>,
         document.body,
       )}
@@ -1861,22 +1790,46 @@ export function ShapeFormatRibbon({
                   ? currentTextFillHex
                   : currentTextOutlineHex
           }
+          transparency={
+            customColorTarget === 'fill'
+              ? (activeShape?.fill?.transparency ?? 0)
+              : customColorTarget === 'outline'
+                ? (currentOutline?.transparency ?? 0)
+                : customColorTarget === 'textFill'
+                  ? (activeShape?.textStyle?.transparency ?? 0)
+                  : (activeShape?.textStyle?.outlineTransparency ?? 0)
+          }
           automatic
           ribbon
           customOnly
           recentColors={recentCustomColors}
           onClose={() => setCustomColorTarget(undefined)}
-          onChange={(hex, custom) => {
+          onChange={(hex, custom, trans) => {
             if (hex && custom) setRecentCustomColors(c => [hex, ...c.filter(x => x !== hex)].slice(0, 8));
+            const nextTrans = trans !== undefined && trans > 0 ? trans : undefined;
             if (customColorTarget === 'fill') {
-              onUpdateShapeStyle({ fill: hex ? { kind: 'solid', colorRgb: hex } : { kind: 'none' } });
+              onUpdateShapeStyle({
+                fill: hex
+                  ? { kind: 'solid', colorRgb: hex, ...(nextTrans !== undefined ? { transparency: nextTrans } : {}) }
+                  : { kind: 'none' },
+              });
             } else if (customColorTarget === 'outline') {
-              if (hex) applyOutlinePatch({ colorRgb: hex });
+              if (hex) applyOutlinePatch({ colorRgb: hex, ...(nextTrans !== undefined ? { transparency: nextTrans } : { transparency: undefined }) });
               else onUpdateShapeStyle({ outline: null });
             } else if (customColorTarget === 'textFill') {
-              onUpdateShapeStyle({ textStyle: { colorRgb: hex ?? 'FFFFFF' } });
+              onUpdateShapeStyle({
+                textStyle: {
+                  colorRgb: hex ?? 'FFFFFF',
+                  ...(nextTrans !== undefined ? { transparency: nextTrans } : { transparency: undefined }),
+                },
+              });
             } else {
-              onUpdateShapeStyle({ textStyle: { outlineColorRgb: hex } });
+              onUpdateShapeStyle({
+                textStyle: {
+                  outlineColorRgb: hex,
+                  ...(nextTrans !== undefined ? { outlineTransparency: nextTrans } : { outlineTransparency: undefined }),
+                },
+              });
             }
             setCustomColorTarget(undefined);
           }}

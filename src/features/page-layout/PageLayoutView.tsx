@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type Ref } from 'react';
 import {
   computeSheetPagination,
   pageSetupLimits,
@@ -14,6 +14,7 @@ import { evaluateSheetConditionalFormats, type SheetConditionalFormatResult } fr
 import { evaluateSheetSparklines, type SheetSparklineResult } from '../../calculation/sparkline';
 import { columnName } from '../../grid/grid-geometry';
 import { includes, selectionAreas, type GridSelection } from '../../grid/grid-selection';
+import type { HorizontalScrollMetrics } from '../../grid/Worksheet';
 import { resolveMeasurementUnit } from './measurement-unit';
 import { PrintChartRasterizer } from './PrintChartRasterizer';
 import {
@@ -42,7 +43,13 @@ export interface HeaderFooterInsertRequest {
   readonly token: string;
 }
 
+export interface PageLayoutViewHandle {
+  scrollHorizontalTo(scrollLeft: number): void;
+  scrollHorizontalBy(deltaPx: number): void;
+}
+
 export interface PageLayoutViewProps {
+  readonly ref?: Ref<PageLayoutViewHandle>;
   readonly workbook: WorkbookDocument;
   readonly sheet: SheetDocument;
   readonly selection: GridSelection;
@@ -61,6 +68,7 @@ export interface PageLayoutViewProps {
   readonly onSelectCell: (coord: Coordinate) => void;
   readonly onContextMenuCell?: (x: number, y: number, coord: Coordinate) => void;
   readonly onFocusGrid: () => void;
+  readonly onHorizontalScrollChange?: (metrics: HorizontalScrollMetrics) => void;
 }
 
 type HeaderFooterSlotKey = 'oddHeader' | 'oddFooter' | 'evenHeader' | 'evenFooter' | 'firstHeader' | 'firstFooter';
@@ -237,6 +245,7 @@ function PageLayoutCanvas({ jobPage, renderContext, displayWidth, displayHeight 
 }
 
 export function PageLayoutView({
+  ref,
   workbook,
   sheet,
   selection,
@@ -255,12 +264,59 @@ export function PageLayoutView({
   onSelectCell,
   onContextMenuCell,
   onFocusGrid,
+  onHorizontalScrollChange,
 }: PageLayoutViewProps) {
   const [mediaImages, setMediaImages] = useState<ReadonlyMap<DocumentId, HTMLImageElement>>(() => new Map());
   const [drawingImages, setDrawingImages] = useState<ReadonlyMap<DocumentId, { readonly img: HTMLImageElement; readonly pad: number }>>(() => new Map());
   const [chartImages, setChartImages] = useState<ReadonlyMap<DocumentId, HTMLImageElement>>(() => new Map());
   const activeHfInputRef = useRef<HTMLInputElement | null>(null);
   const lastInsertIdRef = useRef<number>(0);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const lastHScrollMetricsRef = useRef<HorizontalScrollMetrics | null>(null);
+  const onHScrollChangeRef = useRef(onHorizontalScrollChange);
+  onHScrollChangeRef.current = onHorizontalScrollChange;
+
+  const emitHorizontalScrollMetrics = (node: HTMLElement) => {
+    const cb = onHScrollChangeRef.current;
+    if (!cb) return;
+    const scrollLeft = node.scrollLeft;
+    const clientWidth = node.clientWidth;
+    const scrollWidth = node.scrollWidth;
+    const maxScrollLeft = Math.max(0, scrollWidth - clientWidth);
+    const prev = lastHScrollMetricsRef.current;
+    if (
+      prev &&
+      prev.scrollLeft === scrollLeft &&
+      prev.maxScrollLeft === maxScrollLeft &&
+      prev.clientWidth === clientWidth &&
+      prev.scrollWidth === scrollWidth
+    ) {
+      return;
+    }
+    const next: HorizontalScrollMetrics = { scrollLeft, maxScrollLeft, clientWidth, scrollWidth };
+    lastHScrollMetricsRef.current = next;
+    cb(next);
+  };
+
+  useImperativeHandle(ref, () => ({
+    scrollHorizontalTo(scrollLeft: number) {
+      const node = scrollRef.current;
+      if (!node) return;
+      const maxNow = Math.max(0, node.scrollWidth - node.clientWidth);
+      const clamped = Math.max(0, Math.min(maxNow, scrollLeft));
+      node.scrollLeft = clamped;
+      emitHorizontalScrollMetrics(node);
+    },
+    scrollHorizontalBy(deltaPx: number) {
+      const node = scrollRef.current;
+      if (!node || deltaPx === 0) return;
+      const maxNow = Math.max(0, node.scrollWidth - node.clientWidth);
+      const clamped = Math.max(0, Math.min(maxNow, node.scrollLeft + deltaPx));
+      node.scrollLeft = clamped;
+      emitHorizontalScrollMetrics(node);
+    },
+  }));
 
   useEffect(() => {
     const targets = (workbook.drawings ?? []).filter(
@@ -783,11 +839,59 @@ export function PageLayoutView({
   const totalColsToRender = colPageCount + 1; // +1 ghost column
   const totalRowsToRender = rowPageCount + 1; // +1 ghost row
 
+  useLayoutEffect(() => {
+    const node = scrollRef.current;
+    if (!node) return;
+    emitHorizontalScrollMetrics(node);
+    const observer = new ResizeObserver(() => {
+      emitHorizontalScrollMetrics(node);
+    });
+    observer.observe(node);
+    if (gridRef.current) observer.observe(gridRef.current);
+
+    const onWheel = (event: globalThis.WheelEvent) => {
+      const dy = event.deltaMode === 1
+        ? event.deltaY * 48
+        : event.deltaMode === 2
+          ? event.deltaY * node.clientHeight
+          : event.deltaY;
+      const dx = event.deltaMode === 1
+        ? event.deltaX * 48
+        : event.deltaMode === 2
+          ? event.deltaX * node.clientWidth
+          : event.deltaX;
+      const effectiveDx = dx !== 0 ? dx : (event.shiftKey && dy !== 0 ? dy : 0);
+      if (effectiveDx === 0) return;
+      if (dx === 0 && event.shiftKey) {
+        event.preventDefault();
+      }
+      const maxNow = Math.max(0, node.scrollWidth - node.clientWidth);
+      const nextLeft = Math.max(0, Math.min(maxNow, node.scrollLeft + effectiveDx));
+      if (nextLeft !== node.scrollLeft) {
+        node.scrollLeft = nextLeft;
+        emitHorizontalScrollMetrics(node);
+      }
+    };
+    node.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      observer.disconnect();
+      node.removeEventListener('wheel', onWheel);
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const node = scrollRef.current;
+    if (!node) return;
+    emitHorizontalScrollMetrics(node);
+  }, [sheet.id, paperW, leftStripW, totalColsToRender]);
+
   return (
     <div
+      ref={scrollRef}
       className="page-layout-view"
       aria-label="Page Layout View"
       data-unit={unit}
+      onScroll={e => emitHorizontalScrollMetrics(e.currentTarget)}
       onMouseDown={e => {
         // Keep focus on inline header/footer inputs when editing them
         if ((e.target as HTMLElement).closest('.page-layout-hf-zone, .page-layout-hf-editor')) return;
@@ -802,6 +906,7 @@ export function PageLayoutView({
         onChartImages={setChartImages}
       />
       <div
+        ref={gridRef}
         className="page-layout-canvas-grid"
         style={{
           gridTemplateColumns: `${leftStripW}px ${Array.from({ length: totalColsToRender }, () => `${paperW}px`).join(' ')}`,

@@ -3,7 +3,8 @@ import { createPortal } from 'react-dom';
 import type { SparklineColorKey, SparklineColors, SparklineGroup, SparklineType } from '../../core/sparkline';
 import type { SparklineGroupPatch } from '../../application/sparkline-commands';
 import { PagerChevronIcon } from '../drawings/DrawingRibbonShared';
-import { ColorPalette, ColorPickerDialog, ribbonColors, standards } from '../formatting/ColorControl';
+import { ColorPickerDialog, RibbonColorPalette, WeightIcon } from '../formatting/ColorControl';
+import { CustomWeightDialog, RibbonWeightSubmenu } from '../formatting/RibbonWeightSubmenu';
 import { positionRibbonPopup, RibbonFlyout, type RibbonItem } from '../shell/RibbonFlyout';
 import { ColumnSparklineGlyph, LineSparklineGlyph, WinLossSparklineGlyph } from './InsertSparklinesRibbon';
 
@@ -138,6 +139,7 @@ function SparklineColorFlyout({
   const id = useId();
   const [open, setOpen] = useState(false);
   const [weightOpen, setWeightOpen] = useState(false);
+  const [customWeightOpen, setCustomWeightOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -239,30 +241,19 @@ function SparklineColorFlyout({
               }
             }}
           >
-            <button type="button" className="ribbon-palette-action" onClick={() => setSeriesColor(undefined)}>
-              Automatic
-            </button>
-            <fieldset className="ribbon-theme-colors">
-              <legend>Theme Colors</legend>
-              <ColorPalette colors={ribbonColors} value={currentSeries} onChange={setSeriesColor} />
-            </fieldset>
-            <fieldset>
-              <legend>Standard Colors</legend>
-              <ColorPalette colors={standards} value={currentSeries} onChange={setSeriesColor} />
-            </fieldset>
-            <button
-              type="button"
-              className="ribbon-palette-action"
-              onClick={() => { setOpen(false); setWeightOpen(false); setPickerOpen(true); }}
-            >
-              More Colors...
-            </button>
+            <RibbonColorPalette
+              value={currentSeries}
+              topAction={{ label: 'Automatic', onSelect: () => setSeriesColor(undefined) }}
+              onSelect={setSeriesColor}
+              moreColorsLabel="More Colors..."
+              onMoreColors={() => { setOpen(false); setWeightOpen(false); setPickerOpen(true); }}
+            />
             <div className="ribbon-flyout-divider">
               <button
                 ref={weightTrigger}
                 type="button"
                 role="menuitem"
-                className="ribbon-palette-action sparkline-submenu-row"
+                className="ribbon-palette-action sparkline-submenu-row has-icon"
                 aria-haspopup="menu"
                 aria-expanded={weightOpen}
                 disabled={group.type !== 'line'}
@@ -274,6 +265,7 @@ function SparklineColorFlyout({
                   }
                 }}
               >
+                <span className="ribbon-palette-action-icon" aria-hidden="true"><WeightIcon /></span>
                 <span>Weight</span>
                 <span className="ribbon-submenu-chevron" aria-hidden="true" />
               </button>
@@ -284,7 +276,7 @@ function SparklineColorFlyout({
               ref={weightPanel}
               role="menu"
               aria-label="Weight"
-              className="ribbon-flyout"
+              className="ribbon-flyout chart-outline-submenu"
               onKeyDown={event => {
                 if (event.key === 'Escape' || event.key === 'ArrowLeft') {
                   event.preventDefault();
@@ -299,24 +291,34 @@ function SparklineColorFlyout({
                 }
               }}
             >
-              {sparklineWeightPresets.map(w => (
-                <button
-                  key={w}
-                  type="button"
-                  role="menuitemcheckbox"
-                  aria-checked={Math.abs(currentWeight - w) < 0.01}
-                  onClick={() => setWeight(w)}
-                >
-                  <span className="ribbon-flyout-glyph" aria-hidden="true">
-                    {Math.abs(currentWeight - w) < 0.01 && <span className="ribbon-flyout-check">✓</span>}
-                  </span>
-                  <span className="ribbon-flyout-label">{w} pt</span>
-                </button>
-              ))}
+              <RibbonWeightSubmenu
+                currentWeight={currentWeight}
+                onSelectWeight={setWeight}
+                footerLabel="Custom Weight…"
+                onFooterAction={() => {
+                  setOpen(false);
+                  setWeightOpen(false);
+                  setCustomWeightOpen(true);
+                }}
+              />
             </div>
           )}
         </>,
         document.body,
+      )}
+      {customWeightOpen && (
+        <CustomWeightDialog
+          title="Sparkline Weight"
+          initialWeight={currentWeight}
+          onSubmit={pt => {
+            setCustomWeightOpen(false);
+            setWeight(pt);
+          }}
+          onCancel={() => {
+            setCustomWeightOpen(false);
+            trigger.current?.focus();
+          }}
+        />
       )}
       {pickerOpen && (
         <ColorPickerDialog
@@ -486,41 +488,18 @@ function MarkerColorFlyout({
                 }
               }}
             >
-              <button
-                type="button"
-                className="ribbon-palette-action"
-                onClick={() => setMarkerColor(activeKey.key, undefined)}
-              >
-                Automatic
-              </button>
-              <fieldset className="ribbon-theme-colors">
-                <legend>Theme Colors</legend>
-                <ColorPalette
-                  colors={ribbonColors}
-                  value={group.colors?.[activeKey.key]}
-                  onChange={color => setMarkerColor(activeKey.key, color)}
-                />
-              </fieldset>
-              <fieldset>
-                <legend>Standard Colors</legend>
-                <ColorPalette
-                  colors={standards}
-                  value={group.colors?.[activeKey.key]}
-                  onChange={color => setMarkerColor(activeKey.key, color)}
-                />
-              </fieldset>
-              <button
-                type="button"
-                className="ribbon-palette-action"
-                onClick={() => {
+              <RibbonColorPalette
+                value={group.colors?.[activeKey.key]}
+                topAction={{ label: 'Automatic', onSelect: () => setMarkerColor(activeKey.key, undefined) }}
+                onSelect={color => setMarkerColor(activeKey.key, color)}
+                moreColorsLabel="More Colors..."
+                onMoreColors={() => {
                   const target = { key: activeKey.key, label: activeKey.label };
                   setOpen(false);
                   setActiveKey(undefined);
                   setPickerTarget(target);
                 }}
-              >
-                More Colors...
-              </button>
+              />
             </div>
           )}
         </>,

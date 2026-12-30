@@ -85,6 +85,7 @@ export interface DrawingBorderStyle {
   readonly width?: number;
   readonly dash?: DrawingLineDash;
   readonly sketch?: DrawingLineSketch;
+  readonly transparency?: number;
 }
 
 export interface PictureAdjustments {
@@ -148,6 +149,7 @@ export interface DrawingFillStyle {
   readonly gradientVariant?: string;
   readonly textureId?: string;
   readonly mediaId?: DocumentId;
+  readonly transparency?: number;
 }
 
 export type DrawingTextHorizontalAlign = 'left' | 'center' | 'right';
@@ -168,7 +170,9 @@ export interface DrawingTextStyle {
   readonly underline?: boolean;
   readonly colorRgb?: string;
   readonly colorTheme?: ThemeColorRef;
+  readonly transparency?: number;
   readonly outlineColorRgb?: string;
+  readonly outlineTransparency?: number;
   readonly shadow?: 'none' | 'drop' | 'glow';
   readonly glowColorRgb?: string;
   readonly shadowPreset?: string;

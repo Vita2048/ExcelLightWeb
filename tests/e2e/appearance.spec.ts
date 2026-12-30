@@ -44,6 +44,7 @@ const fillAt = (page: Page, column: number, row: number, x = 10, y = 8) =>
   }, { column, row, x, y });
 
 async function color(dialog: Locator, hex: string) {
+  await dialog.getByRole('tab', { name: 'Custom' }).click();
   const input = dialog.getByRole('textbox', { name: 'Custom color hex' });
   await input.fill(hex);
   await dialog.getByRole('button', { name: 'Apply custom color' }).click();
@@ -114,6 +115,7 @@ test('commits font, number and pattern changes together and keeps nested color a
   await expect(dialog.getByRole('checkbox', { name: 'Superscript' })).not.toBeChecked();
   await dialog.getByRole('button', { name: 'Font Color' }).click();
   const fontColor = page.getByRole('dialog', { name: 'Font Color', exact: true });
+  await fontColor.getByRole('tab', { name: 'Custom' }).click();
   await fontColor.getByRole('textbox', { name: 'Custom color hex' }).fill('#GG1234');
   await expect(fontColor.getByRole('button', { name: 'Apply custom color' })).toBeDisabled();
   await page.keyboard.press('Escape');

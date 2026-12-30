@@ -296,6 +296,7 @@ export interface SheetDocument {
   readonly protectedRanges?: readonly ProtectedRange[];
   readonly defaultRowHeight?: number;
   readonly defaultColumnWidth?: number;
+  readonly tabColor?: string;
   readonly hidden?: boolean;
 }
 export interface WorkbookDocument {

@@ -1,4 +1,5 @@
 import { memo, useMemo, useState, type MouseEvent } from 'react';
+import { applyColorTransparency } from '../formatting/ColorControl';
 import { chartCategoryOf, type ChartDataLabelsConfig, type ChartDocument } from '../../core/chart';
 import type { WorkbookTheme } from '../../core/theme';
 import type { ResolvedChartData } from '../../charts/chart-data';
@@ -83,16 +84,18 @@ export const ChartCanvas = memo(function ChartCanvas({
 
   const preset = getChartStylePreset(chart.styleId);
   const bgFillRaw = chart.chartAreaStyle?.fillRgb ?? (printLight ? '#ffffff' : preset.chartAreaBg);
-  const bgFill = bgFillRaw === 'none' ? 'transparent' : bgFillRaw;
+  const bgFill = bgFillRaw === 'none' ? 'transparent' : applyColorTransparency(bgFillRaw, chart.chartAreaStyle?.fillTransparency);
   const borderRaw = chart.chartAreaStyle?.borderRgb ?? (printLight ? '#d9d9d9' : preset.chartAreaBorder);
-  const borderColor = borderRaw === 'none' ? 'transparent' : borderRaw;
+  const borderColor = borderRaw === 'none' ? 'transparent' : applyColorTransparency(borderRaw, chart.chartAreaStyle?.borderTransparency);
   const borderWidth = chart.chartAreaStyle?.borderWidth ?? 1;
   const borderDash = dashArrayFor(chart.chartAreaStyle?.borderDash, borderWidth);
 
   const plotBgRaw = chart.plotAreaStyle?.fillRgb ?? preset.plotAreaBg;
-  const plotBg = plotBgRaw === 'none' ? 'transparent' : plotBgRaw;
+  const plotBg = plotBgRaw === 'none' ? 'transparent' : applyColorTransparency(plotBgRaw, chart.plotAreaStyle?.fillTransparency);
   const plotBorderRaw = chart.plotAreaStyle?.borderRgb ?? preset.plotAreaBorder;
-  const plotBorder = plotBorderRaw && plotBorderRaw !== 'none' ? plotBorderRaw : 'transparent';
+  const plotBorder = plotBorderRaw && plotBorderRaw !== 'none'
+    ? applyColorTransparency(plotBorderRaw, chart.plotAreaStyle?.borderTransparency)
+    : 'transparent';
   const plotBorderWidth = chart.plotAreaStyle?.borderWidth ?? 1;
   const plotBorderDash = dashArrayFor(chart.plotAreaStyle?.borderDash, plotBorderWidth);
 
@@ -304,7 +307,12 @@ export const ChartCanvas = memo(function ChartCanvas({
           const srcSer = srcSeriesAtIndex(bar.seriesIndex);
           const isSerSel = ser && elementMatches(selectedElement, { kind: 'series', seriesId: ser.id });
           const dlCfg = labelConfigFor(bar.seriesIndex);
-          const barStroke = isSerSel ? '#ffffff' : (srcSer?.borderRgb ?? bar.stroke ?? (preset.outlineBars ? '#d8dee9' : undefined));
+          const barFill = applyColorTransparency(bar.fill, srcSer?.fillTransparency);
+          const barStroke = isSerSel
+            ? '#ffffff'
+            : (srcSer?.borderRgb
+              ? applyColorTransparency(srcSer.borderRgb, srcSer.borderTransparency)
+              : (bar.stroke ?? (preset.outlineBars ? '#d8dee9' : undefined)));
           const barStrokeW = isSerSel ? 1.5 : (srcSer?.borderRgb ? (srcSer.lineWidth ?? 1.5) : undefined);
           const barStrokeDash = dashArrayFor(srcSer?.lineDash, barStrokeW ?? 1);
           const dlY = dlCfg?.position === 'insideEnd'
@@ -330,7 +338,7 @@ export const ChartCanvas = memo(function ChartCanvas({
                 y={bar.y}
                 width={bar.width}
                 height={bar.height}
-                fill={bar.fill}
+                fill={barFill}
                 stroke={barStroke}
                 strokeWidth={barStrokeW}
                 strokeDasharray={barStrokeDash}
@@ -498,7 +506,9 @@ export const ChartCanvas = memo(function ChartCanvas({
                 <path
                   d={series.path}
                   fill="none"
-                  stroke={srcSer?.borderRgb ?? series.color}
+                  stroke={srcSer?.borderRgb
+                    ? applyColorTransparency(srcSer.borderRgb, srcSer.borderTransparency)
+                    : applyColorTransparency(series.color, srcSer?.fillTransparency)}
                   strokeWidth={srcSer?.lineWidth ?? series.width}
                   strokeDasharray={lineDash}
                   strokeLinejoin="round"

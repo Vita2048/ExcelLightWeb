@@ -246,8 +246,19 @@ test('contextual Sparkline tab remembers per-group tab state, edits type/show/st
   await expect(colorMenu).toBeVisible();
   await colorMenu.getByRole('menuitem', { name: 'Weight', exact: true }).click();
   const weightMenu = page.getByRole('menu', { name: 'Weight', exact: true });
-  await weightMenu.getByRole('menuitemcheckbox', { name: '2.25 pt', exact: true }).click();
+  await expect(weightMenu.getByRole('menuitemradio').first().locator('svg')).toBeVisible();
+  await weightMenu.getByRole('menuitemradio', { name: '2¼ pt', exact: true }).click();
   await expect(colorMenu).toBeHidden();
+
+  // Custom Weight... dialog sets a custom sparkline weight
+  await panel.getByRole('button', { name: 'Sparkline Color', exact: true }).click();
+  await colorMenu.getByRole('menuitem', { name: 'Weight', exact: true }).click();
+  await weightMenu.getByRole('menuitem', { name: 'Custom Weight…', exact: true }).click();
+  const customWeightDialog = page.getByRole('dialog', { name: 'Sparkline Weight' });
+  await expect(customWeightDialog).toBeVisible();
+  await customWeightDialog.getByRole('spinbutton').fill('2.5');
+  await customWeightDialog.getByRole('button', { name: 'OK' }).click();
+  await expect(customWeightDialog).toBeHidden();
 
   // Marker Color flyout -> High Point -> swatch
   await panel.getByRole('button', { name: 'Marker Color', exact: true }).click();

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { EditRange, PasteSpecialOptions } from '../application/editing-commands';
 import { applyNumberFormat, type NumberFormatChange } from '../application/number-format-command';
@@ -32,7 +32,8 @@ import {
 import { FormatCellsDialog, type FormatTab } from '../features/formatting/FormatCellsDialog';
 import { activeFormatBrush, captureFormatBrush, formatStyles, paintStyles, type FormatBrush } from '../application/style-commands';
 import { stepFontSizeValue, underlinePatch, updateAppearance, type AppearancePatch } from '../core/formats/appearance';
-import { changeDimensions, changeSheet, editAxis } from '../application/structure-commands';
+import { changeDimensions, changeSheet, editAxis, setDefaultColumnWidth, setSheetTabColor, unhideSheets } from '../application/structure-commands';
+import { ColorPickerDialog } from '../features/formatting/ColorControl';
 import type { FilterComparisonOp, FilterCondition } from '../core/workbook';
 import {
   clearSortState, columnColors, columnValues, currentRegion, extractCustomListFromRange, filterRange, filteredRows, flashFill, headerLabel,
@@ -62,6 +63,7 @@ import {
   PageLayoutView,
   type HeaderFooterEditState,
   type HeaderFooterInsertRequest,
+  type PageLayoutViewHandle,
 } from '../features/page-layout/PageLayoutView';
 import type { HeaderFooterRibbonProps } from '../features/page-layout/HeaderFooterRibbon';
 import type { PageLayoutRibbonProps, PageSetupDialogTab } from '../features/page-layout/PageLayoutRibbon';
@@ -414,6 +416,17 @@ import { restoreEditorSelectionOffsets } from '../features/shared/contenteditabl
 import { cellRunStyleKeys } from '../core/rich-text';
 import { PasteTextDialog } from '../features/editing/PasteTextDialog';
 import { PasteSpecialDialog } from '../features/editing/PasteSpecialDialog';
+import { FillSeriesDialog } from '../features/editing/FillSeriesDialog';
+import {
+  autoFillRange,
+  fillJustify,
+  fillSeries,
+  inferSeriesDefaults,
+  previewAutoFillLastValue,
+  type AutoFillDirection,
+  type FillSeriesOptions,
+} from '../application/fill-commands';
+import { inferFormulaNumberFormat } from '../core/formats/formula-auto-format';
 import { setNumberSeparatorOverride, type NumberSeparators } from '../core/formats/cell-format';
 import { localeArgumentSeparator } from '../features/formulas/formula-presentation';
 import { InsertFunctionDialog } from '../features/formulas/InsertFunctionDialog';
@@ -462,7 +475,7 @@ interface StructureTarget {
   readonly header?: number;
 }
 const sheetMenuActions: readonly StructureAction[] = ['insert-sheet', 'delete-sheet', 'rename-sheet', 'place-sheet', 'hide-sheet', 'unhide-sheet'];
-const dialogActions: ReadonlySet<StructureAction> = new Set(['insert-cells', 'delete-cells', 'delete-sheet', 'place-sheet', 'unhide-sheet', 'size-row', 'size-column']);
+const dialogActions: ReadonlySet<StructureAction> = new Set(['insert-cells', 'delete-cells', 'delete-sheet', 'place-sheet', 'unhide-sheet', 'size-row', 'size-column', 'default-width']);
 
 interface ActiveFileContext {
   readonly name: string;
@@ -745,18 +758,45 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const worksheet = useRef<WorksheetHandle>(null);
   const root = useRef<HTMLDivElement>(null);
   const requestedFocus = useRef(false);
+  const pageLayoutRef = useRef<PageLayoutViewHandle>(null);
+  const isPageLayoutRef = useRef(view.workbookView === 'pageLayout');
+  isPageLayoutRef.current = view.workbookView === 'pageLayout';
   const hScrollbarRef = useRef<HorizontalScrollbarHandle | null>(null);
-  const latestHScrollMetricsRef = useRef<HorizontalScrollMetrics | null>(null);
+  const worksheetHScrollMetricsRef = useRef<HorizontalScrollMetrics | null>(null);
+  const pageLayoutHScrollMetricsRef = useRef<HorizontalScrollMetrics | null>(null);
   const handleHorizontalScrollChange = useCallback((metrics: HorizontalScrollMetrics) => {
-    latestHScrollMetricsRef.current = metrics;
-    hScrollbarRef.current?.updateMetrics(metrics);
+    worksheetHScrollMetricsRef.current = metrics;
+    if (!isPageLayoutRef.current) {
+      hScrollbarRef.current?.updateMetrics(metrics);
+    }
+  }, []);
+  const handlePageLayoutHorizontalScrollChange = useCallback((metrics: HorizontalScrollMetrics) => {
+    pageLayoutHScrollMetricsRef.current = metrics;
+    if (isPageLayoutRef.current) {
+      hScrollbarRef.current?.updateMetrics(metrics);
+    }
   }, []);
   const attachHScrollbarRef = useCallback((instance: HorizontalScrollbarHandle | null) => {
     hScrollbarRef.current = instance;
-    if (instance && latestHScrollMetricsRef.current) {
-      instance.updateMetrics(latestHScrollMetricsRef.current);
+    const activeMetrics = isPageLayoutRef.current
+      ? pageLayoutHScrollMetricsRef.current
+      : worksheetHScrollMetricsRef.current;
+    if (instance && activeMetrics) {
+      instance.updateMetrics(activeMetrics);
     }
   }, []);
+  useLayoutEffect(() => {
+    if (view.workbookView === 'pageLayout') {
+      if (pageLayoutHScrollMetricsRef.current) {
+        hScrollbarRef.current?.updateMetrics(pageLayoutHScrollMetricsRef.current);
+      }
+    } else {
+      pageLayoutHScrollMetricsRef.current = null;
+      if (worksheetHScrollMetricsRef.current) {
+        hScrollbarRef.current?.updateMetrics(worksheetHScrollMetricsRef.current);
+      }
+    }
+  }, [view.workbookView]);
   const [tabPaneRatio, setTabPaneRatio] = useState<number | null>(null);
   const [sheetTabsOverflow, setSheetTabsOverflow] = useState(false);
   const [splitterMenu, setSplitterMenu] = useState<{ readonly x: number; readonly y: number } | null>(null);
@@ -786,6 +826,13 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const [menu, setMenu] = useState<{ x: number; y: number; target: StructureTarget; actions: readonly StructureAction[] }>();
   const [pasteSpecialDialog, setPasteSpecialDialog] = useState<{ readonly ranges: readonly EditRange[] }>();
   const [pasteSpecialError, setPasteSpecialError] = useState('');
+  const [tabColorPickerSheetId, setTabColorPickerSheetId] = useState<DocumentId>();
+  const [fillSeriesDialog, setFillSeriesDialog] = useState<{
+    readonly range: EditRange;
+    readonly initial: FillSeriesOptions;
+    readonly dateFormat?: string;
+  }>();
+  const [fillSeriesError, setFillSeriesError] = useState('');
   const [mergeConfirmation, setMergeConfirmation] = useState<{ confirm: () => void }>();
   const [formatDraft, setFormatDraft] = useState<{
     basis: WorkbookSnapshot; ranges: readonly EditRange[]; cell: CellReference; tab: FormatTab;
@@ -5660,6 +5707,135 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     } catch (error) { editing.reject(error); }
   }
 
+  function openFillSeriesDialog() {
+    if (!python.barrier() || !editing.commit()) return;
+    let selectedRange: EditRange;
+    try {
+      const chosen = ranges();
+      requireDocument(chosen.length === 1, 'Select a single rectangular range to fill a series.');
+      selectedRange = chosen[0]!;
+    } catch (error) { editing.reject(error); return; }
+    const initial = inferSeriesDefaults(sheet, selectedRange, session.active, locale);
+    const first = findCell(sheet, { row: selectedRange.row, column: selectedRange.column });
+    const firstStyle = resolvedCellStyle(sheet, { row: selectedRange.row, column: selectedRange.column }, first);
+    const resolvedDateFormat = firstStyle?.numberFormat
+      ?? (first?.content.kind === 'formula'
+        ? inferFormulaNumberFormat(session.active, sheet.id, first.content.source, locale)
+        : undefined);
+    setFillSeriesError('');
+    setFillSeriesDialog({
+      range: selectedRange,
+      initial,
+      ...(resolvedDateFormat !== undefined && { dateFormat: resolvedDateFormat }),
+    });
+  }
+
+  function submitFillSeries(options: FillSeriesOptions) {
+    if (!fillSeriesDialog) return;
+    try {
+      const basis = session.capture();
+      const command = fillSeries(basis, fillSeriesDialog.range, options, makeId, preferences.customSortLists ?? [], locale);
+      const outcome = session.execute(command);
+      if (outcome.changed) {
+        editing.selectionChanged();
+        editing.clearCut();
+        workbookChanged(true);
+      }
+      setFillSeriesDialog(undefined);
+      setFillSeriesError('');
+      scheduleFocusGrid();
+    } catch (error) {
+      setFillSeriesError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  function runFillJustify() {
+    if (!python.barrier() || !editing.commit()) return;
+    let selectedRange: EditRange;
+    try {
+      const chosen = ranges();
+      requireDocument(chosen.length === 1, 'Select a single rectangular range to justify text.');
+      selectedRange = chosen[0]!;
+    } catch (error) { editing.reject(error); return; }
+    try {
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      const measureText = ctx
+        ? (text: string, fontFamily: string, fontSize: number, bold: boolean) => {
+            ctx.font = `${bold ? '700 ' : ''}${fontSize * 4 / 3}px "${fontFamily.replace(/["\\]/gu, '\\$&')}", "Segoe UI", sans-serif`;
+            return ctx.measureText(text).width;
+          }
+        : undefined;
+      const basis = session.capture();
+      const result = fillJustify(basis, selectedRange, measureText ? { measureText } : undefined);
+      const outcome = session.execute(result.command);
+      if (outcome.changed) {
+        editing.selectionChanged();
+        editing.clearCut();
+        workbookChanged(true);
+      }
+      editing.report(
+        result.lineCount === 0
+          ? 'No text to justify in the selected range.'
+          : `Justified text across ${result.lineCount} ${result.lineCount === 1 ? 'row' : 'rows'}.`,
+      );
+      scheduleFocusGrid();
+    } catch (error) { editing.reject(error); }
+  }
+
+  function areaToEditRange(area: Area): EditRange {
+    return {
+      sheetId: sheet.id,
+      row: area.top,
+      column: area.left,
+      rows: area.bottom - area.top + 1,
+      columns: area.right - area.left + 1,
+    };
+  }
+
+  function handleFillHandleDrag(source: Area, target: Area, direction: AutoFillDirection, ctrlKey: boolean) {
+    if (!python.barrier() || !editing.commit()) return;
+    try {
+      const basis = session.capture();
+      const command = autoFillRange(
+        basis,
+        {
+          source: areaToEditRange(source),
+          target: areaToEditRange(target),
+          direction,
+          ctrlKey,
+          customLists: preferences.customSortLists ?? [],
+          locale,
+        },
+        makeId,
+      );
+      const outcome = session.execute(command);
+      setSelection({
+        anchor: { row: target.top, column: target.left },
+        end: { row: target.bottom, column: target.right },
+        kind: 'cells',
+        additional: [],
+      });
+      if (outcome.changed) {
+        editing.selectionChanged();
+        editing.clearCut();
+        workbookChanged(true);
+      }
+      scheduleFocusGrid();
+    } catch (error) { editing.reject(error); }
+  }
+
+  function handlePreviewFillHandle(source: Area, target: Area, direction: AutoFillDirection, ctrlKey: boolean): string | undefined {
+    return previewAutoFillLastValue(sheet, {
+      source: areaToEditRange(source),
+      target: areaToEditRange(target),
+      direction,
+      ctrlKey,
+      customLists: preferences.customSortLists ?? [],
+      locale,
+    });
+  }
+
   function runFlashFill() {
     if (!editing.commit()) return;
     let selectedRange: EditRange;
@@ -6731,13 +6907,22 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
 
   function performStructure(action: StructureAction, target: StructureTarget, captured: WorkbookSnapshot, input?: StructureInput) {
     const basis = currentAuthoredBasis(captured);
+    if (action === 'default-width') {
+      applyStructure(basis, setDefaultColumnWidth(basis, target.id, input!.size));
+      return;
+    }
     if (action.endsWith('-sheet')) {
+      if (action === 'unhide-sheet') {
+        const ids = input?.selectedIds?.length ? input.selectedIds : (input?.before ? [input.before] : []);
+        const next = unhideSheets(basis, ids);
+        applyStructure(basis, next.command, next.active);
+        return;
+      }
       const change = action === 'insert-sheet' ? { kind: 'add', after: false, ...(preferences.defaultSheetView ? { viewMode: preferences.defaultSheetView } : {}) } as const :
         action === 'delete-sheet' ? { kind: 'delete' } as const :
         action === 'hide-sheet' ? { kind: 'hide' } as const :
-        action === 'unhide-sheet' ? { kind: 'unhide' } as const :
         { kind: 'place', before: input!.before, copy: input!.copy } as const;
-      const next = changeSheet(basis, action === 'unhide-sheet' ? input!.before : target.id, change, makeId);
+      const next = changeSheet(basis, target.id, change, makeId);
       applyStructure(basis, next.command, next.active);
       return;
     }
@@ -7746,6 +7931,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onToggleFilter: toggleFilter,
     onClearFilter: clearFilter,
     onReapplyFilter: reapplyFilter,
+    onFillSeries: () => openFillSeriesDialog(),
+    onFillJustify: () => runFillJustify(),
     onFlashFill: () => runFlashFill(),
     onRemoveDuplicates: () => requestRemoveDuplicates(),
     onTextToColumns: () => requestTextToColumns(),
@@ -7838,6 +8025,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onToggleFilter: toggleFilter,
     onClearFilter: clearFilter,
     onReapplyFilter: reapplyFilter,
+    onFillSeries: () => openFillSeriesDialog(),
+    onFillJustify: () => runFillJustify(),
     onFlashFill: () => runFlashFill(),
     onRemoveDuplicates: () => requestRemoveDuplicates(),
     onTextToColumns: () => requestTextToColumns(),
@@ -7902,6 +8091,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onToggleFilter: () => ribbonLatest.current.onToggleFilter(),
     onClearFilter: () => ribbonLatest.current.onClearFilter(),
     onReapplyFilter: () => ribbonLatest.current.onReapplyFilter(),
+    onFillSeries: () => ribbonLatest.current.onFillSeries(),
+    onFillJustify: () => ribbonLatest.current.onFillJustify(),
     onFlashFill: () => ribbonLatest.current.onFlashFill(),
     onRemoveDuplicates: () => ribbonLatest.current.onRemoveDuplicates(),
     onTextToColumns: () => ribbonLatest.current.onTextToColumns(),
@@ -8943,6 +9134,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onRegroupDrawings: () => shapeLatest.current.onRegroupDrawings(),
     onUngroupDrawings: () => shapeLatest.current.onUngroupDrawings(),
     onOpenAltText: () => shapeLatest.current.onOpenAltText(),
+    onOpenFormatPane: (category: 'fillLine', section?: 'line') => handleOpenFormatShapePane(category, section),
   }), []);
   const primaryInkForRibbon = selectedInkStrokes.at(-1);
   const primaryInkBounds = useMemo(
@@ -9294,6 +9486,22 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         onStepFontSize={ribbonHandlers.onStepFontSize} onAppearanceError={ribbonHandlers.onAppearanceError} onFormatDialog={ribbonHandlers.onFormatDialog}
         painter={painterMode} onPainter={ribbonHandlers.onPainter} view={view} onView={ribbonHandlers.onView}
         onEdit={ribbonHandlers.onEdit} hasRichClipboard={editing.clipboardRange !== null || editing.hasExternalHtmlClipboard} isExternalClipboard={editing.clipboardRange === null && editing.hasExternalHtmlClipboard} canPaste={editing.canPaste} onPasteSpecial={ribbonHandlers.onPasteSpecial} onStructure={ribbonHandlers.onStructure}
+        selectionLocked={(resolvedCellStyle(sheet, selection.anchor)?.locked) !== false}
+        onToggleLockCell={() => {
+          const currentlyLocked = resolvedCellStyle(sheet, selection.anchor)?.locked !== false;
+          runAppearance({ locked: !currentlyLocked }, true);
+        }}
+        {...(sheet.tabColor !== undefined && { activeTabColor: sheet.tabColor })}
+        onTabColor={color => {
+          if (!python.barrier() || !editing.commit()) return;
+          try {
+            const basis = session.capture();
+            applyStructure(basis, setSheetTabColor(basis, sheet.id, color));
+          } catch (error) { editing.reject(error); }
+          scheduleFocusGrid();
+        }}
+        onOpenTabColorPicker={() => setTabColorPickerSheetId(sheet.id)}
+        hasHiddenSheets={hiddenSheetCount > 0}
         calculationMode={calculation.mode} onCalculationMode={ribbonHandlers.onCalculationMode} pythonOpen={pythonOpen}
         onPython={ribbonHandlers.onPython} onCalculate={ribbonHandlers.onCalculate}
         recentFunctions={recentFunctions} onInsertFunction={ribbonHandlers.onInsertFunction}
@@ -9516,6 +9724,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         onCreateFromSelectionClick={ribbonHandlers.onCreateFromSelectionClick}
         filter={filterCommands} onSort={ribbonHandlers.onSort} onToggleFilter={ribbonHandlers.onToggleFilter}
         onClearFilter={ribbonHandlers.onClearFilter} onReapplyFilter={ribbonHandlers.onReapplyFilter}
+        onFillSeries={ribbonHandlers.onFillSeries}
+        onFillJustify={ribbonHandlers.onFillJustify}
         onFlashFill={ribbonHandlers.onFlashFill}
         onRemoveDuplicates={ribbonHandlers.onRemoveDuplicates}
         onTextToColumns={ribbonHandlers.onTextToColumns}
@@ -9578,6 +9788,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             }
           }} sheet={sheet} selection={selection} onSelection={setSelection} onAdjacentSheet={chooseAdjacent}
             onHorizontalScrollChange={handleHorizontalScrollChange}
+            onFillHandleDrag={handleFillHandleDrag}
+            previewFillHandle={handlePreviewFillHandle}
             workbookView={view.workbookView}
             workbookTheme={session.active.theme}
             customTableStyles={session.active.customTableStyles}
@@ -9846,6 +10058,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           />
           {view.workbookView === 'pageLayout' && (
             <PageLayoutView
+              ref={pageLayoutRef}
               workbook={session.active}
               sheet={sheet}
               selection={selection}
@@ -9867,6 +10080,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
                 } catch (error) { editing.reject(error); }
               }}
               onFocusGrid={scheduleFocusGrid}
+              onHorizontalScrollChange={handlePageLayoutHorizontalScrollChange}
             />
           )}
           </div>
@@ -10082,6 +10296,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
                     }
                   }} />
                 : <button type="button" key={item.id} data-sheet-tab={item.id}
+                  data-tab-color={item.tabColor}
+                  style={item.tabColor ? ({ '--tab-color': '#' + item.tabColor } as React.CSSProperties) : undefined}
                   aria-current={item.id === sheet.id ? 'true' : undefined}
                   data-dragging={sheetDrag?.draggingId === item.id ? 'true' : undefined}
                   data-drop-before={showIndicator && sheetDrag.dropIndex === index ? 'true' : undefined}
@@ -10241,9 +10457,11 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           >⋮</div>
           <HorizontalScrollbar
             ref={attachHScrollbarRef}
-            onScrollTo={x => worksheet.current?.scrollHorizontalTo(x)}
-            onScrollBy={dx => worksheet.current?.scrollHorizontalBy(dx)}
-            onDragChange={dragging => worksheet.current?.setHorizontalScrollDragging(dragging)}
+            onScrollTo={x => (isPageLayoutRef.current ? pageLayoutRef.current?.scrollHorizontalTo(x) : worksheet.current?.scrollHorizontalTo(x))}
+            onScrollBy={dx => (isPageLayoutRef.current ? pageLayoutRef.current?.scrollHorizontalBy(dx) : worksheet.current?.scrollHorizontalBy(dx))}
+            onDragChange={dragging => {
+              if (!isPageLayoutRef.current) worksheet.current?.setHorizontalScrollDragging(dragging);
+            }}
           />
           {splitterMenu && createPortal(
             <div
@@ -10482,6 +10700,41 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           <button type="button" className="file-primary" onClick={() => window.location.reload()}>Reload workbook</button>
         </section>
       </div>}
+      {fillSeriesDialog && <FillSeriesDialog
+        initial={fillSeriesDialog.initial}
+        {...(fillSeriesDialog.dateFormat !== undefined && { dateFormat: fillSeriesDialog.dateFormat })}
+        locale={locale}
+        error={fillSeriesError}
+        onSubmit={submitFillSeries}
+        onCancel={() => {
+          setFillSeriesDialog(undefined);
+          setFillSeriesError('');
+          scheduleFocusGrid();
+        }}
+      />}
+      {tabColorPickerSheetId && (() => {
+        const targetSheet = snapshot.document.sheets.find(s => s.id === tabColorPickerSheetId);
+        return (
+          <ColorPickerDialog
+            label="Tab Color"
+            value={targetSheet?.tabColor}
+            automatic={false}
+            ribbon={true}
+            recentColors={[]}
+            customOnly={false}
+            onClose={() => { setTabColorPickerSheetId(undefined); scheduleFocusGrid(); }}
+            onChange={color => {
+              setTabColorPickerSheetId(undefined);
+              if (!python.barrier() || !editing.commit()) return;
+              try {
+                const basis = session.capture();
+                applyStructure(basis, setSheetTabColor(basis, tabColorPickerSheetId, color));
+              } catch (error) { editing.reject(error); }
+              scheduleFocusGrid();
+            }}
+          />
+        );
+      })()}
       {pasteSpecialDialog && <PasteSpecialDialog
         hasRichClipboard={editing.clipboardRange !== null || editing.hasExternalHtmlClipboard}
         isExternalClipboard={editing.clipboardRange === null && editing.hasExternalHtmlClipboard}
@@ -10651,6 +10904,20 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             },
           ];
         })()}
+        tabColorSubmenu={menu.actions.includes('rename-sheet') ? (() => {
+          const targetSheet = snapshot.document.sheets.find(s => s.id === menu.target.id);
+          return {
+            current: targetSheet?.tabColor,
+            onSelect: color => {
+              if (!python.barrier() || !editing.commit()) return;
+              try {
+                const basis = session.capture();
+                applyStructure(basis, setSheetTabColor(basis, menu.target.id, color));
+              } catch (error) { editing.reject(error); }
+            },
+            onMoreColors: () => setTabColorPickerSheetId(menu.target.id),
+          };
+        })() : undefined}
         pageBreakActions={(() => {
           if (view.workbookView !== 'pageBreakPreview') return undefined;
           if (menu.target.id !== sheet.id || !menu.target.ranges.length) return undefined;
@@ -11066,6 +11333,10 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       {structure && <StructureDialog action={structure.action} sheets={structure.basis.document.sheets}
         target={structure.basis.document.sheets.find(item => item.id === structure.target.id)!}
         initialSize={(() => {
+          if (structure.action === 'default-width') {
+            const item = structure.basis.document.sheets.find(item => item.id === structure.target.id)!;
+            return item.defaultColumnWidth ?? 96;
+          }
           const axis = structure.action === 'size-row' ? 'row' : 'column';
           const item = structure.basis.document.sheets.find(item => item.id === structure.target.id)!;
           const index = structure.target.header ?? structure.target.ranges[0]?.[axis];

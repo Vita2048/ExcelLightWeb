@@ -114,7 +114,6 @@ export function HorizontalScrollbar({ ref, onScrollTo, onScrollBy, onDragChange 
         className="h-scrollbar-btn"
         aria-label="Scroll left"
         tabIndex={-1}
-        disabled
         onMouseDown={event => {
           event.preventDefault();
           if (metricsRef.current.scrollLeft > 0) startHold(-96);

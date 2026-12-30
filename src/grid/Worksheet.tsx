@@ -16,6 +16,7 @@ import type { ConditionalFormatRule } from '../core/conditional-format';
 import { findDataValidationAt } from '../core/data-validation';
 import type { BorderMode, BorderSegment } from '../core/formats/borders';
 import type { CommentGeometry } from '../application/comment-commands';
+import type { AutoFillDirection } from '../application/fill-commands';
 import { findHyperlinkAt, type CellHyperlink } from '../core/hyperlink';
 import { canSelectCell, findNextSelectableCell, hasSheetPermission, isCellFormulaHidden, isSheetProtected } from '../core/protection';
 import { mergeAt } from '../application/border-commands';
@@ -370,6 +371,8 @@ interface WorksheetProps {
   readonly onToggleOutlineGroup?: (axis: 'row' | 'column', group: OutlineGroup) => void;
   readonly onOutlineLevel?: (axis: 'row' | 'column', level: number) => void;
   readonly onHorizontalScrollChange?: (metrics: HorizontalScrollMetrics) => void;
+  readonly onFillHandleDrag?: (source: Area, target: Area, direction: AutoFillDirection, ctrlKey: boolean) => void;
+  readonly previewFillHandle?: (source: Area, target: Area, direction: AutoFillDirection, ctrlKey: boolean) => string | undefined;
   readonly ref: Ref<WorksheetHandle>;
 }
 
@@ -505,6 +508,15 @@ export function Worksheet(props: WorksheetProps) {
   const borderDrag = useRef<BorderDrag | null>(null);
   const [borderPreview, setBorderPreview] = useState<DrawGesture>();
   const [resizePreview, setResizePreview] = useState<Area>();
+  const [fillDragState, setFillDragState] = useState<{
+    readonly source: Area;
+    readonly target: Area;
+    readonly direction: AutoFillDirection;
+    readonly ctrlKey: boolean;
+    readonly tipX: number;
+    readonly tipY: number;
+    readonly tooltip?: string | undefined;
+  }>();
   const resize = useRef<{ id: number; axis: Axis; origin: number; boundOrigin: number; size: number; apply: (size: number) => void } | null>(null);
   const [guide, setGuide] = useState<{ axis: Axis; offset: number }>();
   const guideRef = useRef<HTMLDivElement>(null);
@@ -1858,10 +1870,10 @@ export function Worksheet(props: WorksheetProps) {
         bottom: borderPreview.area.row + borderPreview.area.rows - 1, right: borderPreview.area.column + borderPreview.area.columns - 1 },
     } : { segments: borderPreview.segments, pen: props.borderPen ?? { style: 'dashed' } }),
     frozenRows: rows.frozen, frozenColumns: columns.frozen, frozenHeight: rows.frozenSize, frozenWidth: columns.frozenSize,
-    resizePreview, rowHeaderWidth: rowHeader, themeVersion: palette, workbookTheme: props.workbookTheme, customTableStyles: props.customTableStyles, defaultFont: props.defaultFont,
+    resizePreview, fillPreview: fillDragState?.target, rowHeaderWidth: rowHeader, themeVersion: palette, workbookTheme: props.workbookTheme, customTableStyles: props.customTableStyles, defaultFont: props.defaultFont,
   }), [sheet, rows, columns, scale, headings, gridlines, gridlineColor, showFormulas, props.numberSeparatorsKey, staleCells, calculatingCells,
     separator, props.referenceArea, props.copyArea, props.marqueeAreas, props.formulaHighlights, props.tables, props.workbookTheme, props.customTableStyles, props.defaultFont, conditionalFormats, sparklines, invalidValidationCells,
-    errorIndicatorCells, props.errorIndicatorColor, props.auditArrows, pageBreakPreviewState, props.borderTool, props.borderPen, borderPreview, resizePreview, rowHeader, palette]);
+    errorIndicatorCells, props.errorIndicatorColor, props.auditArrows, pageBreakPreviewState, props.borderTool, props.borderPen, borderPreview, resizePreview, fillDragState?.target, rowHeader, palette]);
   paintSceneRef.current = paintSceneArgs;
   hasScrollTrackedOverlaysRef.current = Boolean(
     props.editor ||
@@ -2815,6 +2827,182 @@ export function Worksheet(props: WorksheetProps) {
     button.addEventListener('pointermove', handlePointerMove);
     button.addEventListener('pointerup', handlePointerUp);
     button.addEventListener('pointercancel', handlePointerUp);
+  }
+
+  function onStartFillHandle(event: PointerEvent<HTMLDivElement>, source: Area) {
+    if (event.button !== 0 || !props.onFillHandleDrag) return;
+    event.stopPropagation();
+    event.preventDefault();
+    const handleEl = event.currentTarget;
+    handleEl.setPointerCapture(event.pointerId);
+    const pointerId = event.pointerId;
+    const node = scroll.current;
+    if (!node) return;
+
+    let currentTarget: Area = source;
+    let currentDir: AutoFillDirection = 'down';
+    let currentCtrl = event.ctrlKey || event.metaKey;
+    let lastClientX = event.clientX;
+    let lastClientY = event.clientY;
+    let autoScrollRaf = 0;
+    let cancelled = false;
+
+    const sameArea = (a: Area, b: Area) =>
+      a.top === b.top && a.left === b.left && a.bottom === b.bottom && a.right === b.right;
+
+    const computeAndPublish = (clientX: number, clientY: number, ctrl: boolean) => {
+      const rect = node.getBoundingClientRect();
+      const x = clientX - rect.left;
+      const y = clientY - rect.top;
+      const pt = pointAt(x, y, 'cells', true);
+      if (!pt) return;
+
+      let nextTarget: Area = source;
+      let nextDir: AutoFillDirection = 'down';
+
+      if (pt.row >= source.top && pt.row <= source.bottom && pt.column >= source.left && pt.column <= source.right) {
+        nextTarget = source;
+      } else {
+        const srcTopBounds = cellBounds(source.top, source.left);
+        const srcBotBounds = cellBounds(source.bottom, source.right);
+        const dUp = pt.row < source.top ? Math.max(1, (srcTopBounds ? srcTopBounds.top - y : (source.top - pt.row) * 26)) : 0;
+        const dDown = pt.row > source.bottom ? Math.max(1, (srcBotBounds ? y - srcBotBounds.bottom : (pt.row - source.bottom) * 26)) : 0;
+        const dLeft = pt.column < source.left ? Math.max(1, (srcTopBounds ? srcTopBounds.left - x : (source.left - pt.column) * 96)) : 0;
+        const dRight = pt.column > source.right ? Math.max(1, (srcBotBounds ? x - srcBotBounds.right : (pt.column - source.right) * 96)) : 0;
+        const maxV = Math.max(dUp, dDown);
+        const maxH = Math.max(dLeft, dRight);
+        if (maxV >= maxH && maxV > 0) {
+          if (dDown >= dUp) {
+            nextDir = 'down';
+            nextTarget = { ...source, bottom: pt.row };
+          } else {
+            nextDir = 'up';
+            nextTarget = { ...source, top: pt.row };
+          }
+        } else if (maxH > 0) {
+          if (dRight >= dLeft) {
+            nextDir = 'right';
+            nextTarget = { ...source, right: pt.column };
+          } else {
+            nextDir = 'left';
+            nextTarget = { ...source, left: pt.column };
+          }
+        }
+      }
+
+      currentTarget = nextTarget;
+      currentDir = nextDir;
+      currentCtrl = ctrl;
+
+      const tooltip = !sameArea(source, nextTarget)
+        ? props.previewFillHandle?.(source, nextTarget, nextDir, ctrl)
+        : undefined;
+      setFillDragState({
+        source,
+        target: nextTarget,
+        direction: nextDir,
+        ctrlKey: ctrl,
+        tipX: clientX,
+        tipY: clientY,
+        tooltip,
+      });
+    };
+
+    const stopAutoScroll = () => {
+      if (autoScrollRaf) {
+        cancelAnimationFrame(autoScrollRaf);
+        autoScrollRaf = 0;
+      }
+    };
+
+    const tickAutoScroll = () => {
+      autoScrollRaf = 0;
+      if (cancelled) return;
+      const rect = node.getBoundingClientRect();
+      const edge = 24;
+      let dx = 0;
+      let dy = 0;
+      if (lastClientY > rect.bottom - edge) dy = Math.min(28, (lastClientY - (rect.bottom - edge)) * 0.8 + 4);
+      else if (lastClientY < rect.top + top + edge) dy = -Math.min(28, ((rect.top + top + edge) - lastClientY) * 0.8 + 4);
+      if (lastClientX > rect.right - edge) dx = Math.min(40, (lastClientX - (rect.right - edge)) * 0.8 + 6);
+      else if (lastClientX < rect.left + left + edge) dx = -Math.min(40, ((rect.left + left + edge) - lastClientX) * 0.8 + 6);
+      if (dx !== 0 || dy !== 0) {
+        const curOrigin = scrollOrigin(node);
+        ensureContentExtent(
+          node,
+          curOrigin.x + curOrigin.portX + Math.max(0, dx * 2),
+          curOrigin.y + curOrigin.portY + Math.max(0, dy * 2),
+        );
+        node.scrollTop = Math.max(0, node.scrollTop + dy);
+        node.scrollLeft = Math.max(0, node.scrollLeft + dx);
+        handleScroll();
+        computeAndPublish(lastClientX, lastClientY, currentCtrl);
+        autoScrollRaf = requestAnimationFrame(tickAutoScroll);
+      }
+    };
+
+    const handleMove = (e: globalThis.PointerEvent) => {
+      if (e.pointerId !== pointerId || cancelled) return;
+      lastClientX = e.clientX;
+      lastClientY = e.clientY;
+      computeAndPublish(e.clientX, e.clientY, e.ctrlKey || e.metaKey);
+      if (!autoScrollRaf) autoScrollRaf = requestAnimationFrame(tickAutoScroll);
+    };
+
+    const handleKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        cancelled = true;
+        cleanup();
+        setFillDragState(undefined);
+        focus();
+      } else if (e.key === 'Control' || e.key === 'Meta') {
+        computeAndPublish(lastClientX, lastClientY, e.ctrlKey || e.metaKey);
+      }
+    };
+
+    const cleanup = () => {
+      stopAutoScroll();
+      handleEl.removeEventListener('pointermove', handleMove);
+      handleEl.removeEventListener('pointerup', handleUp);
+      handleEl.removeEventListener('pointercancel', handleCancel);
+      window.removeEventListener('keydown', handleKey, true);
+      window.removeEventListener('keyup', handleKey, true);
+      if (handleEl.hasPointerCapture(pointerId)) {
+        handleEl.releasePointerCapture(pointerId);
+      }
+    };
+
+    const handleCancel = (e: globalThis.PointerEvent) => {
+      if (e.pointerId !== pointerId) return;
+      cancelled = true;
+      cleanup();
+      setFillDragState(undefined);
+      focus();
+    };
+
+    const handleUp = (e: globalThis.PointerEvent) => {
+      if (e.pointerId !== pointerId) return;
+      const finalCtrl = e.ctrlKey || e.metaKey;
+      if (!cancelled) {
+        computeAndPublish(e.clientX, e.clientY, finalCtrl);
+      }
+      const didCancel = cancelled;
+      const commitTarget = currentTarget;
+      const commitDir = currentDir;
+      cleanup();
+      setFillDragState(undefined);
+      if (!didCancel && !sameArea(source, commitTarget)) {
+        props.onFillHandleDrag?.(source, commitTarget, commitDir, finalCtrl);
+      }
+      focus();
+    };
+
+    handleEl.addEventListener('pointermove', handleMove);
+    handleEl.addEventListener('pointerup', handleUp);
+    handleEl.addEventListener('pointercancel', handleCancel);
+    window.addEventListener('keydown', handleKey, true);
+    window.addEventListener('keyup', handleKey, true);
   }
 
   function onHandleKeyDown(event: KeyboardEvent<HTMLButtonElement>, table: WorkbookName) {
@@ -3873,6 +4061,47 @@ export function Worksheet(props: WorksheetProps) {
           );
         }),
       ])}
+      {!props.rangePicking && !props.borderTool && !props.paintActive && !props.editor &&
+        props.onFillHandleDrag && selection.kind === 'cells' && areas.length === 1 && (() => {
+        const hideSel = Boolean(
+          sheet.protection?.enabled &&
+          !sheet.protection.selectLockedCells &&
+          !sheet.protection.selectUnlockedCells,
+        );
+        if (hideSel) return null;
+        const area = areas[0]!;
+        const bounds = cellBounds(area.bottom, area.right);
+        if (!bounds) return null;
+        if (bounds.right <= left + 4 || bounds.right > view.width + 4 ||
+            bounds.bottom <= top + 4 || bounds.bottom > view.height + 4) return null;
+        return (
+          <div
+            className="fill-handle"
+            role="presentation"
+            data-testid="fill-handle"
+            title="Drag to fill (hold Ctrl to toggle copy/series)"
+            style={{
+              transform: `translate3d(${Math.round(bounds.right - 7)}px, ${Math.round(bounds.bottom - 7)}px, 0)`,
+            }}
+            onPointerDown={e => onStartFillHandle(e, area)}
+          >
+            <span className="fill-handle-box" aria-hidden="true" />
+          </div>
+        );
+      })()}
+      {fillDragState?.tooltip && (
+        <div
+          className="fill-handle-tooltip"
+          role="status"
+          aria-live="off"
+          style={{
+            left: `${Math.min(Math.max(8, fillDragState.tipX + 14), window.innerWidth - 160)}px`,
+            top: `${Math.min(Math.max(8, fillDragState.tipY + 14), window.innerHeight - 32)}px`,
+          }}
+        >
+          {fillDragState.tooltip}
+        </div>
+      )}
       {!props.rangePicking && props.tables?.filter(t => !t.area.invalid && t.area.sheetId === sheet.id).map(table => {
         const lastR = lastRow(table.area);
         const lastC = lastColumn(table.area);

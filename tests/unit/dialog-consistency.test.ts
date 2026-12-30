@@ -48,8 +48,7 @@ describe('Dialog design system consistency', () => {
   it('uses ModalDialog without raw <dialog> tags across all modal dialogs in src/features', () => {
     const allowedRawDialogFiles = new Set([
       'src/features/dialogs/ModalDialog.tsx',
-      // Floating non-modal toolbar popovers, intentionally not converted to ModalDialog.
-      'src/features/formatting/ColorControl.tsx',
+      // Floating non-modal toolbar popover, intentionally not converted to ModalDialog.
       'src/features/formatting/AppearanceTabs.tsx',
     ]);
 
@@ -124,6 +123,9 @@ describe('Dialog design system consistency', () => {
       'src/features/data/TextToColumnsDialog.tsx',
       'src/features/data/FilterDropdown.tsx',
       // Sprint 1.2–1.4
+      'src/features/formatting/ColorControl.tsx',
+      'src/features/formatting/RibbonWeightSubmenu.tsx',
+      'src/features/editing/FillSeriesDialog.tsx',
       'src/features/editing/HyperlinkDialog.tsx',
       'src/features/editing/PasteSpecialDialog.tsx',
       'src/features/formulas/EvaluateFormulaDialog.tsx',
@@ -176,8 +178,11 @@ describe('Dialog design system consistency', () => {
     expect(tabPaneViolations).toEqual([]);
     expect(rangePickLabelViolations).toEqual([]);
 
+    const modalDialogSource = readFileSync(resolve(root, 'src/features/dialogs/ModalDialog.tsx'), 'utf8');
+    expect(modalDialogSource).toMatch(/createPortal\([^,]+,\s*document\.body\)/u);
+
     const css = readFileSync(resolve(root, 'src/styles/app.css'), 'utf8');
-    expect(css).toContain('.el-dialog-tabs');
+    expect(css).toContain('.el-dialog .el-dialog-tabs button');
     expect(css).toContain('.el-dialog-tabpane');
     expect(css).not.toMatch(/\.(?:paste-dialog|field-settings-footer|dv-dialog-footer|select-data-bottom)\b/u);
     expect(css).not.toMatch(/\.shift-dialog\s+\.shift-options\s+input\s*\{[^}]*(?:appearance:\s*none|20px)/u);

@@ -23,7 +23,7 @@ export const fillShadings = {
 export type FillShading = keyof typeof fillShadings;
 
 type AppearanceField = 'fontFamily' | 'fontSize' | 'bold' | 'italic' | 'underline' | 'doubleUnderline' | 'underlineKind' |
-  'strikethrough' | 'script' | 'textRgb' | 'fillRgb' | 'fillDetails';
+  'strikethrough' | 'script' | 'textRgb' | 'fillRgb' | 'fillDetails' | 'locked';
 export type AppearancePatch = { readonly [Key in AppearanceField]?: CellStyle[Key] | undefined };
 
 export function updateAppearance(style: CellStyle | undefined, patch: AppearancePatch): CellStyle {

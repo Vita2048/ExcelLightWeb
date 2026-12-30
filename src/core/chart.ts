@@ -94,7 +94,9 @@ export type ChartLineDash =
 
 export interface ChartShapeStyle {
   readonly fillRgb?: string;
+  readonly fillTransparency?: number;
   readonly borderRgb?: string;
+  readonly borderTransparency?: number;
   readonly borderWidth?: number;
   readonly borderDash?: ChartLineDash;
 }
@@ -244,7 +246,9 @@ export interface ChartSeries {
   readonly secondaryAxis?: boolean;
   readonly hidden?: boolean;
   readonly fillRgb?: string;
+  readonly fillTransparency?: number;
   readonly borderRgb?: string;
+  readonly borderTransparency?: number;
   readonly lineWidth?: number;
   readonly lineDash?: ChartLineDash;
   readonly smooth?: boolean;

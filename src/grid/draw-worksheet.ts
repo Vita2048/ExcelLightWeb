@@ -61,6 +61,7 @@ interface GridFrame {
   readonly formulaHighlights?: readonly { readonly area: Area; readonly color: string }[] | undefined;
   readonly borderPreview?: { readonly area: Area } | { readonly segments: readonly BorderSegment[]; readonly pen: CellBorder } | undefined;
   readonly resizePreview?: Area | undefined;
+  readonly fillPreview?: Area | undefined;
   readonly tables?: readonly WorkbookName[] | undefined;
   readonly conditionalFormats?: SheetConditionalFormatResult | undefined;
   readonly sparklines?: SheetSparklineResult | undefined;
@@ -978,6 +979,13 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
       context.strokeStyle = accent;
       context.setLineDash([6 * scale, 4 * scale]);
       outline(frame.resizePreview, 2);
+      context.restore();
+    }
+    if (frame.fillPreview) {
+      context.save();
+      context.strokeStyle = forced ? 'Highlight' : accent;
+      context.setLineDash([4 * scale, 3 * scale]);
+      outline(frame.fillPreview, 2);
       context.restore();
     }
     const preview = frame.borderPreview;

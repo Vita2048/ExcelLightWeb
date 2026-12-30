@@ -578,3 +578,63 @@ export function changeDimensions(basis: WorkbookSnapshot, id: string, axis: Axis
     ? { ...sheet, [key]: [...dimensions.values()].sort((a, b) => a.index - b.index) } : sheet);
   return { kind: 'structure', document: { ...basis.document, sheets }, label: 'Size / visibility' };
 }
+
+export function setDefaultColumnWidth(basis: WorkbookSnapshot, id: string, size: number): StructureCommand {
+  const target = basis.document.sheets.find(sheet => sheet.id === id);
+  requireDocument(target, 'The worksheet no longer exists.');
+  assertSheetPermission(target, 'formatColumns');
+  requireDocument(Number.isFinite(size) && size >= 4 && size <= 4096, 'Default column width must be between 4 and 4096 pixels.');
+  const sheets = basis.document.sheets.map(sheet => sheet.id === id
+    ? { ...sheet, defaultColumnWidth: size } : sheet);
+  return { kind: 'structure', document: { ...basis.document, sheets }, label: 'Default Width' };
+}
+
+export function setSheetTabColor(basis: WorkbookSnapshot, id: string, tabColor: string | undefined): StructureCommand {
+  assertWorkbookStructureUnlocked(basis.document);
+  const target = basis.document.sheets.find(sheet => sheet.id === id);
+  requireDocument(target, 'The worksheet no longer exists.');
+  if (tabColor !== undefined) {
+    requireDocument(/^[0-9A-F]{6}$/u.test(tabColor), 'Sheet tab color must be a 6-digit uppercase hex RGB color.');
+  }
+  const sheets = basis.document.sheets.map(sheet => {
+    if (sheet.id !== id) return sheet;
+    if (tabColor === undefined) {
+      const { tabColor: _removed, ...rest } = sheet;
+      return rest;
+    }
+    return { ...sheet, tabColor };
+  });
+  return {
+    kind: 'structure',
+    document: { ...basis.document, sheets },
+    label: tabColor ? 'Tab Color' : 'Clear Tab Color',
+  };
+}
+
+export function unhideSheets(
+  basis: WorkbookSnapshot,
+  ids: readonly string[],
+): { readonly command: StructureCommand; readonly active: string } {
+  assertWorkbookStructureUnlocked(basis.document);
+  const uniqueIds = [...new Set(ids.filter(Boolean))];
+  requireDocument(uniqueIds.length > 0, 'Select at least one hidden sheet.');
+  const idSet = new Set(uniqueIds);
+  for (const id of uniqueIds) {
+    const target = basis.document.sheets.find(sheet => sheet.id === id);
+    requireDocument(target, 'The worksheet no longer exists.');
+    requireDocument(Boolean(target.hidden), 'The selected worksheet is not hidden.');
+  }
+  const sheets = basis.document.sheets.map(sheet => {
+    if (!idSet.has(sheet.id)) return sheet;
+    const { hidden: _hidden, ...rest } = sheet;
+    return rest;
+  });
+  return {
+    command: {
+      kind: 'structure',
+      document: { ...basis.document, sheets },
+      label: uniqueIds.length === 1 ? 'Unhide sheet' : 'Unhide sheets',
+    },
+    active: uniqueIds[0]!,
+  };
+}

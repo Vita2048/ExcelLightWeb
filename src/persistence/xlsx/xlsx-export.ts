@@ -482,8 +482,9 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
       (sheet.outline?.summaryRight === false ? ' summaryRight="0"' : '') +
       '/>'
     : '';
+  const tabColorXml = sheet.tabColor ? `<tabColor rgb="FF${sheet.tabColor}"/>` : '';
   const pageSetUpPrXml = writeSheetPageSetUpPrXml(sheet.pageSetup);
-  const sheetPrInner = outlinePrXml + pageSetUpPrXml;
+  const sheetPrInner = tabColorXml + outlinePrXml + pageSetUpPrXml;
   const sheetPrXml = sheetPrInner ? `<sheetPr>${sheetPrInner}</sheetPr>` : '';
   const pageSetupXml = writeSheetPageSetupXml(sheet.pageSetup);
   const sheetProtectionXml = writeSheetProtectionXml(sheet.protection);

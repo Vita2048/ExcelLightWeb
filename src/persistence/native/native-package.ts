@@ -1781,7 +1781,7 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
     rootObj,
     'sheetId', 'name', 'cells', 'rows', 'columns', 'outline', 'filter', 'sortState', 'freeze', 'merges',
     'conditionalFormats', 'sparklineGroups', 'dataValidations', 'comments', 'hyperlinks', 'inkStrokes',
-    'pageSetup', 'protection', 'protectedRanges', 'defaultRowHeight', 'defaultColumnWidth', 'hidden',
+    'pageSetup', 'protection', 'protectedRanges', 'defaultRowHeight', 'defaultColumnWidth', 'tabColor', 'hidden',
   );
 
   const id = requireGuid(requireProperty(rootObj, 'sheetId'), 'sheetId');
@@ -1818,6 +1818,7 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
   const protectedRanges = readProtectedRanges(rootObj);
   const defaultRowHeight = Object.hasOwn(rootObj, 'defaultRowHeight') ? requireFinite(rootObj.defaultRowHeight, 'defaultRowHeight') : undefined;
   const defaultColumnWidth = Object.hasOwn(rootObj, 'defaultColumnWidth') ? requireFinite(rootObj.defaultColumnWidth, 'defaultColumnWidth') : undefined;
+  const tabColor = Object.hasOwn(rootObj, 'tabColor') && rootObj.tabColor !== null ? requireString(rootObj.tabColor, 'tabColor') : undefined;
   const hidden = Object.hasOwn(rootObj, 'hidden') ? requireBool(rootObj.hidden, 'hidden') : false;
   let outline: SheetDocument['outline'];
   if (Object.hasOwn(rootObj, 'outline') && rootObj.outline !== null) {
@@ -1845,6 +1846,7 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
     ...(hidden ? { hidden: true } : {}),
     ...(defaultRowHeight !== undefined ? { defaultRowHeight } : {}),
     ...(defaultColumnWidth !== undefined ? { defaultColumnWidth } : {}),
+    ...(tabColor !== undefined ? { tabColor } : {}),
     ...(filter !== undefined ? { filter } : {}),
     ...(sortState !== undefined ? { sortState } : {}),
     ...(conditionalFormats !== undefined && conditionalFormats.length > 0 ? { conditionalFormats } : {}),
@@ -3212,6 +3214,9 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
       }
       if (sheet.defaultColumnWidth !== undefined) {
         sheetObj.defaultColumnWidth = sheet.defaultColumnWidth;
+      }
+      if (sheet.tabColor !== undefined) {
+        sheetObj.tabColor = sheet.tabColor;
       }
 
       await writer.add(`sheets/${sheet.id}.json`, new TextReader(JSON.stringify(sheetObj, null, 2)));

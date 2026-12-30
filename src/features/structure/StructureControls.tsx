@@ -2,11 +2,12 @@ import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import type { Axis } from '../../core/axis-edit';
 import type { SheetDocument } from '../../core/workbook';
 import { RibbonFlyout, RibbonGlyph, type RibbonItem } from '../shell/RibbonFlyout';
+import { TabColorPalette } from '../formatting/ColorControl';
 import { DialogActions, ModalDialog } from '../dialogs';
 
 export type StructureAction = 'insert-cells' | 'delete-cells' | 'insert-row' | 'insert-column' |
   'delete-row' | 'delete-column' | 'insert-sheet' | 'delete-sheet' | 'rename-sheet' | 'place-sheet' | 'hide-sheet' | 'unhide-sheet' |
-  'format-cells' | 'size-row' | 'size-column' | 'fit-row' | 'fit-column' | 'hide-row' | 'hide-column' | 'show-row' | 'show-column';
+  'format-cells' | 'size-row' | 'size-column' | 'default-width' | 'fit-row' | 'fit-column' | 'hide-row' | 'hide-column' | 'show-row' | 'show-column';
 
 export const structureLabels: Record<StructureAction, string> = {
   'format-cells': 'Format Cells…',
@@ -15,32 +16,108 @@ export const structureLabels: Record<StructureAction, string> = {
   'delete-row': 'Delete Sheet Rows', 'delete-column': 'Delete Sheet Columns',
   'insert-sheet': 'Insert Sheet', 'delete-sheet': 'Delete Sheet', 'rename-sheet': 'Rename Sheet',
   'place-sheet': 'Move or Copy Sheet…', 'hide-sheet': 'Hide', 'unhide-sheet': 'Unhide…', 'size-row': 'Row Height…', 'size-column': 'Column Width…',
+  'default-width': 'Default Width…',
   'fit-row': 'AutoFit Row Height', 'fit-column': 'AutoFit Column Width',
   'hide-row': 'Hide Rows', 'hide-column': 'Hide Columns', 'show-row': 'Unhide Rows', 'show-column': 'Unhide Columns',
 };
 
-export function StructureRibbon({ onAction, disabledActions }: {
+export function StructureRibbon({
+  onAction,
+  disabledActions,
+  sheetProtected = false,
+  onProtectSheet,
+  selectionLocked = true,
+  onToggleLockCell,
+  tabColor,
+  onTabColor,
+  onOpenTabColorPicker,
+  hasHiddenSheets = false,
+}: {
   onAction: (action: StructureAction) => void;
   disabledActions?: ReadonlySet<StructureAction>;
+  sheetProtected?: boolean;
+  onProtectSheet?: (() => void) | undefined;
+  selectionLocked?: boolean;
+  onToggleLockCell?: (() => void) | undefined;
+  tabColor?: string | undefined;
+  onTabColor?: ((color?: string) => void) | undefined;
+  onOpenTabColorPicker?: (() => void) | undefined;
+  hasHiddenSheets?: boolean;
 }) {
-  function entry(action: StructureAction, group?: string): RibbonItem {
-    const label = structureLabels[action];
-    const disabled = disabledActions?.has(action) ?? false;
-    return { label, icon: label.replace('…', '...'), ...(group && { group }), ...(disabled && { disabled: true }), select: () => onAction(action) };
+  function entry(action: StructureAction, group?: string, opts?: { label?: string; iconless?: boolean; divider?: boolean; disabled?: boolean }): RibbonItem {
+    const label = opts?.label ?? structureLabels[action];
+    const disabled = opts?.disabled ?? (disabledActions?.has(action) ?? false);
+    const iconName = opts?.iconless ? undefined : label.replace('…', '...');
+    return {
+      label,
+      ...(iconName !== undefined && { icon: iconName }),
+      ...(group && { group }),
+      ...(opts?.divider && { divider: true }),
+      ...(disabled && { disabled: true }),
+      select: () => onAction(action),
+    };
   }
   return <fieldset className="cells-ribbon"><legend>Cells</legend>
     <RibbonFlyout label="Insert" icon="Insert" large items={(['insert-cells', 'insert-row', 'insert-column', 'insert-sheet'] as const).map(action => entry(action))} />
     <RibbonFlyout label="Delete" icon="Delete" large items={(['delete-cells', 'delete-row', 'delete-column', 'delete-sheet'] as const).map(action => entry(action))} />
     <RibbonFlyout label="Format" icon="Format" large items={[
-      ...(['size-row', 'fit-row', 'size-column', 'fit-column'] as const).map(action => entry(action, 'Cell Size')),
-      { label: 'Hide & Unhide', group: 'Visibility', children: (['hide-row', 'hide-column', 'show-row', 'show-column'] as const).map(action => entry(action)) },
-      entry('rename-sheet', 'Organize Sheets'), entry('place-sheet', 'Organize Sheets'), entry('format-cells'),
+      entry('size-row', 'Cell Size'),
+      entry('fit-row', 'Cell Size', { iconless: true }),
+      entry('size-column', 'Cell Size', { divider: true }),
+      entry('fit-column', 'Cell Size', { iconless: true }),
+      entry('default-width', 'Cell Size', { iconless: true }),
+      {
+        label: 'Hide & Unhide',
+        group: 'Visibility',
+        children: [
+          entry('hide-row', undefined, { iconless: true }),
+          entry('hide-column', undefined, { iconless: true }),
+          entry('hide-sheet', undefined, { label: 'Hide Sheet', iconless: true }),
+          entry('show-row', undefined, { iconless: true, divider: true }),
+          entry('show-column', undefined, { iconless: true }),
+          entry('unhide-sheet', undefined, { label: 'Unhide Sheet…', iconless: true, disabled: !hasHiddenSheets || (disabledActions?.has('unhide-sheet') ?? false) }),
+        ],
+      },
+      entry('rename-sheet', 'Organize Sheets'),
+      entry('place-sheet', 'Organize Sheets', { iconless: true }),
+      {
+        label: 'Tab Color',
+        group: 'Organize Sheets',
+        submenuContent: closeAll => (
+          <TabColorPalette
+            value={tabColor}
+            onSelect={color => {
+              closeAll();
+              onTabColor?.(color);
+            }}
+            onMoreColors={() => {
+              closeAll();
+              onOpenTabColorPicker?.();
+            }}
+          />
+        ),
+      },
+      {
+        label: sheetProtected ? 'Unprotect Sheet…' : 'Protect Sheet…',
+        group: 'Protection',
+        icon: sheetProtected ? 'Unprotect Sheet' : 'Protect Sheet',
+        select: () => onProtectSheet?.(),
+      },
+      {
+        label: 'Lock Cell',
+        group: 'Protection',
+        icon: 'Lock Cell',
+        checked: selectionLocked,
+        disabled: sheetProtected,
+        select: () => onToggleLockCell?.(),
+      },
+      entry('format-cells', 'Protection', { divider: true }),
     ]} />
   </fieldset>;
 }
 
-export type DialogAction = 'insert-cells' | 'delete-cells' | 'delete-sheet' | 'place-sheet' | 'unhide-sheet' | 'size-row' | 'size-column';
-export interface StructureInput { readonly axis: Axis; readonly entire: boolean; readonly before: string; readonly copy: boolean; readonly size: number }
+export type DialogAction = 'insert-cells' | 'delete-cells' | 'delete-sheet' | 'place-sheet' | 'unhide-sheet' | 'size-row' | 'size-column' | 'default-width';
+export interface StructureInput { readonly axis: Axis; readonly entire: boolean; readonly before: string; readonly selectedIds?: readonly string[]; readonly copy: boolean; readonly size: number }
 export function StructureDialog({ action, target, sheets, initialSize, onSubmit, onCancel }: {
   action: DialogAction;
   target: SheetDocument;
@@ -56,7 +133,7 @@ export function StructureDialog({ action, target, sheets, initialSize, onSubmit,
   const unhide = action === 'unhide-sheet';
   const hiddenSheets = sheets.filter(item => item.hidden);
   const visibleSheets = sheets.filter(item => !item.hidden);
-  const size = action === 'size-row' || action === 'size-column';
+  const size = action === 'size-row' || action === 'size-column' || action === 'default-width';
   const deleting = action === 'delete-cells';
   const title = shift ? deleting ? 'Delete' : 'Insert' : structureLabels[action].replace('…', '');
 
@@ -70,9 +147,16 @@ export function StructureDialog({ action, target, sheets, initialSize, onSubmit,
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const mode = String(data.get('shift') ?? '');
+    const selectedIds = data.getAll('before').map(String).filter(Boolean);
+    if (unhide && selectedIds.length === 0) {
+      setError('Select at least one hidden sheet.');
+      return;
+    }
     setError(onSubmit({
       axis: mode.endsWith('row') ? 'row' : 'column', entire: mode.startsWith('entire'),
-      before: String(data.get('before') ?? ''), copy: data.has('copy'), size: Number(data.get('size')),
+      before: String(data.get('before') ?? ''),
+      ...(unhide && { selectedIds }),
+      copy: data.has('copy'), size: Number(data.get('size')),
     }) ?? '');
   }
   return (
@@ -98,8 +182,8 @@ export function StructureDialog({ action, target, sheets, initialSize, onSubmit,
         </select></label>
         <label className="structure-checkbox"><input type="checkbox" name="copy" /> Create a copy</label>
       </>}
-      {unhide && <label>Unhide sheet<select name="before" size={Math.min(6, Math.max(2, hiddenSheets.length))}
-        defaultValue={hiddenSheets[0]?.id ?? ''} autoFocus>
+      {unhide && <label>Unhide sheet<select name="before" multiple size={Math.min(6, Math.max(2, hiddenSheets.length))}
+        defaultValue={hiddenSheets[0] ? [hiddenSheets[0].id] : []} autoFocus>
         {hiddenSheets.map(sheet => <option key={sheet.id} value={sheet.id}>{sheet.name}</option>)}
       </select></label>}
       {size && <label>Size in pixels<input name="size" type="number" min="4" max="4096" step="any" required autoFocus defaultValue={initialSize} /></label>}
@@ -117,7 +201,7 @@ export interface StructureSubmenuAction {
   readonly onSelect: () => void;
 }
 
-export function StructureMenu({ x, y, actions, disabledActions, pasteSpecialActions, sparklineActions, commentActions, hyperlinkActions, pageBreakActions, onAction, onClose }: {
+export function StructureMenu({ x, y, actions, disabledActions, pasteSpecialActions, sparklineActions, commentActions, hyperlinkActions, pageBreakActions, tabColorSubmenu, onAction, onClose }: {
   x: number; y: number; actions: readonly StructureAction[];
   disabledActions?: readonly StructureAction[] | undefined;
   pasteSpecialActions?: readonly StructureSubmenuAction[] | undefined;
@@ -125,20 +209,30 @@ export function StructureMenu({ x, y, actions, disabledActions, pasteSpecialActi
   commentActions?: readonly StructureSubmenuAction[] | undefined;
   hyperlinkActions?: readonly StructureSubmenuAction[] | undefined;
   pageBreakActions?: readonly StructureSubmenuAction[] | undefined;
+  tabColorSubmenu?: {
+    readonly current?: string | undefined;
+    readonly onSelect: (color?: string) => void;
+    readonly onMoreColors: () => void;
+  } | undefined;
   onAction: (action: StructureAction) => void; onClose: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const subRef = useRef<HTMLDivElement>(null);
   const pasteTriggerRef = useRef<HTMLButtonElement>(null);
   const sparklineTriggerRef = useRef<HTMLButtonElement>(null);
-  const [openSubmenu, setOpenSubmenu] = useState<'pasteSpecial' | 'sparklines' | null>(null);
+  const tabColorTriggerRef = useRef<HTMLButtonElement>(null);
+  const [openSubmenu, setOpenSubmenu] = useState<'pasteSpecial' | 'sparklines' | 'tabColor' | null>(null);
 
   const activeSubmenuItems = openSubmenu === 'pasteSpecial'
     ? pasteSpecialActions
     : openSubmenu === 'sparklines'
       ? sparklineActions
       : undefined;
-  const activeTriggerRef = openSubmenu === 'pasteSpecial' ? pasteTriggerRef : sparklineTriggerRef;
+  const activeTriggerRef = openSubmenu === 'pasteSpecial'
+    ? pasteTriggerRef
+    : openSubmenu === 'sparklines'
+      ? sparklineTriggerRef
+      : tabColorTriggerRef;
 
   useLayoutEffect(() => {
     const node = ref.current!;
@@ -176,6 +270,11 @@ export function StructureMenu({ x, y, actions, disabledActions, pasteSpecialActi
         if (document.activeElement === sparklineTriggerRef.current && sparklineActions?.length) {
           event.preventDefault();
           setOpenSubmenu('sparklines');
+          return;
+        }
+        if (document.activeElement === tabColorTriggerRef.current && tabColorSubmenu) {
+          event.preventDefault();
+          setOpenSubmenu('tabColor');
           return;
         }
       }
@@ -250,6 +349,20 @@ export function StructureMenu({ x, y, actions, disabledActions, pasteSpecialActi
           <span className="ribbon-submenu-chevron" aria-hidden="true" />
         </button>
       )}
+      {tabColorSubmenu && <>
+        <div className="structure-menu-separator" role="separator" />
+        <button
+          ref={tabColorTriggerRef}
+          type="button"
+          className="structure-submenu-trigger"
+          aria-haspopup="menu"
+          aria-expanded={openSubmenu === 'tabColor'}
+          onClick={() => setOpenSubmenu(cur => cur === 'tabColor' ? null : 'tabColor')}
+        >
+          <span>Tab Color</span>
+          <span className="ribbon-submenu-chevron" aria-hidden="true" />
+        </button>
+      </>}
       {pageBreakActions && pageBreakActions.length > 0 && <>
         <div className="structure-menu-separator" role="separator" />
         {pageBreakActions.map(item => (
@@ -269,6 +382,34 @@ export function StructureMenu({ x, y, actions, disabledActions, pasteSpecialActi
         ))}
       </>}
     </div>
+    {openSubmenu === 'tabColor' && tabColorSubmenu && (
+      <div
+        ref={subRef}
+        className="structure-menu structure-submenu ribbon-palette tab-color-submenu"
+        role="menu"
+        aria-label="Tab Color"
+        onKeyDown={event => {
+          if (event.key === 'Escape') { event.preventDefault(); onClose(); return; }
+          if (event.key === 'ArrowLeft') {
+            event.preventDefault();
+            setOpenSubmenu(null);
+            tabColorTriggerRef.current?.focus();
+          }
+        }}
+      >
+        <TabColorPalette
+          value={tabColorSubmenu.current}
+          onSelect={color => {
+            onClose();
+            tabColorSubmenu.onSelect(color);
+          }}
+          onMoreColors={() => {
+            onClose();
+            tabColorSubmenu.onMoreColors();
+          }}
+        />
+      </div>
+    )}
     {openSubmenu && activeSubmenuItems && (
       <div
         ref={subRef}

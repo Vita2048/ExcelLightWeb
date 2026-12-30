@@ -70,6 +70,7 @@ export interface RibbonItem {
   readonly disabled?: boolean;
   readonly select?: () => void;
   readonly children?: readonly RibbonItem[];
+  readonly submenuContent?: (closeAll: () => void) => ReactNode;
 }
 
 export function RibbonFlyout({ label, caption, captionLines, icon, iconSize, iconNode, items, large = false, disabled = false, preserveFocus = false }: {
@@ -91,7 +92,8 @@ export function RibbonFlyout({ label, caption, captionLines, icon, iconSize, ico
     const position = () => positionRibbonPopup(button, panel);
     function dismiss(event: PointerEvent | FocusEvent) {
       const target = event.target as Node;
-      if (!panel.contains(target) && !childMenu.current?.contains(target) && !button.contains(target)) {
+      if (!panel.contains(target) && !childMenu.current?.contains(target) && !button.contains(target) &&
+          !(target instanceof Element && target.closest('.el-dialog-popover'))) {
         setOpen(false);
         setSubmenu(undefined);
       }
@@ -144,7 +146,7 @@ export function RibbonFlyout({ label, caption, captionLines, icon, iconSize, ico
   }
 
   function enter(item: RibbonItem, anchor: HTMLButtonElement) {
-    if (item.children) setSubmenu({ item, anchor });
+    if (item.children || item.submenuContent) setSubmenu({ item, anchor });
     else {
       close();
       item.select?.();
@@ -164,7 +166,7 @@ export function RibbonFlyout({ label, caption, captionLines, icon, iconSize, ico
     const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 :
       event.key === 'ArrowDown' ? (current + 1) % buttons.length :
       event.key === 'ArrowUp' ? (current + buttons.length - 1) % buttons.length : undefined;
-    if (event.key === 'ArrowRight' && choices[current]?.children && buttons[current]) {
+    if (event.key === 'ArrowRight' && (choices[current]?.children || choices[current]?.submenuContent) && buttons[current]) {
       event.preventDefault();
       enter(choices[current], buttons[current]);
     }
@@ -176,17 +178,18 @@ export function RibbonFlyout({ label, caption, captionLines, icon, iconSize, ico
     return choices.map((item, index) => {
       const { label: text, icon: glyph, detail, group, checked } = item;
       const newGroup = group !== choices[index - 1]?.group;
+      const hasSubmenu = Boolean(item.children || item.submenuContent);
       return <div key={group ? `${group}:${text}` : text} role="none" className={index > 0 && (newGroup || item.divider) ? 'ribbon-flyout-divider' : undefined}>
         {group && newGroup && <div className="ribbon-flyout-heading" aria-hidden="true">{group}</div>}
         <button type="button" className={detail !== undefined ? 'ribbon-flyout-sample' : undefined}
           role={checked === undefined ? 'menuitem' : 'menuitemcheckbox'} aria-checked={checked} disabled={item.disabled}
-          aria-haspopup={item.children ? 'menu' : undefined} aria-expanded={item.children ? submenu?.item === item : undefined}
+          aria-haspopup={hasSubmenu ? 'menu' : undefined} aria-expanded={hasSubmenu ? submenu?.item === item : undefined}
           {...(preserveFocus && { onMouseDown: e => e.preventDefault() })}
           onClick={event => enter(item, event.currentTarget)}>
           <span className="ribbon-flyout-glyph" aria-hidden="true">{item.iconNode ? item.iconNode : glyph ? <RibbonGlyph name={glyph} size={detail !== undefined ? 32 : 22} /> :
             checked && <span className="ribbon-flyout-check">✓</span>}</span>
           <span className="ribbon-flyout-label">{text}{detail && <small>{detail}</small>}</span>
-          {item.children && <span className="ribbon-submenu-chevron" aria-hidden="true" />}
+          {hasSubmenu && <span className="ribbon-submenu-chevron" aria-hidden="true" />}
         </button>
       </div>;
     });
@@ -227,6 +230,14 @@ export function RibbonFlyout({ label, caption, captionLines, icon, iconSize, ico
       </div>
       {submenu?.item.children && <div ref={childMenu} role="menu" aria-label={submenu.item.label} className="ribbon-flyout"
         onKeyDown={event => handleMenu(event, submenu.item.children!, true)}>{rows(submenu.item.children)}</div>}
+      {submenu?.item.submenuContent && <div ref={childMenu} role="menu" aria-label={submenu.item.label} className="ribbon-flyout ribbon-palette tab-color-submenu"
+        onKeyDown={event => {
+          if (event.key === 'Escape' || event.key === 'ArrowLeft') {
+            event.preventDefault();
+            submenu.anchor.focus();
+            setSubmenu(undefined);
+          }
+        }}>{submenu.item.submenuContent(close)}</div>}
     </>, document.body)}
   </>;
 }

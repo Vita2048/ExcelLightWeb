@@ -111,6 +111,13 @@ interface RibbonProps {
   readonly onPainter: (locked: boolean) => void;
   readonly onNumberFormat: (change: NumberFormatChange) => void;
   readonly onStructure: (action: StructureAction) => void;
+  readonly disabledStructureActions?: ReadonlySet<StructureAction>;
+  readonly selectionLocked?: boolean;
+  readonly onToggleLockCell?: () => void;
+  readonly activeTabColor?: string;
+  readonly onTabColor?: (color?: string) => void;
+  readonly onOpenTabColorPicker?: () => void;
+  readonly hasHiddenSheets?: boolean;
   readonly calculationMode: CalculationMode;
   readonly onCalculationMode: (mode: CalculationMode) => void;
   readonly pythonOpen: boolean;
@@ -185,6 +192,8 @@ interface RibbonProps {
   readonly onToggleFilter: () => void;
   readonly onClearFilter: () => void;
   readonly onReapplyFilter: () => void;
+  readonly onFillSeries?: () => void;
+  readonly onFillJustify?: () => void;
   readonly onFlashFill?: () => void;
   readonly onRemoveDuplicates?: () => void;
   readonly onTextToColumns?: () => void;
@@ -445,9 +454,10 @@ function AutoSum({ onEdit }: { onEdit: RibbonProps['onEdit'] }) {
 
 export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBackstage, onFocusGrid, onAlign, onMerge, merged, view, onView, onZoomToSelection, onZoomDialog, frozen, onFreeze, onEdit, hasRichClipboard = false, isExternalClipboard = false, canPaste = true, onPasteSpecial, onStructure, calculationMode,
   onCalculationMode, onCalculate, pythonOpen, onPython, recentFunctions, onInsertFunction, onOpenInsertFunctionDialog, cell, getCell, style = cell?.style, fontMixed, defaultFontFamily, defaultFontSize, onNumberFormat, onAppearance, onStepFontSize, onAppearanceError, onFormatDialog, painter, onPainter, borders, conditionalFormatting,
+  selectionLocked, onToggleLockCell, activeTabColor, onTabColor, onOpenTabColorPicker, hasHiddenSheets,
   activeTable, onTableRename, onTableResize, onTableChangeDesign, customTableStyles, customPivotStyles, customCellStyles, defaultTableStyle, defaultPivotStyle, onApplyAndClearStyle, onOpenNewTableStyle, onOpenNewPivotStyle, onOpenNewCellStyle, onModifyCustomStyle, onModifyCustomPivotStyle, onDuplicateTableStyle, onDuplicatePivotStyle, onDeleteCustomStyle, onDeleteCustomPivotStyle, onSetDefaultTableStyle, onSetDefaultPivotStyle, onFormatAsTable, onApplyCellStyle, onModifyCellStyle, onDuplicateCellStyle, onDeleteCustomCellStyle, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onInsertPictureFile, onSelectShapeTool, activeShapeToolId, onRecommendedCharts, onAllCharts, onInsertSparkline, onInsertHyperlink, sparklineRibbon, headerFooterRibbon, chartRibbon, pictureRibbon, shapeRibbon, drawRibbon, pageLayout, onExitDrawTab, selectionPaneOpen, onToggleSelectionPane, selectObjectsMode, onToggleSelectObjects, pivotRibbon, slicerRibbon,
   definedNames, activeSheetId, onNameManagerClick, onDefineNameClick, onApplyNamesClick, onUseInFormula, onPasteNamesClick, onCreateFromSelectionClick,
-  filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter, onFlashFill, onRemoveDuplicates, onTextToColumns, outline, onFind, onReplace, onGoTo, onGoToSpecial, onQuickSelectSpecial, dataValidation, comments, protection, reviewInk, sheetProtection, auditing }: RibbonProps) {
+  filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter, onFillSeries, onFillJustify, onFlashFill, onRemoveDuplicates, onTextToColumns, outline, onFind, onReplace, onGoTo, onGoToSpecial, onQuickSelectSpecial, dataValidation, comments, protection, reviewInk, sheetProtection, auditing }: RibbonProps) {
   const [active, setActive] = useState<string>('Home');
   const [trackedTableId, setTrackedTableId] = useState<string | undefined>(undefined);
   const [knownTables, setKnownTables] = useState<ReadonlySet<string>>(() => new Set());
@@ -1107,13 +1117,29 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
                 />
               </ConditionalFormattingRibbon>
             )}
-            <StructureRibbon onAction={onStructure} disabledActions={disabledStructureActions} />
+            <StructureRibbon
+              onAction={onStructure}
+              disabledActions={disabledStructureActions}
+              sheetProtected={isSheetProtected}
+              onProtectSheet={() => protection?.onProtectSheet()}
+              selectionLocked={selectionLocked ?? true}
+              onToggleLockCell={onToggleLockCell}
+              {...(activeTabColor !== undefined && { tabColor: activeTabColor })}
+              onTabColor={onTabColor}
+              onOpenTabColorPicker={onOpenTabColorPicker}
+              hasHiddenSheets={hasHiddenSheets ?? false}
+            />
             <fieldset>
               <legend>Editing</legend><div className="ribbon-stack">
               <AutoSum onEdit={onEdit} />
-              <EditMenu label="Fill" onEdit={onEdit} choices={[
-                ['Down', { kind: 'fill', direction: 'down' }], ['Right', { kind: 'fill', direction: 'right' }],
-                ['Up', { kind: 'fill', direction: 'up' }], ['Left', { kind: 'fill', direction: 'left' }],
+              <RibbonFlyout label="Fill" caption="Fill" icon="Fill" items={[
+                { label: 'Down', icon: 'Down', select: () => onEdit({ kind: 'fill', direction: 'down' }) },
+                { label: 'Right', icon: 'Right', select: () => onEdit({ kind: 'fill', direction: 'right' }) },
+                { label: 'Up', icon: 'Up', select: () => onEdit({ kind: 'fill', direction: 'up' }) },
+                { label: 'Left', icon: 'Left', select: () => onEdit({ kind: 'fill', direction: 'left' }) },
+                { label: 'Series...', divider: true, select: () => onFillSeries?.() },
+                { label: 'Justify', select: () => onFillJustify?.() },
+                { label: 'Flash Fill', icon: 'Flash Fill', select: () => onFlashFill?.() },
               ]} />
               <EditMenu label="Clear" onEdit={onEdit} choices={[
                 ['Clear All', { kind: 'clear', mode: 'all' }], ['Clear Formats', { kind: 'clear', mode: 'formats' }],

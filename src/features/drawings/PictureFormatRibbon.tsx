@@ -9,7 +9,8 @@ import type {
   PictureObject,
 } from '../../core/drawing';
 import type { DrawingReorderAction, PictureStylePatch } from '../../application/drawing-commands';
-import { ColorPalette, ColorPickerDialog, ribbonColors, standards } from '../formatting/ColorControl';
+import { ColorPickerDialog, DashesIcon, RibbonColorPalette, WeightIcon } from '../formatting/ColorControl';
+import { RibbonWeightSubmenu } from '../formatting/RibbonWeightSubmenu';
 import { RibbonLargeSplitButton } from '../shell/RibbonControls';
 import { positionRibbonPopup, RibbonFlyout } from '../shell/RibbonFlyout';
 import { dashArrayFor } from '../charts/chart-chrome';
@@ -467,11 +468,13 @@ export function PictureFormatRibbon({
     if (!cropMode) onToggleCrop();
   }
 
-  function applyBorderPatch(patch: Partial<DrawingBorderStyle>) {
+  function applyBorderPatch(patch: Partial<Omit<DrawingBorderStyle, 'transparency'>> & { readonly transparency?: number | undefined }) {
+    const transparency = 'transparency' in patch ? patch.transparency : currentBorder?.transparency;
     const next: DrawingBorderStyle = {
       colorRgb: patch.colorRgb ?? borderColorHex ?? '4EA1FF',
       width: patch.width ?? borderWidth,
       dash: patch.dash ?? borderDash,
+      ...(transparency !== undefined && transparency > 0 ? { transparency } : {}),
     };
     onUpdateStyle({ border: next });
   }
@@ -1039,70 +1042,49 @@ export function PictureFormatRibbon({
                   className="ribbon-flyout ribbon-palette chart-shape-palette"
                   onPointerDown={event => event.stopPropagation()}
                 >
-                  <fieldset className="ribbon-theme-colors">
-                    <legend>Theme Colors</legend>
-                    <ColorPalette
-                      colors={ribbonColors}
-                      value={borderColorHex}
-                      onChange={hex => {
-                        applyBorderPatch({ colorRgb: hex });
+                  <RibbonColorPalette
+                    value={borderColorHex}
+                    topAction={{
+                      label: 'No Outline',
+                      onSelect: () => {
+                        onUpdateStyle({ border: null });
                         setBorderOpen(false);
-                      }}
-                    />
-                  </fieldset>
-                  <fieldset>
-                    <legend>Standard Colors</legend>
-                    <ColorPalette
-                      colors={standards}
-                      value={borderColorHex}
-                      onChange={hex => {
-                        applyBorderPatch({ colorRgb: hex });
-                        setBorderOpen(false);
-                      }}
-                    />
-                  </fieldset>
-                  <button
-                    type="button"
-                    className="ribbon-palette-action"
-                    onClick={() => {
-                      onUpdateStyle({ border: null });
+                      },
+                    }}
+                    onSelect={hex => {
+                      applyBorderPatch({ colorRgb: hex });
                       setBorderOpen(false);
                     }}
-                  >
-                    No Outline
-                  </button>
-                  <button
-                    type="button"
-                    className="ribbon-palette-action"
-                    onClick={() => {
+                    moreColorsLabel="More Outline Colors…"
+                    onMoreColors={() => {
                       setBorderOpen(false);
                       setBorderCustomOpen(true);
                     }}
-                  >
-                    More Outline Colors…
-                  </button>
+                  />
                   <div className="ribbon-flyout-divider">
                     <button
                       ref={weightTrigger}
                       type="button"
-                      className="ribbon-palette-action chart-outline-subtrigger"
+                      className="ribbon-palette-action chart-outline-subtrigger has-icon"
                       aria-haspopup="menu"
                       aria-expanded={borderSub === 'weight'}
                       onMouseEnter={() => setBorderSub('weight')}
                       onClick={() => setBorderSub('weight')}
                     >
+                      <span className="ribbon-palette-action-icon" aria-hidden="true"><WeightIcon /></span>
                       <span>Weight</span>
                       <span className="ribbon-submenu-chevron" aria-hidden="true" />
                     </button>
                     <button
                       ref={dashesTrigger}
                       type="button"
-                      className="ribbon-palette-action chart-outline-subtrigger"
+                      className="ribbon-palette-action chart-outline-subtrigger has-icon"
                       aria-haspopup="menu"
                       aria-expanded={borderSub === 'dashes'}
                       onMouseEnter={() => setBorderSub('dashes')}
                       onClick={() => setBorderSub('dashes')}
                     >
+                      <span className="ribbon-palette-action-icon" aria-hidden="true"><DashesIcon /></span>
                       <span>Dashes</span>
                       <span className="ribbon-submenu-chevron" aria-hidden="true" />
                     </button>
@@ -1117,23 +1099,20 @@ export function PictureFormatRibbon({
                     onPointerDown={event => event.stopPropagation()}
                   >
                     {borderSub === 'weight'
-                      ? outlineWeights.map(w => (
-                        <button
-                          key={w.pt}
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={Math.abs(borderWidth - w.pt) < 0.05}
-                          onClick={() => {
-                            applyBorderPatch({ width: w.pt });
+                      ? (
+                        <RibbonWeightSubmenu
+                          currentWeight={borderWidth}
+                          onSelectWeight={pt => {
+                            applyBorderPatch({ width: pt });
                             setBorderOpen(false);
                           }}
-                        >
-                          <span className="chart-weight-label">{w.label}</span>
-                          <svg width="90" height="12" viewBox="0 0 90 12" aria-hidden="true">
-                            <line x1="2" y1="6" x2="88" y2="6" stroke="currentColor" strokeWidth={Math.min(6, w.pt)} />
-                          </svg>
-                        </button>
-                      ))
+                          footerLabel="More Lines…"
+                          onFooterAction={() => {
+                            setBorderOpen(false);
+                            onOpenFormatPane('picture', 'line');
+                          }}
+                        />
+                      )
                       : outlineDashes.map(d => (
                         <button
                           key={d.id}
@@ -1168,14 +1147,16 @@ export function PictureFormatRibbon({
               <ColorPickerDialog
                 label="More Outline Colors"
                 value={borderColorHex}
+                transparency={currentBorder?.transparency ?? 0}
                 automatic
                 ribbon
                 customOnly
                 recentColors={recentBorderColors}
                 onClose={() => setBorderCustomOpen(false)}
-                onChange={(hex, custom) => {
+                onChange={(hex, custom, trans) => {
                   if (hex && custom) setRecentBorderColors(c => [hex, ...c.filter(x => x !== hex)].slice(0, 8));
-                  if (hex) applyBorderPatch({ colorRgb: hex });
+                  const nextTrans = trans !== undefined && trans > 0 ? trans : undefined;
+                  if (hex) applyBorderPatch({ colorRgb: hex, transparency: nextTrans });
                   else onUpdateStyle({ border: null });
                   setBorderCustomOpen(false);
                 }}

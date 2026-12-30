@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { changeDimensions, changeSheet, editAxis } from '../../src/application/structure-commands';
+import { changeDimensions, changeSheet, editAxis, setDefaultColumnWidth, setSheetTabColor, unhideSheets } from '../../src/application/structure-commands';
+import { loadNativePackage, saveNativePackage } from '../../src/persistence/native/native-package';
+import { writeXlsx } from '../../src/persistence/xlsx/xlsx-export';
+import { importXlsx } from '../../src/persistence/xlsx/xlsx-import';
 import { WorkbookSession } from '../../src/application/workbook-session';
 import { calculateNative } from '../../src/calculation/native-calculator';
 import { shiftReferences } from '../../src/core/formula-references';
@@ -191,5 +194,66 @@ describe('structural workbook commands', () => {
     expect(() => changeSheet(session.capture(), 'data', { kind: 'unhide' }, makeId)).toThrow(/not hidden/);
     expect(session.undo() && session.undo()).toBe(true);
     expect(session.active).toEqual(before.document);
+  });
+
+  it('sets default column width and sheet tabColor with Undo/Redo and round-trips through .exlt and .xlsx', async () => {
+    let n = 0;
+    const makeId = () => `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`;
+    const sheetId = '11111111-1111-4111-8111-111111111111';
+    const doc: WorkbookDocument = {
+      id: '22222222-2222-4222-8222-222222222222',
+      formatVersion: 1,
+      dateSystem: '1900',
+      sheets: [emptySheet(sheetId, 'Data')],
+      names: [],
+    };
+    const session = new WorkbookSession(doc, { makeId });
+
+    session.execute(setDefaultColumnWidth(session.capture(), sheetId, 140));
+    expect(session.active.sheets[0]?.defaultColumnWidth).toBe(140);
+    session.undo();
+    expect(session.active.sheets[0]?.defaultColumnWidth).toBeUndefined();
+    session.redo();
+    expect(session.active.sheets[0]?.defaultColumnWidth).toBe(140);
+
+    session.execute(setSheetTabColor(session.capture(), sheetId, 'ED7D31'));
+    expect(session.active.sheets[0]?.tabColor).toBe('ED7D31');
+
+    // .exlt round-trip
+    const nativeBlob = await saveNativePackage(session.active);
+    const nativeLoaded = await loadNativePackage(nativeBlob);
+    expect(nativeLoaded.sheets[0]?.tabColor).toBe('ED7D31');
+    expect(nativeLoaded.sheets[0]?.defaultColumnWidth).toBe(140);
+
+    // .xlsx round-trip
+    const exported = await writeXlsx(session.active);
+    const imported = await importXlsx(exported.blob, { makeId });
+    expect(imported.document.sheets[0]?.tabColor).toBe('ED7D31');
+
+    // Clear tab color + undo/redo
+    session.execute(setSheetTabColor(session.capture(), sheetId, undefined));
+    expect(session.active.sheets[0]?.tabColor).toBeUndefined();
+    session.undo();
+    expect(session.active.sheets[0]?.tabColor).toBe('ED7D31');
+  });
+
+  it('unhides multiple hidden sheets atomically in one Undo/Redo step', () => {
+    const { session, makeId } = fixture();
+    session.execute(changeSheet(session.capture(), 'data', { kind: 'add', after: true }, makeId).command);
+    const addedId = session.active.sheets[1]!.id;
+    session.execute(changeSheet(session.capture(), 'data', { kind: 'hide' }, makeId).command);
+    session.execute(changeSheet(session.capture(), addedId, { kind: 'hide' }, makeId).command);
+    expect(session.active.sheets.filter(s => s.hidden)).toHaveLength(2);
+
+    const res = unhideSheets(session.capture(), ['data', addedId]);
+    expect(res.active).toBe('data');
+    session.execute(res.command);
+    expect(session.active.sheets.filter(s => s.hidden)).toHaveLength(0);
+
+    // Single Undo re-hides both
+    session.undo();
+    expect(session.active.sheets.filter(s => s.hidden)).toHaveLength(2);
+
+    expect(() => unhideSheets(session.capture(), ['totals'])).toThrow(/not hidden/i);
   });
 });

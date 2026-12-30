@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 
 export function DialogActions({
   confirmLabel = 'OK',
+  confirmAriaLabel,
   cancelLabel = 'Cancel',
   disabled = false,
   primary = true,
@@ -10,6 +11,7 @@ export function DialogActions({
   onCancel,
 }: {
   readonly confirmLabel?: string;
+  readonly confirmAriaLabel?: string;
   readonly cancelLabel?: string;
   readonly disabled?: boolean;
   readonly primary?: boolean;
@@ -24,6 +26,7 @@ export function DialogActions({
         type="submit"
         disabled={disabled}
         data-variant={primary ? 'primary' : undefined}
+        {...(confirmAriaLabel !== undefined && { 'aria-label': confirmAriaLabel })}
       >
         {confirmLabel}
       </button>

@@ -1137,6 +1137,10 @@ function validateSheets(
       requireDocument(Number.isFinite(sheet.defaultColumnWidth) && sheet.defaultColumnWidth >= 4 && sheet.defaultColumnWidth <= 4096,
         'Default column width must be between 4 and 4096.');
     }
+    if (sheet.tabColor !== undefined) {
+      requireDocument(typeof sheet.tabColor === 'string' && /^[0-9A-F]{6}$/u.test(sheet.tabColor),
+        'Sheet tab color must be a 6-digit uppercase hex RGB color.');
+    }
     requireDocument(sheet.frozenPanes && inRange(sheet.frozenPanes.rows, 0, limits.rows - 1) &&
       inRange(sheet.frozenPanes.columns, 0, limits.columns - 1), 'Invalid frozen panes.');
     if (sheet.outline !== undefined) {

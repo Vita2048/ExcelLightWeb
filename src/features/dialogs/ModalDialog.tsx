@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type FormEventHandler, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { DialogTitleBar } from './DialogTitleBar';
 
 export type ModalDialogSize = 'sm' | 'md' | 'lg';
@@ -122,7 +123,7 @@ export function ModalDialog({
     </>
   );
 
-  return (
+  const dialogElement = (
     <dialog
       ref={node => {
         internalRef.current = node;
@@ -154,4 +155,6 @@ export function ModalDialog({
       ) : content}
     </dialog>
   );
+
+  return typeof document !== 'undefined' ? createPortal(dialogElement, document.body) : dialogElement;
 }

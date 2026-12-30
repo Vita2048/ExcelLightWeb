@@ -9,6 +9,7 @@ import {
   type PointerEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { applyColorTransparency } from '../formatting/ColorControl';
 import { ShapeTextMiniToolbar } from './ShapeTextMiniToolbar';
 import { buildTextEffectStyles } from './text-effects';
 import { renderWarpedTextToCanvas } from './text-warp-renderer';
@@ -2354,7 +2355,10 @@ export function DrawingOverlay({
         const visibleW = Math.max(0.05, 1 - activeCrop.left - activeCrop.right);
         const visibleH = Math.max(0.05, 1 - activeCrop.top - activeCrop.bottom);
         const borderWidthPx = isPicture && drawing.border ? Math.max(0, (drawing.border.width ?? 1.5) * scale) : 0;
-        const borderColor = isPicture && drawing.border?.colorRgb ? `#${drawing.border.colorRgb}` : '#4ea1ff';
+        const borderColor = applyColorTransparency(
+          isPicture && drawing.border?.colorRgb ? `#${drawing.border.colorRgb}` : '#4ea1ff',
+          isPicture ? drawing.border?.transparency : undefined,
+        );
         const borderDash = isPicture ? (drawing.border?.dash ?? 'solid') : 'solid';
         const visual = isPicture
           ? buildPictureVisualStyles(drawing)
@@ -2433,9 +2437,11 @@ export function DrawingOverlay({
             ? 'none'
             : hasCustomShapeFill
               ? `url(#${shapeFillId})`
-              : `#${drawing.fill?.colorRgb ?? '4472C4'}`)
+              : applyColorTransparency(`#${drawing.fill?.colorRgb ?? '4472C4'}`, drawing.fill?.transparency))
           : 'none';
-        const shapeStrokeColor = isShape && drawing.outline?.colorRgb ? `#${drawing.outline.colorRgb}` : 'none';
+        const shapeStrokeColor = isShape && drawing.outline?.colorRgb
+          ? applyColorTransparency(`#${drawing.outline.colorRgb}`, drawing.outline.transparency)
+          : 'none';
         const shapeStrokeWidth = isShape && drawing.outline ? (drawing.outline.width ?? 1.5) * scale : 0;
         const shapeStrokeDash = isShape && drawing.outline?.dash ? dashArrayFor(drawing.outline.dash, shapeStrokeWidth) : undefined;
         const shapeInsets = shapeGeom?.textInsets ?? { top: 6, right: 8, bottom: 6, left: 8 };
@@ -2464,9 +2470,9 @@ export function DrawingOverlay({
           fontWeight: drawing.textStyle?.bold ? 700 : 400,
           fontStyle: drawing.textStyle?.italic ? 'italic' : 'normal',
           textDecoration: drawing.textStyle?.underline ? 'underline' : 'none',
-          color: `#${drawing.textStyle?.colorRgb ?? 'FFFFFF'}`,
+          color: applyColorTransparency(`#${drawing.textStyle?.colorRgb ?? 'FFFFFF'}`, drawing.textStyle?.transparency),
           ...(drawing.textStyle?.outlineColorRgb && {
-            WebkitTextStroke: `${Math.max(0.75, scale)}px #${drawing.textStyle.outlineColorRgb}`,
+            WebkitTextStroke: `${Math.max(0.75, scale)}px ${applyColorTransparency(`#${drawing.textStyle.outlineColorRgb}`, drawing.textStyle.outlineTransparency)}`,
           }),
           textAlign: drawing.textStyle?.align ?? 'center',
           justifyContent: drawing.textStyle?.verticalAlign === 'top'
@@ -2484,7 +2490,9 @@ export function DrawingOverlay({
 
         const startPt = isConnector ? (activeConnectorDraft?.startPoint ?? drawing.startPoint) : undefined;
         const endPt = isConnector ? (activeConnectorDraft?.endPoint ?? drawing.endPoint) : undefined;
-        const connStrokeColor = isConnector ? `#${drawing.outline?.colorRgb ?? '5B9BD5'}` : '#5B9BD5';
+        const connStrokeColor = isConnector
+          ? applyColorTransparency(`#${drawing.outline?.colorRgb ?? '5B9BD5'}`, drawing.outline?.transparency)
+          : '#5B9BD5';
         const connStrokeWidth = isConnector ? Math.max(1, (drawing.outline?.width ?? 2) * scale) : 2;
         const connStrokeDash = isConnector && drawing.outline?.dash ? dashArrayFor(drawing.outline.dash, connStrokeWidth) : undefined;
         const connFilterSpec = isConnector ? getShapeSvgFilterSpec(drawing.effects, drawing.outline?.sketch) : { active: false };
