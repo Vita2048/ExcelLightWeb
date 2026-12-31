@@ -236,7 +236,8 @@ test('supports Place in This Document tree (sheet + cell reference and Defined N
   const b3 = await cellCenter(page, 3, 2);
   await page.mouse.click(b3.x, b3.y);
   await expect(sheet2Tab).toHaveAttribute('aria-current', 'true');
-  await expect(page.getByRole('textbox', { name: 'Name box' })).toHaveValue('C4');
+  await expect(page.getByRole('textbox', { name: 'Name box' })).toHaveValue('TargetRange');
+  await expect(grid).toHaveAttribute('aria-activedescendant', /-C4$/);
 
   // Switch to Sheet1 and create E-mail Address link on C2
   await sheet1Tab.click();

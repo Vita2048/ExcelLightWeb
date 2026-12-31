@@ -384,7 +384,8 @@ test('exposes full Find & Select menu, Go To (Ctrl+G), and Go To Special', async
   await goTo.getByLabel('Go to:').selectOption('MyTargetCell');
   await goTo.getByRole('button', { name: 'OK', exact: true }).click();
   await expect(goTo).toBeHidden();
-  await expect(page.getByRole('textbox', { name: 'Name box' })).toHaveValue('A1');
+  await expect(page.getByRole('textbox', { name: 'Name box' })).toHaveValue('MyTargetCell');
+  await expect(page.getByRole('grid')).toHaveAttribute('aria-activedescendant', /-A1$/);
 
   await page.keyboard.press('Control+g');
   await expect(goTo).toBeVisible();

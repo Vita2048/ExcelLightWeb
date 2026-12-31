@@ -179,9 +179,13 @@ test('dragging beyond the worksheet scrolls the range and the name box rejects i
   const name = page.getByRole('textbox', { name: 'Name box' });
   const range = await name.inputValue();
   expect(range).toMatch(/^A1:A\d+$/);
-  await gotoCell(page, 'XFE1');
-  expect(await name.evaluate((input: HTMLInputElement) => input.validity.customError)).toBe(true);
+  await gotoCell(page, 'Sheet1!XFE1');
+  await expect(page.locator('.status-bar')).toContainText('valid reference');
+  await expect(name).toHaveValue(range);
   await expectActive(page, 'A1');
+  await expect(grid).toBeFocused();
+  await name.click();
+  await name.fill('B2');
   await name.press('Escape');
   await expect(name).toHaveValue(range);
   await expect(grid).toBeFocused();
