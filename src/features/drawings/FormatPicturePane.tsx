@@ -99,7 +99,6 @@ export function FormatPicturePane({
   readonly onClose: () => void;
 }) {
   const [category, setCategory] = useState<FormatPictureCategory>(initialCategory);
-  const [nameDraft, setNameDraft] = useState(picture.name);
   const [altDraft, setAltDraft] = useState(picture.altText ?? '');
   const altDescRef = useRef<HTMLTextAreaElement>(null);
 
@@ -120,9 +119,8 @@ export function FormatPicturePane({
   }, [initialSection, requestSeq, picture.id]);
 
   useEffect(() => {
-    setNameDraft(picture.name);
     setAltDraft(picture.altText ?? '');
-  }, [picture.id, picture.name, picture.altText]);
+  }, [picture.id, picture.altText]);
 
   const adj = picture.adjustments ?? {};
   const fx = picture.effects ?? {};
@@ -187,17 +185,6 @@ export function FormatPicturePane({
       });
     } else {
       onUpdatePlacement({ height: clamped });
-    }
-  }
-
-  function commitAltName() {
-    const trimmed = nameDraft.trim();
-    if (!trimmed) {
-      setNameDraft(picture.name);
-      return;
-    }
-    if (trimmed !== picture.name) {
-      onUpdateStyle({ name: trimmed });
     }
   }
 
@@ -496,17 +483,6 @@ export function FormatPicturePane({
             >
               <summary>Alt Text</summary>
               <div className="format-chart-group">
-                <label className="format-chart-field-row">
-                  <span>Name</span>
-                  <input
-                    type="text"
-                    aria-label="Picture Name"
-                    value={nameDraft}
-                    onChange={e => setNameDraft(e.currentTarget.value)}
-                    onBlur={commitAltName}
-                    onKeyDown={e => { if (e.key === 'Enter') commitAltName(); }}
-                  />
-                </label>
                 <label className="format-picture-textarea-wrap">
                   <span>Description</span>
                   <textarea

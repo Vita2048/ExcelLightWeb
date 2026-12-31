@@ -46,6 +46,10 @@ import {
 import { isFontFamily } from '../../core/formats/appearance';
 import { hyperlinkLimits, isValidHyperlinkTarget } from '../../core/hyperlink';
 import { inkLimits, inkStrokeBounds, type InkStroke } from '../../core/ink';
+import type { SlicerDocument } from '../../core/slicer';
+import type { TimelineDocument } from '../../core/timeline';
+import { buildSlicerGraphicFrameInnerXml } from './xlsx-slicers';
+import { buildTimelineGraphicFrameInnerXml } from './xlsx-timelines';
 import {
   buildInkContentPartXml,
   buildInkMlXml,
@@ -194,11 +198,28 @@ interface ResolvedColor {
   readonly alpha?: number;
 }
 
+export interface ImportedDrawingGraphicFrame {
+  readonly sheetId: DocumentId;
+  readonly kind: 'slicer' | 'timeline';
+  readonly name: string;
+  readonly anchor: {
+    readonly row: number;
+    readonly column: number;
+    readonly offsetX: number;
+    readonly offsetY: number;
+    readonly width: number;
+    readonly height: number;
+  };
+  readonly zIndex: number;
+  readonly groupId?: DocumentId;
+}
+
 export interface ImportDrawingsResult {
   readonly document: WorkbookDocument;
   readonly importedDrawingParts: ReadonlySet<string>;
   readonly importedMediaParts: ReadonlySet<string>;
   readonly hasUnsupportedDrawings: boolean;
+  readonly graphicFrames: readonly ImportedDrawingGraphicFrame[];
 }
 
 export interface ExportedDrawingSheetPart {
@@ -1468,6 +1489,7 @@ export function importDrawings(
 ): ImportDrawingsResult {
   const importedDrawingParts = new Set<string>();
   const importedMediaParts = new Set<string>();
+  const graphicFrames: ImportedDrawingGraphicFrame[] = [];
   let hasUnsupportedDrawings = false;
 
   const existingMedia = [...(document.media ?? [])];
@@ -2060,7 +2082,82 @@ export function importDrawings(
           let groupOk = true;
           let importedChildren = 0;
 
+          const recordGraphicFrame = (gf: Element, frameRect: PixelRect, frameGroupId: DocumentId | undefined): boolean => {
+            const graphicData = descendantElements(gf, 'graphicData')[0];
+            const uri = (attr(graphicData, 'uri') ?? '').toLowerCase();
+            const kind: 'slicer' | 'timeline' | undefined = uri.includes('/timeslicer') || uri.includes('/timeline')
+              ? 'timeline'
+              : uri.includes('/slicer')
+                ? 'slicer'
+                : undefined;
+            if (!kind) return false;
+            const nv = firstChild(gf, 'nvGraphicFramePr');
+            const cNvPr = firstChild(nv, 'cNvPr');
+            const gfName = attr(cNvPr, 'name')?.trim();
+            if (!gfName) return false;
+            const placement = pixelRectToPlacement(
+              frameRect,
+              sheetMeta.id,
+              axis,
+              'moveOnly',
+              0,
+              false,
+              false,
+              nextZIndex++,
+            );
+            graphicFrames.push({
+              sheetId: sheetMeta.id,
+              kind,
+              name: gfName,
+              anchor: {
+                row: placement.row,
+                column: placement.column,
+                offsetX: placement.offsetX,
+                offsetY: placement.offsetY,
+                width: Math.max(kind === 'timeline' ? 220 : 120, Math.round(placement.width)),
+                height: Math.max(kind === 'timeline' ? 96 : 110, Math.round(placement.height)),
+              },
+              zIndex: placement.zIndex ?? nextZIndex,
+              ...(frameGroupId !== undefined ? { groupId: frameGroupId } : {}),
+            });
+            return true;
+          };
+
           for (const child of childElements(node)) {
+            if (child.localName === 'AlternateContent') {
+              const choiceEl = firstChild(child, 'Choice');
+              const gf = choiceEl ? firstChild(choiceEl, 'graphicFrame') : undefined;
+              const gfXfrm = gf ? readXfrm(firstChild(gf, 'xfrm')) : undefined;
+              if (gf && gfXfrm) {
+                const relX = (gfXfrm.x - (Number.isFinite(chOffX) ? chOffX : 0)) * scaleX / emuPerPx;
+                const relY = (gfXfrm.y - (Number.isFinite(chOffY) ? chOffY : 0)) * scaleY / emuPerPx;
+                const childW = (gfXfrm.cx * scaleX) / emuPerPx;
+                const childH = (gfXfrm.cy * scaleY) / emuPerPx;
+                const childX = grpFlipH ? rect.x + rect.width - relX - childW : rect.x + relX;
+                const childY = grpFlipV ? rect.y + rect.height - relY - childH : rect.y + relY;
+                if (recordGraphicFrame(gf, { x: childX, y: childY, width: childW, height: childH }, activeGroupId)) {
+                  importedChildren += 1;
+                  continue;
+                }
+              }
+              continue;
+            }
+            if (child.localName === 'graphicFrame') {
+              const gfXfrm = readXfrm(firstChild(child, 'xfrm'));
+              if (gfXfrm) {
+                const relX = (gfXfrm.x - (Number.isFinite(chOffX) ? chOffX : 0)) * scaleX / emuPerPx;
+                const relY = (gfXfrm.y - (Number.isFinite(chOffY) ? chOffY : 0)) * scaleY / emuPerPx;
+                const childW = (gfXfrm.cx * scaleX) / emuPerPx;
+                const childH = (gfXfrm.cy * scaleY) / emuPerPx;
+                const childX = grpFlipH ? rect.x + rect.width - relX - childW : rect.x + relX;
+                const childY = grpFlipV ? rect.y + rect.height - relY - childH : rect.y + relY;
+                if (recordGraphicFrame(child, { x: childX, y: childY, width: childW, height: childH }, activeGroupId)) {
+                  importedChildren += 1;
+                  continue;
+                }
+              }
+              continue;
+            }
             if (!child.localName || (child.localName !== 'pic' && child.localName !== 'sp' &&
               child.localName !== 'cxnSp' && child.localName !== 'grpSp')) {
               continue;
@@ -2167,7 +2264,29 @@ export function importDrawings(
             }
             const graphicData = descendantElements(choiceEl ?? child, 'graphicData')[0];
             const uri = (attr(graphicData, 'uri') ?? '').toLowerCase();
-            if (uri.includes('/slicer')) {
+            if (uri.includes('/slicer') || uri.includes('/timeslicer') || uri.includes('/timeline')) {
+              const gf = (choiceEl ?? child) ? firstChild(choiceEl ?? child, 'graphicFrame') : undefined;
+              const nv = gf ? firstChild(gf, 'nvGraphicFramePr') : undefined;
+              const cNvPr = nv ? firstChild(nv, 'cNvPr') : undefined;
+              const gfName = cNvPr ? attr(cNvPr, 'name')?.trim() : undefined;
+              if (gfName) {
+                const kind: 'slicer' | 'timeline' = uri.includes('/timeslicer') || uri.includes('/timeline') ? 'timeline' : 'slicer';
+                const placement = pixelRectToPlacement(bounds.rect, sheetMeta.id, axis, 'moveOnly', 0, false, false, nextZIndex++);
+                graphicFrames.push({
+                  sheetId: sheetMeta.id,
+                  kind,
+                  name: gfName,
+                  anchor: {
+                    row: placement.row,
+                    column: placement.column,
+                    offsetX: placement.offsetX,
+                    offsetY: placement.offsetY,
+                    width: Math.max(kind === 'timeline' ? 220 : 120, Math.round(placement.width)),
+                    height: Math.max(kind === 'timeline' ? 96 : 110, Math.round(placement.height)),
+                  },
+                  zIndex: placement.zIndex ?? nextZIndex,
+                });
+              }
               continue;
             }
             allNonChartImported = false;
@@ -2177,7 +2296,30 @@ export function importDrawings(
           if (child.localName === 'graphicFrame') {
             const graphicData = descendantElements(child, 'graphicData')[0];
             const uri = (attr(graphicData, 'uri') ?? '').toLowerCase();
-            if (uri.includes('/chart') || uri.includes('/slicer')) {
+            if (uri.includes('/chart') || uri.includes('/slicer') || uri.includes('/timeslicer') || uri.includes('/timeline')) {
+              if (uri.includes('/slicer') || uri.includes('/timeslicer') || uri.includes('/timeline')) {
+                const nv = firstChild(child, 'nvGraphicFramePr');
+                const cNvPr = nv ? firstChild(nv, 'cNvPr') : undefined;
+                const gfName = cNvPr ? attr(cNvPr, 'name')?.trim() : undefined;
+                if (gfName) {
+                  const kind: 'slicer' | 'timeline' = uri.includes('/timeslicer') || uri.includes('/timeline') ? 'timeline' : 'slicer';
+                  const placement = pixelRectToPlacement(bounds.rect, sheetMeta.id, axis, 'moveOnly', 0, false, false, nextZIndex++);
+                  graphicFrames.push({
+                    sheetId: sheetMeta.id,
+                    kind,
+                    name: gfName,
+                    anchor: {
+                      row: placement.row,
+                      column: placement.column,
+                      offsetX: placement.offsetX,
+                      offsetY: placement.offsetY,
+                      width: Math.max(kind === 'timeline' ? 220 : 120, Math.round(placement.width)),
+                      height: Math.max(kind === 'timeline' ? 96 : 110, Math.round(placement.height)),
+                    },
+                    zIndex: placement.zIndex ?? nextZIndex,
+                  });
+                }
+              }
               continue;
             }
             allNonChartImported = false;
@@ -2221,6 +2363,7 @@ export function importDrawings(
     importedDrawingParts,
     importedMediaParts,
     hasUnsupportedDrawings,
+    graphicFrames,
   };
 }
 
@@ -2481,9 +2624,11 @@ function buildTxBodyXml(shape: ShapeObject): string {
 
 export function buildWorkbookDrawingsExport(document: WorkbookDocument): WorkbookDrawingsExport {
   const drawings = document.drawings ?? [];
+  const slicers = document.slicers ?? [];
+  const timelines = document.timelines ?? [];
   const exportableCharts = (document.charts ?? []).filter(chart => isExportableOoxmlChart(chart));
   const hasAnyInk = document.sheets.some(sheet => (sheet.inkStrokes?.length ?? 0) > 0);
-  if (drawings.length === 0 && exportableCharts.length === 0 && !hasAnyInk) {
+  if (drawings.length === 0 && slicers.length === 0 && timelines.length === 0 && exportableCharts.length === 0 && !hasAnyInk) {
     return { sheetDrawings: [], mediaParts: [], mediaExtensions: [], inkParts: [], chartParts: [] };
   }
 
@@ -2520,12 +2665,24 @@ export function buildWorkbookDrawingsExport(document: WorkbookDocument): Workboo
     const sheetItems = drawings
       .filter(d => d.placement.sheetId === sheet.id)
       .sort((a, b) => (a.placement.zIndex ?? 0) - (b.placement.zIndex ?? 0));
+    const sheetSlicers = slicers
+      .filter(s => s.sheetId === sheet.id)
+      .sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0));
+    const sheetTimelines = timelines
+      .filter(t => t.sheetId === sheet.id)
+      .sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0));
     const sheetCharts = exportableCharts
       .filter(c => c.placement.sheetId === sheet.id)
       .sort((a, b) => (a.placement.zIndex ?? 0) - (b.placement.zIndex ?? 0));
     const sheetInk = [...(sheet.inkStrokes ?? [])]
       .sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0));
-    if (sheetItems.length === 0 && sheetCharts.length === 0 && sheetInk.length === 0) return;
+    if (
+      sheetItems.length === 0 &&
+      sheetSlicers.length === 0 &&
+      sheetTimelines.length === 0 &&
+      sheetCharts.length === 0 &&
+      sheetInk.length === 0
+    ) return;
 
     const drawingNumber = nextDrawingNum++;
     const drawingPath = `xl/drawings/drawing${drawingNumber}.xml`;
@@ -2798,10 +2955,80 @@ export function buildWorkbookDrawingsExport(document: WorkbookDocument): Workboo
         `${contentXml}<xdr:clientData/></xdr:twoCellAnchor>`;
     };
 
+    type GroupableEntry =
+      | { readonly kind: 'drawing'; readonly obj: DrawingObject; readonly groupId?: DocumentId; readonly zIndex: number; readonly mode: DrawingPlacementMode; readonly fromAnchor: { readonly row: number; readonly column: number; readonly offsetX: number; readonly offsetY: number }; readonly rect: PixelRect }
+      | { readonly kind: 'slicer'; readonly obj: SlicerDocument; readonly groupId?: DocumentId; readonly zIndex: number; readonly mode: DrawingPlacementMode; readonly fromAnchor: { readonly row: number; readonly column: number; readonly offsetX: number; readonly offsetY: number }; readonly rect: PixelRect }
+      | { readonly kind: 'timeline'; readonly obj: TimelineDocument; readonly groupId?: DocumentId; readonly zIndex: number; readonly mode: DrawingPlacementMode; readonly fromAnchor: { readonly row: number; readonly column: number; readonly offsetX: number; readonly offsetY: number }; readonly rect: PixelRect };
+
+    const toFilterAnchor = (anchor: { readonly row: number; readonly column: number; readonly offsetX?: number; readonly offsetY?: number; readonly width: number; readonly height: number }) => ({
+      sheetId: sheet.id,
+      row: anchor.row,
+      column: anchor.column,
+      offsetX: anchor.offsetX ?? 0,
+      offsetY: anchor.offsetY ?? 0,
+      width: anchor.width,
+      height: anchor.height,
+    });
+
+    const groupable: GroupableEntry[] = [
+      ...sheetItems.map((obj): GroupableEntry => ({
+        kind: 'drawing',
+        obj,
+        ...(obj.groupId !== undefined ? { groupId: obj.groupId } : {}),
+        zIndex: obj.placement.zIndex ?? 0,
+        mode: obj.placement.mode ?? 'moveAndSize',
+        fromAnchor: obj.placement,
+        rect: placementToPixelRect(obj.placement, axis),
+      })),
+      ...sheetSlicers.map((obj): GroupableEntry => {
+        const placement = toFilterAnchor(obj.anchor);
+        return {
+          kind: 'slicer',
+          obj,
+          ...(obj.groupId !== undefined ? { groupId: obj.groupId } : {}),
+          zIndex: obj.zIndex ?? 0,
+          mode: 'moveOnly',
+          fromAnchor: placement,
+          rect: placementToPixelRect(placement, axis),
+        };
+      }),
+      ...sheetTimelines.map((obj): GroupableEntry => {
+        const placement = toFilterAnchor(obj.anchor);
+        return {
+          kind: 'timeline',
+          obj,
+          ...(obj.groupId !== undefined ? { groupId: obj.groupId } : {}),
+          zIndex: obj.zIndex ?? 0,
+          mode: 'moveOnly',
+          fromAnchor: placement,
+          rect: placementToPixelRect(placement, axis),
+        };
+      }),
+    ].sort((a, b) => a.zIndex - b.zIndex);
+
+    const emitGroupable = (entry: GroupableEntry, inGroup: boolean): { readonly xml: string; readonly bounds: PixelRect } => {
+      if (entry.kind === 'drawing') {
+        return emitItem(entry.obj, entry.rect);
+      }
+      const frameId = nextShapeNum++;
+      const boundsEmu = inGroup
+        ? {
+            x: Math.round(entry.rect.x * emuPerPx),
+            y: Math.round(entry.rect.y * emuPerPx),
+            cx: Math.max(emuPerPx, Math.round(entry.rect.width * emuPerPx)),
+            cy: Math.max(emuPerPx, Math.round(entry.rect.height * emuPerPx)),
+          }
+        : undefined;
+      const xml = entry.kind === 'slicer'
+        ? buildSlicerGraphicFrameInnerXml(entry.obj, frameId, boundsEmu)
+        : buildTimelineGraphicFrameInnerXml(entry.obj, frameId, boundsEmu);
+      return { xml, bounds: entry.rect };
+    };
+
     const groupCounts = new Map<string, number>();
-    for (const item of sheetItems) {
-      if (item.groupId) {
-        groupCounts.set(item.groupId, (groupCounts.get(item.groupId) ?? 0) + 1);
+    for (const entry of groupable) {
+      if (entry.groupId) {
+        groupCounts.set(entry.groupId, (groupCounts.get(entry.groupId) ?? 0) + 1);
       }
     }
 
@@ -2809,13 +3036,13 @@ export function buildWorkbookDrawingsExport(document: WorkbookDocument): Workboo
     let nextOrder = 0;
     const emittedGroups = new Set<string>();
 
-    for (const item of sheetItems) {
-      const gid = item.groupId;
+    for (const entry of groupable) {
+      const gid = entry.groupId;
       if (gid && (groupCounts.get(gid) ?? 0) >= 2) {
         if (emittedGroups.has(gid)) continue;
         emittedGroups.add(gid);
-        const members = sheetItems.filter(d => d.groupId === gid);
-        const rendered = members.map(m => emitItem(m, placementToPixelRect(m.placement, axis)));
+        const members = groupable.filter(d => d.groupId === gid);
+        const rendered = members.map(m => emitGroupable(m, true));
         let minX = rendered[0]!.bounds.x;
         let minY = rendered[0]!.bounds.y;
         let maxX = minX + rendered[0]!.bounds.width;
@@ -2845,19 +3072,18 @@ export function buildWorkbookDrawingsExport(document: WorkbookDocument): Workboo
           rendered.map(r => r.xml).join('') +
           `</xdr:grpSp>`;
         anchorEntries.push({
-          zIndex: Math.max(...members.map(m => m.placement.zIndex ?? 0)),
+          zIndex: Math.max(...members.map(m => m.zIndex)),
           order: nextOrder++,
-          xml: wrapAnchor(grpXml, unionBounds, members[0]!.placement.mode ?? 'moveAndSize'),
+          xml: wrapAnchor(grpXml, unionBounds, members[0]!.mode),
         });
         continue;
       }
 
-      const rect = placementToPixelRect(item.placement, axis);
-      const rendered = emitItem(item, rect);
+      const rendered = emitGroupable(entry, false);
       anchorEntries.push({
-        zIndex: item.placement.zIndex ?? 0,
+        zIndex: entry.zIndex,
         order: nextOrder++,
-        xml: wrapAnchor(rendered.xml, rendered.bounds, item.placement.mode ?? 'moveAndSize', item.placement),
+        xml: wrapAnchor(rendered.xml, rendered.bounds, entry.mode, entry.fromAnchor),
       });
     }
 

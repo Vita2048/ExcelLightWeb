@@ -20,6 +20,8 @@ export interface PivotAnalyzeRibbonProps {
   readonly onOpenMove: () => void;
   readonly onOpenCalculatedField?: (() => void) | undefined;
   readonly onInsertSlicer?: (() => void) | undefined;
+  readonly onInsertTimeline?: (() => void) | undefined;
+  readonly onOpenFilterConnections?: (() => void) | undefined;
   readonly onInsertPivotChart?: (() => void) | undefined;
   readonly onToggleFieldList: () => void;
   readonly onToggleButtons: () => void;
@@ -43,6 +45,8 @@ export function PivotAnalyzeRibbon({
   onOpenMove,
   onOpenCalculatedField,
   onInsertSlicer,
+  onInsertTimeline,
+  onOpenFilterConnections,
   onInsertPivotChart,
   onToggleFieldList,
   onToggleButtons,
@@ -203,6 +207,35 @@ export function PivotAnalyzeRibbon({
           <path d="M13 13h9l-3.5 4v4l-2-1v-3L13 13z" fill="var(--bg-elevated, #222)" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
         </svg>
         <span>Insert<br />Slicer</span>
+      </button>
+      <button
+        type="button"
+        className="ribbon-command ribbon-large"
+        aria-label="Insert Timeline"
+        onClick={() => onInsertTimeline?.()}
+      >
+        <svg className="ribbon-glyph" width={28} height={28} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <rect x="2" y="4" width="15" height="12" rx="1" stroke="currentColor" strokeWidth="1.3" />
+          <line x1="2" y1="8" x2="17" y2="8" stroke="currentColor" strokeWidth="1.2" />
+          <rect x="4" y="10.5" width="3" height="3" fill="#4b5563" />
+          <rect x="8" y="10.5" width="3" height="3" fill="#5b9bd5" />
+          <rect x="12" y="10.5" width="3" height="3" fill="#4b5563" />
+          <path d="M13 13h9l-3.5 4v4l-2-1v-3L13 13z" fill="var(--bg-elevated, #222)" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
+        </svg>
+        <span>Insert<br />Timeline</span>
+      </button>
+      <button
+        type="button"
+        className="ribbon-command ribbon-large"
+        aria-label="Filter Connections"
+        onClick={() => onOpenFilterConnections?.()}
+      >
+        <svg className="ribbon-glyph" width={28} height={28} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <rect x="3" y="4" width="8" height="10" stroke="currentColor" strokeWidth="1.4" />
+          <rect x="12" y="10" width="9" height="10" stroke="#5aa9e6" strokeWidth="1.4" />
+          <path d="M12 6h4v2" stroke="#5aa9e6" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+        <span>Filter<br />Connections</span>
       </button>
     </fieldset>
 

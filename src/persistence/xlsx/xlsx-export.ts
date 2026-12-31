@@ -48,6 +48,29 @@ import {
   type ExportedPivotPart,
   type WorkbookPivotsExport,
 } from './xlsx-pivots';
+import {
+  buildWorkbookTimelinesExport,
+  timelineCacheContentType,
+  timelineCacheRelType,
+  timelineContentType,
+  timelineRelType,
+  timelineSheetExtUri,
+  timelineWorkbookExtUri,
+  type ExportedTimelinePart,
+  type WorkbookTimelinesExport,
+} from './xlsx-timelines';
+import {
+  buildWorkbookSlicersExport,
+  slicerCacheContentType,
+  slicerCacheRelType,
+  slicerContentType,
+  slicerRelType,
+  slicerSheetExtUri,
+  slicerWorkbookExtUri,
+  type ExportedSlicerSheetPart,
+  type PivotExportSlicerInfo,
+  type WorkbookSlicersExport,
+} from './xlsx-slicers';
 import { writeProtectedRangesXml, writeSheetProtectionXml, writeWorkbookProtectionXml } from './xlsx-protection';
 import { writeSheetSparklines } from './xlsx-sparklines';
 import { createStyleWriter } from './xlsx-styles';
@@ -320,11 +343,15 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
   hasDrawing: boolean,
   sheetTables: readonly ExportedTablePart[],
   sheetPivots: readonly ExportedPivotPart[],
+  sheetTimelines: readonly ExportedTimelinePart[],
+  sheetSlicerPart: ExportedSlicerSheetPart | undefined,
   allTables: readonly WorkbookName[]): {
     readonly xml: string;
     readonly hyperlinkRels: readonly BuiltHyperlinkRelationship[];
     readonly tableRels: readonly { readonly id: string; readonly target: string }[];
     readonly pivotRels: readonly { readonly id: string; readonly target: string }[];
+    readonly timelineRels: readonly { readonly id: string; readonly target: string }[];
+    readonly slicerRel?: { readonly id: string; readonly target: string };
     readonly drawingRId?: string;
   } {
   const dimensionRows = new Map(sheet.rows.map(row => [row.index, row]));
@@ -448,8 +475,6 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
   const { standardXml, extXml: cfExtXml } = writeSheetConditionalFormats(sheet, dxfIndexOf);
   const { standardXml: dvStandardXml, extXml: dvExtXml } = writeSheetDataValidations(sheet);
   const sparklineExtXml = writeSheetSparklines(sheet);
-  const combinedExt = cfExtXml + sparklineExtXml + dvExtXml;
-  const extLstXml = combinedExt ? `<extLst>${combinedExt}</extLst>` : '';
 
   const hasComments = (sheet.comments?.length ?? 0) > 0;
   const legacyDrawingXml = hasComments ? '<legacyDrawing r:id="rId1"/>' : '';
@@ -469,6 +494,23 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
     id: `rId${nextRelId++}`,
     target: `../pivotTables/pivotTable${pivot.pivotNumber}.xml`,
   }));
+  const timelineRels = sheetTimelines.map(tl => ({
+    id: `rId${nextRelId++}`,
+    target: `../timelines/timeline${tl.timelineNumber}.xml`,
+  }));
+  const slicerRel = sheetSlicerPart
+    ? { id: `rId${nextRelId++}`, target: `../slicers/slicer${sheetSlicerPart.partNumber}.xml` }
+    : undefined;
+  const slicerExtXml = slicerRel
+    ? `<ext uri="${slicerSheetExtUri}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main">` +
+      `<x14:slicerList><x14:slicer r:id="${slicerRel.id}"/></x14:slicerList></ext>`
+    : '';
+  const timelineExtXml = timelineRels.length > 0
+    ? `<ext uri="${timelineSheetExtUri}" xmlns:x15="http://schemas.microsoft.com/office/spreadsheetml/2010/11/main">` +
+      `<x15:timelineRefs>${timelineRels.map(r => `<x15:timelineRef r:id="${r.id}"/>`).join('')}</x15:timelineRefs></ext>`
+    : '';
+  const combinedExt = cfExtXml + sparklineExtXml + dvExtXml + slicerExtXml + timelineExtXml;
+  const extLstXml = combinedExt ? `<extLst>${combinedExt}</extLst>` : '';
   const tablePartsXml = tableRels.length > 0
     ? `<tableParts count="${tableRels.length}">${tableRels.map(rel => `<tablePart r:id="${rel.id}"/>`).join('')}</tableParts>`
     : '';
@@ -526,7 +568,7 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
     tablePartsXml +
     extLstXml +
     '</worksheet>';
-  return { xml, hyperlinkRels, tableRels, pivotRels, ...(drawingRId && { drawingRId }) };
+  return { xml, hyperlinkRels, tableRels, pivotRels, timelineRels, ...(slicerRel && { slicerRel }), ...(drawingRId && { drawingRId }) };
 }
 
 function contentTypesXml(
@@ -537,6 +579,9 @@ function contentTypesXml(
   drawingsExport: WorkbookDrawingsExport,
   tablesExport: WorkbookTablesExport,
   pivotsExport: WorkbookPivotsExport,
+  timelinesExport: WorkbookTimelinesExport,
+  slicersExport: WorkbookSlicersExport,
+  extraDrawingPaths: readonly string[],
 ): string {
   return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
@@ -562,8 +607,17 @@ function contentTypesXml(
       `<Override PartName="/${escapeAttribute(pivot.pivotPath)}" ContentType="${pivotTableContentType}"/>` +
       `<Override PartName="/${escapeAttribute(pivot.cacheDefPath)}" ContentType="${pivotCacheDefContentType}"/>` +
       `<Override PartName="/${escapeAttribute(pivot.cacheRecordsPath)}" ContentType="${pivotCacheRecordsContentType}"/>`).join('') +
+    timelinesExport.allTimelines.map(tl =>
+      `<Override PartName="/${escapeAttribute(tl.timelinePath)}" ContentType="${timelineContentType}"/>` +
+      `<Override PartName="/${escapeAttribute(tl.cachePath)}" ContentType="${timelineCacheContentType}"/>`).join('') +
+    slicersExport.sheetParts.map(sp =>
+      `<Override PartName="/${escapeAttribute(sp.slicerPath)}" ContentType="${slicerContentType}"/>`).join('') +
+    slicersExport.caches.map(sc =>
+      `<Override PartName="/${escapeAttribute(sc.cachePath)}" ContentType="${slicerCacheContentType}"/>`).join('') +
     drawingsExport.sheetDrawings.map(d =>
       `<Override PartName="/${escapeAttribute(d.drawingPath)}" ContentType="${drawingContentType}"/>`).join('') +
+    extraDrawingPaths.map(p =>
+      `<Override PartName="/${escapeAttribute(p)}" ContentType="${drawingContentType}"/>`).join('') +
     drawingsExport.chartParts.map(chart =>
       `<Override PartName="/${escapeAttribute(chart.path)}" ContentType="${chartContentType}"/>`).join('') +
     drawingsExport.inkParts.map(ink =>
@@ -574,10 +628,23 @@ function contentTypesXml(
 function workbookXml(
   document: WorkbookDocument,
   pivotCacheRels: readonly { readonly cacheId: number; readonly rId: string }[],
+  slicerCacheRIds: readonly string[],
+  timelineCacheRIds: readonly string[],
 ): string {
   const pivotCachesXml = pivotCacheRels.length > 0
     ? `<pivotCaches>${pivotCacheRels.map(p => `<pivotCache cacheId="${p.cacheId}" r:id="${p.rId}"/>`).join('')}</pivotCaches>`
     : '';
+  const slicerExtXml = slicerCacheRIds.length > 0
+    ? `<ext uri="${slicerWorkbookExtUri}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main">` +
+      `<x14:slicerCaches>${slicerCacheRIds.map(rId => `<x14:slicerCache r:id="${rId}"/>`).join('')}</x14:slicerCaches>` +
+      `</ext>`
+    : '';
+  const timelineExtXml = timelineCacheRIds.length > 0
+    ? `<ext uri="${timelineWorkbookExtUri}" xmlns:x15="http://schemas.microsoft.com/office/spreadsheetml/2010/11/main">` +
+      `<x15:timelineCacheRefs>${timelineCacheRIds.map(rId => `<x15:timelineCacheRef r:id="${rId}"/>`).join('')}</x15:timelineCacheRefs>` +
+      `</ext>`
+    : '';
+  const extLstXml = slicerExtXml || timelineExtXml ? `<extLst>${slicerExtXml}${timelineExtXml}</extLst>` : '';
   return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     `<workbook xmlns="${spreadsheetNamespace}" xmlns:r="${relationshipNamespace}">` +
     '<workbookPr date1904="0"/>' +
@@ -589,6 +656,7 @@ function workbookXml(
     writeWorkbookDefinedNamesXml(document) +
     '<calcPr calcId="0" fullCalcOnLoad="1"/>' +
     pivotCachesXml +
+    extLstXml +
     '</workbook>';
 }
 
@@ -597,7 +665,14 @@ function relationships(
   hasSharedStrings: boolean,
   hasDynamicArrays: boolean,
   pivotsExport: WorkbookPivotsExport,
-): { readonly xml: string; readonly pivotCacheRels: readonly { readonly cacheId: number; readonly rId: string }[] } {
+  slicersExport: WorkbookSlicersExport,
+  timelinesExport: WorkbookTimelinesExport,
+): {
+  readonly xml: string;
+  readonly pivotCacheRels: readonly { readonly cacheId: number; readonly rId: string }[];
+  readonly slicerCacheRIds: readonly string[];
+  readonly timelineCacheRIds: readonly string[];
+} {
   let id = count + 1;
   const extra: string[] = [
     `<Relationship Id="rId${id++}" Type="${relationshipNamespace}/styles" Target="styles.xml"/>`,
@@ -615,12 +690,24 @@ function relationships(
     pivotCacheRels.push({ cacheId: pivot.cacheId, rId });
     extra.push(`<Relationship Id="${rId}" Type="${pivotCacheDefRelType}" Target="pivotCache/pivotCacheDefinition${pivot.pivotNumber}.xml"/>`);
   }
+  const slicerCacheRIds: string[] = [];
+  for (const sc of slicersExport.caches) {
+    const rId = `rId${id++}`;
+    slicerCacheRIds.push(rId);
+    extra.push(`<Relationship Id="${rId}" Type="${slicerCacheRelType}" Target="slicerCaches/slicerCache${sc.cacheNumber}.xml"/>`);
+  }
+  const timelineCacheRIds: string[] = [];
+  for (const tl of timelinesExport.allTimelines) {
+    const rId = `rId${id++}`;
+    timelineCacheRIds.push(rId);
+    extra.push(`<Relationship Id="${rId}" Type="${timelineCacheRelType}" Target="timelineCaches/timelineCacheDefinition${tl.timelineNumber}.xml"/>`);
+  }
   const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     `<Relationships xmlns="${packageRelationshipNamespace}">` +
     Array.from({ length: count }, (_, index) =>
       `<Relationship Id="rId${index + 1}" Type="${relationshipNamespace}/worksheet" Target="worksheets/sheet${index + 1}.xml"/>`).join('') +
     extra.join('') + '</Relationships>';
-  return { xml, pivotCacheRels };
+  return { xml, pivotCacheRels, slicerCacheRIds, timelineCacheRIds };
 }
 
 export async function writeXlsx(document: WorkbookDocument): Promise<XlsxExport> {
@@ -639,6 +726,12 @@ export async function writeXlsx(document: WorkbookDocument): Promise<XlsxExport>
   );
   styles.registerCellStyles(document.customCellStyles);
   const pivotsExport = buildWorkbookPivotsExport(document, fmt => styles.numberFormatIdOf(fmt));
+  const pivotCacheIdByPivotId = new Map(pivotsExport.allPivots.map(p => [p.pivotId, p.cacheId]));
+  const pivotSlicerInfoByPivotId = new Map<string, PivotExportSlicerInfo>(
+    pivotsExport.allPivots.map(p => [p.pivotId, { cacheId: p.cacheId, sharedItemsByField: p.sharedItemsByField }]),
+  );
+  const slicersExport = buildWorkbookSlicersExport(document, pivotSlicerInfoByPivotId);
+  const timelinesExport = buildWorkbookTimelinesExport(document, pivotCacheIdByPivotId);
   const drawingsExport = buildWorkbookDrawingsExport(document);
   const drawingBySheetIndex = new Map(drawingsExport.sheetDrawings.map(d => [d.sheetIndex, d]));
   const sheets = document.sheets.map((sheet, index) =>
@@ -652,23 +745,26 @@ export async function writeXlsx(document: WorkbookDocument): Promise<XlsxExport>
       drawingBySheetIndex.has(index),
       tablesExport.tablesBySheetIndex.get(index) ?? [],
       pivotsExport.pivotsBySheetIndex.get(index) ?? [],
+      timelinesExport.bySheetId.get(sheet.id) ?? [],
+      slicersExport.bySheetId.get(sheet.id),
       allTables,
     ));
   const hasSharedStrings = strings.items.length > 0;
-  const wbRels = relationships(document.sheets.length, hasSharedStrings, exportState.hasDynamicArrays, pivotsExport);
+  const wbRels = relationships(document.sheets.length, hasSharedStrings, exportState.hasDynamicArrays, pivotsExport, slicersExport, timelinesExport);
   const commentSheetIndexes = document.sheets
     .map((sheet, index) => (sheet.comments?.length ? index + 1 : 0))
     .filter(n => n > 0);
+  const extraDrawingPaths: readonly string[] = [];
 
   const writer = new ZipWriter(new BlobWriter(exportMimeType), { useWebWorkers: false, zip64: false });
   try {
     await writer.add('[Content_Types].xml', new TextReader(
-      contentTypesXml(document.sheets.length, hasSharedStrings, exportState.hasDynamicArrays, commentSheetIndexes, drawingsExport, tablesExport, pivotsExport)));
+      contentTypesXml(document.sheets.length, hasSharedStrings, exportState.hasDynamicArrays, commentSheetIndexes, drawingsExport, tablesExport, pivotsExport, timelinesExport, slicersExport, extraDrawingPaths)));
     await writer.add('_rels/.rels', new TextReader('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
       `<Relationships xmlns="${packageRelationshipNamespace}">` +
       `<Relationship Id="rId1" Type="${relationshipNamespace}/officeDocument" Target="xl/workbook.xml"/>` +
       '</Relationships>'));
-    await writer.add('xl/workbook.xml', new TextReader(workbookXml(document, wbRels.pivotCacheRels)));
+    await writer.add('xl/workbook.xml', new TextReader(workbookXml(document, wbRels.pivotCacheRels, wbRels.slicerCacheRIds, wbRels.timelineCacheRIds)));
     await writer.add('xl/_rels/workbook.xml.rels', new TextReader(wbRels.xml));
     await writer.add('xl/styles.xml', new TextReader(styles.toXml()));
     await writer.add('xl/theme/theme1.xml', new TextReader(writeWorkbookThemeXml(document.theme, document.defaultShapeStyle)));
@@ -683,6 +779,16 @@ export async function writeXlsx(document: WorkbookDocument): Promise<XlsxExport>
       await writer.add(pivotPart.cacheDefPath, new TextReader(pivotPart.cacheDefXml));
       await writer.add(pivotPart.cacheDefRelsPath, new TextReader(pivotPart.cacheDefRelsXml));
       await writer.add(pivotPart.cacheRecordsPath, new TextReader(pivotPart.cacheRecordsXml));
+    }
+    for (const tlPart of timelinesExport.allTimelines) {
+      await writer.add(tlPart.timelinePath, new TextReader(tlPart.xml));
+      await writer.add(tlPart.cachePath, new TextReader(tlPart.cacheXml));
+    }
+    for (const sp of slicersExport.sheetParts) {
+      await writer.add(sp.slicerPath, new TextReader(sp.slicerXml));
+    }
+    for (const sc of slicersExport.caches) {
+      await writer.add(sc.cachePath, new TextReader(sc.cacheXml));
     }
     for (const chartPart of drawingsExport.chartParts) {
       await writer.add(chartPart.path, new TextReader(chartPart.xml));
@@ -731,6 +837,16 @@ export async function writeXlsx(document: WorkbookDocument): Promise<XlsxExport>
       for (const rel of sheetEntry.pivotRels) {
         relEntries.push(
           `<Relationship Id="${rel.id}" Type="${pivotTableRelType}" Target="${escapeAttribute(rel.target)}"/>`,
+        );
+      }
+      for (const rel of sheetEntry.timelineRels) {
+        relEntries.push(
+          `<Relationship Id="${rel.id}" Type="${timelineRelType}" Target="${escapeAttribute(rel.target)}"/>`,
+        );
+      }
+      if (sheetEntry.slicerRel) {
+        relEntries.push(
+          `<Relationship Id="${sheetEntry.slicerRel.id}" Type="${slicerRelType}" Target="${escapeAttribute(sheetEntry.slicerRel.target)}"/>`,
         );
       }
       if (relEntries.length > 0) {

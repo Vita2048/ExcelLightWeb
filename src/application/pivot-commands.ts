@@ -76,7 +76,10 @@ function revertPivotCellsOnSheet(document: WorkbookDocument, pivotId: DocumentId
   const slicers = document.slicers?.map(s => (
     s.pivotIds.includes(pivotId) ? { ...s, pivotIds: s.pivotIds.filter(id => id !== pivotId) } : s
   ));
-  const { pivots: _prev, charts: _prevCharts, slicers: _prevSlicers, ...restDoc } = document;
+  const timelines = document.timelines?.map(t => (
+    t.pivotIds.includes(pivotId) ? { ...t, pivotIds: t.pivotIds.filter(id => id !== pivotId) } : t
+  ));
+  const { pivots: _prev, charts: _prevCharts, slicers: _prevSlicers, timelines: _prevTimelines, ...restDoc } = document;
   const sheets = document.sheets.map(sheet => {
     const cells = sheet.cells.filter(cell => !(cell.spillKind === 'pivot' && cell.spillOwner === pivotId));
     const merges = removedPivot && sheet.id === removedPivot.target.sheetId
@@ -92,6 +95,7 @@ function revertPivotCellsOnSheet(document: WorkbookDocument, pivotId: DocumentId
     ...(pivots.length > 0 && { pivots }),
     ...(charts.length > 0 && { charts }),
     ...(slicers && slicers.length > 0 && { slicers }),
+    ...(timelines && timelines.length > 0 && { timelines }),
   };
 }
 

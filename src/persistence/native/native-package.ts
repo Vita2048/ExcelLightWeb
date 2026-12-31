@@ -72,6 +72,18 @@ import {
   type SlicerStyleId,
 } from '../../core/slicer';
 import {
+  isCustomTimelineStyle,
+  isValidTimelineStyle,
+  timelineLevels,
+  timelineStyleElementKeys,
+  type CustomTimelineStyle,
+  type TimelineDocument,
+  type TimelineElementFormat,
+  type TimelineLevel,
+  type TimelineStyleElementKey,
+  type TimelineStyleId,
+} from '../../core/timeline';
+import {
   sparklineColorKeys,
   type SparklineAxisScaleType, type SparklineColors, type SparklineEmptyCellMode,
   type SparklineGroup, type SparklineItem, type SparklineType,
@@ -352,7 +364,7 @@ function readDocument(
   }
 
   const workbookRoot = requireObject(workbook, 'workbook.json');
-  rejectUnknown(workbookRoot, 'workbookId', 'sheets', 'names', 'pivots', 'slicers', 'charts', 'media', 'drawings', 'protection', 'theme', 'customTableStyles', 'customPivotStyles', 'customCellStyles', 'customSlicerStyles', 'defaultTableStyle', 'defaultPivotStyle', 'defaultSlicerStyle', 'defaultShapeStyle', 'defaultFontFamily', 'defaultFontSize');
+  rejectUnknown(workbookRoot, 'workbookId', 'sheets', 'names', 'pivots', 'slicers', 'timelines', 'charts', 'media', 'drawings', 'protection', 'theme', 'customTableStyles', 'customPivotStyles', 'customCellStyles', 'customSlicerStyles', 'customTimelineStyles', 'defaultTableStyle', 'defaultPivotStyle', 'defaultSlicerStyle', 'defaultTimelineStyle', 'defaultShapeStyle', 'defaultFontFamily', 'defaultFontSize');
 
   if (requireGuid(requireProperty(workbookRoot, 'workbookId'), 'workbookId') !== workbookId) {
     throw new PackageException('Workbook id does not match the manifest.');
@@ -448,7 +460,7 @@ function readDocument(
     }
     slicers = slicersVal.map((raw, idx): SlicerDocument => {
       const obj = requireObject(raw, `slicers[${idx}]`);
-      rejectUnknown(obj, 'id', 'name', 'caption', 'sheetId', 'fieldName', 'pivotIds', 'anchor', 'columns', 'style', 'selectedItems', 'showHeader', 'sortOrder', 'buttonHeight', 'zIndex');
+      rejectUnknown(obj, 'id', 'name', 'caption', 'sheetId', 'fieldName', 'pivotIds', 'anchor', 'columns', 'style', 'selectedItems', 'showHeader', 'sortOrder', 'useCustomLists', 'buttonHeight', 'zIndex', 'groupId', 'altText');
       const aObj = requireObject(requireProperty(obj, 'anchor'), `slicers[${idx}].anchor`);
       rejectUnknown(aObj, 'row', 'column', 'offsetX', 'offsetY', 'width', 'height');
       const style = requireString(requireProperty(obj, 'style'), `slicers[${idx}].style`);
@@ -481,8 +493,103 @@ function readDocument(
             return v;
           })(),
         } : {}),
-        ...(Object.hasOwn(obj, 'buttonHeight') ? { buttonHeight: requireFinite(obj.buttonHeight, `slicers[${idx}].buttonHeight`) } : {}),
+        ...(Object.hasOwn(obj, 'useCustomLists') ? { useCustomLists: requireBool(obj.useCustomLists, `slicers[${idx}].useCustomLists`) } : {}),
+    ...(Object.hasOwn(obj, 'buttonHeight') ? { buttonHeight: requireFinite(obj.buttonHeight, `slicers[${idx}].buttonHeight`) } : {}),
         ...(Object.hasOwn(obj, 'zIndex') ? { zIndex: requireInt(obj.zIndex, `slicers[${idx}].zIndex`) } : {}),
+        ...(Object.hasOwn(obj, 'groupId') ? { groupId: requireGuid(obj.groupId, `slicers[${idx}].groupId`) } : {}),
+        ...(Object.hasOwn(obj, 'altText') ? { altText: requireString(obj.altText, `slicers[${idx}].altText`) } : {}),
+      };
+    });
+  }
+
+  let customTimelineStyles: CustomTimelineStyle[] | undefined;
+  if (Object.hasOwn(workbookRoot, 'customTimelineStyles')) {
+    const rawArr = workbookRoot.customTimelineStyles;
+    if (!Array.isArray(rawArr)) {
+      throw new PackageException('Invalid workbook customTimelineStyles: must be an array.');
+    }
+    const allowedEls = new Set<string>(timelineStyleElementKeys);
+    customTimelineStyles = rawArr.map((raw, idx): CustomTimelineStyle => {
+      const obj = requireObject(raw, `customTimelineStyles[${idx}]`);
+      rejectUnknown(obj, 'id', 'name', 'elements');
+      const id = requireString(requireProperty(obj, 'id'), `customTimelineStyles[${idx}].id`);
+      if (!isCustomTimelineStyle(id)) throw new PackageException(`Invalid custom timeline style ID '${id}'.`);
+      const name = requireString(requireProperty(obj, 'name'), `customTimelineStyles[${idx}].name`);
+      const elsObj = requireObject(requireProperty(obj, 'elements'), `customTimelineStyles[${idx}].elements`);
+      const elements: Partial<Record<TimelineStyleElementKey, TimelineElementFormat>> = {};
+      for (const [k, v] of Object.entries(elsObj)) {
+        if (!allowedEls.has(k)) throw new PackageException(`Invalid timeline style element '${k}'.`);
+        const fObj = requireObject(v, `customTimelineStyles[${idx}].elements.${k}`);
+        rejectUnknown(fObj, 'fillRgb', 'textRgb', 'bold', 'italic', 'underline', 'strikethrough', 'fontFamily', 'fontSize', 'borderRgb');
+        elements[k as TimelineStyleElementKey] = {
+          ...(Object.hasOwn(fObj, 'fillRgb') ? { fillRgb: requireString(fObj.fillRgb, `customTimelineStyles[${idx}].elements.${k}.fillRgb`) } : {}),
+          ...(Object.hasOwn(fObj, 'textRgb') ? { textRgb: requireString(fObj.textRgb, `customTimelineStyles[${idx}].elements.${k}.textRgb`) } : {}),
+          ...(Object.hasOwn(fObj, 'bold') ? { bold: requireBool(fObj.bold, `customTimelineStyles[${idx}].elements.${k}.bold`) } : {}),
+          ...(Object.hasOwn(fObj, 'italic') ? { italic: requireBool(fObj.italic, `customTimelineStyles[${idx}].elements.${k}.italic`) } : {}),
+          ...(Object.hasOwn(fObj, 'underline') ? { underline: requireBool(fObj.underline, `customTimelineStyles[${idx}].elements.${k}.underline`) } : {}),
+          ...(Object.hasOwn(fObj, 'strikethrough') ? { strikethrough: requireBool(fObj.strikethrough, `customTimelineStyles[${idx}].elements.${k}.strikethrough`) } : {}),
+          ...(Object.hasOwn(fObj, 'fontFamily') ? { fontFamily: requireString(fObj.fontFamily, `customTimelineStyles[${idx}].elements.${k}.fontFamily`) } : {}),
+          ...(Object.hasOwn(fObj, 'fontSize') ? { fontSize: requireFinite(fObj.fontSize, `customTimelineStyles[${idx}].elements.${k}.fontSize`) } : {}),
+          ...(Object.hasOwn(fObj, 'borderRgb') ? { borderRgb: requireString(fObj.borderRgb, `customTimelineStyles[${idx}].elements.${k}.borderRgb`) } : {}),
+        };
+      }
+      return { id, name, elements };
+    });
+  }
+  const defaultTimelineStyle = typeof workbookRoot.defaultTimelineStyle === 'string' &&
+    isValidTimelineStyle(workbookRoot.defaultTimelineStyle, customTimelineStyles)
+    ? (workbookRoot.defaultTimelineStyle as TimelineStyleId)
+    : undefined;
+
+  let timelines: TimelineDocument[] | undefined;
+  if (Object.hasOwn(workbookRoot, 'timelines')) {
+    const timelinesVal = workbookRoot.timelines;
+    if (!Array.isArray(timelinesVal)) {
+      throw new PackageException('Invalid workbook timelines: timelines must be an array.');
+    }
+    const allowedLevels = new Set<string>(timelineLevels);
+    timelines = timelinesVal.map((raw, idx): TimelineDocument => {
+      const obj = requireObject(raw, `timelines[${idx}]`);
+      rejectUnknown(
+        obj,
+        'id', 'name', 'caption', 'sheetId', 'fieldName', 'pivotIds', 'anchor', 'level',
+        'startDate', 'endDate', 'style', 'showHeader', 'showSelectionLabel', 'showTimeLevel',
+        'showScrollbar', 'zIndex', 'groupId', 'altText',
+      );
+      const aObj = requireObject(requireProperty(obj, 'anchor'), `timelines[${idx}].anchor`);
+      rejectUnknown(aObj, 'row', 'column', 'offsetX', 'offsetY', 'width', 'height');
+      const style = requireString(requireProperty(obj, 'style'), `timelines[${idx}].style`);
+      if (!isValidTimelineStyle(style, customTimelineStyles)) throw new PackageException(`Invalid timeline style '${style}'.`);
+      const level = requireString(requireProperty(obj, 'level'), `timelines[${idx}].level`);
+      if (!allowedLevels.has(level)) throw new PackageException(`Invalid timeline level '${level}'.`);
+      const pivotIdsRaw = requireProperty(obj, 'pivotIds');
+      if (!Array.isArray(pivotIdsRaw)) throw new PackageException(`Invalid timelines[${idx}].pivotIds.`);
+      return {
+        id: requireGuid(requireProperty(obj, 'id'), `timelines[${idx}].id`),
+        name: requireString(requireProperty(obj, 'name'), `timelines[${idx}].name`),
+        caption: requireString(requireProperty(obj, 'caption'), `timelines[${idx}].caption`),
+        sheetId: requireGuid(requireProperty(obj, 'sheetId'), `timelines[${idx}].sheetId`),
+        fieldName: requireString(requireProperty(obj, 'fieldName'), `timelines[${idx}].fieldName`),
+        pivotIds: pivotIdsRaw.map((pid, pIdx) => requireGuid(pid, `timelines[${idx}].pivotIds[${pIdx}]`)),
+        anchor: {
+          row: requireInt(requireProperty(aObj, 'row'), `timelines[${idx}].anchor.row`),
+          column: requireInt(requireProperty(aObj, 'column'), `timelines[${idx}].anchor.column`),
+          ...(Object.hasOwn(aObj, 'offsetX') ? { offsetX: requireFinite(aObj.offsetX, `timelines[${idx}].anchor.offsetX`) } : {}),
+          ...(Object.hasOwn(aObj, 'offsetY') ? { offsetY: requireFinite(aObj.offsetY, `timelines[${idx}].anchor.offsetY`) } : {}),
+          width: requireFinite(requireProperty(aObj, 'width'), `timelines[${idx}].anchor.width`),
+          height: requireFinite(requireProperty(aObj, 'height'), `timelines[${idx}].anchor.height`),
+        },
+        level: level as TimelineLevel,
+        ...(Object.hasOwn(obj, 'startDate') ? { startDate: requireString(obj.startDate, `timelines[${idx}].startDate`) } : {}),
+        ...(Object.hasOwn(obj, 'endDate') ? { endDate: requireString(obj.endDate, `timelines[${idx}].endDate`) } : {}),
+        style: style as TimelineStyleId,
+        ...(Object.hasOwn(obj, 'showHeader') ? { showHeader: requireBool(obj.showHeader, `timelines[${idx}].showHeader`) } : {}),
+        ...(Object.hasOwn(obj, 'showSelectionLabel') ? { showSelectionLabel: requireBool(obj.showSelectionLabel, `timelines[${idx}].showSelectionLabel`) } : {}),
+        ...(Object.hasOwn(obj, 'showTimeLevel') ? { showTimeLevel: requireBool(obj.showTimeLevel, `timelines[${idx}].showTimeLevel`) } : {}),
+        ...(Object.hasOwn(obj, 'showScrollbar') ? { showScrollbar: requireBool(obj.showScrollbar, `timelines[${idx}].showScrollbar`) } : {}),
+        ...(Object.hasOwn(obj, 'zIndex') ? { zIndex: requireInt(obj.zIndex, `timelines[${idx}].zIndex`) } : {}),
+        ...(Object.hasOwn(obj, 'groupId') ? { groupId: requireGuid(obj.groupId, `timelines[${idx}].groupId`) } : {}),
+        ...(Object.hasOwn(obj, 'altText') ? { altText: requireString(obj.altText, `timelines[${idx}].altText`) } : {}),
       };
     });
   }
@@ -600,6 +707,7 @@ function readDocument(
     names,
     ...(pivots && pivots.length > 0 ? { pivots } : {}),
     ...(slicers && slicers.length > 0 ? { slicers } : {}),
+    ...(timelines && timelines.length > 0 ? { timelines } : {}),
     ...(charts && charts.length > 0 ? { charts } : {}),
     ...(media && media.length > 0 ? { media } : {}),
     ...(drawings && drawings.length > 0 ? { drawings } : {}),
@@ -609,9 +717,11 @@ function readDocument(
     ...(customPivotStyles && customPivotStyles.length > 0 ? { customPivotStyles } : {}),
     ...(customCellStyles && customCellStyles.length > 0 ? { customCellStyles } : {}),
     ...(customSlicerStyles && customSlicerStyles.length > 0 ? { customSlicerStyles } : {}),
+    ...(customTimelineStyles && customTimelineStyles.length > 0 ? { customTimelineStyles } : {}),
     ...(defaultTableStyle !== undefined ? { defaultTableStyle } : {}),
     ...(defaultPivotStyle !== undefined ? { defaultPivotStyle } : {}),
     ...(defaultSlicerStyle !== undefined ? { defaultSlicerStyle } : {}),
+    ...(defaultTimelineStyle !== undefined ? { defaultTimelineStyle } : {}),
     ...(defaultShapeStyle !== undefined ? { defaultShapeStyle } : {}),
     ...(defaultFontFamily !== undefined ? { defaultFontFamily } : {}),
     ...(defaultFontSize !== undefined ? { defaultFontSize } : {}),
@@ -2999,6 +3109,9 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
     if (owned.slicers && owned.slicers.length > 0) {
       workbookObj.slicers = owned.slicers;
     }
+    if (owned.timelines && owned.timelines.length > 0) {
+      workbookObj.timelines = owned.timelines;
+    }
     if (owned.pivots && owned.pivots.length > 0) {
       workbookObj.pivots = owned.pivots.map(pivot => {
         if (!pivot.formatOverrides) return pivot;
@@ -3054,6 +3167,9 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
     if (owned.customSlicerStyles && owned.customSlicerStyles.length > 0) {
       workbookObj.customSlicerStyles = owned.customSlicerStyles;
     }
+    if (owned.customTimelineStyles && owned.customTimelineStyles.length > 0) {
+      workbookObj.customTimelineStyles = owned.customTimelineStyles;
+    }
     if (owned.defaultTableStyle !== undefined) {
       workbookObj.defaultTableStyle = owned.defaultTableStyle;
     }
@@ -3062,6 +3178,9 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
     }
     if (owned.defaultSlicerStyle !== undefined) {
       workbookObj.defaultSlicerStyle = owned.defaultSlicerStyle;
+    }
+    if (owned.defaultTimelineStyle !== undefined) {
+      workbookObj.defaultTimelineStyle = owned.defaultTimelineStyle;
     }
     if (owned.defaultShapeStyle !== undefined) {
       workbookObj.defaultShapeStyle = owned.defaultShapeStyle;

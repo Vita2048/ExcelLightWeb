@@ -1,6 +1,12 @@
 import { isValidChartType, type ChartSeries } from './chart';
 import { isValidPivotStyle, pivotStyleElementKeys } from './pivot-style';
 import { isCustomSlicerStyle, isValidSlicerStyle, slicerStyleElementKeys } from './slicer';
+import {
+  isCustomTimelineStyle,
+  isValidTimelineStyle,
+  timelineLevels,
+  timelineStyleElementKeys,
+} from './timeline';
 import { isValidTableStyle, tableStyleElementKeys } from './table-style';
 import {
   isThemeColorSlot,
@@ -2334,6 +2340,41 @@ function validateSlicers(document: WorkbookDocument, addId: (id: DocumentId) => 
     requireDocument(s.sortOrder === undefined || s.sortOrder === 'asc' || s.sortOrder === 'desc', 'Invalid slicer sortOrder.');
     requireDocument(s.buttonHeight === undefined || (Number.isFinite(s.buttonHeight) && s.buttonHeight >= 16 && s.buttonHeight <= 120), 'Invalid slicer buttonHeight.');
     requireDocument(s.zIndex === undefined || Number.isInteger(s.zIndex), 'Invalid slicer zIndex.');
+    requireDocument(s.altText === undefined || typeof s.altText === 'string', 'Invalid slicer altText.');
+  }
+}
+
+function validateTimelines(document: WorkbookDocument, addId: (id: DocumentId) => void): void {
+  const timelines = document.timelines;
+  if (timelines === undefined) return;
+  requireDocument(Array.isArray(timelines), 'Workbook timelines must be an array.');
+  const sheetIds = new Set(document.sheets.map(s => s.id));
+  const allowedLevels = new Set<string>(timelineLevels);
+  for (const t of timelines) {
+    requireDocument(t && typeof t === 'object', 'Invalid timeline.');
+    addId(t.id);
+    requireDocument(typeof t.name === 'string' && t.name.trim().length > 0 && t.name.length <= 255, 'Invalid timeline name.');
+    requireDocument(typeof t.caption === 'string' && t.caption.length <= 255, 'Invalid timeline caption.');
+    requireDocument(sheetIds.has(t.sheetId), 'Timeline refers to a missing sheet.');
+    requireDocument(typeof t.fieldName === 'string' && t.fieldName.trim().length > 0, 'Invalid timeline fieldName.');
+    requireDocument(Array.isArray(t.pivotIds), 'Timeline pivotIds must be an array.');
+    requireDocument(allowedLevels.has(t.level), 'Invalid timeline level.');
+    requireDocument(isValidTimelineStyle(t.style, document.customTimelineStyles), 'Invalid timeline style.');
+    requireDocument(
+      t.anchor && Number.isInteger(t.anchor.row) && t.anchor.row >= 1 &&
+      Number.isInteger(t.anchor.column) && t.anchor.column >= 1 &&
+      Number.isFinite(t.anchor.width) && t.anchor.width > 0 &&
+      Number.isFinite(t.anchor.height) && t.anchor.height > 0,
+      'Invalid timeline anchor.',
+    );
+    requireDocument(t.startDate === undefined || typeof t.startDate === 'string', 'Invalid timeline startDate.');
+    requireDocument(t.endDate === undefined || typeof t.endDate === 'string', 'Invalid timeline endDate.');
+    requireDocument(t.showHeader === undefined || typeof t.showHeader === 'boolean', 'Invalid timeline showHeader.');
+    requireDocument(t.showSelectionLabel === undefined || typeof t.showSelectionLabel === 'boolean', 'Invalid timeline showSelectionLabel.');
+    requireDocument(t.showTimeLevel === undefined || typeof t.showTimeLevel === 'boolean', 'Invalid timeline showTimeLevel.');
+    requireDocument(t.showScrollbar === undefined || typeof t.showScrollbar === 'boolean', 'Invalid timeline showScrollbar.');
+    requireDocument(t.zIndex === undefined || Number.isInteger(t.zIndex), 'Invalid timeline zIndex.');
+    requireDocument(t.altText === undefined || typeof t.altText === 'string', 'Invalid timeline altText.');
   }
 }
 
@@ -2375,6 +2416,7 @@ export function validateWorkbook(document: WorkbookDocument): void {
   validateNames(document, addId);
   validatePivots(document, addId);
   validateSlicers(document, addId);
+  validateTimelines(document, addId);
   validateCharts(document, addId);
   validateMediaAndDrawings(document, addId);
   validateWorkbookProtection(document.protection);
@@ -2403,6 +2445,32 @@ export function validateWorkbook(document: WorkbookDocument): void {
   }
   if (document.defaultSlicerStyle !== undefined) {
     requireDocument(isValidSlicerStyle(document.defaultSlicerStyle, document.customSlicerStyles), 'Invalid default slicer style.');
+  }
+  if (document.customTimelineStyles !== undefined) {
+    requireDocument(Array.isArray(document.customTimelineStyles), 'Custom timeline styles must be an array.');
+    const seenIds = new Set<string>();
+    const hex6 = /^[0-9a-fA-F]{6}$/u;
+    const allowedElements = new Set<string>(timelineStyleElementKeys);
+    for (const cs of document.customTimelineStyles) {
+      requireDocument(cs !== null && typeof cs === 'object' && !Array.isArray(cs), 'Invalid custom timeline style.');
+      requireDocument(typeof cs.id === 'string' && isCustomTimelineStyle(cs.id), 'Invalid custom timeline style ID.');
+      requireDocument(!seenIds.has(cs.id), 'Duplicate custom timeline style ID.');
+      seenIds.add(cs.id);
+      requireDocument(typeof cs.name === 'string' && cs.name.trim().length > 0 && cs.name.length <= 128, 'Invalid custom timeline style name.');
+      requireDocument(cs.elements !== null && typeof cs.elements === 'object' && !Array.isArray(cs.elements), 'Invalid custom timeline style elements.');
+      for (const [k, fmt] of Object.entries(cs.elements)) {
+        requireDocument(allowedElements.has(k), `Invalid timeline style element "${k}".`);
+        if (fmt === undefined) continue;
+        requireDocument(fmt !== null && typeof fmt === 'object' && !Array.isArray(fmt), 'Invalid timeline style element format.');
+        const f = fmt as { fillRgb?: unknown; textRgb?: unknown; borderRgb?: unknown };
+        if (f.fillRgb !== undefined) requireDocument(typeof f.fillRgb === 'string' && hex6.test(f.fillRgb), 'Invalid timeline element fillRgb.');
+        if (f.textRgb !== undefined) requireDocument(typeof f.textRgb === 'string' && hex6.test(f.textRgb), 'Invalid timeline element textRgb.');
+        if (f.borderRgb !== undefined) requireDocument(typeof f.borderRgb === 'string' && hex6.test(f.borderRgb), 'Invalid timeline element borderRgb.');
+      }
+    }
+  }
+  if (document.defaultTimelineStyle !== undefined) {
+    requireDocument(isValidTimelineStyle(document.defaultTimelineStyle, document.customTimelineStyles), 'Invalid default timeline style.');
   }
   if (document.customTableStyles !== undefined) {
     requireDocument(Array.isArray(document.customTableStyles), 'Custom table styles must be an array.');

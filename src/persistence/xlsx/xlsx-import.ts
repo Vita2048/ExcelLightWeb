@@ -4,6 +4,12 @@ import { parseFormula, copyReferences, UnsupportedFormulaReference } from '../..
 import { normalizeOoxmlPivotStyle } from '../../core/pivot-style';
 import { normalizeOoxmlTableStyle, type CustomTableStyle } from '../../core/table-style';
 import { isValidSlicerStyle, nextSlicerName, type SlicerDocument, type SlicerStyleId } from '../../core/slicer';
+import { type TimelineDocument } from '../../core/timeline';
+import {
+  normalizeOoxmlTimelineDate,
+  parseTimelineFromElements,
+  type ParsedTimelineCacheInfo,
+} from './xlsx-timelines';
 import {
   defaultPivotValueLabel,
   nextPivotName,
@@ -78,6 +84,8 @@ const themePart = /^xl\/theme\/[^/]+\.xml$/iu;
 const themeRelsPart = /^xl\/theme\/_rels\/[^/]+\.rels$/iu;
 const slicerPart = /^xl\/slicers\/[^/]+\.xml$/iu;
 const slicerCachePart = /^xl\/slicercaches\/[^/]+\.xml$/iu;
+const timelinePart = /^xl\/timelines\/[^/]+\.xml$/iu;
+const timelineCachePart = /^xl\/timelinecaches\/[^/]+\.xml$/iu;
 const themeRelType = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme';
 const maxReportedNames = 12;
 
@@ -98,6 +106,7 @@ function isWantedPart(name: string): boolean {
     lower === 'xl/styles.xml' || themePart.test(name) || themeRelsPart.test(name) || metadataPart.test(name) || worksheetPart.test(name) ||
     tablePart.test(name) || pivotTablePart.test(name) || pivotRelsPart.test(name) || pivotCacheDefPart.test(name) ||
     slicerPart.test(name) || slicerCachePart.test(name) ||
+    timelinePart.test(name) || timelineCachePart.test(name) ||
     drawingPart.test(name) || vmlDrawingPart.test(name) || commentsPart.test(name) || drawingRelsPart.test(name) || inkPart.test(name) || chartPart.test(name) ||
     lower.startsWith('xl/media/') ||
     lower.endsWith('.rels') && lower.startsWith('xl/worksheets/_rels/');
@@ -2018,6 +2027,7 @@ function importPivotTables(
     readonly sourceName: string;
     readonly pivotNames: readonly string[];
     readonly selectedItems: readonly string[];
+    readonly useCustomLists?: boolean;
   }>();
   // Map pivotName -> cache field shared items for resolving slicer <i x=".." s="1"/>
   const pivotSharedItemsByName = new Map<string, ReadonlyMap<string, readonly string[]>>();
@@ -2070,7 +2080,13 @@ function importPivotTables(
           if (label !== undefined) selected.push(label);
         }
       }
-      slicerCaches.set(cacheName.toLowerCase(), { sourceName, pivotNames: ptNames, selectedItems: selected });
+      const customListSort = attr(tabularEl, 'customListSort');
+      slicerCaches.set(cacheName.toLowerCase(), {
+        sourceName,
+        pivotNames: ptNames,
+        selectedItems: selected,
+        ...(customListSort === '0' ? { useCustomLists: false } : {}),
+      });
     } catch {
       // Ignore malformed slicer cache.
     }
@@ -2160,6 +2176,7 @@ function importPivotTables(
                 zIndex: anchorIndex,
                 columns: def.columns,
                 style: def.style,
+                ...(cache.useCustomLists === false && { useCustomLists: false }),
                 ...(cache.selectedItems.length > 0 && { selectedItems: cache.selectedItems }),
               };
               importedSlicers.push(slicerDoc);
@@ -2181,6 +2198,141 @@ function importPivotTables(
         document = materializePivotDocument(document, latest, makeId, { preserveColumnWidths: true });
       } catch {
         // Keep current cells if slicer re-materialization fails.
+      }
+    }
+  }
+
+  // Import Timelines (xl/timelineCaches + xl/timelines + drawing graphicFrames)
+  const timelineCaches = new Map<string, ParsedTimelineCacheInfo>();
+  for (const [partKey, bytes] of parts) {
+    if (!partKey.includes('timelinecaches/') || !partKey.endsWith('.xml') || partKey.includes('_rels/')) continue;
+    try {
+      const tcRoot = parseXmlPart(bytes, `TimelineCache ${partKey}`).root;
+      const cacheName = attr(tcRoot, 'name')?.trim();
+      const sourceName = attr(tcRoot, 'sourceName')?.trim();
+      if (!cacheName || !sourceName) continue;
+      const ptNames = childElements(firstChild(tcRoot, 'pivotTables'), 'pivotTable')
+        .map(el => attr(el, 'name')?.trim())
+        .filter((n): n is string => Boolean(n));
+      const stateEl = firstChild(tcRoot, 'state');
+      const selEl = firstChild(stateEl, 'selection');
+      const startDate = normalizeOoxmlTimelineDate(attr(selEl, 'startDate'), false);
+      const endDate = normalizeOoxmlTimelineDate(attr(selEl, 'endDate'), false);
+      timelineCaches.set(cacheName.toLowerCase(), {
+        sourceName,
+        pivotNames: ptNames,
+        ...(startDate && endDate ? { startDate, endDate } : {}),
+      });
+    } catch {
+      // Ignore malformed timeline cache.
+    }
+  }
+  const timelineDefsByName = new Map<string, Element>();
+  for (const [partKey, bytes] of parts) {
+    if (!partKey.includes('timelines/') || !partKey.endsWith('.xml') || partKey.includes('_rels/')) continue;
+    try {
+      const tRoot = parseXmlPart(bytes, `Timeline ${partKey}`).root;
+      const tEls = tRoot.localName === 'timeline' ? [tRoot] : childElements(tRoot, 'timeline');
+      for (const tEl of tEls) {
+        const name = attr(tEl, 'name')?.trim();
+        if (name) timelineDefsByName.set(name.toLowerCase(), tEl);
+      }
+    } catch {
+      // Ignore malformed timeline XML.
+    }
+  }
+  const importedTimelines: TimelineDocument[] = [];
+  if (timelineDefsByName.size > 0 && timelineCaches.size > 0) {
+    const pivotByName = new Map<string, DocumentId>(
+      (document.pivots ?? []).map(p => [p.name.toLowerCase(), p.id]),
+    );
+    const emuPerPx = 9525;
+    for (const sheetMeta of sheetMetas) {
+      const sheetRels = readRelationships(parts, sheetMeta.targetPath);
+      for (const rel of sheetRels) {
+        if (!rel.type.toLowerCase().endsWith('/drawing')) continue;
+        const drwBytes = parts.get(rel.target.toLowerCase());
+        if (!drwBytes) continue;
+        try {
+          const drwRoot = parseXmlPart(drwBytes, `Drawing ${rel.target}`).root;
+          let anchorIndex = 0;
+          for (const anchorEl of childElements(drwRoot)) {
+            if (
+              anchorEl.localName !== 'twoCellAnchor' &&
+              anchorEl.localName !== 'oneCellAnchor' &&
+              anchorEl.localName !== 'absoluteAnchor'
+            ) {
+              continue;
+            }
+            anchorIndex++;
+            const directGf = firstChild(anchorEl, 'graphicFrame');
+            const choiceGfs = childElements(anchorEl, 'AlternateContent').flatMap(ac => {
+              const choice = firstChild(ac, 'Choice');
+              const gf = firstChild(choice, 'graphicFrame');
+              return gf ? [gf] : [];
+            });
+            const allGfs = directGf ? [directGf, ...choiceGfs] : choiceGfs;
+            for (const gf of allGfs) {
+              const nv = firstChild(gf, 'nvGraphicFramePr');
+              const cNvPr = firstChild(nv, 'cNvPr');
+              const tName = attr(cNvPr, 'name')?.trim();
+              if (!tName) continue;
+              const tEl = timelineDefsByName.get(tName.toLowerCase());
+              if (!tEl) continue;
+              const cacheName = attr(tEl, 'cache')?.trim();
+              if (!cacheName) continue;
+              const cache = timelineCaches.get(cacheName.toLowerCase());
+              if (!cache) continue;
+              const fromEl = firstChild(anchorEl, 'from');
+              const extEl = firstChild(anchorEl, 'ext');
+              const toEl = firstChild(anchorEl, 'to');
+              const fromCol = Number(firstChild(fromEl, 'col')?.textContent ?? '0') + 1;
+              const fromRow = Number(firstChild(fromEl, 'row')?.textContent ?? '0') + 1;
+              const offsetX = Math.round(Number(firstChild(fromEl, 'colOff')?.textContent ?? '0') / emuPerPx);
+              const offsetY = Math.round(Number(firstChild(fromEl, 'rowOff')?.textContent ?? '0') / emuPerPx);
+              let width = 356;
+              let height = 144;
+              if (extEl) {
+                const cx = Number(attr(extEl, 'cx') ?? '0');
+                const cy = Number(attr(extEl, 'cy') ?? '0');
+                if (cx > 0) width = Math.max(220, Math.round(cx / emuPerPx));
+                if (cy > 0) height = Math.max(96, Math.round(cy / emuPerPx));
+              } else if (toEl) {
+                const toCol = Number(firstChild(toEl, 'col')?.textContent ?? String(fromCol + 3)) + 1;
+                const toRow = Number(firstChild(toEl, 'row')?.textContent ?? String(fromRow + 5)) + 1;
+                width = Math.max(220, (toCol - fromCol) * 96);
+                height = Math.max(96, (toRow - fromRow) * 26);
+              }
+              importedTimelines.push(
+                parseTimelineFromElements(
+                  tEl,
+                  cache,
+                  sheetMeta.id,
+                  pivotByName,
+                  importedTimelines,
+                  makeId,
+                  { row: Math.max(1, fromRow), column: Math.max(1, fromCol), offsetX, offsetY, width, height },
+                  anchorIndex,
+                ),
+              );
+            }
+          }
+        } catch {
+          // Ignore malformed drawing during timeline scan.
+        }
+      }
+    }
+  }
+  if (importedTimelines.length > 0) {
+    document = { ...document, timelines: importedTimelines };
+    const affected = new Set(importedTimelines.flatMap(t => t.pivotIds));
+    for (const pid of affected) {
+      const latest = (document.pivots ?? []).find(p => p.id === pid);
+      if (!latest) continue;
+      try {
+        document = materializePivotDocument(document, latest, makeId, { preserveColumnWidths: true });
+      } catch {
+        // Keep current cells if timeline re-materialization fails.
       }
     }
   }
@@ -2531,11 +2683,231 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
     }
   }
   const {
-    document,
+    document: rawDocWithDrawings,
     importedDrawingParts: shapeDrawingParts,
     importedMediaParts,
     hasUnsupportedDrawings,
+    graphicFrames,
   } = importDrawings(withChartsDoc, sheetMetas, parts, themeColors, makeId, decodedWdpMedia);
+  let document = rawDocWithDrawings;
+  if (graphicFrames.length > 0) {
+    // Build slicer/timeline cache & definition lookups so grouped and top-level frames
+    // all receive exact Excel row/col/offsetX/offsetY/width/height, zIndex, and groupId.
+    const pivotByName = new Map<string, DocumentId>(
+      (document.pivots ?? []).map(p => [p.name.toLowerCase(), p.id]),
+    );
+    const sharedItemsByCachePath = new Map<string, Map<string, string[]>>();
+    const sharedItemsByX14CacheId = new Map<string, Map<string, string[]>>();
+    for (const [partKey, bytes] of parts) {
+      if (!pivotCacheDefPart.test(partKey) && !partKey.includes('pivotcachedefinition')) continue;
+      if (!partKey.endsWith('.xml') || partKey.includes('_rels/')) continue;
+      try {
+        const pcRoot = parseXmlPart(bytes, `PivotCache ${partKey}`).root;
+        const fieldsEl = firstChild(pcRoot, 'cacheFields');
+        const map = new Map<string, string[]>();
+        for (const cf of childElements(fieldsEl, 'cacheField')) {
+          const fname = attr(cf, 'name')?.trim();
+          if (!fname) continue;
+          const shared = firstChild(cf, 'sharedItems');
+          if (!shared) continue;
+          const items: string[] = [];
+          for (const it of childElements(shared)) {
+            if (it.localName === 'd') {
+              const raw = attr(it, 'v') ?? '';
+              items.push(raw.length >= 10 ? raw.slice(0, 10) : raw);
+            } else if (it.localName === 's' || it.localName === 'n' || it.localName === 'b') {
+              items.push(attr(it, 'v') ?? '');
+            } else if (it.localName === 'm') {
+              items.push('(blank)');
+            }
+          }
+          map.set(fname.toLowerCase(), items);
+        }
+        sharedItemsByCachePath.set(partKey.toLowerCase(), map);
+        const extLst = firstChild(pcRoot, 'extLst');
+        for (const ext of childElements(extLst, 'ext')) {
+          for (const x14Def of childElements(ext, 'pivotCacheDefinition')) {
+            const pcId = attr(x14Def, 'pivotCacheId')?.trim();
+            if (pcId) sharedItemsByX14CacheId.set(pcId, map);
+          }
+        }
+      } catch { /* ignore */ }
+    }
+    const pivotSharedItems = new Map<string, Map<string, string[]>>();
+    for (const sheetMeta of sheetMetas) {
+      const sheetRels = readRelationships(parts, sheetMeta.targetPath);
+      for (const rel of sheetRels) {
+        if (!rel.type.toLowerCase().endsWith('/pivottable')) continue;
+        const ptBytes = parts.get(rel.target.toLowerCase());
+        if (!ptBytes) continue;
+        try {
+          const ptRoot = parseXmlPart(ptBytes, `PivotTable ${rel.target}`).root;
+          const ptName = attr(ptRoot, 'name')?.trim();
+          if (!ptName) continue;
+          const ptRels = readRelationships(parts, rel.target);
+          const cacheRel = ptRels.find(r => r.type.toLowerCase().endsWith('/pivotcachedefinition'));
+          if (!cacheRel) continue;
+          const map = sharedItemsByCachePath.get(cacheRel.target.toLowerCase());
+          if (map) pivotSharedItems.set(ptName.toLowerCase(), map);
+        } catch { /* ignore */ }
+      }
+    }
+    const scMap = new Map<string, { sourceName: string; pivotNames: string[]; selectedItems: string[]; useCustomLists?: boolean }>();
+    for (const [partKey, bytes] of parts) {
+      if (!partKey.includes('slicercaches/') || !partKey.endsWith('.xml') || partKey.includes('_rels/')) continue;
+      try {
+        const scRoot = parseXmlPart(bytes, `SlicerCache ${partKey}`).root;
+        const cacheName = attr(scRoot, 'name')?.trim();
+        const sourceName = attr(scRoot, 'sourceName')?.trim();
+        if (!cacheName || !sourceName) continue;
+        const ptNames = childElements(firstChild(scRoot, 'pivotTables'), 'pivotTable')
+          .map(el => attr(el, 'name')?.trim())
+          .filter((n): n is string => Boolean(n));
+        const dataEl = firstChild(scRoot, 'data');
+        const tabularEl = firstChild(dataEl, 'tabular');
+        const tabularCacheId = attr(tabularEl, 'pivotCacheId')?.trim();
+        const sharedItems =
+          (tabularCacheId ? sharedItemsByX14CacheId.get(tabularCacheId)?.get(sourceName.toLowerCase()) : undefined) ??
+          ptNames.map(n => pivotSharedItems.get(n.toLowerCase())?.get(sourceName.toLowerCase())).find(Boolean) ??
+          [];
+        const allItems = childElements(firstChild(tabularEl, 'items'), 'i');
+        const selected: string[] = [];
+        for (const itemEl of allItems) {
+          if (isTruthyAttribute(itemEl, 's')) {
+            const xText = attr(itemEl, 'x');
+            const idx = xText !== undefined && /^\d+$/u.test(xText) ? Number(xText) : -1;
+            const label = sharedItems[idx];
+            if (label !== undefined) selected.push(label);
+          }
+        }
+        // In Excel OOXML, all items marked s="1" means unfiltered.
+        const isUnfiltered = allItems.length > 0 && selected.length === allItems.length;
+        const customListSort = attr(tabularEl, 'customListSort');
+        scMap.set(cacheName.toLowerCase(), {
+          sourceName,
+          pivotNames: ptNames,
+          selectedItems: isUnfiltered ? [] : selected,
+          ...(customListSort === '0' ? { useCustomLists: false } : {}),
+        });
+      } catch { /* ignore */ }
+    }
+    const sDefMap = new Map<string, { name: string; caption: string; cacheName: string; columns: number; style: SlicerStyleId }>();
+    for (const [partKey, bytes] of parts) {
+      if (!partKey.includes('slicers/') || !partKey.endsWith('.xml') || partKey.includes('_rels/')) continue;
+      try {
+        const sRoot = parseXmlPart(bytes, `Slicer ${partKey}`).root;
+        for (const sEl of childElements(sRoot, 'slicer')) {
+          const name = attr(sEl, 'name')?.trim();
+          const cacheName = attr(sEl, 'cache')?.trim();
+          if (!name || !cacheName) continue;
+          const caption = attr(sEl, 'caption')?.trim() || name;
+          const colsRaw = Number(attr(sEl, 'columnCount') ?? '1');
+          const columns = Number.isFinite(colsRaw) ? Math.max(1, Math.min(8, Math.round(colsRaw))) : 1;
+          const styleRaw = attr(sEl, 'styleName')?.trim() ?? '';
+          const style: SlicerStyleId = isValidSlicerStyle(styleRaw) ? styleRaw : 'SlicerStyleLight1';
+          sDefMap.set(name.toLowerCase(), { name, caption, cacheName, columns, style });
+        }
+      } catch { /* ignore */ }
+    }
+    const tcMap = new Map<string, ParsedTimelineCacheInfo>();
+    for (const [partKey, bytes] of parts) {
+      if (!partKey.includes('timelinecaches/') || !partKey.endsWith('.xml') || partKey.includes('_rels/')) continue;
+      try {
+        const tcRoot = parseXmlPart(bytes, `TimelineCache ${partKey}`).root;
+        const cacheName = attr(tcRoot, 'name')?.trim();
+        const sourceName = attr(tcRoot, 'sourceName')?.trim();
+        if (!cacheName || !sourceName) continue;
+        const ptNames = childElements(firstChild(tcRoot, 'pivotTables'), 'pivotTable')
+          .map(el => attr(el, 'name')?.trim())
+          .filter((n): n is string => Boolean(n));
+        const stateEl = firstChild(tcRoot, 'state');
+        const selEl = firstChild(stateEl, 'selection');
+        const startDate = normalizeOoxmlTimelineDate(attr(selEl, 'startDate'), false);
+        const endDate = normalizeOoxmlTimelineDate(attr(selEl, 'endDate'), false);
+        tcMap.set(cacheName.toLowerCase(), {
+          sourceName,
+          pivotNames: ptNames,
+          ...(startDate && endDate ? { startDate, endDate } : {}),
+        });
+      } catch { /* ignore */ }
+    }
+    const tDefMap = new Map<string, Element>();
+    for (const [partKey, bytes] of parts) {
+      if (!partKey.includes('timelines/') || !partKey.endsWith('.xml') || partKey.includes('_rels/')) continue;
+      try {
+        const tRoot = parseXmlPart(bytes, `Timeline ${partKey}`).root;
+        const tEls = tRoot.localName === 'timeline' ? [tRoot] : childElements(tRoot, 'timeline');
+        for (const tEl of tEls) {
+          const name = attr(tEl, 'name')?.trim();
+          if (name) tDefMap.set(name.toLowerCase(), tEl);
+        }
+      } catch { /* ignore */ }
+    }
+
+    const nextSlicers: SlicerDocument[] = [];
+    const nextTimelines: TimelineDocument[] = [];
+    const affectedPivotIds = new Set<DocumentId>();
+
+    for (const frame of graphicFrames) {
+      if (frame.kind === 'slicer') {
+        const def = sDefMap.get(frame.name.toLowerCase());
+        const cache = def ? scMap.get(def.cacheName.toLowerCase()) : undefined;
+        if (!def || !cache) continue;
+        const pivotIds = cache.pivotNames
+          .map(n => pivotByName.get(n.toLowerCase()))
+          .filter((id): id is DocumentId => id !== undefined);
+        pivotIds.forEach(pid => affectedPivotIds.add(pid));
+        nextSlicers.push({
+          id: makeId(),
+          name: nextSlicerName({ ...document, slicers: nextSlicers }, def.name),
+          caption: def.caption,
+          sheetId: frame.sheetId,
+          fieldName: cache.sourceName,
+          pivotIds,
+          anchor: frame.anchor,
+          zIndex: frame.zIndex,
+          columns: def.columns,
+          style: def.style,
+          ...(cache.useCustomLists === false ? { useCustomLists: false } : {}),
+          ...(cache.selectedItems.length > 0 ? { selectedItems: cache.selectedItems } : {}),
+          ...(frame.groupId !== undefined ? { groupId: frame.groupId } : {}),
+        });
+      } else {
+        const tEl = tDefMap.get(frame.name.toLowerCase());
+        const cacheName = tEl ? attr(tEl, 'cache')?.trim() : undefined;
+        const cache = cacheName ? tcMap.get(cacheName.toLowerCase()) : undefined;
+        if (!tEl || !cache) continue;
+        const tlDoc = parseTimelineFromElements(
+          tEl,
+          cache,
+          frame.sheetId,
+          pivotByName,
+          nextTimelines,
+          makeId,
+          frame.anchor,
+          frame.zIndex,
+          frame.groupId,
+        );
+        tlDoc.pivotIds.forEach(pid => affectedPivotIds.add(pid));
+        nextTimelines.push(tlDoc);
+      }
+    }
+
+    if (nextSlicers.length > 0 || nextTimelines.length > 0) {
+      document = {
+        ...document,
+        ...(nextSlicers.length > 0 ? { slicers: nextSlicers } : {}),
+        ...(nextTimelines.length > 0 ? { timelines: nextTimelines } : {}),
+      };
+      for (const pid of affectedPivotIds) {
+        const latest = (document.pivots ?? []).find(p => p.id === pid);
+        if (!latest) continue;
+        try {
+          document = materializePivotDocument(document, latest, makeId, { preserveColumnWidths: true });
+        } catch { /* keep cells */ }
+      }
+    }
+  }
   const importedDrawingParts = new Set([...chartDrawingParts, ...shapeDrawingParts]);
 
   if (entries.some(name => tablePart.test(name) && !importedTableParts.has(name.toLowerCase()))) {

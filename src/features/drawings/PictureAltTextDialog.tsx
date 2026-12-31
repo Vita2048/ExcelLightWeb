@@ -14,15 +14,12 @@ export function PictureAltTextDialog({
   readonly onSubmit: (values: { readonly name: string; readonly altText: string; readonly decorative: boolean }) => void;
   readonly onCancel: () => void;
 }) {
-  const [name, setName] = useState(initialName);
   const [altText, setAltText] = useState(initialAltText);
   const [decorative, setDecorative] = useState(initialDecorative);
-  const trimmedName = name.trim();
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!trimmedName) return;
-    onSubmit({ name: trimmedName, altText: altText.trim(), decorative });
+    onSubmit({ name: initialName, altText: altText.trim(), decorative });
   }
 
   return (
@@ -34,28 +31,18 @@ export function PictureAltTextDialog({
       footer={
         <DialogActions
           confirmLabel="OK"
-          disabled={trimmedName.length === 0}
           onCancel={onCancel}
         />
       }
     >
       <div className="picture-alt-text-fields">
         <label className="dialog-field">
-          <span>Name</span>
-          <input
-            type="text"
-            value={name}
-            maxLength={255}
-            autoFocus
-            onChange={event => setName(event.currentTarget.value)}
-          />
-        </label>
-        <label className="dialog-field">
           <span>Description (Alt Text)</span>
           <textarea
             rows={4}
             maxLength={2000}
             value={altText}
+            autoFocus
             disabled={decorative}
             placeholder={decorative ? 'Marked as decorative' : 'Describe this picture for accessibility'}
             onChange={event => setAltText(event.currentTarget.value)}

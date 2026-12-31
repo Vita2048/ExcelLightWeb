@@ -1,6 +1,7 @@
 import { displayCellValue } from '../../core/formats/cell-format';
 import { columnLetters } from '../../core/formula-references';
 import type { CustomTableStyle } from '../../core/table-style';
+import { isDateNumberFormat, isoDateToExcelSerial } from '../../core/timeline';
 import {
   defaultPivotValueLabel,
   type PivotAggregation,
@@ -11,6 +12,7 @@ import {
 import {
   findCell,
   type CellExtent,
+  type DocumentId,
   type SheetDocument,
   type WorkbookDocument,
 } from '../../core/workbook';
@@ -29,8 +31,10 @@ const relationshipNamespace = 'http://schemas.openxmlformats.org/officeDocument/
 const packageRelationshipNamespace = 'http://schemas.openxmlformats.org/package/2006/relationships';
 
 export interface ExportedPivotPart {
+  readonly pivotId: DocumentId;
   readonly pivotNumber: number;
   readonly cacheId: number;
+  readonly sharedItemsByField: ReadonlyMap<string, readonly string[]>;
   readonly targetSheetIndex: number;
   readonly pivotPath: string;
   readonly pivotXml: string;
@@ -377,9 +381,134 @@ export function buildWorkbookPivotsExport(
       }
     }
 
+    const serialToIso = (serial: number): string => {
+      const dt = new Date(Math.round((serial - 25_569) * 86_400_000));
+      return dt.toISOString().slice(0, 19);
+    };
+    const formatDotDate = (serial: number): string => {
+      const iso = serialToIso(serial).slice(0, 10);
+      const [y, m, d] = iso.split('-');
+      return `${d}.${m}.${y}`;
+    };
+    const dateGroupBySet = new Set(['years', 'quarters', 'months', 'days', 'hours', 'minutes', 'seconds']);
+    const dateGroupBaseFields = new Set(
+      (pivot.fieldGroups ?? []).filter(fg => dateGroupBySet.has(fg.groupBy)).map(fg => fg.baseField),
+    );
+    const allGroupBaseFields = new Set((pivot.fieldGroups ?? []).map(fg => fg.baseField));
+    const virtualGroups = (pivot.fieldGroups ?? []).filter(fg => fg.name !== fg.baseField);
+    const virtualGroupByBase = new Map<string, number>();
+    for (let gi = 0; gi < virtualGroups.length; gi++) {
+      fieldIndexByName.set(virtualGroups[gi]!.name, fieldCount + gi);
+      if (!virtualGroupByBase.has(virtualGroups[gi]!.baseField)) {
+        virtualGroupByBase.set(virtualGroups[gi]!.baseField, fieldCount + gi);
+      }
+    }
+
+    const buildGroupItems = (
+      fg: NonNullable<PivotTableDocument['fieldGroups']>[number],
+      baseItems: readonly SharedItemValue[],
+    ): string[] => {
+      const nums = baseItems.filter((it): it is { kind: 'number'; value: number } => it.kind === 'number').map(it => it.value);
+      const minNum = nums.length > 0 ? Math.min(...nums) : 0;
+      const maxNum = nums.length > 0 ? Math.max(...nums) : 0;
+      if (fg.groupBy === 'months') {
+        const s = fg.start !== undefined ? formatDotDate(fg.start) : formatDotDate(minNum);
+        const e = fg.end !== undefined ? formatDotDate(fg.end) : formatDotDate(maxNum);
+        return [`<${s}`, 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec', `>${e}`];
+      }
+      if (fg.groupBy === 'quarters') {
+        const s = fg.start !== undefined ? formatDotDate(fg.start) : formatDotDate(minNum);
+        const e = fg.end !== undefined ? formatDotDate(fg.end) : formatDotDate(maxNum);
+        return [`<${s}`, 'Qtr1', 'Qtr2', 'Qtr3', 'Qtr4', `>${e}`];
+      }
+      if (fg.groupBy === 'years') {
+        const startY = Number(serialToIso(fg.start ?? minNum).slice(0, 4));
+        const endY = Number(serialToIso(fg.end ?? maxNum).slice(0, 4));
+        const items: string[] = [`<${startY}`];
+        for (let y = startY; y <= endY; y++) items.push(String(y));
+        items.push(`>${endY}`);
+        return items;
+      }
+      if (fg.groupBy === 'range') {
+        const start = fg.start ?? minNum;
+        const end = fg.end ?? maxNum;
+        const step = Math.max(1e-9, fg.step ?? 10);
+        const items: string[] = [`<${start}`];
+        for (let cur = start; cur <= end; cur += step) {
+          items.push(`${cur}-${cur + step - 1}`);
+        }
+        items.push(`>${end}`);
+        return items;
+      }
+      return ['<(start)', 'Item', '>(end)'];
+    };
+
+    const groupItemIndexForValue = (
+      fg: NonNullable<PivotTableDocument['fieldGroups']>[number],
+      val: SharedItemValue,
+      baseItems: readonly SharedItemValue[],
+    ): number => {
+      const gItems = buildGroupItems(fg, baseItems);
+      if (val.kind !== 'number') return 0;
+      if (fg.groupBy === 'months') {
+        if (fg.start !== undefined && val.value < fg.start) return 0;
+        if (fg.end !== undefined && val.value > fg.end) return gItems.length - 1;
+        const m = new Date(Math.round((val.value - 25_569) * 86_400_000)).getUTCMonth();
+        return Math.min(12, Math.max(1, m + 1));
+      }
+      if (fg.groupBy === 'quarters') {
+        if (fg.start !== undefined && val.value < fg.start) return 0;
+        if (fg.end !== undefined && val.value > fg.end) return gItems.length - 1;
+        const m = new Date(Math.round((val.value - 25_569) * 86_400_000)).getUTCMonth();
+        return Math.floor(m / 3) + 1;
+      }
+      if (fg.groupBy === 'years') {
+        const nums = baseItems.filter((it): it is { kind: 'number'; value: number } => it.kind === 'number').map(it => it.value);
+        const startY = Number(serialToIso(fg.start ?? (nums.length ? Math.min(...nums) : 0)).slice(0, 4));
+        const endY = Number(serialToIso(fg.end ?? (nums.length ? Math.max(...nums) : 0)).slice(0, 4));
+        const y = Number(serialToIso(val.value).slice(0, 4));
+        if (y < startY) return 0;
+        if (y > endY) return gItems.length - 1;
+        return y - startY + 1;
+      }
+      if (fg.groupBy === 'range') {
+        const nums = baseItems.filter((it): it is { kind: 'number'; value: number } => it.kind === 'number').map(it => it.value);
+        const start = fg.start ?? (nums.length ? Math.min(...nums) : 0);
+        const end = fg.end ?? (nums.length ? Math.max(...nums) : 0);
+        const step = Math.max(1e-9, fg.step ?? 10);
+        if (val.value < start) return 0;
+        if (val.value > end) return gItems.length - 1;
+        return Math.min(gItems.length - 2, Math.floor((val.value - start) / step) + 1);
+      }
+      return 1;
+    };
+
+    const serializeGroupItemsXml = (items: readonly string[]): string =>
+      `<groupItems count="${items.length}">${items.map(s => `<s v="${escapeAttribute(s)}"/>`).join('')}</groupItems>`;
+
+    const connectedSlicerFields = new Set(
+      (document.slicers ?? []).filter(s => s.pivotIds.includes(pivot.id)).map(s => s.fieldName),
+    );
+    const connectedTimelines = (document.timelines ?? []).filter(tl => tl.pivotIds.includes(pivot.id));
+    const connectedTimelineFields = new Set(connectedTimelines.map(tl => tl.fieldName));
+
+    const columnNumberFormats: (string | undefined)[] = resolved.headers.map((_, c) => {
+      if (resolved.consolidationRows) return undefined;
+      for (let r = 0; r < recordCount; r++) {
+        const cell = findCell(resolved.sheet, { row: resolved.dataArea.row + r, column: resolved.dataArea.column + c });
+        if (cell?.style?.numberFormat && cell.style.numberFormat !== 'General') {
+          return cell.style.numberFormat;
+        }
+      }
+      return undefined;
+    });
+
     const cacheFieldsXml = resolved.headers.map((name, idx) => {
       const items = fieldSharedItems[idx]!;
-      const isAxisOrFilter = rowAxisSet.has(name) || colAxisSet.has(name) || filterSet.has(name);
+      const colNumFmt = columnNumberFormats[idx];
+      const numFmtId = colNumFmt ? numberFormatIdOf(colNumFmt) : 0;
+      const isConnectedFilterField = connectedSlicerFields.has(name) || connectedTimelineFields.has(name);
+      const isAxisOrFilter = rowAxisSet.has(name) || colAxisSet.has(name) || filterSet.has(name) || allGroupBaseFields.has(name) || isConnectedFilterField;
       const shouldEmitShared = isAxisOrFilter && items.length > 0;
 
       let hasBlank = false;
@@ -403,23 +532,36 @@ export function buildWorkbookPivotsExport(
           if (maxValue === undefined || item.value > maxValue) maxValue = item.value;
         }
       }
+      const isDateField = (dateGroupBaseFields.has(name) || connectedTimelineFields.has(name) || (colNumFmt !== undefined && isDateNumberFormat(colNumFmt))) && hasNumber && !hasString && !hasBool;
       const typeKinds = (hasString ? 1 : 0) + (hasNumber ? 1 : 0) + (hasBool ? 1 : 0);
       const containsMixedTypes = typeKinds > 1;
       const containsSemiMixedTypes = hasBlank || hasString || typeKinds > 1;
       const sharedAttrs: string[] = [];
-      if (!containsSemiMixedTypes && items.length > 0) sharedAttrs.push('containsSemiMixedTypes="0"');
-      if (hasBlank) sharedAttrs.push('containsBlank="1"');
-      if (!hasString && items.length > 0) sharedAttrs.push('containsString="0"');
-      if (containsMixedTypes) sharedAttrs.push('containsMixedTypes="1"');
-      if (hasNumber) sharedAttrs.push('containsNumber="1"');
-      if (hasNumber && allIntegers) sharedAttrs.push('containsInteger="1"');
-      if (hasNumber && minValue !== undefined && maxValue !== undefined) {
-        sharedAttrs.push(`minValue="${minValue}"`, `maxValue="${maxValue}"`);
+      if (isDateField) {
+        if (!hasBlank) sharedAttrs.push('containsSemiMixedTypes="0"');
+        sharedAttrs.push('containsNonDate="0"', 'containsDate="1"', 'containsString="0"');
+        if (hasBlank) sharedAttrs.push('containsBlank="1"');
+        if (minValue !== undefined && maxValue !== undefined) {
+          sharedAttrs.push(`minDate="${serialToIso(minValue)}"`, `maxDate="${serialToIso(maxValue)}"`);
+        }
+      } else {
+        if (!containsSemiMixedTypes && items.length > 0) sharedAttrs.push('containsSemiMixedTypes="0"');
+        if (hasBlank) sharedAttrs.push('containsBlank="1"');
+        if (!hasString && items.length > 0) sharedAttrs.push('containsString="0"');
+        if (containsMixedTypes) sharedAttrs.push('containsMixedTypes="1"');
+        if (hasNumber) sharedAttrs.push('containsNumber="1"');
+        if (hasNumber && allIntegers) sharedAttrs.push('containsInteger="1"');
+        if (hasNumber && minValue !== undefined && maxValue !== undefined) {
+          sharedAttrs.push(`minValue="${minValue}"`, `maxValue="${maxValue}"`);
+        }
       }
       if (shouldEmitShared) sharedAttrs.push(`count="${items.length}"`);
       const attrStr = sharedAttrs.length > 0 ? ' ' + sharedAttrs.join(' ') : '';
+      const sharedItemEls = items.map(it =>
+        isDateField && it.kind === 'number' ? `<d v="${serialToIso(it.value)}"/>` : serializeSharedItem(it),
+      ).join('');
       const sharedItemsXml = shouldEmitShared
-        ? `<sharedItems${attrStr}>${items.map(serializeSharedItem).join('')}</sharedItems>`
+        ? `<sharedItems${attrStr}>${sharedItemEls}</sharedItems>`
         : `<sharedItems${attrStr}/>`;
       const inPlaceGroup = (pivot.fieldGroups ?? []).find(fg => fg.name === name && fg.baseField === name);
       if (inPlaceGroup) {
@@ -429,12 +571,15 @@ export function buildWorkbookPivotsExport(
           if (inPlaceGroup.end !== undefined) rangeAttrs.push(`endNum="${inPlaceGroup.end}"`);
           if (inPlaceGroup.step !== undefined) rangeAttrs.push(`groupInterval="${inPlaceGroup.step}"`);
         } else {
-          if (inPlaceGroup.start !== undefined) rangeAttrs.push(`startDate="${new Date(Math.round((inPlaceGroup.start - 25_569) * 86_400_000)).toISOString().slice(0, 19)}"`);
-          if (inPlaceGroup.end !== undefined) rangeAttrs.push(`endDate="${new Date(Math.round((inPlaceGroup.end - 25_569) * 86_400_000)).toISOString().slice(0, 19)}"`);
+          if (inPlaceGroup.start !== undefined) rangeAttrs.push(`startDate="${serialToIso(inPlaceGroup.start)}"`);
+          if (inPlaceGroup.end !== undefined) rangeAttrs.push(`endDate="${serialToIso(inPlaceGroup.end)}"`);
         }
-        return `<cacheField name="${escapeAttribute(name)}" numFmtId="0">${sharedItemsXml}<fieldGroup base="${idx}"><rangePr ${rangeAttrs.join(' ')}/></fieldGroup></cacheField>`;
+        const gItems = buildGroupItems(inPlaceGroup, items);
+        return `<cacheField name="${escapeAttribute(name)}" numFmtId="${numFmtId}">${sharedItemsXml}<fieldGroup base="${idx}"><rangePr ${rangeAttrs.join(' ')}/>${serializeGroupItemsXml(gItems)}</fieldGroup></cacheField>`;
       }
-      return `<cacheField name="${escapeAttribute(name)}" numFmtId="0">${sharedItemsXml}</cacheField>`;
+      const parIdx = virtualGroupByBase.get(name);
+      const parXml = parIdx !== undefined ? `<fieldGroup par="${parIdx}"/>` : '';
+      return `<cacheField name="${escapeAttribute(name)}" numFmtId="${numFmtId}">${sharedItemsXml}${parXml}</cacheField>`;
     }).join('');
 
     const locArea: CellExtent = pivot.extent ?? {
@@ -452,16 +597,9 @@ export function buildWorkbookPivotsExport(
       ? (pivot.refreshOnOpen ? ' refreshOnLoad="1"' : '')
       : (hasCustomPivotRowHeights ? '' : ' refreshOnLoad="1"');
 
-    const serialToIso = (serial: number): string => {
-      const dt = new Date(Math.round((serial - 25_569) * 86_400_000));
-      return dt.toISOString().slice(0, 19);
-    };
-    const virtualGroups = (pivot.fieldGroups ?? []).filter(fg => fg.name !== fg.baseField);
-    for (let gi = 0; gi < virtualGroups.length; gi++) {
-      fieldIndexByName.set(virtualGroups[gi]!.name, fieldCount + gi);
-    }
     const virtualGroupCacheFieldsXml = virtualGroups.map(fg => {
       const baseIdx = fieldIndexByName.get(fg.baseField) ?? 0;
+      const baseItems = fieldSharedItems[baseIdx] ?? [];
       const rangeAttrs: string[] = [`groupBy="${fg.groupBy}"`];
       if (fg.groupBy === 'range') {
         if (fg.start !== undefined) rangeAttrs.push(`startNum="${fg.start}"`);
@@ -471,12 +609,26 @@ export function buildWorkbookPivotsExport(
         if (fg.start !== undefined) rangeAttrs.push(`startDate="${serialToIso(fg.start)}"`);
         if (fg.end !== undefined) rangeAttrs.push(`endDate="${serialToIso(fg.end)}"`);
       }
-      return `<cacheField name="${escapeAttribute(fg.name)}" numFmtId="0" databaseField="0"><fieldGroup base="${baseIdx}"><rangePr ${rangeAttrs.join(' ')}/></fieldGroup></cacheField>`;
+      const gItems = buildGroupItems(fg, baseItems);
+      return `<cacheField name="${escapeAttribute(fg.name)}" numFmtId="0" databaseField="0"><fieldGroup base="${baseIdx}"><rangePr ${rangeAttrs.join(' ')}/>${serializeGroupItemsXml(gItems)}</fieldGroup></cacheField>`;
     }).join('');
     const virtualGroupPivotFieldsXml = virtualGroups.map(fg => {
       const inRow = pivot.rows.some(r => r.fieldName === fg.name);
       const inCol = pivot.columns.some(c => c.fieldName === fg.name);
-      return `<pivotField${inRow ? ' axis="axisRow"' : inCol ? ' axis="axisCol"' : ''} showAll="0"/>`;
+      const inFilter = filterSet.has(fg.name);
+      const axisAttr = inRow ? ' axis="axisRow"' : inCol ? ' axis="axisCol"' : inFilter ? ' axis="axisPage"' : '';
+      if (inRow || inCol || inFilter) {
+        const baseIdx = fieldIndexByName.get(fg.baseField) ?? 0;
+        const gItems = buildGroupItems(fg, fieldSharedItems[baseIdx] ?? []);
+        const hiddenSet = hiddenItemsByField.get(fg.name);
+        const itemEls = gItems.map((label, i) => {
+          const hidden = hiddenSet?.has(label) ? ' h="1"' : '';
+          return `<item x="${i}"${hidden}/>`;
+        });
+        itemEls.push('<item t="default"/>');
+        return `<pivotField${axisAttr} showAll="0"><items count="${itemEls.length}">${itemEls.join('')}</items></pivotField>`;
+      }
+      return `<pivotField${axisAttr} showAll="0"/>`;
     }).join('');
 
     const calcFields = (pivot.calculatedFields ?? []).filter(cf => cf.name.trim() && cf.formula.trim());
@@ -494,6 +646,7 @@ export function buildWorkbookPivotsExport(
       `<pivotCacheDefinition xmlns="${spreadsheetNamespace}" xmlns:r="${relationshipNamespace}" r:id="rId1"${refreshOnLoadAttr} createdVersion="6" refreshedVersion="6" minRefreshableVersion="3" recordCount="${recordCount}">` +
       `${resolved.cacheSourceXml}` +
       `<cacheFields count="${allCacheFieldCount}">${cacheFieldsXml}${virtualGroupCacheFieldsXml}${calcCacheFieldsXml}</cacheFields>` +
+      `<extLst><ext uri="{725AE2AE-9491-48be-B2B4-4EB974FC3084}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:pivotCacheDefinition pivotCacheId="${cacheId}"/></ext></extLst>` +
       '</pivotCacheDefinition>';
 
     const cacheDefRelsXml =
@@ -505,7 +658,7 @@ export function buildWorkbookPivotsExport(
     const recordsXml = rawRecords.map(row => {
       const cellsXml = row.map((val, c) => {
         const name = resolved.headers[c]!;
-        const isAxisOrFilter = rowAxisSet.has(name) || colAxisSet.has(name) || filterSet.has(name);
+        const isAxisOrFilter = rowAxisSet.has(name) || colAxisSet.has(name) || filterSet.has(name) || allGroupBaseFields.has(name) || connectedSlicerFields.has(name) || connectedTimelineFields.has(name);
         if (isAxisOrFilter && fieldSharedItems[c]!.length > 0) {
           const itemIdx = fieldSharedIndex[c]!.get(sharedItemKey(val)) ?? 0;
           return `<x v="${itemIdx}"/>`;
@@ -521,7 +674,11 @@ export function buildWorkbookPivotsExport(
 
     const locRef = formatRef(locArea);
     const firstHeaderRow = 1;
-    const firstDataRow = pivot.columns.length > 0 || pivot.values.length > 1 ? 2 : 1;
+    const firstDataRow = Math.max(
+      1,
+      (pivot.columns.length > 0 ? pivot.columns.length + 1 : 0) +
+      (pivot.values.length > 1 && !pivot.valuesInRows ? 1 : 0),
+    );
     const firstDataCol = pivot.rows.length > 0 ? 1 : 0;
 
     const sortedItemIndicesByField = new Map<string, number[]>();
@@ -579,7 +736,8 @@ export function buildWorkbookPivotsExport(
         }
       }
 
-      if (rowField || colField || isPage) {
+      const isConnectedFilter = connectedSlicerFields.has(name) || connectedTimelineFields.has(name);
+      if (rowField || colField || isPage || isConnectedFilter) {
         const items = fieldSharedItems[idx]!;
         const hiddenSet = hiddenItemsByField.get(name);
         const sortDir: 'asc' | 'desc' = axisField?.sort?.direction === 'desc' ? 'desc' : 'asc';
@@ -624,8 +782,18 @@ export function buildWorkbookPivotsExport(
       }
 
       const fieldIndices = axisFields
-        .map(f => ({ fieldName: f.fieldName, idx: fieldIndexByName.get(f.fieldName), subtotal: f.subtotal }))
-        .filter((e): e is { fieldName: string; idx: number; subtotal: string | undefined } => e.idx !== undefined && e.idx < fieldCount);
+        .map(f => ({
+          fieldName: f.fieldName,
+          idx: fieldIndexByName.get(f.fieldName),
+          subtotal: f.subtotal,
+          virtualGroup: virtualGroups.find(fg => fg.name === f.fieldName),
+        }))
+        .filter((e): e is {
+          fieldName: string;
+          idx: number;
+          subtotal: string | undefined;
+          virtualGroup: NonNullable<PivotTableDocument['fieldGroups']>[number] | undefined;
+        } => e.idx !== undefined && (e.idx < fieldCount || e.virtualGroup !== undefined));
 
       if (fieldIndices.length === 0) {
         itemsOut.push(includeGrand ? '<i t="grand"><x/></i>' : '<i/>');
@@ -638,13 +806,26 @@ export function buildWorkbookPivotsExport(
         const tuple: number[] = [];
         let hidden = false;
         for (const f of fieldIndices) {
-          const val = rec[f.idx]!;
-          const key = sharedItemKey(val);
-          if (hiddenItemsByField.get(f.fieldName)?.has(key)) {
-            hidden = true;
-            break;
+          if (f.virtualGroup) {
+            const baseIdx = fieldIndexByName.get(f.virtualGroup.baseField) ?? 0;
+            const baseItems = fieldSharedItems[baseIdx] ?? [];
+            const gItems = buildGroupItems(f.virtualGroup, baseItems);
+            const itemIdx = groupItemIndexForValue(f.virtualGroup, rec[baseIdx]!, baseItems);
+            const label = gItems[itemIdx] ?? '';
+            if (hiddenItemsByField.get(f.fieldName)?.has(label)) {
+              hidden = true;
+              break;
+            }
+            tuple.push(itemIdx);
+          } else {
+            const val = rec[f.idx]!;
+            const key = sharedItemKey(val);
+            if (hiddenItemsByField.get(f.fieldName)?.has(key)) {
+              hidden = true;
+              break;
+            }
+            tuple.push(fieldSharedIndex[f.idx]!.get(key) ?? 0);
           }
-          tuple.push(fieldSharedIndex[f.idx]!.get(key) ?? 0);
         }
         if (hidden) continue;
         const tKey = tuple.join('\u0000');
@@ -655,6 +836,7 @@ export function buildWorkbookPivotsExport(
       }
 
       const rankMaps = fieldIndices.map(f => {
+        if (f.virtualGroup) return new Map<number, number>();
         const order = sortedItemIndicesByField.get(f.fieldName) ?? [];
         const map = new Map<number, number>();
         order.forEach((origIdx, pos) => map.set(origIdx, pos));
@@ -670,7 +852,8 @@ export function buildWorkbookPivotsExport(
       });
 
       const showTopSubtotals = tag === 'rowItems' && fieldIndices.length > 1 && subtotalsMode !== 'off' && subtotalsMode !== 'bottom';
-      const showBottomSubtotals = tag === 'rowItems' && fieldIndices.length > 1 && subtotalsMode === 'bottom';
+      const showBottomSubtotals = (tag === 'rowItems' && fieldIndices.length > 1 && subtotalsMode === 'bottom') ||
+        (tag === 'colItems' && fieldIndices.length > 1 && subtotalsMode !== 'off');
 
       const emitGroup = (depth: number, tuples: readonly number[][], prevPrefix: number[]) => {
         if (tuples.length === 0) return;
@@ -987,6 +1170,23 @@ export function buildWorkbookPivotsExport(
         }
       }
     }
+    for (const tl of connectedTimelines) {
+      if (!tl.startDate || !tl.endDate) continue;
+      const fldIdx = fieldIndexByName.get(tl.fieldName);
+      if (fldIdx === undefined) continue;
+      const startSerial = isoDateToExcelSerial(tl.startDate);
+      const endSerial = isoDateToExcelSerial(tl.endDate);
+      if (startSerial === undefined || endSerial === undefined) continue;
+      filterXmlItems.push(
+        `<filter fld="${fldIdx}" type="dateBetween" evalOrder="-1" id="${filterIdCounter++}" name="${escapeAttribute(tl.fieldName)}">` +
+        `<autoFilter ref="A1"><filterColumn colId="0"><customFilters and="1">` +
+        `<customFilter operator="greaterThanOrEqual" val="${startSerial}"/>` +
+        `<customFilter operator="lessThanOrEqual" val="${endSerial}"/>` +
+        `</customFilters></filterColumn></autoFilter>` +
+        `<extLst><ext uri="{0605FD5F-26C8-4aeb-8148-2DB25E43C511}" xmlns:x15="http://schemas.microsoft.com/office/spreadsheetml/2010/11/main"><x15:pivotFilter useWholeDay="1"/></ext></extLst>` +
+        `</filter>`,
+      );
+    }
     const pivotFiltersXml = filterXmlItems.length > 0
       ? `<filters count="${filterXmlItems.length}">${filterXmlItems.join('')}</filters>`
       : '';
@@ -1002,8 +1202,8 @@ export function buildWorkbookPivotsExport(
       colItemsXml +
       pageFieldsXml +
       dataFieldsXml +
-      pivotFiltersXml +
       styleInfoXml +
+      pivotFiltersXml +
       '</pivotTableDefinition>';
 
     const pivotRelsXml =
@@ -1012,9 +1212,16 @@ export function buildWorkbookPivotsExport(
       `<Relationship Id="rId1" Type="${pivotCacheDefRelType}" Target="../pivotCache/pivotCacheDefinition${pivotNumber}.xml"/>` +
       '</Relationships>';
 
+    const sharedItemsByField = new Map<string, readonly string[]>();
+    resolved.headers.forEach((name, idx) => {
+      sharedItemsByField.set(name, fieldSharedItems[idx]!.map(sharedItemKey));
+    });
+
     const exported: ExportedPivotPart = {
+      pivotId: pivot.id,
       pivotNumber,
       cacheId,
+      sharedItemsByField,
       targetSheetIndex,
       pivotPath,
       pivotXml,

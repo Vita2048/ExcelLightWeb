@@ -361,4 +361,33 @@ describe('OOXML XLSX chart interchange (import 2D charts & reviewed export/3D lo
     expect(switchedBackToRows.series.map(s => s.name)).toEqual(['North', 'South', 'East']);
     expect(switchedBackToRows.series[0]!.categoriesRef).toBe("='Dashboard'!$H$8:$K$8");
   });
+
+  it('exports HeliosGrid 2nd line chart with major gridlines, no cross ticks, tight Y bounds, and smooth flags', async () => {
+    const { readFileSync, existsSync } = await import('node:fs');
+    const { resolve } = await import('node:path');
+    const { BlobReader, TextWriter, ZipReader } = await import('@zip.js/zip.js');
+    const { loadNativePackage } = await import('../../src/persistence/native/native-package');
+    const { writeXlsx } = await import('../../src/persistence/xlsx/xlsx-export');
+    const heliosPath = resolve(process.cwd(), 'docs/showcase/HeliosGrid.exlt');
+    if (!existsSync(heliosPath)) return;
+
+    const bytes = readFileSync(heliosPath);
+    const doc = await loadNativePackage(new Blob([bytes]));
+    const exported = await writeXlsx(doc);
+
+    const reader = new ZipReader(new BlobReader(exported.blob), { useWebWorkers: false });
+    const entries = await reader.getEntries();
+    const chart2Entry = entries.find(e => e.filename === 'xl/charts/chart2.xml');
+    expect(chart2Entry).toBeDefined();
+    if (!chart2Entry || chart2Entry.directory) throw new Error('Missing chart2.xml');
+    const xml = await chart2Entry.getData(new TextWriter());
+    await reader.close();
+
+    expect(xml).toContain('<c:majorGridlines/>');
+    expect(xml).toContain('<c:majorTickMark val="none"/>');
+    expect(xml).toContain('<c:minorTickMark val="none"/>');
+    expect(xml).toContain('<c:min val="1400"/>');
+    expect(xml).toContain('<c:max val="2000"/>');
+    expect(xml).toContain('<c:smooth val="1"/>');
+  });
 });

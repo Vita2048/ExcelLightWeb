@@ -155,6 +155,7 @@ export function SlicerSettingsDialog({
   const [showHeader, setShowHeader] = useState(slicer.showHeader !== false);
   const [caption, setCaption] = useState(slicer.caption);
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>(slicer.sortOrder ?? 'asc');
+  const [useCustomLists, setUseCustomLists] = useState(slicer.useCustomLists !== false);
 
   return (
     <ModalDialog
@@ -168,6 +169,7 @@ export function SlicerSettingsDialog({
           showHeader,
           caption,
           sortOrder,
+          useCustomLists,
         });
       }}
       onCancel={onCancel}
@@ -208,6 +210,14 @@ export function SlicerSettingsDialog({
           <label className="pivot-options-check">
             <input type="radio" name="slicer-sort" checked={sortOrder === 'desc'} onChange={() => setSortOrder('desc')} />
             <span>Descending (Z to A)</span>
+          </label>
+          <label className="pivot-options-check">
+            <input
+              type="checkbox"
+              checked={useCustomLists}
+              onChange={e => setUseCustomLists(e.currentTarget.checked)}
+            />
+            <span>Use Custom Lists when sorting</span>
           </label>
         </fieldset>
       </div>

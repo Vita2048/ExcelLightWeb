@@ -1,6 +1,8 @@
 import { formatAbsoluteAreaRef, resolveFormulaExtent } from '../../charts/chart-data';
+import { computeNiceAxisScale } from '../../charts/layout/scales';
 import { displayCellValue } from '../../core/formats/cell-format';
 import {
+  chartCategoryOf,
   defaultChartElements,
   nextChartName,
   type ChartAxesConfig,
@@ -576,6 +578,7 @@ function parseChartXml(
       const serLabels = readDataLabels(firstChild(ser, 'dLbls'));
       const trendlines = readTrendlines(ser, makeId);
       const errorBars = readErrorBars(ser);
+      const smooth = valAttr(firstChild(ser, 'smooth'), 'val') === '1';
 
       series.push({
         id: makeId(),
@@ -587,6 +590,7 @@ function parseChartXml(
         ...(isCombo && { chartType: plotType }),
         ...(usesSecondaryValAx && { secondaryAxis: true }),
         ...(fillRgb && { fillRgb }),
+        ...(smooth && { smooth: true }),
         ...(serLabels && { dataLabels: serLabels }),
         ...(trendlines && { trendlines }),
         ...(errorBars && { errorBars }),
@@ -986,7 +990,11 @@ function readCachedValues(
   document: WorkbookDocument,
   fallbackSheetId: DocumentId,
   formulaRef: string,
-): { readonly isNumeric: boolean; readonly values: readonly (string | number | undefined)[] } {
+): {
+  readonly isNumeric: boolean;
+  readonly values: readonly (string | number | undefined)[];
+  readonly formatCode?: string;
+} {
   const area = resolveFormulaExtent(document, fallbackSheetId, formulaRef);
   if (!area) return { isNumeric: false, values: [] };
   const sheet = document.sheets.find(s => s.id === area.sheetId);
@@ -995,9 +1003,13 @@ function readCachedValues(
   const values: (string | number | undefined)[] = [];
   let numericCount = 0;
   let textCount = 0;
+  let formatCode: string | undefined;
   for (let r = area.row; r < area.row + area.rows; r++) {
     for (let c = area.column; c < area.column + area.columns; c++) {
       const cell = findCell(sheet, { row: r, column: c });
+      if (!formatCode && cell?.style?.numberFormat && cell.style.numberFormat !== 'General') {
+        formatCode = cell.style.numberFormat;
+      }
       const val = cell ? displayCellValue(cell, false) : undefined;
       if (!val || val.kind === 'blank' || val.kind === 'formula' || val.kind === 'python') {
         values.push(undefined);
@@ -1013,7 +1025,11 @@ function readCachedValues(
       }
     }
   }
-  return { isNumeric: numericCount > 0 && textCount === 0, values };
+  return {
+    isNumeric: numericCount > 0 && textCount === 0,
+    values,
+    ...(formatCode !== undefined ? { formatCode } : {}),
+  };
 }
 
 function buildRefXml(
@@ -1029,7 +1045,7 @@ function buildRefXml(
       .map((v, idx) => (typeof v === 'number' && Number.isFinite(v) ? `<c:pt idx="${idx}"><c:v>${v}</c:v></c:pt>` : ''))
       .filter(Boolean);
     const cacheXml = pts.length > 0
-      ? `<c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="${cached.values.length}"/>${pts.join('')}</c:numCache>`
+      ? `<c:numCache><c:formatCode>${escapeText(cached.formatCode ?? 'General')}</c:formatCode><c:ptCount val="${cached.values.length}"/>${pts.join('')}</c:numCache>`
       : '';
     return `<c:numRef>${f}${cacheXml}</c:numRef>`;
   }
@@ -1155,6 +1171,7 @@ function buildAxisXml(
   cfg: ChartAxisConfig | undefined,
   majorGrid: boolean,
   minorGrid: boolean,
+  sourceFormatCode?: string,
 ): string {
   const scalingParts: string[] = [
     `<c:orientation val="${cfg?.reverseOrder ? 'maxMin' : 'minMax'}"/>`,
@@ -1174,6 +1191,10 @@ function buildAxisXml(
   if (majorGrid) parts.push('<c:majorGridlines/>');
   if (minorGrid) parts.push('<c:minorGridlines/>');
   if (cfg?.title?.show) parts.push(buildChartTitleXml(cfg.title));
+  if (sourceFormatCode) {
+    parts.push(`<c:numFmt formatCode="${escapeAttribute(sourceFormatCode)}" sourceLinked="1"/>`);
+  }
+  parts.push('<c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>');
   if (tag === 'valAx') {
     if (cfg?.majorUnit !== undefined) parts.push(`<c:majorUnit val="${cfg.majorUnit}"/>`);
     if (cfg?.minorUnit !== undefined) parts.push(`<c:minorUnit val="${cfg.minorUnit}"/>`);
@@ -1252,30 +1273,75 @@ export function buildChartXml(document: WorkbookDocument, chart: ChartDocument):
       const bubbleXml = meta.isBubble && item.bubbleSizesRef
         ? `<c:bubbleSize>${buildRefXml(document, chart.placement.sheetId, item.bubbleSizesRef, true)}</c:bubbleSize>`
         : '';
+      const smoothXml = meta.tag === 'lineChart'
+        ? `<c:smooth val="${item.smooth ? '1' : '0'}"/>`
+        : '';
 
       return `<c:ser><c:idx val="${idx}"/><c:order val="${idx}"/>` +
         `${txXml}${spPrXml}${markerXml}${dLblsXml}${trendlinesXml}${errBarsXml}` +
-        `${catOrXXml}${valXml}${bubbleXml}</c:ser>`;
+        `${catOrXXml}${valXml}${bubbleXml}${smoothXml}</c:ser>`;
     }).join('');
 
     const plotLabelsXml = buildDataLabelsXml(chart.elements.dataLabels);
+    const plotSmoothXml = meta.tag === 'lineChart' ? '<c:smooth val="0"/>' : '';
     const valAxId = group.secondary ? secondaryValAxId : primaryValAxId;
     const axIdsXml = meta.hasAxes
       ? `<c:axId val="${primaryCatAxId}"/><c:axId val="${valAxId}"/>`
       : '';
     const extraTagXml = group.type === 'doughnut' ? '<c:holeSize val="50"/>' : '';
-    return `<c:${meta.tag}>${meta.headerXml}${serXml}${plotLabelsXml}${extraTagXml}${axIdsXml}</c:${meta.tag}>`;
+    return `<c:${meta.tag}>${meta.headerXml}${serXml}${plotLabelsXml}${plotSmoothXml}${extraTagXml}${axIdsXml}</c:${meta.tag}>`;
   }).join('');
 
+  const firstCatRef = chart.series[0]?.categoriesRef;
+  const firstValRef = chart.series[0]?.valuesRef;
+  const catFmt = firstCatRef ? readCachedValues(document, chart.placement.sheetId, firstCatRef).formatCode : undefined;
+  const valFmt = firstValRef ? readCachedValues(document, chart.placement.sheetId, firstValRef).formatCode : undefined;
+
+  const category = chartCategoryOf(chart.chartType);
+  const isBar = category === 'bar';
   const grid = chart.elements.gridlines;
+  const showMajorH = isBar ? Boolean(grid?.primaryMajorHorizontal) : grid?.primaryMajorHorizontal !== false;
+  const showMajorV = isBar ? grid?.primaryMajorVertical !== false : Boolean(grid?.primaryMajorVertical);
+
+  // Match ExcelLightWeb's tight auto-scaling for non-stacked line charts so Excel
+  // does not reset strictly positive series (e.g. 1,422..1,912) down to 0..2,500.
+  let valAxisCfg = chart.elements.axes?.value;
+  if (
+    category === 'line' &&
+    !chart.chartType.toLowerCase().includes('stacked') &&
+    valAxisCfg?.min === undefined &&
+    valAxisCfg?.max === undefined
+  ) {
+    let minVal = Number.POSITIVE_INFINITY;
+    let maxVal = Number.NEGATIVE_INFINITY;
+    for (const s of chart.series) {
+      if (s.secondaryAxis) continue;
+      const cached = readCachedValues(document, chart.placement.sheetId, s.valuesRef);
+      for (const v of cached.values) {
+        if (typeof v === 'number' && Number.isFinite(v)) {
+          if (v < minVal) minVal = v;
+          if (v > maxVal) maxVal = v;
+        }
+      }
+    }
+    if (Number.isFinite(minVal) && Number.isFinite(maxVal) && minVal > 0 && maxVal > minVal) {
+      const scale = computeNiceAxisScale(minVal, maxVal, { includeZero: false });
+      if (scale.min > 0) {
+        valAxisCfg = valAxisCfg
+          ? { ...valAxisCfg, min: scale.min, max: scale.max }
+          : { show: true, min: scale.min, max: scale.max };
+      }
+    }
+  }
+
   const axesXml = usesAxes && !isPieLikeType(chart.chartType)
     ? (usesXYAxes
       ? buildAxisXml('valAx', primaryCatAxId, primaryValAxId, 'b', chart.elements.axes?.category,
-          Boolean(grid?.primaryMajorVertical), Boolean(grid?.primaryMinorVertical))
+          showMajorV, Boolean(grid?.primaryMinorVertical), catFmt)
       : buildAxisXml('catAx', primaryCatAxId, primaryValAxId, 'b', chart.elements.axes?.category,
-          Boolean(grid?.primaryMajorVertical), Boolean(grid?.primaryMinorVertical))) +
-      buildAxisXml('valAx', primaryValAxId, primaryCatAxId, 'l', chart.elements.axes?.value,
-        Boolean(grid?.primaryMajorHorizontal), Boolean(grid?.primaryMinorHorizontal)) +
+          showMajorV, Boolean(grid?.primaryMinorVertical), catFmt)) +
+      buildAxisXml('valAx', primaryValAxId, primaryCatAxId, 'l', valAxisCfg,
+        showMajorH, Boolean(grid?.primaryMinorHorizontal), valFmt) +
       (hasSecondaryValAxis
         ? buildAxisXml('valAx', secondaryValAxId, primaryCatAxId, 'r', chart.elements.axes?.secondaryValue, false, false)
         : '')

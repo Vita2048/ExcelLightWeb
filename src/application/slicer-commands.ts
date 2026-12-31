@@ -116,7 +116,9 @@ export interface SlicerPatch {
   readonly pivotIds?: readonly DocumentId[];
   readonly showHeader?: boolean;
   readonly sortOrder?: 'asc' | 'desc';
+  readonly useCustomLists?: boolean;
   readonly buttonHeight?: number;
+  readonly altText?: string;
 }
 
 export function updateSlicer(
@@ -139,7 +141,12 @@ export function updateSlicer(
     ...(patch.showHeader !== undefined && { showHeader: patch.showHeader }),
     ...(patch.sortOrder !== undefined && { sortOrder: patch.sortOrder }),
     ...(patch.buttonHeight !== undefined && { buttonHeight: Math.max(16, Math.min(120, Math.round(patch.buttonHeight))) }),
+    ...(patch.altText !== undefined && { altText: patch.altText }),
   };
+  if (patch.useCustomLists !== undefined) {
+    if (patch.useCustomLists === false) (next as { useCustomLists?: boolean }).useCustomLists = false;
+    else delete (next as { useCustomLists?: boolean }).useCustomLists;
+  }
   const docWithSlicer: WorkbookDocument = {
     ...basis.document,
     slicers: (basis.document.slicers ?? []).map(s => s.id === slicerId ? next : s),

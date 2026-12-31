@@ -1064,7 +1064,8 @@ export function computeCore2DChartLayout(
       }
       if (currentSeg.length > 0) segments.push(currentSeg);
 
-      const linePath = segments.map(seg => straightPath(seg)).join(' ');
+      const useSmooth = category === 'line' && entry.series.sourceSeries.smooth === true;
+      const linePath = segments.map(seg => (useSmooth ? smoothPath(seg) : straightPath(seg))).join(' ');
       if (category === 'area') {
         for (const seg of segments) {
           if (seg.length === 0) continue;

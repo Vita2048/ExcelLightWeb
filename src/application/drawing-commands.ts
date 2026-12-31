@@ -508,7 +508,7 @@ function rectsOverlap(a: FloatingBox, b: FloatingBox): boolean {
 }
 
 export interface FloatingRef {
-  readonly kind: 'chart' | 'drawing' | 'ink' | 'slicer';
+  readonly kind: 'chart' | 'drawing' | 'ink' | 'slicer' | 'timeline';
   readonly id: DocumentId;
   readonly groupId?: DocumentId;
   readonly zIndex: number;
@@ -539,6 +539,7 @@ export function collectSheetFloatingRefs(
   const existingDrawings = document.drawings ?? [];
   const existingCharts = document.charts ?? [];
   const existingSlicers = document.slicers ?? [];
+  const existingTimelines = document.timelines ?? [];
   const sheet = document.sheets.find(item => item.id === sheetId);
   const existingInk = sheet?.inkStrokes ?? [];
   const combined: FloatingRef[] = [];
@@ -585,9 +586,23 @@ export function collectSheetFloatingRefs(
       combined.push({
         kind: 'slicer',
         id: slicer.id,
+        ...(slicer.groupId !== undefined && { groupId: slicer.groupId }),
         zIndex: slicer.zIndex ?? base + idx + 1,
         order: base + idx,
         rect: floatingRectForSlicer(sheet, slicer.anchor),
+      });
+    }
+  });
+  existingTimelines.forEach((timeline, idx) => {
+    if (timeline.sheetId === sheetId) {
+      const base = existingCharts.length + existingDrawings.length + existingInk.length + existingSlicers.length;
+      combined.push({
+        kind: 'timeline',
+        id: timeline.id,
+        ...(timeline.groupId !== undefined && { groupId: timeline.groupId }),
+        zIndex: timeline.zIndex ?? base + idx + 1,
+        order: base + idx,
+        rect: floatingRectForSlicer(sheet, timeline.anchor),
       });
     }
   });
@@ -603,14 +618,17 @@ export function applyOrderedZIndices(
   const existingCharts = document.charts ?? [];
   const existingDrawings = document.drawings ?? [];
   const existingSlicers = document.slicers ?? [];
+  const existingTimelines = document.timelines ?? [];
   const chartZ = new Map<DocumentId, number>();
   const drawingZ = new Map<DocumentId, number>();
   const inkZ = new Map<DocumentId, number>();
   const slicerZ = new Map<DocumentId, number>();
+  const timelineZ = new Map<DocumentId, number>();
   orderedIds.forEach((entry, idx) => {
     if (entry.kind === 'chart') chartZ.set(entry.id, idx + 1);
     else if (entry.kind === 'drawing') drawingZ.set(entry.id, idx + 1);
     else if (entry.kind === 'slicer') slicerZ.set(entry.id, idx + 1);
+    else if (entry.kind === 'timeline') timelineZ.set(entry.id, idx + 1);
     else inkZ.set(entry.id, idx + 1);
   });
 
@@ -631,6 +649,13 @@ export function applyOrderedZIndices(
     slicersChanged = true;
     return { ...slicer, zIndex: z };
   });
+  let timelinesChanged = false;
+  const nextTimelines = existingTimelines.map(timeline => {
+    const z = timelineZ.get(timeline.id);
+    if (z === undefined || z === timeline.zIndex) return timeline;
+    timelinesChanged = true;
+    return { ...timeline, zIndex: z };
+  });
 
   let inkChanged = false;
   const nextSheets = document.sheets.map(s => {
@@ -646,6 +671,7 @@ export function applyOrderedZIndices(
 
   let baseDoc = inkChanged ? { ...document, sheets: nextSheets } : document;
   if (slicersChanged) baseDoc = { ...baseDoc, slicers: nextSlicers };
+  if (timelinesChanged) baseDoc = { ...baseDoc, timelines: nextTimelines };
   return replaceDrawingsAndMedia(baseDoc, nextDrawings, document.media, nextCharts);
 }
 

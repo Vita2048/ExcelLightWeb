@@ -2,6 +2,8 @@ import { useState, type KeyboardEvent } from 'react';
 import type { ChartDocument } from '../../core/chart';
 import type { DrawingObject } from '../../core/drawing';
 import type { InkStroke } from '../../core/ink';
+import type { SlicerDocument } from '../../core/slicer';
+import type { TimelineDocument } from '../../core/timeline';
 import type { DocumentId } from '../../core/workbook';
 
 export type SelectionPaneEntry =
@@ -29,6 +31,22 @@ export type SelectionPaneEntry =
     readonly zIndex: number;
     readonly order: number;
     readonly hidden: false;
+  }
+  | {
+    readonly kind: 'slicer';
+    readonly id: DocumentId;
+    readonly name: string;
+    readonly zIndex: number;
+    readonly order: number;
+    readonly hidden: false;
+  }
+  | {
+    readonly kind: 'timeline';
+    readonly id: DocumentId;
+    readonly name: string;
+    readonly zIndex: number;
+    readonly order: number;
+    readonly hidden: false;
   };
 
 export function SelectionPane({
@@ -36,15 +54,23 @@ export function SelectionPane({
   drawings,
   inkStrokes = [],
   charts,
+  slicers = [],
+  timelines = [],
   selectedDrawingIds,
   selectedInkIds = [],
   selectedChartIds = [],
+  selectedSlicerIds = [],
+  selectedTimelineIds = [],
   onSelectDrawing,
   onSelectInk,
   onSelectChart,
+  onSelectSlicer,
+  onSelectTimeline,
   onRenameDrawing,
   onRenameInk,
   onRenameChart,
+  onRenameSlicer,
+  onRenameTimeline,
   onToggleDrawingHidden,
   onToggleInkHidden,
   onShowAll,
@@ -52,21 +78,31 @@ export function SelectionPane({
   onReorderDrawing,
   onReorderInk,
   onReorderChart,
+  onReorderSlicer,
+  onReorderTimeline,
   onClose,
 }: {
   readonly width: number;
   readonly drawings: readonly DrawingObject[];
   readonly inkStrokes?: readonly InkStroke[];
   readonly charts: readonly ChartDocument[];
+  readonly slicers?: readonly SlicerDocument[];
+  readonly timelines?: readonly TimelineDocument[];
   readonly selectedDrawingIds: readonly DocumentId[];
   readonly selectedInkIds?: readonly DocumentId[];
   readonly selectedChartIds?: readonly DocumentId[];
+  readonly selectedSlicerIds?: readonly DocumentId[];
+  readonly selectedTimelineIds?: readonly DocumentId[];
   readonly onSelectDrawing: (drawingId: DocumentId, additive: boolean) => void;
   readonly onSelectInk?: (inkId: DocumentId, additive: boolean) => void;
   readonly onSelectChart: (chartId: DocumentId, additive?: boolean) => void;
+  readonly onSelectSlicer?: (slicerId: DocumentId, additive?: boolean) => void;
+  readonly onSelectTimeline?: (timelineId: DocumentId, additive?: boolean) => void;
   readonly onRenameDrawing: (drawingId: DocumentId, name: string) => void;
   readonly onRenameInk?: (inkId: DocumentId, name: string) => void;
   readonly onRenameChart: (chartId: DocumentId, name: string) => void;
+  readonly onRenameSlicer?: (slicerId: DocumentId, name: string) => void;
+  readonly onRenameTimeline?: (timelineId: DocumentId, name: string) => void;
   readonly onToggleDrawingHidden: (drawingId: DocumentId, hidden: boolean) => void;
   readonly onToggleInkHidden?: (inkId: DocumentId, hidden: boolean) => void;
   readonly onShowAll: () => void;
@@ -74,6 +110,8 @@ export function SelectionPane({
   readonly onReorderDrawing: (drawingId: DocumentId, action: 'bringForward' | 'sendBackward') => void;
   readonly onReorderInk?: (inkId: DocumentId, action: 'bringForward' | 'sendBackward') => void;
   readonly onReorderChart: (chartId: DocumentId, action: 'bringForward' | 'sendBackward') => void;
+  readonly onReorderSlicer?: (slicerId: DocumentId, action: 'bringForward' | 'sendBackward') => void;
+  readonly onReorderTimeline?: (timelineId: DocumentId, action: 'bringForward' | 'sendBackward') => void;
   readonly onClose: () => void;
 }) {
   const [editingId, setEditingId] = useState<DocumentId | undefined>(undefined);
@@ -81,6 +119,8 @@ export function SelectionPane({
   const selectedDrawingSet = new Set(selectedDrawingIds);
   const selectedInkSet = new Set(selectedInkIds);
   const selectedChartSet = new Set(selectedChartIds);
+  const selectedSlicerSet = new Set(selectedSlicerIds);
+  const selectedTimelineSet = new Set(selectedTimelineIds);
 
   const items: SelectionPaneEntry[] = [
     ...charts.map((chart, idx) => ({
@@ -110,9 +150,30 @@ export function SelectionPane({
       order: charts.length + drawings.length + idx,
       hidden: stroke.hidden === true,
     })),
+    ...slicers.map((slicer, idx) => ({
+      kind: 'slicer' as const,
+      id: slicer.id,
+      name: slicer.name,
+      zIndex: slicer.zIndex ?? charts.length + drawings.length + inkStrokes.length + idx + 1,
+      order: charts.length + drawings.length + inkStrokes.length + idx,
+      hidden: false as const,
+    })),
+    ...timelines.map((timeline, idx) => ({
+      kind: 'timeline' as const,
+      id: timeline.id,
+      name: timeline.name,
+      zIndex: timeline.zIndex ?? charts.length + drawings.length + inkStrokes.length + slicers.length + idx + 1,
+      order: charts.length + drawings.length + inkStrokes.length + slicers.length + idx,
+      hidden: false as const,
+    })),
   ].sort((a, b) => b.zIndex - a.zIndex || b.order - a.order);
 
-  const primarySelectedId = selectedDrawingIds.at(-1) ?? selectedInkIds.at(-1) ?? selectedChartIds.at(-1);
+  const primarySelectedId =
+    selectedDrawingIds.at(-1) ??
+    selectedInkIds.at(-1) ??
+    selectedChartIds.at(-1) ??
+    selectedSlicerIds.at(-1) ??
+    selectedTimelineIds.at(-1);
   const primaryEntry = items.find(item => item.id === primarySelectedId);
 
   function startRename(entry: SelectionPaneEntry) {
@@ -126,6 +187,8 @@ export function SelectionPane({
     if (!trimmed || trimmed === entry.name) return;
     if (entry.kind === 'drawing') onRenameDrawing(entry.id, trimmed);
     else if (entry.kind === 'ink') onRenameInk?.(entry.id, trimmed);
+    else if (entry.kind === 'slicer') onRenameSlicer?.(entry.id, trimmed);
+    else if (entry.kind === 'timeline') onRenameTimeline?.(entry.id, trimmed);
     else onRenameChart(entry.id, trimmed);
   }
 
@@ -193,6 +256,8 @@ export function SelectionPane({
               if (!primaryEntry) return;
               if (primaryEntry.kind === 'drawing') onReorderDrawing(primaryEntry.id, 'bringForward');
               else if (primaryEntry.kind === 'ink') onReorderInk?.(primaryEntry.id, 'bringForward');
+              else if (primaryEntry.kind === 'slicer') onReorderSlicer?.(primaryEntry.id, 'bringForward');
+              else if (primaryEntry.kind === 'timeline') onReorderTimeline?.(primaryEntry.id, 'bringForward');
               else onReorderChart(primaryEntry.id, 'bringForward');
             }}
           >
@@ -208,6 +273,8 @@ export function SelectionPane({
               if (!primaryEntry) return;
               if (primaryEntry.kind === 'drawing') onReorderDrawing(primaryEntry.id, 'sendBackward');
               else if (primaryEntry.kind === 'ink') onReorderInk?.(primaryEntry.id, 'sendBackward');
+              else if (primaryEntry.kind === 'slicer') onReorderSlicer?.(primaryEntry.id, 'sendBackward');
+              else if (primaryEntry.kind === 'timeline') onReorderTimeline?.(primaryEntry.id, 'sendBackward');
               else onReorderChart(primaryEntry.id, 'sendBackward');
             }}
           >
@@ -224,7 +291,11 @@ export function SelectionPane({
             ? selectedDrawingSet.has(entry.id)
             : entry.kind === 'ink'
               ? selectedInkSet.has(entry.id)
-              : selectedChartSet.has(entry.id);
+              : entry.kind === 'slicer'
+                ? selectedSlicerSet.has(entry.id)
+                : entry.kind === 'timeline'
+                  ? selectedTimelineSet.has(entry.id)
+                  : selectedChartSet.has(entry.id);
           const isEditing = editingId === entry.id;
           return (
             <div
@@ -250,14 +321,17 @@ export function SelectionPane({
                   className="selection-pane-select-btn"
                   aria-pressed={isSelected}
                   onClick={event => {
-                    if (entry.kind === 'drawing') onSelectDrawing(entry.id, event.ctrlKey || event.metaKey || event.shiftKey);
-                    else if (entry.kind === 'ink') onSelectInk?.(entry.id, event.ctrlKey || event.metaKey || event.shiftKey);
-                    else onSelectChart(entry.id, event.ctrlKey || event.metaKey || event.shiftKey);
+                    const additive = event.ctrlKey || event.metaKey || event.shiftKey;
+                    if (entry.kind === 'drawing') onSelectDrawing(entry.id, additive);
+                    else if (entry.kind === 'ink') onSelectInk?.(entry.id, additive);
+                    else if (entry.kind === 'slicer') onSelectSlicer?.(entry.id, additive);
+                    else if (entry.kind === 'timeline') onSelectTimeline?.(entry.id, additive);
+                    else onSelectChart(entry.id, additive);
                   }}
                   onDoubleClick={() => startRename(entry)}
                 >
                   <span className="selection-pane-kind" aria-hidden="true">
-                    {entry.kind === 'chart' ? 'Ch' : entry.kind === 'ink' ? 'Ink' : entry.drawingKind === 'picture' ? 'Pic' : entry.drawingKind === 'connector' ? 'Ln' : 'Sh'}
+                    {entry.kind === 'chart' ? 'Ch' : entry.kind === 'ink' ? 'Ink' : entry.kind === 'slicer' ? 'Sl' : entry.kind === 'timeline' ? 'Tl' : entry.drawingKind === 'picture' ? 'Pic' : entry.drawingKind === 'connector' ? 'Ln' : 'Sh'}
                   </span>
                   <span className="selection-pane-name">{entry.name}</span>
                 </button>

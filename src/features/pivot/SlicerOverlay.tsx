@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { extractPivotRecords, formatPivotItemLabel } from '../../calculation/pivot-engine';
+import { comparePivotLabels, extractPivotRecords, formatPivotItemLabel } from '../../calculation/pivot-engine';
 import { resolveSlicerStyle, type SlicerAnchor, type SlicerDocument } from '../../core/slicer';
 import type { SlicerPatch, SlicerReorderAction } from '../../application/slicer-commands';
 import type { WorkbookDocument } from '../../core/workbook';
-import { positionRibbonPopup } from '../shell/RibbonFlyout';
+import { ArrangeContextSection, useFloatingArrangeSubmenu } from '../drawings/FloatingArrangeContext';
 
 type ResizeEdge = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 const resizeEdges: readonly ResizeEdge[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
@@ -16,7 +16,22 @@ export interface SlicerOverlayItemProps {
   readonly top: number;
   readonly scale: number;
   readonly selected: boolean;
-  readonly onSelect: (slicerId: string) => void;
+  readonly boxOverride?: { readonly width: number; readonly height: number } | undefined;
+  readonly suppressSelectionChrome?: boolean | undefined;
+  readonly canGroup?: boolean | undefined;
+  readonly canRegroup?: boolean | undefined;
+  readonly canUngroup?: boolean | undefined;
+  readonly hasClipboardFloating?: boolean | undefined;
+  readonly onGroup?: (() => void) | undefined;
+  readonly onRegroup?: (() => void) | undefined;
+  readonly onUngroup?: (() => void) | undefined;
+  readonly onCut?: (() => void) | undefined;
+  readonly onCopy?: (() => void) | undefined;
+  readonly onPaste?: (() => void) | undefined;
+  readonly onOpenAltText?: ((slicerId: string) => void) | undefined;
+  readonly onOpenSizeProperties?: ((slicerId: string) => void) | undefined;
+  readonly onDragFloatingMove?: ((dx: number, dy: number, commit: boolean) => void) | undefined;
+  readonly onSelect: (slicerId: string, additive?: boolean) => void;
   readonly onSetSelection: (slicerId: string, selectedItems: readonly string[] | undefined) => void;
   readonly onUpdateAnchor: (slicerId: string, anchor: SlicerAnchor) => void;
   readonly onUpdateSlicer?: (slicerId: string, patch: SlicerPatch) => void;
@@ -25,6 +40,7 @@ export interface SlicerOverlayItemProps {
   readonly onDelete: (slicerId: string) => void;
   readonly onOpenReportConnections?: (slicerId: string) => void;
   readonly onOpenSettings?: (slicerId: string) => void;
+  readonly customSortLists?: readonly (readonly string[])[] | undefined;
 }
 
 export function SlicerOverlayItem({
@@ -34,6 +50,21 @@ export function SlicerOverlayItem({
   top,
   scale,
   selected,
+  boxOverride,
+  suppressSelectionChrome = false,
+  canGroup = false,
+  canRegroup = false,
+  canUngroup = false,
+  hasClipboardFloating = false,
+  onGroup,
+  onRegroup,
+  onUngroup,
+  onCut,
+  onCopy,
+  onPaste,
+  onOpenAltText,
+  onOpenSizeProperties,
+  onDragFloatingMove,
   onSelect,
   onSetSelection,
   onUpdateAnchor,
@@ -43,20 +74,19 @@ export function SlicerOverlayItem({
   onDelete,
   onOpenReportConnections,
   onOpenSettings,
+  customSortLists,
 }: SlicerOverlayItemProps) {
   const [multiSelect, setMultiSelect] = useState(false);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | undefined>(undefined);
-  const [contextSubmenu, setContextSubmenu] = useState<'bringToFront' | 'sendToBack' | undefined>(undefined);
+  const [menuPos, setMenuPos] = useState<{ left: number; top: number } | undefined>(undefined);
+  const arrangeController = useFloatingArrangeSubmenu(Boolean(contextMenu));
   const cardRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
-  const submenuRef = useRef<HTMLDivElement | null>(null);
-  const bringSubTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const sendSubTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const submenuCloseTimerRef = useRef<number | undefined>(undefined);
   const rafRef = useRef<number | undefined>(undefined);
   const dragRef = useRef<{
     kind: 'move' | 'resize';
     edge?: ResizeEdge;
+    delegated?: boolean;
     startX: number;
     startY: number;
     origAnchor: SlicerAnchor;
@@ -67,6 +97,7 @@ export function SlicerOverlayItem({
   const styleSpec = resolveSlicerStyle(slicer.style, document.customSlicerStyles);
   const showHeader = slicer.showHeader !== false;
   const sortOrder = slicer.sortOrder ?? 'asc';
+  const useCustomLists = slicer.useCustomLists !== false;
   const buttonHeight = slicer.buttonHeight ?? 26;
 
   const sourceDepsRef = useRef<{
@@ -74,6 +105,8 @@ export function SlicerOverlayItem({
     sourceCells: readonly (readonly unknown[] | undefined)[];
     fieldName: string;
     sortOrder: 'asc' | 'desc';
+    useCustomLists: boolean;
+    customSortLists: readonly (readonly string[])[] | undefined;
     items: readonly string[];
   } | undefined>(undefined);
 
@@ -97,6 +130,8 @@ export function SlicerOverlayItem({
       prev &&
       prev.fieldName === slicer.fieldName &&
       prev.sortOrder === sortOrder &&
+      prev.useCustomLists === useCustomLists &&
+      prev.customSortLists === customSortLists &&
       prev.pivots.length === pivots.length &&
       prev.pivots.every((p, i) => p.source === pivots[i]!.source && p.fieldGroups === pivots[i]!.fieldGroups) &&
       prev.sourceCells.length === sourceCells.length &&
@@ -106,16 +141,25 @@ export function SlicerOverlayItem({
     }
     const items = new Set<string>();
     for (const pivot of pivots) {
-      const { records } = extractPivotRecords(document, pivot.source, pivot.fieldGroups);
+      const { records, fieldFormats } = extractPivotRecords(document, pivot.source, pivot.fieldGroups);
+      const fmt = fieldFormats[slicer.fieldName];
       for (const rec of records) {
-        items.add(formatPivotItemLabel(rec[slicer.fieldName] ?? null));
+        items.add(formatPivotItemLabel(rec[slicer.fieldName] ?? null, fmt));
       }
     }
-    const sorted = [...items].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+    const sorted = [...items].sort((a, b) => comparePivotLabels(a, b, useCustomLists, customSortLists));
     const result = sortOrder === 'desc' ? sorted.reverse() : sorted;
-    sourceDepsRef.current = { pivots, sourceCells, fieldName: slicer.fieldName, sortOrder, items: result };
+    sourceDepsRef.current = {
+      pivots,
+      sourceCells,
+      fieldName: slicer.fieldName,
+      sortOrder,
+      useCustomLists,
+      customSortLists,
+      items: result,
+    };
     return result;
-  }, [document, slicer.pivotIds, slicer.fieldName, sortOrder]);
+  }, [document, slicer.pivotIds, slicer.fieldName, sortOrder, useCustomLists, customSortLists]);
 
   const activeSet = useMemo(
     () => slicer.selectedItems?.length ? new Set(slicer.selectedItems.map(x => x.toLowerCase())) : undefined,
@@ -123,55 +167,34 @@ export function SlicerOverlayItem({
   );
   const isFiltered = Boolean(activeSet && activeSet.size > 0 && activeSet.size < distinctItems.length);
 
-  function clearSubmenuCloseTimer() {
-    if (submenuCloseTimerRef.current !== undefined) {
-      window.clearTimeout(submenuCloseTimerRef.current);
-      submenuCloseTimerRef.current = undefined;
-    }
-  }
-
-  function openContextSubmenu(kind: 'bringToFront' | 'sendToBack') {
-    clearSubmenuCloseTimer();
-    setContextSubmenu(kind);
-  }
-
-  function closeContextSubmenuImmediate() {
-    clearSubmenuCloseTimer();
-    setContextSubmenu(undefined);
-  }
-
-  function scheduleSubmenuClose() {
-    clearSubmenuCloseTimer();
-    submenuCloseTimerRef.current = window.setTimeout(() => {
-      submenuCloseTimerRef.current = undefined;
-      setContextSubmenu(undefined);
-    }, 120);
-  }
-
-  useEffect(() => () => clearSubmenuCloseTimer(), []);
-
   useLayoutEffect(() => {
-    if (!contextMenu || !contextSubmenu || !submenuRef.current) return;
-    const trigger = contextSubmenu === 'bringToFront' ? bringSubTriggerRef.current : sendSubTriggerRef.current;
-    if (!trigger) return;
-    positionRibbonPopup(trigger, submenuRef.current, true);
-  }, [contextMenu, contextSubmenu]);
+    if (!contextMenu || !menuRef.current) {
+      setMenuPos(undefined);
+      return;
+    }
+    const rect = menuRef.current.getBoundingClientRect();
+    const maxLeft = Math.max(8, window.innerWidth - rect.width - 8);
+    const maxTop = Math.max(8, window.innerHeight - rect.height - 8);
+    setMenuPos({
+      left: Math.max(8, Math.min(contextMenu.x, maxLeft)),
+      top: Math.max(8, Math.min(contextMenu.y, maxTop)),
+    });
+  }, [contextMenu]);
 
   useEffect(() => {
     if (!contextMenu) {
-      clearSubmenuCloseTimer();
-      setContextSubmenu(undefined);
+      arrangeController.resetSubmenu();
       return;
     }
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Node;
-      if (menuRef.current?.contains(target) || submenuRef.current?.contains(target)) return;
+      if (menuRef.current?.contains(target) || arrangeController.containsSubmenuTarget(target)) return;
       setContextMenu(undefined);
-      setContextSubmenu(undefined);
+      arrangeController.resetSubmenu();
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (contextSubmenu) setContextSubmenu(undefined);
+        if (arrangeController.submenu) arrangeController.resetSubmenu();
         else setContextMenu(undefined);
       }
     };
@@ -181,7 +204,7 @@ export function SlicerOverlayItem({
       window.removeEventListener('pointerdown', onPointerDown, true);
       window.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [contextMenu, contextSubmenu]);
+  }, [contextMenu, arrangeController]);
 
   useEffect(() => () => {
     if (rafRef.current !== undefined) {
@@ -222,14 +245,22 @@ export function SlicerOverlayItem({
     };
   }
 
-  const { widthPx, heightPx } = computeRect(slicer.anchor);
+  const widthPx = boxOverride ? Math.max(120, boxOverride.width * scale) : computeRect(slicer.anchor).widthPx;
+  const heightPx = boxOverride ? Math.max(110, boxOverride.height * scale) : computeRect(slicer.anchor).heightPx;
 
   function startPointer(event: ReactPointerEvent, kind: 'move' | 'resize', edge?: ResizeEdge) {
     if (event.button !== 0) return;
     event.stopPropagation();
-    if (!selected) onSelect(slicer.id);
+    const additive = event.ctrlKey || event.metaKey || event.shiftKey;
+    if (additive) {
+      onSelect(slicer.id, true);
+      return;
+    }
+    const delegated = kind === 'move' && selected && Boolean(onDragFloatingMove);
+    if (!selected) onSelect(slicer.id, false);
     dragRef.current = {
       kind,
+      delegated,
       ...(edge ? { edge } : {}),
       startX: event.clientX,
       startY: event.clientY,
@@ -246,6 +277,10 @@ export function SlicerOverlayItem({
     event.stopPropagation();
     st.dx = event.clientX - st.startX;
     st.dy = event.clientY - st.startY;
+    if (st.delegated && onDragFloatingMove) {
+      onDragFloatingMove(st.dx / (scale || 1), st.dy / (scale || 1), false);
+      return;
+    }
     if (rafRef.current !== undefined) return;
     rafRef.current = requestAnimationFrame(() => {
       rafRef.current = undefined;
@@ -274,6 +309,14 @@ export function SlicerOverlayItem({
     }
     dragRef.current = undefined;
     try { (event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId); } catch { /* ignore */ }
+    if (st.delegated && onDragFloatingMove) {
+      if (event.type === 'pointercancel' || (Math.abs(st.dx) < 2 && Math.abs(st.dy) < 2)) {
+        onDragFloatingMove(0, 0, false);
+      } else {
+        onDragFloatingMove(st.dx / (scale || 1), st.dy / (scale || 1), true);
+      }
+      return;
+    }
     const node = cardRef.current;
     if (event.type === 'pointercancel') {
       if (node) {
@@ -319,7 +362,7 @@ export function SlicerOverlayItem({
   }
 
   function handleItemClick(item: string, ctrlKey: boolean) {
-    onSelect(slicer.id);
+    onSelect(slicer.id, false);
     if (multiSelect || ctrlKey) {
       const next = new Set(activeSet ? distinctItems.filter(i => activeSet.has(i.toLowerCase())) : distinctItems);
       const match = distinctItems.find(i => i.toLowerCase() === item.toLowerCase()) ?? item;
@@ -358,7 +401,7 @@ export function SlicerOverlayItem({
         const target = event.target as HTMLElement;
         if (target.closest('.slicer-item, .slicer-icon-btn, .slicer-handle, .slicer-context-menu')) {
           event.stopPropagation();
-          if (!selected) onSelect(slicer.id);
+          if (!selected) onSelect(slicer.id, false);
           return;
         }
         startPointer(event, 'move');
@@ -370,7 +413,7 @@ export function SlicerOverlayItem({
       onContextMenu={event => {
         event.preventDefault();
         event.stopPropagation();
-        onSelect(slicer.id);
+        onSelect(slicer.id, false);
         setContextMenu({ x: event.clientX, y: event.clientY });
       }}
       onKeyDown={event => {
@@ -463,7 +506,7 @@ export function SlicerOverlayItem({
         })}
       </div>
 
-      {selected && resizeEdges.map(edge => (
+      {selected && !suppressSelectionChrome && resizeEdges.map(edge => (
         <div
           key={edge}
           className={`slicer-handle slicer-handle-${edge}`}
@@ -479,314 +522,278 @@ export function SlicerOverlayItem({
       {contextMenu && createPortal(
         <div
           ref={menuRef}
-          className="slicer-context-menu"
+          className="ribbon-flyout drawing-context-menu"
           role="menu"
           aria-label={`${slicer.caption} slicer options`}
           style={{
-            left: `${Math.max(8, Math.min(contextMenu.x, window.innerWidth - 236))}px`,
-            top: `${Math.max(8, Math.min(contextMenu.y, window.innerHeight - 380))}px`,
+            position: 'fixed',
+            left: `${menuPos ? menuPos.left : Math.max(8, Math.min(contextMenu.x, window.innerWidth - 236))}px`,
+            top: `${menuPos ? menuPos.top : Math.max(8, Math.min(contextMenu.y, window.innerHeight - 440))}px`,
+            maxHeight: 'calc(100vh - 16px)',
+            overflowY: 'auto',
           }}
           onPointerDown={e => e.stopPropagation()}
         >
           <button
             type="button"
             role="menuitem"
-            className="slicer-context-menu-item"
+            onMouseEnter={arrangeController.closeSubmenuImmediate}
             onClick={() => {
               setContextMenu(undefined);
-              onRefreshSlicer?.(slicer.id);
+              arrangeController.resetSubmenu();
+              onCut?.();
             }}
           >
-            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path d="M13 8a5 5 0 1 1-1.3-3.4M13 2.5v3h-3" stroke="#4ec968" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-            <span>Refresh</span>
-          </button>
-          <div className="slicer-context-menu-sep" role="separator" />
-          <button
-            type="button"
-            role="menuitem"
-            className="slicer-context-menu-item"
-            onClick={() => {
-              setContextMenu(undefined);
-              onUpdateSlicer?.(slicer.id, { sortOrder: 'asc' });
-            }}
-          >
-            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path d="M3 6.5L5 2l2 4.5M3.6 5.2h2.8M3 10h4l-4 4h4" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round" />
-              <path d="M11.5 2.5v11M9.5 11.5l2 2 2-2" stroke="#5aa9e6" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-            <span>{sortOrder === 'asc' ? '✓ ' : ''}Sort A to Z</span>
+            <span className="ribbon-flyout-glyph" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                <circle cx="4.5" cy="12" r="2" stroke="currentColor" strokeWidth="1.2" />
+                <circle cx="11.5" cy="12" r="2" stroke="currentColor" strokeWidth="1.2" />
+                <path d="M5.8 10.3L11.5 2.5M10.2 10.3L4.5 2.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+              </svg>
+            </span>
+            <span className="ribbon-flyout-label">Cut</span>
           </button>
           <button
             type="button"
             role="menuitem"
-            className="slicer-context-menu-item"
+            onMouseEnter={arrangeController.closeSubmenuImmediate}
             onClick={() => {
               setContextMenu(undefined);
+              arrangeController.resetSubmenu();
+              onCopy?.();
+            }}
+          >
+            <span className="ribbon-flyout-glyph" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                <rect x="3" y="2.5" width="7" height="9" rx="1" stroke="currentColor" strokeWidth="1.2" />
+                <rect x="6" y="4.5" width="7" height="9" rx="1" fill="var(--panel, #222)" stroke="currentColor" strokeWidth="1.2" />
+              </svg>
+            </span>
+            <span className="ribbon-flyout-label">Copy</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!hasClipboardFloating}
+            onMouseEnter={arrangeController.closeSubmenuImmediate}
+            onClick={() => {
+              setContextMenu(undefined);
+              arrangeController.resetSubmenu();
+              onPaste?.();
+            }}
+          >
+            <span className="ribbon-flyout-glyph" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                <rect x="3" y="4" width="10" height="10" rx="1" stroke="currentColor" strokeWidth="1.2" />
+                <rect x="5.5" y="2" width="5" height="3" rx="0.6" stroke="currentColor" strokeWidth="1.1" />
+              </svg>
+            </span>
+            <span className="ribbon-flyout-label">Paste</span>
+          </button>
+          <div className="ribbon-flyout-divider" role="none">
+            <button
+              type="button"
+              role="menuitem"
+              onMouseEnter={arrangeController.closeSubmenuImmediate}
+              onClick={() => {
+                setContextMenu(undefined);
+                arrangeController.resetSubmenu();
+                onRefreshSlicer?.(slicer.id);
+              }}
+            >
+              <span className="ribbon-flyout-glyph" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                  <path d="M13 8a5 5 0 1 1-1.3-3.4M13 2.5v3h-3" stroke="#4ec968" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </span>
+              <span className="ribbon-flyout-label">Refresh</span>
+            </button>
+          </div>
+          <div className="ribbon-flyout-divider" role="none">
+            <button
+              type="button"
+              role="menuitem"
+              onMouseEnter={arrangeController.closeSubmenuImmediate}
+              onClick={() => {
+                setContextMenu(undefined);
+                arrangeController.resetSubmenu();
+                onUpdateSlicer?.(slicer.id, { sortOrder: 'asc' });
+              }}
+            >
+              <span className="ribbon-flyout-glyph" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                  <path d="M3 6.5L5 2l2 4.5M3.6 5.2h2.8M3 10h4l-4 4h4" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round" />
+                  <path d="M11.5 2.5v11M9.5 11.5l2 2 2-2" stroke="#5aa9e6" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </span>
+              <span className="ribbon-flyout-label">{sortOrder === 'asc' ? '✓ ' : ''}Sort A to Z</span>
+            </button>
+          </div>
+          <button
+            type="button"
+            role="menuitem"
+            onMouseEnter={arrangeController.closeSubmenuImmediate}
+            onClick={() => {
+              setContextMenu(undefined);
+              arrangeController.resetSubmenu();
               onUpdateSlicer?.(slicer.id, { sortOrder: 'desc' });
             }}
           >
-            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path d="M3 2.5h4l-4 4h4M3 13.5L5 9l2 4.5M3.6 12.2h2.8" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round" />
-              <path d="M11.5 2.5v11M9.5 11.5l2 2 2-2" stroke="#5aa9e6" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-            <span>{sortOrder === 'desc' ? '✓ ' : ''}Sort Z to A</span>
+            <span className="ribbon-flyout-glyph" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                <path d="M3 2.5h4l-4 4h4M3 13.5L5 9l2 4.5M3.6 12.2h2.8" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round" />
+                <path d="M11.5 2.5v11M9.5 11.5l2 2 2-2" stroke="#5aa9e6" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </span>
+            <span className="ribbon-flyout-label">{sortOrder === 'desc' ? '✓ ' : ''}Sort Z to A</span>
           </button>
-          <div className="slicer-context-menu-sep" role="separator" />
+          <div className="ribbon-flyout-divider" role="none">
+            <button
+              type="button"
+              role="menuitem"
+              disabled={!isFiltered}
+              onMouseEnter={arrangeController.closeSubmenuImmediate}
+              onClick={() => {
+                onSetSelection(slicer.id, undefined);
+                setContextMenu(undefined);
+                arrangeController.resetSubmenu();
+              }}
+            >
+              <span className="ribbon-flyout-glyph" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                  <path d="M2 3h11L8.8 8v4.5l-2.3 1.2V8L2 3z" stroke="currentColor" strokeWidth="1.1" strokeLinejoin="round" />
+                  <path d="M10.5 10l3.5 3.5M14 10l-3.5 3.5" stroke="#e05555" strokeWidth="1.4" strokeLinecap="round" />
+                </svg>
+              </span>
+              <span className="ribbon-flyout-label">Clear Filter from &ldquo;{slicer.caption}&rdquo;</span>
+            </button>
+          </div>
           <button
             type="button"
             role="menuitem"
-            className="slicer-context-menu-item"
-            disabled={!isFiltered}
-            onClick={() => {
-              onSetSelection(slicer.id, undefined);
-              setContextMenu(undefined);
-            }}
-          >
-            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path d="M2 3h11L8.8 8v4.5l-2.3 1.2V8L2 3z" stroke="currentColor" strokeWidth="1.1" strokeLinejoin="round" />
-              <path d="M10.5 10l3.5 3.5M14 10l-3.5 3.5" stroke="#e05555" strokeWidth="1.4" strokeLinecap="round" />
-            </svg>
-            <span>Clear Filter from &ldquo;{slicer.caption}&rdquo;</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="slicer-context-menu-item"
+            onMouseEnter={arrangeController.closeSubmenuImmediate}
             onClick={() => {
               setMultiSelect(m => !m);
               setContextMenu(undefined);
+              arrangeController.resetSubmenu();
             }}
           >
-            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path d="M2 4h5M2 8h5M2 12h5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
-              <path d="M9.5 4l1.4 1.4 2.6-2.8M9.5 8l1.4 1.4 2.6-2.8M9.5 12l1.4 1.4 2.6-2.8" stroke="#5aa9e6" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-            <span>{multiSelect ? '✓ ' : ''}Multi-Select &ldquo;{slicer.caption}&rdquo;</span>
+            <span className="ribbon-flyout-glyph" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                <path d="M2 4h5M2 8h5M2 12h5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+                <path d="M9.5 4l1.4 1.4 2.6-2.8M9.5 8l1.4 1.4 2.6-2.8M9.5 12l1.4 1.4 2.6-2.8" stroke="#5aa9e6" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </span>
+            <span className="ribbon-flyout-label">{multiSelect ? '✓ ' : ''}Multi-Select &ldquo;{slicer.caption}&rdquo;</span>
           </button>
-          <div className="slicer-context-menu-sep" role="separator" />
+          <div className="ribbon-flyout-divider" role="none">
+            <button
+              type="button"
+              role="menuitem"
+              onMouseEnter={arrangeController.closeSubmenuImmediate}
+              onClick={() => {
+                setContextMenu(undefined);
+                arrangeController.resetSubmenu();
+                onOpenReportConnections?.(slicer.id);
+              }}
+            >
+              <span className="ribbon-flyout-glyph" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                  <rect x="2" y="2.5" width="5.5" height="6.5" stroke="currentColor" strokeWidth="1.1" />
+                  <rect x="8.5" y="7" width="5.5" height="6.5" stroke="#5aa9e6" strokeWidth="1.1" />
+                  <path d="M8.5 3.5h3v2" stroke="#5aa9e6" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </span>
+              <span className="ribbon-flyout-label">Report Connections...</span>
+            </button>
+          </div>
           <button
             type="button"
             role="menuitem"
-            className="slicer-context-menu-item"
+            onMouseEnter={arrangeController.closeSubmenuImmediate}
             onClick={() => {
               setContextMenu(undefined);
-              onOpenReportConnections?.(slicer.id);
-            }}
-          >
-            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <rect x="2" y="2.5" width="5.5" height="6.5" stroke="currentColor" strokeWidth="1.1" />
-              <rect x="8.5" y="7" width="5.5" height="6.5" stroke="#5aa9e6" strokeWidth="1.1" />
-              <path d="M8.5 3.5h3v2" stroke="#5aa9e6" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-            <span>Report Connections...</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="slicer-context-menu-item"
-            onClick={() => {
-              setContextMenu(undefined);
+              arrangeController.resetSubmenu();
               onDelete(slicer.id);
             }}
           >
-            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path d="M4 4l8 8M12 4l-8 8" stroke="#e05555" strokeWidth="1.6" strokeLinecap="round" />
-            </svg>
-            <span>Remove &ldquo;{slicer.caption}&rdquo;</span>
+            <span className="ribbon-flyout-glyph" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                <path d="M4 4l8 8M12 4l-8 8" stroke="#e05555" strokeWidth="1.6" strokeLinecap="round" />
+              </svg>
+            </span>
+            <span className="ribbon-flyout-label">Remove &ldquo;{slicer.caption}&rdquo;</span>
           </button>
-          <div className="slicer-context-menu-sep" role="separator" />
-          <div className="context-menu-split-row" role="none">
+          <ArrangeContextSection
+            controller={arrangeController}
+            canGroup={canGroup}
+            canRegroup={canRegroup}
+            canUngroup={canUngroup}
+            onGroup={onGroup}
+            onRegroup={onRegroup}
+            onUngroup={onUngroup}
+            onReorder={action => onReorderSlicer?.(slicer.id, action)}
+            onCloseMenu={() => {
+              setContextMenu(undefined);
+              arrangeController.resetSubmenu();
+            }}
+          />
+          <div className="ribbon-flyout-divider" role="none">
             <button
               type="button"
               role="menuitem"
-              className="slicer-context-menu-item context-menu-split-main"
-              onMouseEnter={closeContextSubmenuImmediate}
+              onMouseEnter={arrangeController.closeSubmenuImmediate}
               onClick={() => {
                 setContextMenu(undefined);
-                setContextSubmenu(undefined);
-                onReorderSlicer?.(slicer.id, 'bringToFront');
+                arrangeController.resetSubmenu();
+                onOpenAltText?.(slicer.id);
               }}
             >
-              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <rect x="2" y="6" width="6" height="6" stroke="currentColor" strokeWidth="1" opacity="0.6" />
-                <rect x="6" y="2.5" width="7" height="7" fill="#e59b3c" stroke="currentColor" strokeWidth="1" />
-              </svg>
-              <span>Bring to Front</span>
-            </button>
-            <button
-              ref={bringSubTriggerRef}
-              type="button"
-              role="menuitem"
-              className="slicer-context-menu-item context-menu-split-arrow"
-              aria-label="Bring to Front options"
-              aria-haspopup="menu"
-              aria-expanded={contextSubmenu === 'bringToFront'}
-              onMouseEnter={() => openContextSubmenu('bringToFront')}
-              onMouseLeave={event => {
-                const related = event.relatedTarget;
-                if (!(related instanceof Node) || !submenuRef.current?.contains(related)) {
-                  scheduleSubmenuClose();
-                }
-              }}
-              onClick={() => openContextSubmenu('bringToFront')}
-            >
-              <span className="ribbon-submenu-chevron" aria-hidden="true" />
+              <span className="ribbon-flyout-glyph" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                  <rect x="2" y="3" width="12" height="10" rx="1.2" stroke="currentColor" strokeWidth="1.1" />
+                  <path d="M4.5 6.5h7M4.5 9.5h4.5" stroke="#5aa9e6" strokeWidth="1.2" strokeLinecap="round" />
+                </svg>
+              </span>
+              <span className="ribbon-flyout-label">View Alt Text...</span>
             </button>
           </div>
-          <div className="context-menu-split-row" role="none">
-            <button
-              type="button"
-              role="menuitem"
-              className="slicer-context-menu-item context-menu-split-main"
-              onMouseEnter={closeContextSubmenuImmediate}
-              onClick={() => {
-                setContextMenu(undefined);
-                setContextSubmenu(undefined);
-                onReorderSlicer?.(slicer.id, 'sendToBack');
-              }}
-            >
-              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <rect x="2.5" y="6" width="7" height="7" fill="#e59b3c" stroke="currentColor" strokeWidth="1" />
-                <rect x="7.5" y="2.5" width="6" height="6" stroke="currentColor" strokeWidth="1" opacity="0.6" />
-              </svg>
-              <span>Send to Back</span>
-            </button>
-            <button
-              ref={sendSubTriggerRef}
-              type="button"
-              role="menuitem"
-              className="slicer-context-menu-item context-menu-split-arrow"
-              aria-label="Send to Back options"
-              aria-haspopup="menu"
-              aria-expanded={contextSubmenu === 'sendToBack'}
-              onMouseEnter={() => openContextSubmenu('sendToBack')}
-              onMouseLeave={event => {
-                const related = event.relatedTarget;
-                if (!(related instanceof Node) || !submenuRef.current?.contains(related)) {
-                  scheduleSubmenuClose();
-                }
-              }}
-              onClick={() => openContextSubmenu('sendToBack')}
-            >
-              <span className="ribbon-submenu-chevron" aria-hidden="true" />
-            </button>
-          </div>
-          <div className="slicer-context-menu-sep" role="separator" />
           <button
             type="button"
             role="menuitem"
-            className="slicer-context-menu-item"
-            onMouseEnter={closeContextSubmenuImmediate}
+            onMouseEnter={arrangeController.closeSubmenuImmediate}
             onClick={() => {
               setContextMenu(undefined);
-              setContextSubmenu(undefined);
+              arrangeController.resetSubmenu();
+              onOpenSizeProperties?.(slicer.id);
+            }}
+          >
+            <span className="ribbon-flyout-glyph" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                <path d="M5 2v12M3 4l2-2 2 2M3 12l2 2 2-2" stroke="#5aa9e6" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round" />
+                <path d="M9 5h5M9 8h5M9 11h5" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" />
+              </svg>
+            </span>
+            <span className="ribbon-flyout-label">Size and Properties...</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onMouseEnter={arrangeController.closeSubmenuImmediate}
+            onClick={() => {
+              setContextMenu(undefined);
+              arrangeController.resetSubmenu();
               onOpenSettings?.(slicer.id);
             }}
           >
-            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <rect x="2.5" y="2" width="11" height="12" rx="1" stroke="currentColor" strokeWidth="1.1" />
-              <path d="M5 5.5h6M5 8.5h4M5 11.5h5" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" />
-            </svg>
-            <span>Slicer Settings...</span>
+            <span className="ribbon-flyout-glyph" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                <rect x="2.5" y="2" width="11" height="12" rx="1" stroke="currentColor" strokeWidth="1.1" />
+                <path d="M5 5.5h6M5 8.5h4M5 11.5h5" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" />
+              </svg>
+            </span>
+            <span className="ribbon-flyout-label">Slicer Settings...</span>
           </button>
-        </div>,
-        globalThis.document.body,
-      )}
-      {contextMenu && contextSubmenu && createPortal(
-        <div
-          ref={submenuRef}
-          className="ribbon-flyout chart-context-menu context-menu-submenu"
-          role="menu"
-          aria-label={contextSubmenu === 'bringToFront' ? 'Bring to Front submenu' : 'Send to Back submenu'}
-          style={{ position: 'fixed', zIndex: 910 }}
-          onPointerDown={e => e.stopPropagation()}
-          onMouseEnter={clearSubmenuCloseTimer}
-          onMouseLeave={event => {
-            const activeTrigger = contextSubmenu === 'bringToFront' ? bringSubTriggerRef.current : sendSubTriggerRef.current;
-            const related = event.relatedTarget;
-            if (!(related instanceof Node) || !activeTrigger?.contains(related)) {
-              scheduleSubmenuClose();
-            }
-          }}
-        >
-          {contextSubmenu === 'bringToFront' && (
-            <>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setContextMenu(undefined);
-                  setContextSubmenu(undefined);
-                  onReorderSlicer?.(slicer.id, 'bringToFront');
-                }}
-              >
-                <span className="ribbon-flyout-glyph" aria-hidden="true">
-                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
-                    <rect x="2" y="6" width="6" height="6" stroke="currentColor" strokeWidth="1" opacity="0.6" />
-                    <rect x="6" y="2.5" width="7" height="7" fill="#e59b3c" stroke="currentColor" strokeWidth="1" />
-                  </svg>
-                </span>
-                <span className="ribbon-flyout-label">Bring to Front</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setContextMenu(undefined);
-                  setContextSubmenu(undefined);
-                  onReorderSlicer?.(slicer.id, 'bringForward');
-                }}
-              >
-                <span className="ribbon-flyout-glyph" aria-hidden="true">
-                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
-                    <rect x="2.5" y="6.5" width="6" height="6" stroke="currentColor" strokeWidth="1" opacity="0.6" />
-                    <rect x="6.5" y="3" width="6.5" height="6.5" fill="#e59b3c" stroke="currentColor" strokeWidth="1" />
-                  </svg>
-                </span>
-                <span className="ribbon-flyout-label">Bring Forward</span>
-              </button>
-            </>
-          )}
-          {contextSubmenu === 'sendToBack' && (
-            <>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setContextMenu(undefined);
-                  setContextSubmenu(undefined);
-                  onReorderSlicer?.(slicer.id, 'sendToBack');
-                }}
-              >
-                <span className="ribbon-flyout-glyph" aria-hidden="true">
-                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
-                    <rect x="2.5" y="6" width="7" height="7" fill="#e59b3c" stroke="currentColor" strokeWidth="1" />
-                    <rect x="7.5" y="2.5" width="6" height="6" stroke="currentColor" strokeWidth="1" opacity="0.6" />
-                  </svg>
-                </span>
-                <span className="ribbon-flyout-label">Send to Back</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setContextMenu(undefined);
-                  setContextSubmenu(undefined);
-                  onReorderSlicer?.(slicer.id, 'sendBackward');
-                }}
-              >
-                <span className="ribbon-flyout-glyph" aria-hidden="true">
-                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
-                    <rect x="3" y="6.5" width="6.5" height="6.5" fill="#e59b3c" stroke="currentColor" strokeWidth="1" />
-                    <rect x="7" y="3" width="6" height="6" stroke="currentColor" strokeWidth="1" opacity="0.6" />
-                  </svg>
-                </span>
-                <span className="ribbon-flyout-label">Send Backward</span>
-              </button>
-            </>
-          )}
         </div>,
         globalThis.document.body,
       )}

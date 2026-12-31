@@ -9,14 +9,7 @@ import {
   type SlicerStyleSpec,
 } from '../../core/slicer';
 import { CustomSlicerStylePreview } from './NewSlicerStyleDialog';
-import { PagerChevronIcon, SelectionPaneIcon } from '../drawings/DrawingRibbonShared';
-import {
-  BringForwardIcon,
-  BringToFrontIcon,
-  SendBackwardIcon,
-  SendToBackIcon,
-} from '../charts/chart-ribbon-icons';
-import { RibbonLargeSplitButton } from '../shell/RibbonControls';
+import { DrawingArrangeGroup, PagerChevronIcon, type DrawingAlignAction, type DrawingRotateAction } from '../drawings/DrawingRibbonShared';
 import { positionRibbonPopup } from '../shell/RibbonFlyout';
 import type { SlicerPatch, SlicerReorderAction } from '../../application/slicer-commands';
 
@@ -25,6 +18,13 @@ export interface SlicerRibbonProps {
   readonly customSlicerStyles?: readonly CustomSlicerStyle[] | undefined;
   readonly defaultSlicerStyle?: SlicerStyleId | undefined;
   readonly selectionPaneOpen?: boolean;
+  readonly selectedCount?: number;
+  readonly canGroup?: boolean;
+  readonly canRegroup?: boolean;
+  readonly canUngroup?: boolean;
+  readonly snapToGrid?: boolean;
+  readonly snapToShape?: boolean;
+  readonly showGridlines?: boolean;
   readonly onUpdate: (patch: SlicerPatch) => void;
   readonly onOpenSettings: () => void;
   readonly onOpenConnections: () => void;
@@ -34,6 +34,14 @@ export interface SlicerRibbonProps {
   readonly onDeleteCustomSlicerStyle?: ((styleId: CustomSlicerStyleId) => void) | undefined;
   readonly onSetDefaultSlicerStyle?: ((styleId: SlicerStyleId) => void) | undefined;
   readonly onReorder: (action: SlicerReorderAction) => void;
+  readonly onAlign?: ((alignment: DrawingAlignAction) => void) | undefined;
+  readonly onGroup?: (() => void) | undefined;
+  readonly onRegroup?: (() => void) | undefined;
+  readonly onUngroup?: (() => void) | undefined;
+  readonly onRotate?: ((action: DrawingRotateAction) => void) | undefined;
+  readonly onToggleSnapToGrid?: (() => void) | undefined;
+  readonly onToggleSnapToShape?: (() => void) | undefined;
+  readonly onToggleGridlines?: (() => void) | undefined;
   readonly onToggleSelectionPane?: () => void;
   readonly onDelete: () => void;
   readonly onFocusGrid?: () => void;
@@ -62,7 +70,14 @@ export function SlicerRibbon({
   slicer,
   customSlicerStyles,
   defaultSlicerStyle,
-  selectionPaneOpen,
+  selectionPaneOpen = false,
+  selectedCount = 1,
+  canGroup = false,
+  canRegroup = false,
+  canUngroup = false,
+  snapToGrid = false,
+  snapToShape = false,
+  showGridlines = true,
   onUpdate,
   onOpenSettings,
   onOpenConnections,
@@ -72,6 +87,14 @@ export function SlicerRibbon({
   onDeleteCustomSlicerStyle,
   onSetDefaultSlicerStyle,
   onReorder,
+  onAlign,
+  onGroup,
+  onRegroup,
+  onUngroup,
+  onRotate,
+  onToggleSnapToGrid,
+  onToggleSnapToShape,
+  onToggleGridlines,
   onToggleSelectionPane,
   onFocusGrid,
 }: SlicerRibbonProps) {
@@ -249,46 +272,27 @@ export function SlicerRibbon({
         </div>
       </fieldset>
 
-      <fieldset>
-        <legend>Arrange</legend>
-        <RibbonLargeSplitButton
-          primaryLabel="Bring Forward"
-          primaryTitle="Bring Forward"
-          iconNode={<BringForwardIcon size={28} />}
-          onPrimaryClick={() => onReorder('bringForward')}
-          menuLabel="Bring Forward options"
-          captionLines={['Bring', 'Forward']}
-          preserveFocus
-          items={[
-            { label: 'Bring Forward', iconNode: <BringForwardIcon size={20} />, select: () => onReorder('bringForward') },
-            { label: 'Bring to Front', iconNode: <BringToFrontIcon size={20} />, select: () => onReorder('bringToFront') },
-          ]}
-        />
-        <RibbonLargeSplitButton
-          primaryLabel="Send Backward"
-          primaryTitle="Send Backward"
-          iconNode={<SendBackwardIcon size={28} />}
-          onPrimaryClick={() => onReorder('sendBackward')}
-          menuLabel="Send Backward options"
-          captionLines={['Send', 'Backward']}
-          preserveFocus
-          items={[
-            { label: 'Send Backward', iconNode: <SendBackwardIcon size={20} />, select: () => onReorder('sendBackward') },
-            { label: 'Send to Back', iconNode: <SendToBackIcon size={20} />, select: () => onReorder('sendToBack') },
-          ]}
-        />
-        {onToggleSelectionPane && (
-          <button
-            type="button"
-            className={'ribbon-command ribbon-large' + (selectionPaneOpen ? ' active' : '')}
-            aria-pressed={Boolean(selectionPaneOpen)}
-            onClick={onToggleSelectionPane}
-          >
-            <SelectionPaneIcon />
-            <span>Selection<br />Pane</span>
-          </button>
-        )}
-      </fieldset>
+      <DrawingArrangeGroup
+        selectedCount={selectedCount}
+        snapToGrid={snapToGrid}
+        snapToShape={snapToShape}
+        showGridlines={showGridlines}
+        canGroup={canGroup}
+        canRegroup={canRegroup}
+        canUngroup={canUngroup}
+        canRotate={false}
+        selectionPaneOpen={selectionPaneOpen}
+        onToggleSelectionPane={onToggleSelectionPane ?? (() => {})}
+        onReorder={onReorder}
+        onAlign={onAlign ?? (() => {})}
+        onToggleSnapToGrid={onToggleSnapToGrid ?? (() => {})}
+        onToggleSnapToShape={onToggleSnapToShape ?? (() => {})}
+        onToggleGridlines={onToggleGridlines ?? (() => {})}
+        onGroup={onGroup ?? (() => {})}
+        onRegroup={onRegroup ?? (() => {})}
+        onUngroup={onUngroup ?? (() => {})}
+        onRotate={onRotate ?? (() => {})}
+      />
 
       <fieldset>
         <legend>Buttons</legend>

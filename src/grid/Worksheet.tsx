@@ -76,6 +76,9 @@ import type { FormatShapeCategory, FormatShapeSection } from '../features/drawin
 import { ConnectorArrowMarker, DrawingOverlay } from '../features/drawings/DrawingOverlay';
 import { SlicerOverlayItem } from '../features/pivot/SlicerOverlay';
 import type { SlicerAnchor, SlicerDocument } from '../core/slicer';
+import { TimelineOverlayItem } from '../features/pivot/TimelineOverlay';
+import type { TimelineAnchor, TimelineDocument } from '../core/timeline';
+import type { TimelinePatch, TimelineReorderAction } from '../application/timeline-commands';
 import type { FigurePlacement, PythonFigure } from '../core/workbook';
 import {
   ChartOverlay,
@@ -129,10 +132,14 @@ export interface WorksheetHandle {
     charts: readonly ChartDocument[],
     inkStrokes: readonly InkStroke[],
     alignment: DrawingAlignAction,
+    slicers?: readonly SlicerDocument[],
+    timelines?: readonly TimelineDocument[],
   ): {
     readonly drawings: readonly { readonly id: DocumentId; readonly patch: Partial<DrawingPlacement> }[];
     readonly charts: readonly { readonly id: DocumentId; readonly patch: Partial<ChartPlacement> }[];
     readonly ink: readonly { readonly id: DocumentId; readonly points: readonly InkPoint[] }[];
+    readonly slicers?: readonly { readonly id: DocumentId; readonly patch: Partial<SlicerAnchor> }[];
+    readonly timelines?: readonly { readonly id: DocumentId; readonly patch: Partial<TimelineAnchor> }[];
   };
   rotateFloatingObjects(
     drawings: readonly DrawingObject[],
@@ -208,8 +215,10 @@ interface WorksheetProps {
   readonly onFigureCancel?: () => void;
   readonly charts?: readonly WorksheetChartItem[];
   readonly slicers?: readonly SlicerDocument[];
+  readonly customSortLists?: readonly (readonly string[])[] | undefined;
   readonly selectedSlicerId?: string | undefined;
-  readonly onSelectSlicer?: (slicerId: string | undefined) => void;
+  readonly selectedSlicerIds?: readonly string[];
+  readonly onSelectSlicer?: (slicerId: string | undefined, additive?: boolean) => void;
   readonly onSetSlicerSelection?: (slicerId: string, selectedItems: readonly string[] | undefined) => void;
   readonly onUpdateSlicerAnchor?: (slicerId: string, anchor: SlicerAnchor) => void;
   readonly onUpdateSlicer?: (slicerId: string, patch: import('../application/slicer-commands').SlicerPatch) => void;
@@ -218,6 +227,21 @@ interface WorksheetProps {
   readonly onDeleteSlicer?: (slicerId: string) => void;
   readonly onOpenSlicerReportConnections?: (slicerId: string) => void;
   readonly onOpenSlicerSettings?: (slicerId: string) => void;
+  readonly onOpenSlicerAltText?: (slicerId: string) => void;
+  readonly onOpenSlicerSizeProperties?: (slicerId: string) => void;
+  readonly timelines?: readonly TimelineDocument[];
+  readonly selectedTimelineId?: string | undefined;
+  readonly selectedTimelineIds?: readonly string[];
+  readonly onSelectTimeline?: (timelineId: string | undefined, additive?: boolean) => void;
+  readonly onSetTimelineRange?: (timelineId: string, startDate: string | undefined, endDate: string | undefined) => void;
+  readonly onUpdateTimelineAnchor?: (timelineId: string, anchor: TimelineAnchor) => void;
+  readonly onUpdateTimeline?: (timelineId: string, patch: TimelinePatch) => void;
+  readonly onReorderTimeline?: (timelineId: string, action: TimelineReorderAction) => void;
+  readonly onRefreshTimeline?: (timelineId: string) => void;
+  readonly onDeleteTimeline?: (timelineId: string) => void;
+  readonly onOpenTimelineReportConnections?: (timelineId: string) => void;
+  readonly onOpenTimelineAltText?: (timelineId: string) => void;
+  readonly onOpenTimelineSizeProperties?: (timelineId: string) => void;
   readonly selectedChartIds?: readonly DocumentId[];
   readonly selectedChartElement?: ChartSelectedElement;
   readonly isMixedSelection?: boolean;
@@ -245,6 +269,8 @@ interface WorksheetProps {
       readonly drawings?: readonly { readonly id: DocumentId; readonly patch: Partial<DrawingPlacement> }[];
       readonly charts?: readonly { readonly id: DocumentId; readonly patch: Partial<ChartPlacement> }[];
       readonly ink?: readonly { readonly id: DocumentId; readonly points: readonly InkPoint[] }[];
+      readonly slicers?: readonly { readonly id: DocumentId; readonly patch: Partial<SlicerAnchor> }[];
+      readonly timelines?: readonly { readonly id: DocumentId; readonly patch: Partial<TimelineAnchor> }[];
     },
     label?: string,
   ) => void;
@@ -576,6 +602,8 @@ export function Worksheet(props: WorksheetProps) {
     readonly drawingRotations?: ReadonlyMap<DocumentId, number>;
     readonly chartBoxes?: ReadonlyMap<DocumentId, FigureRect>;
     readonly inkPoints?: ReadonlyMap<DocumentId, readonly InkPoint[]>;
+    readonly slicerBoxes?: ReadonlyMap<DocumentId, FigureRect>;
+    readonly timelineBoxes?: ReadonlyMap<DocumentId, FigureRect>;
     readonly groupAngle?: number;
   } | undefined>(undefined);
   const mixedGroupDragRef = useRef<{
@@ -587,6 +615,8 @@ export function Worksheet(props: WorksheetProps) {
     readonly centerClient: { readonly x: number; readonly y: number };
     readonly drawings: readonly { readonly item: DrawingObject; readonly rect: FigureRect; readonly initialRotation: number }[];
     readonly charts: readonly { readonly item: ChartDocument; readonly rect: FigureRect }[];
+    readonly slicers: readonly { readonly item: SlicerDocument; readonly rect: FigureRect }[];
+    readonly timelines: readonly { readonly item: TimelineDocument; readonly rect: FigureRect }[];
     readonly ink: readonly InkStroke[];
   } | null>(null);
   const [validationOpenSignal, setValidationOpenSignal] = useState(0);
@@ -1360,7 +1390,7 @@ export function Worksheet(props: WorksheetProps) {
         },
       }));
     },
-    alignFloatingObjects(drawings, charts, inkStrokes, alignment) {
+    alignFloatingObjects(drawings, charts, inkStrokes, alignment, slicers = [], timelines = []) {
       const floatingDrawings = drawings
         .filter(d => !(d.kind === 'picture' && d.inCell) && !d.hidden)
         .map(d => ({ kind: 'drawing' as const, id: d.id, groupId: d.groupId, rect: drawingLogicalRect(d.placement, rows, columns, scale) }))
@@ -1368,13 +1398,32 @@ export function Worksheet(props: WorksheetProps) {
       const floatingCharts = charts
         .map(c => ({ kind: 'chart' as const, id: c.id, groupId: c.groupId, rect: chartLogicalRect(c.placement, rows, columns, scale) }))
         .filter((entry): entry is { readonly kind: 'chart'; readonly id: DocumentId; readonly groupId: DocumentId | undefined; readonly rect: FigureRect } => entry.rect !== undefined);
+      const anchorLogicalRect = (anchor: { readonly row: number; readonly column: number; readonly offsetX?: number; readonly offsetY?: number; readonly width: number; readonly height: number }): FigureRect | undefined => {
+        const r = rows.trackAtOrAfter(anchor.row);
+        const c = columns.trackAtOrAfter(anchor.column);
+        if (!r || !c) return undefined;
+        const s = scale || 1;
+        return {
+          x: c.start / s + (anchor.offsetX ?? 0),
+          y: r.start / s + (anchor.offsetY ?? 0),
+          width: anchor.width,
+          height: anchor.height,
+        };
+      };
+      const floatingSlicers = slicers
+        .map(sl => ({ kind: 'slicer' as const, id: sl.id, groupId: sl.groupId, anchor: sl.anchor, rect: anchorLogicalRect(sl.anchor) }))
+        .filter((entry): entry is { readonly kind: 'slicer'; readonly id: DocumentId; readonly groupId: DocumentId | undefined; readonly anchor: SlicerAnchor; readonly rect: FigureRect } => entry.rect !== undefined);
+      const floatingTimelines = timelines
+        .map(tl => ({ kind: 'timeline' as const, id: tl.id, groupId: tl.groupId, anchor: tl.anchor, rect: anchorLogicalRect(tl.anchor) }))
+        .filter((entry): entry is { readonly kind: 'timeline'; readonly id: DocumentId; readonly groupId: DocumentId | undefined; readonly anchor: TimelineAnchor; readonly rect: FigureRect } => entry.rect !== undefined);
       const visibleInk = inkStrokes.filter(s => !s.hidden);
 
       interface AlignMember {
-        readonly kind: 'drawing' | 'chart' | 'ink';
+        readonly kind: 'drawing' | 'chart' | 'ink' | 'slicer' | 'timeline';
         readonly id: DocumentId;
         readonly rect: FigureRect;
         readonly stroke?: InkStroke;
+        readonly anchor?: SlicerAnchor | TimelineAnchor;
       }
       interface AlignUnit {
         readonly rect: FigureRect;
@@ -1396,6 +1445,8 @@ export function Worksheet(props: WorksheetProps) {
 
       for (const d of floatingDrawings) pushMember(d.groupId, { kind: 'drawing', id: d.id, rect: d.rect });
       for (const c of floatingCharts) pushMember(c.groupId, { kind: 'chart', id: c.id, rect: c.rect });
+      for (const sl of floatingSlicers) pushMember(sl.groupId, { kind: 'slicer', id: sl.id, rect: sl.rect, anchor: sl.anchor });
+      for (const tl of floatingTimelines) pushMember(tl.groupId, { kind: 'timeline', id: tl.id, rect: tl.rect, anchor: tl.anchor });
       const ungroupedInk = visibleInk.filter(s => !s.groupId);
       for (const s of visibleInk) {
         if (s.groupId) {
@@ -1427,6 +1478,8 @@ export function Worksheet(props: WorksheetProps) {
       const drawingUpdates: { readonly id: DocumentId; readonly patch: Partial<DrawingPlacement> }[] = [];
       const chartUpdates: { readonly id: DocumentId; readonly patch: Partial<ChartPlacement> }[] = [];
       const inkUpdates: { readonly id: DocumentId; readonly points: readonly InkPoint[] }[] = [];
+      const slicerUpdates: { readonly id: DocumentId; readonly patch: Partial<SlicerAnchor> }[] = [];
+      const timelineUpdates: { readonly id: DocumentId; readonly patch: Partial<TimelineAnchor> }[] = [];
 
       const applyDeltaToUnit = (unit: AlignUnit, dx: number, dy: number) => {
         if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) return;
@@ -1441,6 +1494,22 @@ export function Worksheet(props: WorksheetProps) {
               id: m.id,
               patch: chartPlacementFromRect({ ...m.rect, x: m.rect.x + dx, y: m.rect.y + dy }, rows, columns, scale),
             });
+          } else if (m.kind === 'slicer' && m.anchor) {
+            slicerUpdates.push({
+              id: m.id,
+              patch: {
+                offsetX: Math.round((m.anchor.offsetX ?? 0) + dx),
+                offsetY: Math.round((m.anchor.offsetY ?? 0) + dy),
+              },
+            });
+          } else if (m.kind === 'timeline' && m.anchor) {
+            timelineUpdates.push({
+              id: m.id,
+              patch: {
+                offsetX: Math.round((m.anchor.offsetX ?? 0) + dx),
+                offsetY: Math.round((m.anchor.offsetY ?? 0) + dy),
+              },
+            });
           } else if (m.stroke) {
             inkUpdates.push({ id: m.id, points: translateInkPoints(m.stroke.points, dx, dy) });
           }
@@ -1448,7 +1517,7 @@ export function Worksheet(props: WorksheetProps) {
       };
 
       if (alignment === 'distributeH' || alignment === 'distributeV') {
-        if (units.length < 3) return { drawings: [], charts: [], ink: [] };
+        if (units.length < 3) return { drawings: [], charts: [], ink: [], slicers: [], timelines: [] };
         const sorted = [...units].sort((a, b) =>
           alignment === 'distributeH' ? a.rect.x - b.rect.x : a.rect.y - b.rect.y,
         );
@@ -1475,10 +1544,10 @@ export function Worksheet(props: WorksheetProps) {
             cursor += u.rect.height + gap;
           }
         }
-        return { drawings: drawingUpdates, charts: chartUpdates, ink: inkUpdates };
+        return { drawings: drawingUpdates, charts: chartUpdates, ink: inkUpdates, slicers: slicerUpdates, timelines: timelineUpdates };
       }
 
-      if (units.length < 2) return { drawings: [], charts: [], ink: [] };
+      if (units.length < 2) return { drawings: [], charts: [], ink: [], slicers: [], timelines: [] };
       const minX = Math.min(...units.map(u => u.rect.x));
       const maxRight = Math.max(...units.map(u => u.rect.x + u.rect.width));
       const minY = Math.min(...units.map(u => u.rect.y));
@@ -1497,7 +1566,7 @@ export function Worksheet(props: WorksheetProps) {
         else if (alignment === 'bottom') nextY = maxBottom - u.rect.height;
         applyDeltaToUnit(u, nextX - u.rect.x, nextY - u.rect.y);
       }
-      return { drawings: drawingUpdates, charts: chartUpdates, ink: inkUpdates };
+      return { drawings: drawingUpdates, charts: chartUpdates, ink: inkUpdates, slicers: slicerUpdates, timelines: timelineUpdates };
     },
     rotateFloatingObjects(drawings, inkStrokes, action, asGroup) {
       const drawingItems = drawings
@@ -1888,6 +1957,7 @@ export function Worksheet(props: WorksheetProps) {
     props.tables?.length ||
     props.pivotOverlays?.some(o => o.toggles.length > 0 || o.filters.length > 0) ||
     props.slicers?.length ||
+    props.timelines?.length ||
     sheet.rows.some(r => (r.outlineLevel ?? 0) > 0) ||
     sheet.columns.some(c => (c.outlineLevel ?? 0) > 0) ||
     props.auditArrows?.length ||
@@ -3103,9 +3173,34 @@ export function Worksheet(props: WorksheetProps) {
     d => selectedDrawingSet.has(d.id) && !(d.kind === 'picture' && d.inCell) && !d.hidden,
   );
   const selectedInkOnSheet = (props.inkStrokes ?? []).filter(s => selectedInkSet.has(s.id) && !s.hidden);
+  const selectedSlicerSet = new Set(
+    props.selectedSlicerIds?.length ? props.selectedSlicerIds : (props.selectedSlicerId ? [props.selectedSlicerId] : []),
+  );
+  const selectedTimelineSet = new Set(
+    props.selectedTimelineIds?.length ? props.selectedTimelineIds : (props.selectedTimelineId ? [props.selectedTimelineId] : []),
+  );
+  const selectedSlicersOnSheet = (props.slicers ?? []).filter(s => selectedSlicerSet.has(s.id));
+  const selectedTimelinesOnSheet = (props.timelines ?? []).filter(t => selectedTimelineSet.has(t.id));
   const totalSelectedFloating =
-    selectedChartsOnSheet.length + selectedDrawingsOnSheet.length + selectedInkOnSheet.length;
+    selectedChartsOnSheet.length +
+    selectedDrawingsOnSheet.length +
+    selectedInkOnSheet.length +
+    selectedSlicersOnSheet.length +
+    selectedTimelinesOnSheet.length;
   const multiFloatingSelected = totalSelectedFloating >= 2;
+
+  function anchorToLogicalRect(anchor: { readonly row: number; readonly column: number; readonly offsetX?: number; readonly offsetY?: number; readonly width: number; readonly height: number }): FigureRect | undefined {
+    const r = rows.trackAtOrAfter(anchor.row);
+    const c = columns.trackAtOrAfter(anchor.column);
+    if (!r || !c) return undefined;
+    const s = scale || 1;
+    return {
+      x: c.start / s + (anchor.offsetX ?? 0),
+      y: r.start / s + (anchor.offsetY ?? 0),
+      width: anchor.width,
+      height: anchor.height,
+    };
+  }
 
   function toFloatingScreenX(lx: number): number {
     const track = columns.at(clamp(lx * scale, 0, Math.max(0, columns.total - 0.001))) ?? columns.last;
@@ -3134,10 +3229,18 @@ export function Worksheet(props: WorksheetProps) {
     const baseCharts = selectedChartsOnSheet
       .map(c => ({ id: c.id, rect: chartLogicalRect(c.placement, rows, columns, scale) }))
       .filter((e): e is { readonly id: DocumentId; readonly rect: FigureRect } => e.rect !== undefined);
+    const baseSlicers = selectedSlicersOnSheet
+      .map(s => ({ item: s, rect: anchorToLogicalRect(s.anchor) }))
+      .filter((e): e is { readonly item: SlicerDocument; readonly rect: FigureRect } => e.rect !== undefined);
+    const baseTimelines = selectedTimelinesOnSheet
+      .map(t => ({ item: t, rect: anchorToLogicalRect(t.anchor) }))
+      .filter((e): e is { readonly item: TimelineDocument; readonly rect: FigureRect } => e.rect !== undefined);
     const baseInkBox = inkSelectionBounds(selectedInkOnSheet);
     const allRects: FigureRect[] = [
       ...baseDrawings.map(d => d.rect),
       ...baseCharts.map(c => c.rect),
+      ...baseSlicers.map(s => s.rect),
+      ...baseTimelines.map(t => t.rect),
       ...(baseInkBox ? [baseInkBox] : []),
     ];
     if (allRects.length === 0) return;
@@ -3166,9 +3269,13 @@ export function Worksheet(props: WorksheetProps) {
       for (const d of baseDrawings) drawingBoxes.set(d.id, { ...d.rect, x: d.rect.x + cx, y: d.rect.y + cy });
       const chartBoxes = new Map<DocumentId, FigureRect>();
       for (const c of baseCharts) chartBoxes.set(c.id, { ...c.rect, x: c.rect.x + cx, y: c.rect.y + cy });
+      const slicerBoxes = new Map<DocumentId, FigureRect>();
+      for (const s of baseSlicers) slicerBoxes.set(s.item.id, { ...s.rect, x: s.rect.x + cx, y: s.rect.y + cy });
+      const timelineBoxes = new Map<DocumentId, FigureRect>();
+      for (const t of baseTimelines) timelineBoxes.set(t.item.id, { ...t.rect, x: t.rect.x + cx, y: t.rect.y + cy });
       const inkPoints = new Map<DocumentId, readonly InkPoint[]>();
       for (const s of selectedInkOnSheet) inkPoints.set(s.id, translateInkPoints(s.points, cx, cy));
-      setFloatingPreview({ drawingBoxes, chartBoxes, inkPoints });
+      setFloatingPreview({ drawingBoxes, chartBoxes, slicerBoxes, timelineBoxes, inkPoints });
       return;
     }
 
@@ -3182,6 +3289,20 @@ export function Worksheet(props: WorksheetProps) {
       charts: baseCharts.map(c => ({
         id: c.id,
         patch: chartPlacementFromRect({ ...c.rect, x: c.rect.x + cx, y: c.rect.y + cy }, rows, columns, scale),
+      })),
+      slicers: baseSlicers.map(s => ({
+        id: s.item.id,
+        patch: {
+          offsetX: Math.round((s.item.anchor.offsetX ?? 0) + cx),
+          offsetY: Math.round((s.item.anchor.offsetY ?? 0) + cy),
+        },
+      })),
+      timelines: baseTimelines.map(t => ({
+        id: t.item.id,
+        patch: {
+          offsetX: Math.round((t.item.anchor.offsetX ?? 0) + cx),
+          offsetY: Math.round((t.item.anchor.offsetY ?? 0) + cy),
+        },
       })),
       ink: selectedInkOnSheet.map(s => ({
         id: s.id,
@@ -3291,6 +3412,24 @@ export function Worksheet(props: WorksheetProps) {
         height: clamp(c.rect.height * sy, 90, 4096),
       });
     }
+    const slicerBoxes = new Map<DocumentId, FigureRect>();
+    for (const s of sess.slicers) {
+      slicerBoxes.set(s.item.id, {
+        x: clamp(x + (s.rect.x - sess.startGroupBox.x) * sx, 0, Math.max(0, maxW - 120)),
+        y: clamp(y + (s.rect.y - sess.startGroupBox.y) * sy, 0, Math.max(0, maxH - 110)),
+        width: clamp(s.rect.width * sx, 120, 4096),
+        height: clamp(s.rect.height * sy, 110, 4096),
+      });
+    }
+    const timelineBoxes = new Map<DocumentId, FigureRect>();
+    for (const t of sess.timelines) {
+      timelineBoxes.set(t.item.id, {
+        x: clamp(x + (t.rect.x - sess.startGroupBox.x) * sx, 0, Math.max(0, maxW - 220)),
+        y: clamp(y + (t.rect.y - sess.startGroupBox.y) * sy, 0, Math.max(0, maxH - 96)),
+        width: clamp(t.rect.width * sx, 220, 4096),
+        height: clamp(t.rect.height * sy, 96, 4096),
+      });
+    }
     const nextGroupBounds: InkBounds = { x, y, width: nextW, height: nextH };
     const prevGroupBounds: InkBounds = {
       x: sess.startGroupBox.x,
@@ -3302,7 +3441,7 @@ export function Worksheet(props: WorksheetProps) {
     for (const s of sess.ink) {
       inkPoints.set(s.id, scaleInkPoints(s.points, prevGroupBounds, nextGroupBounds, 0));
     }
-    return { deg: 0, drawingBoxes, drawingRotations: undefined, chartBoxes, inkPoints };
+    return { deg: 0, drawingBoxes, drawingRotations: undefined, chartBoxes, slicerBoxes, timelineBoxes, inkPoints };
   }
 
   function handleMixedGroupPointerMove(event: PointerEvent<HTMLElement>) {
@@ -3314,6 +3453,8 @@ export function Worksheet(props: WorksheetProps) {
       drawingBoxes: res.drawingBoxes,
       ...(res.drawingRotations ? { drawingRotations: res.drawingRotations } : {}),
       chartBoxes: res.chartBoxes,
+      ...('slicerBoxes' in res && res.slicerBoxes ? { slicerBoxes: res.slicerBoxes } : {}),
+      ...('timelineBoxes' in res && res.timelineBoxes ? { timelineBoxes: res.timelineBoxes } : {}),
       inkPoints: res.inkPoints,
       ...(sess.mode === 'rotate' ? { groupAngle: res.deg } : {}),
     });
@@ -3332,6 +3473,8 @@ export function Worksheet(props: WorksheetProps) {
     }
     const res = computeMixedGroupPreview(sess, event.clientX, event.clientY, event.shiftKey);
     setFloatingPreview(undefined);
+    const slicerBoxes = 'slicerBoxes' in res ? res.slicerBoxes : undefined;
+    const timelineBoxes = 'timelineBoxes' in res ? res.timelineBoxes : undefined;
     props.onUpdateFloatingPlacements?.({
       drawings: sess.drawings.map(d => {
         const box = res.drawingBoxes.get(d.item.id) ?? d.rect;
@@ -3348,6 +3491,30 @@ export function Worksheet(props: WorksheetProps) {
         id: c.item.id,
         patch: chartPlacementFromRect(res.chartBoxes.get(c.item.id) ?? c.rect, rows, columns, scale),
       })),
+      slicers: sess.slicers.map(s => {
+        const box = slicerBoxes?.get(s.item.id) ?? s.rect;
+        return {
+          id: s.item.id,
+          patch: {
+            offsetX: Math.round((s.item.anchor.offsetX ?? 0) + (box.x - s.rect.x)),
+            offsetY: Math.round((s.item.anchor.offsetY ?? 0) + (box.y - s.rect.y)),
+            width: Math.round(box.width),
+            height: Math.round(box.height),
+          },
+        };
+      }),
+      timelines: sess.timelines.map(t => {
+        const box = timelineBoxes?.get(t.item.id) ?? t.rect;
+        return {
+          id: t.item.id,
+          patch: {
+            offsetX: Math.round((t.item.anchor.offsetX ?? 0) + (box.x - t.rect.x)),
+            offsetY: Math.round((t.item.anchor.offsetY ?? 0) + (box.y - t.rect.y)),
+            width: Math.round(box.width),
+            height: Math.round(box.height),
+          },
+        };
+      }),
       ink: sess.ink.map(s => ({
         id: s.id,
         points: res.inkPoints.get(s.id) ?? s.points,
@@ -3541,7 +3708,7 @@ export function Worksheet(props: WorksheetProps) {
           </>;
         })()}
       </div>
-      {((props.charts && props.charts.length > 0) || props.chartRangeHandle || (props.drawings && props.drawings.length > 0) || (props.slicers && props.slicers.length > 0) || drawPreview || marqueePreview || (props.inkActiveTool !== undefined && props.inkActiveTool !== 'select') || (props.inkStrokes !== undefined && props.inkStrokes.length > 0)) && (
+      {((props.charts && props.charts.length > 0) || props.chartRangeHandle || (props.drawings && props.drawings.length > 0) || (props.slicers && props.slicers.length > 0) || (props.timelines && props.timelines.length > 0) || drawPreview || marqueePreview || (props.inkActiveTool !== undefined && props.inkActiveTool !== 'select') || (props.inkStrokes !== undefined && props.inkStrokes.length > 0)) && (
         <div
           ref={floatingLayerRef}
           className="worksheet-floating-layer"
@@ -3557,18 +3724,33 @@ export function Worksheet(props: WorksheetProps) {
             const trackRow = rows.trackAtOrAfter(slicer.anchor.row);
             const trackCol = columns.trackAtOrAfter(slicer.anchor.column);
             if (!trackRow || !trackCol) return null;
-            const sLeft = left + (trackCol.start - view.x) + (slicer.anchor.offsetX ?? 0) * scale;
-            const sTop = top + (trackRow.start - view.y) + (slicer.anchor.offsetY ?? 0) * scale;
+            const sBox = floatingPreview?.slicerBoxes?.get(slicer.id);
+            const sLeft = sBox ? toFloatingScreenX(sBox.x) : left + (trackCol.start - view.x) + (slicer.anchor.offsetX ?? 0) * scale;
+            const sTop = sBox ? toFloatingScreenY(sBox.y) : top + (trackRow.start - view.y) + (slicer.anchor.offsetY ?? 0) * scale;
             return (
               <SlicerOverlayItem
                 key={slicer.id}
                 slicer={slicer}
                 document={props.document!}
+                customSortLists={props.customSortLists}
                 left={sLeft}
                 top={sTop}
                 scale={scale}
-                selected={props.selectedSlicerId === slicer.id}
-                onSelect={id => props.onSelectSlicer?.(id)}
+                selected={selectedSlicerSet.has(slicer.id)}
+                boxOverride={sBox ? { width: sBox.width, height: sBox.height } : undefined}
+                suppressSelectionChrome={Boolean(props.isSingleMixedGroup)}
+                canGroup={Boolean(props.canGroupDrawings)}
+                canRegroup={Boolean(props.canRegroupDrawings)}
+                canUngroup={Boolean(props.canUngroupDrawings)}
+                hasClipboardFloating={Boolean(props.hasClipboardFloating)}
+                onGroup={props.onGroupFloating}
+                onRegroup={props.onRegroupFloating}
+                onUngroup={props.onUngroupFloating}
+                onCut={props.onCutFloating}
+                onCopy={props.onCopyFloating}
+                onPaste={props.onPasteFloating}
+                onDragFloatingMove={multiFloatingSelected ? handleDragFloatingMove : undefined}
+                onSelect={(id, additive) => props.onSelectSlicer?.(id, additive)}
                 onSetSelection={(id, items) => props.onSetSlicerSelection?.(id, items)}
                 onUpdateAnchor={(id, anchor) => props.onUpdateSlicerAnchor?.(id, anchor)}
                 {...(props.onUpdateSlicer && { onUpdateSlicer: props.onUpdateSlicer })}
@@ -3577,6 +3759,50 @@ export function Worksheet(props: WorksheetProps) {
                 onDelete={id => props.onDeleteSlicer?.(id)}
                 {...(props.onOpenSlicerReportConnections && { onOpenReportConnections: props.onOpenSlicerReportConnections })}
                 {...(props.onOpenSlicerSettings && { onOpenSettings: props.onOpenSlicerSettings })}
+                {...(props.onOpenSlicerAltText && { onOpenAltText: props.onOpenSlicerAltText })}
+                {...(props.onOpenSlicerSizeProperties && { onOpenSizeProperties: props.onOpenSlicerSizeProperties })}
+              />
+            );
+          })}
+          {props.document && props.timelines && props.timelines.length > 0 && props.timelines.map(timeline => {
+            const trackRow = rows.trackAtOrAfter(timeline.anchor.row);
+            const trackCol = columns.trackAtOrAfter(timeline.anchor.column);
+            if (!trackRow || !trackCol) return null;
+            const tBox = floatingPreview?.timelineBoxes?.get(timeline.id);
+            const tLeft = tBox ? toFloatingScreenX(tBox.x) : left + (trackCol.start - view.x) + (timeline.anchor.offsetX ?? 0) * scale;
+            const tTop = tBox ? toFloatingScreenY(tBox.y) : top + (trackRow.start - view.y) + (timeline.anchor.offsetY ?? 0) * scale;
+            return (
+              <TimelineOverlayItem
+                key={timeline.id}
+                timeline={timeline}
+                document={props.document!}
+                left={tLeft}
+                top={tTop}
+                scale={scale}
+                selected={selectedTimelineSet.has(timeline.id)}
+                boxOverride={tBox ? { width: tBox.width, height: tBox.height } : undefined}
+                suppressSelectionChrome={Boolean(props.isSingleMixedGroup)}
+                canGroup={Boolean(props.canGroupDrawings)}
+                canRegroup={Boolean(props.canRegroupDrawings)}
+                canUngroup={Boolean(props.canUngroupDrawings)}
+                hasClipboardFloating={Boolean(props.hasClipboardFloating)}
+                onGroup={props.onGroupFloating}
+                onRegroup={props.onRegroupFloating}
+                onUngroup={props.onUngroupFloating}
+                onCut={props.onCutFloating}
+                onCopy={props.onCopyFloating}
+                onPaste={props.onPasteFloating}
+                onDragFloatingMove={multiFloatingSelected ? handleDragFloatingMove : undefined}
+                onSelect={(id, additive) => props.onSelectTimeline?.(id, additive)}
+                onSetRange={(id, start, end) => props.onSetTimelineRange?.(id, start, end)}
+                onUpdateAnchor={(id, anchor) => props.onUpdateTimelineAnchor?.(id, anchor)}
+                {...(props.onUpdateTimeline && { onUpdateTimeline: props.onUpdateTimeline })}
+                {...(props.onReorderTimeline && { onReorderTimeline: props.onReorderTimeline })}
+                {...(props.onRefreshTimeline && { onRefreshTimeline: props.onRefreshTimeline })}
+                onDelete={id => props.onDeleteTimeline?.(id)}
+                {...(props.onOpenTimelineReportConnections && { onOpenReportConnections: props.onOpenTimelineReportConnections })}
+                {...(props.onOpenTimelineAltText && { onOpenAltText: props.onOpenTimelineAltText })}
+                {...(props.onOpenTimelineSizeProperties && { onOpenSizeProperties: props.onOpenTimelineSizeProperties })}
               />
             );
           })}
@@ -3761,6 +3987,22 @@ export function Worksheet(props: WorksheetProps) {
               const y2 = toFloatingScreenY(inkBox.y + inkBox.height);
               screenRects.push({ x: x1, y: y1, width: Math.max(8, x2 - x1), height: Math.max(8, y2 - y1) });
             }
+            for (const sl of selectedSlicersOnSheet) {
+              const box = floatingPreview?.slicerBoxes?.get(sl.id) ?? anchorToLogicalRect(sl.anchor);
+              if (box) {
+                const x1 = toFloatingScreenX(box.x);
+                const y1 = toFloatingScreenY(box.y);
+                screenRects.push({ x: x1, y: y1, width: Math.max(8, box.width * scale), height: Math.max(8, box.height * scale) });
+              }
+            }
+            for (const tl of selectedTimelinesOnSheet) {
+              const box = floatingPreview?.timelineBoxes?.get(tl.id) ?? anchorToLogicalRect(tl.anchor);
+              if (box) {
+                const x1 = toFloatingScreenX(box.x);
+                const y1 = toFloatingScreenY(box.y);
+                screenRects.push({ x: x1, y: y1, width: Math.max(8, box.width * scale), height: Math.max(8, box.height * scale) });
+              }
+            }
             if (screenRects.length < 2) return null;
             const minX = Math.min(...screenRects.map(r => r.x));
             const minY = Math.min(...screenRects.map(r => r.y));
@@ -3771,6 +4013,8 @@ export function Worksheet(props: WorksheetProps) {
               ...selectedChartsOnSheet.map(c => 10 + (c.placement.zIndex ?? 0)),
               ...selectedDrawingsOnSheet.map(d => 10 + (d.placement.zIndex ?? 0)),
               ...selectedInkOnSheet.map(s => 10 + (s.zIndex ?? 0)),
+              ...selectedSlicersOnSheet.map(s => 10 + (s.zIndex ?? 0)),
+              ...selectedTimelinesOnSheet.map(t => 10 + (t.zIndex ?? 0)),
             );
             const beginGroupHandle = (
               event: PointerEvent<HTMLButtonElement>,
@@ -3786,10 +4030,18 @@ export function Worksheet(props: WorksheetProps) {
               const cLogical = selectedChartsOnSheet
                 .map(item => ({ item, rect: chartLogicalRect(item.placement, rows, columns, scale) }))
                 .filter((e): e is { readonly item: ChartDocument; readonly rect: FigureRect } => e.rect !== undefined);
+              const sLogical = selectedSlicersOnSheet
+                .map(item => ({ item, rect: anchorToLogicalRect(item.anchor) }))
+                .filter((e): e is { readonly item: SlicerDocument; readonly rect: FigureRect } => e.rect !== undefined);
+              const tLogical = selectedTimelinesOnSheet
+                .map(item => ({ item, rect: anchorToLogicalRect(item.anchor) }))
+                .filter((e): e is { readonly item: TimelineDocument; readonly rect: FigureRect } => e.rect !== undefined);
               const iLogical = inkSelectionBounds(selectedInkOnSheet);
               const lRects: FigureRect[] = [
                 ...dLogical.map(e => e.rect),
                 ...cLogical.map(e => e.rect),
+                ...sLogical.map(e => e.rect),
+                ...tLogical.map(e => e.rect),
                 ...(iLogical ? [iLogical] : []),
               ];
               if (lRects.length === 0) return;
@@ -3820,6 +4072,8 @@ export function Worksheet(props: WorksheetProps) {
                 centerClient,
                 drawings: dLogical,
                 charts: cLogical,
+                slicers: sLogical,
+                timelines: tLogical,
                 ink: selectedInkOnSheet,
               };
               event.currentTarget.setPointerCapture(event.pointerId);

@@ -248,12 +248,11 @@ test('insert PNG and SVG pictures, format via Picture Format ribbon, crop, move,
   await expect(descBox).toBeDisabled();
   await decorativeCheck.uncheck();
   await expect(descBox).toBeEnabled();
-  await picFormatPane.getByLabel('Picture Name', { exact: true }).fill('Hero Logo');
-  await picFormatPane.getByLabel('Picture Name', { exact: true }).blur();
+  await expect(picFormatPane.getByLabel('Picture Name', { exact: true })).toHaveCount(0);
   await descBox.fill('Blue sample graphic');
   await descBox.blur();
   await picFormatPane.getByRole('button', { name: 'Close Format Picture', exact: true }).click();
-  const renamedPic = page.locator('.drawing-object[aria-label="Hero Logo"]');
+  const renamedPic = pic1;
   await expect(renamedPic).toBeVisible();
   await expect(renamedPic.locator('img')).toHaveAttribute('alt', 'Blue sample graphic');
 
@@ -410,7 +409,7 @@ test('insert PNG and SVG pictures, format via Picture Format ribbon, crop, move,
     mimeType: 'image/svg+xml',
     buffer: svgPayload,
   });
-  const inCellPic = page.locator('.drawing-in-cell[aria-label="Picture 1"]');
+  const inCellPic = page.locator('.drawing-in-cell[aria-label="Picture 2"]');
   await expect(inCellPic).toBeVisible();
   await expect(formatTab).toHaveCount(0);
   expect(await page.evaluate(() => (window as unknown as { __xss?: number }).__xss)).toBeUndefined();
@@ -424,8 +423,8 @@ test('insert PNG and SVG pictures, format via Picture Format ribbon, crop, move,
   await page.getByRole('button', { name: 'Redo', exact: true }).click();
   await expect(page.locator('.drawing-object')).toHaveCount(2);
 
-  // Multi-select Hero Logo + Picture 1 via Control+Click, Align Left, Multi-Rotate, Group (Context Group submenu + Group Rotation as one object) -> Ungroup -> Regroup
-  const secondPic = page.locator('.drawing-object[aria-label="Picture 1"]');
+  // Multi-select Picture 1 + Picture 2 via Control+Click, Align Left, Multi-Rotate, Group (Context Group submenu + Group Rotation as one object) -> Ungroup -> Regroup
+  const secondPic = page.locator('.drawing-object[aria-label="Picture 2"]');
   await renamedPic.click();
   await expect(renamedPic).toHaveClass(/selected/);
   await secondPic.click({ modifiers: ['Control'] });
@@ -501,6 +500,6 @@ test('insert PNG and SVG pictures, format via Picture Format ribbon, crop, move,
   await page.locator('[role="grid"]').waitFor({ state: 'visible' });
   await page.getByRole('tab', { name: 'File', exact: true }).click();
   await page.getByRole('button', { name: /PicturesWorkbook/i }).first().click();
-  await expect(page.locator('.drawing-object[aria-label="Hero Logo"]')).toBeVisible();
   await expect(page.locator('.drawing-object[aria-label="Picture 1"]')).toBeVisible();
+  await expect(page.locator('.drawing-object[aria-label="Picture 2"]')).toBeVisible();
 });

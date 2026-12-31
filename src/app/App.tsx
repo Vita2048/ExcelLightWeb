@@ -135,6 +135,35 @@ import { CalculatedFieldDialog, ChangePivotSourceDialog, MovePivotTableDialog, P
 import { InsertSlicersDialog, ReportConnectionsDialog, SlicerSettingsDialog } from '../features/pivot/SlicerDialogs';
 import { NewSlicerStyleDialog } from '../features/pivot/NewSlicerStyleDialog';
 import {
+  FilterConnectionsDialog,
+  InsertTimelinesDialog,
+  TimelineReportConnectionsDialog,
+} from '../features/pivot/TimelineDialogs';
+import {
+  FormatFilterObjectPane,
+  type FormatFilterObjectSection,
+} from '../features/pivot/FormatFilterObjectPane';
+import { NewTimelineStyleDialog } from '../features/pivot/NewTimelineStyleDialog';
+import {
+  deleteCustomTimelineStyle,
+  deleteTimeline,
+  insertTimelines,
+  reorderTimeline,
+  saveCustomTimelineStyle,
+  setDefaultTimelineStyle,
+  setPivotFilterConnections,
+  setTimelineRange,
+  updateTimeline,
+} from '../application/timeline-commands';
+import {
+  resolveTimelineStyle,
+  type CustomTimelineStyle,
+  type CustomTimelineStyleId,
+  type TimelineAnchor,
+  type TimelineStyleId,
+} from '../core/timeline';
+import { detectPivotDateFields } from '../calculation/pivot-engine';
+import {
   deleteCustomSlicerStyle,
   deleteSlicer,
   insertSlicers,
@@ -1293,12 +1322,42 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const [calculatedFieldDialogOpen, setCalculatedFieldDialogOpen] = useState(false);
   const [insertSlicersOpen, setInsertSlicersOpen] = useState(false);
   const [selectedSlicerId, setSelectedSlicerId] = useState<DocumentId | undefined>(undefined);
+  const [selectedSlicerIds, setSelectedSlicerIds] = useState<readonly DocumentId[]>([]);
   const [reportConnectionsSlicerId, setReportConnectionsSlicerId] = useState<DocumentId | undefined>(undefined);
   const [slicerSettingsId, setSlicerSettingsId] = useState<DocumentId | undefined>(undefined);
   const [slicerStyleModal, setSlicerStyleModal] = useState<{
     readonly mode: 'new' | 'modify' | 'duplicate';
     readonly initialStyle?: CustomSlicerStyle;
   } | undefined>(undefined);
+  const [insertTimelinesOpen, setInsertTimelinesOpen] = useState(false);
+  const [selectedTimelineId, setSelectedTimelineId] = useState<DocumentId | undefined>(undefined);
+  const [selectedTimelineIds, setSelectedTimelineIds] = useState<readonly DocumentId[]>([]);
+  const [reportConnectionsTimelineId, setReportConnectionsTimelineId] = useState<DocumentId | undefined>(undefined);
+  const [filterConnectionsPivotId, setFilterConnectionsPivotId] = useState<DocumentId | undefined>(undefined);
+  const [timelineStyleModal, setTimelineStyleModal] = useState<{
+    readonly mode: 'new' | 'modify' | 'duplicate';
+    readonly initialStyle?: CustomTimelineStyle;
+  } | undefined>(undefined);
+  const [formatFilterObjectPane, setFormatFilterObjectPane] = useState<{
+    readonly kind: 'slicer' | 'timeline';
+    readonly id: DocumentId;
+    readonly section: FormatFilterObjectSection;
+    readonly seq: number;
+  } | undefined>(undefined);
+  const openFilterObjectPane = (kind: 'slicer' | 'timeline', id: DocumentId, section: FormatFilterObjectSection) => {
+    setFormatChartPaneOpen(false);
+    setFormatPicturePane(undefined);
+    setFormatShapePane(undefined);
+    setFormatInkPane(undefined);
+    setSelectionPaneOpen(false);
+    setPivotFieldListOpen(false);
+    setFormatFilterObjectPane(cur => ({
+      kind,
+      id,
+      section,
+      seq: (cur?.seq ?? 0) + 1,
+    }));
+  };
   const [pivotContextMenu, setPivotContextMenu] = useState<{
     readonly x: number;
     readonly y: number;
@@ -1755,6 +1814,9 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     setSelectedChartIds([]);
     setSelectedDrawingIds([]);
     setSelectedSlicerId(undefined);
+    setSelectedSlicerIds([]);
+    setSelectedTimelineId(undefined);
+    setSelectedTimelineIds([]);
     setLastUngroupedRefs([]);
     setDrawingCropMode(false);
     setPendingDrawTool(undefined);
@@ -2362,6 +2424,9 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     editing.selectionChanged();
     setPreviewedComment(undefined);
     setSelectedSlicerId(undefined);
+    setSelectedSlicerIds([]);
+    setSelectedTimelineId(undefined);
+    setSelectedTimelineIds([]);
     setSelections(current => new Map(current).set(sheet.id, next));
     return true;
   }
@@ -2402,6 +2467,9 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     setSelectedChartIds([]);
     setSelectedDrawingIds([]);
     setSelectedSlicerId(undefined);
+    setSelectedSlicerIds([]);
+    setSelectedTimelineId(undefined);
+    setSelectedTimelineIds([]);
     setSelectedInkIds([]);
     setFormatInkPane(undefined);
     setDrawTool('select');
@@ -3103,6 +3171,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     const dDel = new Set(refs.filter(r => r.kind === 'drawing').map(r => r.id));
     const cDel = new Set(refs.filter(r => r.kind === 'chart').map(r => r.id));
     const iDel = new Set(refs.filter(r => r.kind === 'ink').map(r => r.id));
+    const sDel = new Set(refs.filter(r => r.kind === 'slicer').map(r => r.id));
+    const tDel = new Set(refs.filter(r => r.kind === 'timeline').map(r => r.id));
     if (dDel.size > 0) {
       setSelectedDrawingIds(cur => cur.filter(id => !dDel.has(id)));
       setDrawingCropMode(false);
@@ -3117,6 +3187,14 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     if (iDel.size > 0) {
       setSelectedInkIds(cur => cur.filter(id => !iDel.has(id)));
     }
+    if (sDel.size > 0) {
+      setSelectedSlicerIds(cur => cur.filter(id => !sDel.has(id)));
+      setSelectedSlicerId(cur => (cur && sDel.has(cur) ? undefined : cur));
+    }
+    if (tDel.size > 0) {
+      setSelectedTimelineIds(cur => cur.filter(id => !tDel.has(id)));
+      setSelectedTimelineId(cur => (cur && tDel.has(cur) ? undefined : cur));
+    }
   }
 
   function handleUpdateFloatingPlacements(
@@ -3124,10 +3202,17 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       readonly drawings?: readonly { readonly id: DocumentId; readonly patch: Partial<DrawingPlacement> }[];
       readonly charts?: readonly { readonly id: DocumentId; readonly patch: Partial<ChartPlacement> }[];
       readonly ink?: readonly { readonly id: DocumentId; readonly points: readonly InkPoint[] }[];
+      readonly slicers?: readonly { readonly id: DocumentId; readonly patch: Partial<import('../core/slicer').SlicerAnchor> }[];
+      readonly timelines?: readonly { readonly id: DocumentId; readonly patch: Partial<TimelineAnchor> }[];
     },
     label = 'Move/Resize Objects',
   ) {
-    const count = (updates.drawings?.length ?? 0) + (updates.charts?.length ?? 0) + (updates.ink?.length ?? 0);
+    const count =
+      (updates.drawings?.length ?? 0) +
+      (updates.charts?.length ?? 0) +
+      (updates.ink?.length ?? 0) +
+      (updates.slicers?.length ?? 0) +
+      (updates.timelines?.length ?? 0);
     if (count === 0 || !editing.commit()) return;
     const basis = session.capture();
     applyStructure(basis, updateFloatingPlacements(basis, sheet.id, updates, label), undefined, true);
@@ -3140,8 +3225,18 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       selectedChartsOnSheet,
       selectedInkStrokes,
       alignment,
+      selectedSlicersOnSheet,
+      selectedTimelinesOnSheet,
     );
-    if (result && (result.drawings.length > 0 || result.charts.length > 0 || result.ink.length > 0)) {
+    if (
+      result && (
+        result.drawings.length > 0 ||
+        result.charts.length > 0 ||
+        result.ink.length > 0 ||
+        (result.slicers?.length ?? 0) > 0 ||
+        (result.timelines?.length ?? 0) > 0
+      )
+    ) {
       handleUpdateFloatingPlacements(result, 'Align Objects');
     }
   }
@@ -3181,6 +3276,12 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       ...sheetInkStrokes
         .filter(s => s.groupId && targetGroups.has(s.groupId) && !s.hidden)
         .map(s => ({ kind: 'ink' as const, id: s.id })),
+      ...sheetSlicers
+        .filter(s => s.groupId && targetGroups.has(s.groupId))
+        .map(s => ({ kind: 'slicer' as const, id: s.id })),
+      ...sheetTimelines
+        .filter(t => t.groupId && targetGroups.has(t.groupId))
+        .map(t => ({ kind: 'timeline' as const, id: t.id })),
     ];
     applyStructure(basis, ungroupFloatingObjects(basis, sheet.id, floatingGroupIds), undefined, true);
     setLastUngroupedRefs(memberRefs);
@@ -3363,14 +3464,23 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     const drawings = (snapshot.document.drawings ?? []).filter(d => expanded.drawingIds.has(d.id));
     const charts = (snapshot.document.charts ?? []).filter(c => expanded.chartIds.has(c.id));
     const inkStrokes = sheetInkStrokes.filter(s => expanded.inkIds.has(s.id));
-    if (drawings.length + charts.length + inkStrokes.length === 0) return undefined;
+    const slicers = (snapshot.document.slicers ?? []).filter(s => expanded.slicerIds.has(s.id));
+    const timelines = (snapshot.document.timelines ?? []).filter(t => expanded.timelineIds.has(t.id));
+    if (drawings.length + charts.length + inkStrokes.length + slicers.length + timelines.length === 0) return undefined;
     const usedMediaIds = new Set<DocumentId>();
     for (const d of drawings) {
       if (d.kind === 'picture') usedMediaIds.add(d.mediaId);
       else if (d.kind === 'shape' && d.fill?.kind === 'picture' && d.fill.mediaId) usedMediaIds.add(d.fill.mediaId);
     }
     const media = (snapshot.document.media ?? []).filter(m => usedMediaIds.has(m.id));
-    return { drawings, media, charts, inkStrokes };
+    return {
+      drawings,
+      media,
+      charts,
+      inkStrokes,
+      ...(slicers.length > 0 ? { slicers } : {}),
+      ...(timelines.length > 0 ? { timelines } : {}),
+    };
   }
 
   function handleCopyFloating(refs: readonly FloatingObjectRef[] = selectedFloatingRefs) {
@@ -3578,16 +3688,19 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       setFormatChartPaneOpen(false);
       return;
     }
-    setSelectedSlicerId(undefined);
     const expanded = expandFloatingGroupRefs(snapshot.document, sheet.id, [{ kind: 'chart', id }]);
     if (additive) {
       const dSet = new Set(selectedDrawingIds);
       const cSet = new Set(selectedChartIds);
       const iSet = new Set(selectedInkIds);
+      const sSet = new Set(selectedSlicerIds);
+      const tSet = new Set(selectedTimelineIds);
       const allPresent =
         [...expanded.drawingIds].every(did => dSet.has(did)) &&
         [...expanded.chartIds].every(cid => cSet.has(cid)) &&
-        [...expanded.inkIds].every(iid => iSet.has(iid));
+        [...expanded.inkIds].every(iid => iSet.has(iid)) &&
+        [...expanded.slicerIds].every(sid => sSet.has(sid)) &&
+        [...expanded.timelineIds].every(tid => tSet.has(tid));
       const nextDrawings = allPresent
         ? selectedDrawingIds.filter(did => !expanded.drawingIds.has(did))
         : [...selectedDrawingIds, ...[...expanded.drawingIds].filter(did => !dSet.has(did))];
@@ -3597,10 +3710,20 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       const nextInk = allPresent
         ? selectedInkIds.filter(iid => !expanded.inkIds.has(iid))
         : [...selectedInkIds, ...[...expanded.inkIds].filter(iid => !iSet.has(iid))];
-      if (nextDrawings.length + nextCharts.length + nextInk.length === 0) return;
+      const nextSlicers = allPresent
+        ? selectedSlicerIds.filter(sid => !expanded.slicerIds.has(sid))
+        : [...selectedSlicerIds, ...[...expanded.slicerIds].filter(sid => !sSet.has(sid))];
+      const nextTimelines = allPresent
+        ? selectedTimelineIds.filter(tid => !expanded.timelineIds.has(tid))
+        : [...selectedTimelineIds, ...[...expanded.timelineIds].filter(tid => !tSet.has(tid))];
+      if (nextDrawings.length + nextCharts.length + nextInk.length + nextSlicers.length + nextTimelines.length === 0) return;
       setSelectedDrawingIds(nextDrawings);
       setSelectedChartIds(nextCharts);
       setSelectedInkIds(nextInk);
+      setSelectedSlicerIds(nextSlicers);
+      setSelectedSlicerId(nextSlicers.at(-1));
+      setSelectedTimelineIds(nextTimelines);
+      setSelectedTimelineId(nextTimelines.at(-1));
       setDrawingCropMode(false);
       setPendingDrawTool(undefined);
       return;
@@ -3608,6 +3731,10 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     setSelectedChartIds([...expanded.chartIds]);
     setSelectedDrawingIds([...expanded.drawingIds]);
     setSelectedInkIds([...expanded.inkIds]);
+    setSelectedSlicerIds([...expanded.slicerIds]);
+    setSelectedSlicerId([...expanded.slicerIds].at(-1));
+    setSelectedTimelineIds([...expanded.timelineIds]);
+    setSelectedTimelineId([...expanded.timelineIds].at(-1));
     if (expanded.inkIds.size === 0) setFormatInkPane(undefined);
     if (expanded.drawingIds.size === 0) {
       setFormatPicturePane(undefined);
@@ -7644,13 +7771,25 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     [sheetCharts, selectedChartSet],
   );
   const selectedChart = selectedChartsOnSheet.length === 1 ? selectedChartsOnSheet[0] : undefined;
+  const selectedSlicersOnSheet = useMemo(() => {
+    const ids = selectedSlicerIds.length > 0 ? new Set(selectedSlicerIds) : (selectedSlicerId ? new Set([selectedSlicerId]) : undefined);
+    if (!ids) return [];
+    return (snapshot.document.slicers ?? []).filter(s => s.sheetId === sheet.id && ids.has(s.id));
+  }, [snapshot.document.slicers, sheet.id, selectedSlicerIds, selectedSlicerId]);
+  const selectedTimelinesOnSheet = useMemo(() => {
+    const ids = selectedTimelineIds.length > 0 ? new Set(selectedTimelineIds) : (selectedTimelineId ? new Set([selectedTimelineId]) : undefined);
+    if (!ids) return [];
+    return (snapshot.document.timelines ?? []).filter(t => t.sheetId === sheet.id && ids.has(t.id));
+  }, [snapshot.document.timelines, sheet.id, selectedTimelineIds, selectedTimelineId]);
   const selectedFloatingRefs = useMemo<readonly FloatingObjectRef[]>(
     () => [
       ...selectedDrawings.map(d => ({ kind: 'drawing' as const, id: d.id })),
       ...selectedChartsOnSheet.map(c => ({ kind: 'chart' as const, id: c.id })),
       ...selectedInkStrokes.map(s => ({ kind: 'ink' as const, id: s.id })),
+      ...selectedSlicersOnSheet.map(s => ({ kind: 'slicer' as const, id: s.id })),
+      ...selectedTimelinesOnSheet.map(t => ({ kind: 'timeline' as const, id: t.id })),
     ],
-    [selectedDrawings, selectedChartsOnSheet, selectedInkStrokes],
+    [selectedDrawings, selectedChartsOnSheet, selectedInkStrokes, selectedSlicersOnSheet, selectedTimelinesOnSheet],
   );
   const floatingGroupIds = useMemo(
     () => [
@@ -7659,23 +7798,29 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           ...selectedDrawings.map(d => d.groupId),
           ...selectedChartsOnSheet.map(c => c.groupId),
           ...selectedInkStrokes.map(s => s.groupId),
+          ...selectedSlicersOnSheet.map(s => s.groupId),
+          ...selectedTimelinesOnSheet.map(t => t.groupId),
         ].filter((g): g is DocumentId => g !== undefined),
       ),
     ],
-    [selectedDrawings, selectedChartsOnSheet, selectedInkStrokes],
+    [selectedDrawings, selectedChartsOnSheet, selectedInkStrokes, selectedSlicersOnSheet, selectedTimelinesOnSheet],
   );
   const isSingleFloatingGroup =
     selectedFloatingRefs.length >= 2 &&
     floatingGroupIds.length === 1 &&
     selectedDrawings.every(d => d.groupId === floatingGroupIds[0]) &&
     selectedChartsOnSheet.every(c => c.groupId === floatingGroupIds[0]) &&
-    selectedInkStrokes.every(s => s.groupId === floatingGroupIds[0]);
+    selectedInkStrokes.every(s => s.groupId === floatingGroupIds[0]) &&
+    selectedSlicersOnSheet.every(s => s.groupId === floatingGroupIds[0]) &&
+    selectedTimelinesOnSheet.every(t => t.groupId === floatingGroupIds[0]);
   const isSingleMixedGroup =
     isSingleFloatingGroup &&
     (
       Number(selectedDrawings.length > 0) +
       Number(selectedChartsOnSheet.length > 0) +
-      Number(selectedInkStrokes.length > 0) >= 2 ||
+      Number(selectedInkStrokes.length > 0) +
+      Number(selectedSlicersOnSheet.length > 0) +
+      Number(selectedTimelinesOnSheet.length > 0) >= 2 ||
       selectedChartsOnSheet.length >= 2
     );
   const canGroupFloating = selectedFloatingRefs.length >= 2 && !isSingleFloatingGroup;
@@ -7686,7 +7831,11 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         ? sheetDrawings.some(p => p.id === ref.id && !(p.kind === 'picture' && p.inCell) && !p.hidden)
         : ref.kind === 'chart'
           ? sheetCharts.some(c => c.chart.id === ref.id)
-          : sheetInkStrokes.some(s => s.id === ref.id && !s.hidden),
+          : ref.kind === 'slicer'
+            ? (snapshot.document.slicers ?? []).some(s => s.id === ref.id && s.sheetId === sheet.id)
+            : ref.kind === 'timeline'
+              ? (snapshot.document.timelines ?? []).some(t => t.id === ref.id && t.sheetId === sheet.id)
+              : sheetInkStrokes.some(s => s.id === ref.id && !s.hidden),
     ).length >= 2;
   const canRotateFloating = canRotateFloatingSelection(selectedFloatingRefs, isSingleFloatingGroup);
   useEffect(() => {
@@ -8341,6 +8490,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onOpenMove: handleOpenMovePivot,
     onOpenCalculatedField: () => { if (activePivot) setCalculatedFieldDialogOpen(true); },
     onInsertSlicer: () => { if (activePivot) setInsertSlicersOpen(true); },
+    onInsertTimeline: () => { if (activePivot) setInsertTimelinesOpen(true); },
+    onOpenFilterConnections: () => { if (activePivot) setFilterConnectionsPivotId(activePivot.id); },
     onInsertPivotChart: () => { if (activePivot) handleInsertPivotChart(activePivot.id); },
     onToggleFieldList: () => setPivotFieldListOpen(open => !open),
     onToggleButtons: () => { if (activePivot) handleUpdatePivotLayout(activePivot.id, { showButtons: activePivot.showButtons === false }); },
@@ -8363,6 +8514,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onOpenMove: handleOpenMovePivot,
     onOpenCalculatedField: () => { if (activePivot) setCalculatedFieldDialogOpen(true); },
     onInsertSlicer: () => { if (activePivot) setInsertSlicersOpen(true); },
+    onInsertTimeline: () => { if (activePivot) setInsertTimelinesOpen(true); },
+    onOpenFilterConnections: () => { if (activePivot) setFilterConnectionsPivotId(activePivot.id); },
     onInsertPivotChart: () => { if (activePivot) handleInsertPivotChart(activePivot.id); },
     onToggleFieldList: () => setPivotFieldListOpen(open => !open),
     onToggleButtons: () => { if (activePivot) handleUpdatePivotLayout(activePivot.id, { showButtons: activePivot.showButtons === false }); },
@@ -8385,6 +8538,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onOpenMove: () => pivotLatest.current.onOpenMove(),
     onOpenCalculatedField: () => pivotLatest.current.onOpenCalculatedField(),
     onInsertSlicer: () => pivotLatest.current.onInsertSlicer(),
+    onInsertTimeline: () => pivotLatest.current.onInsertTimeline(),
+    onOpenFilterConnections: () => pivotLatest.current.onOpenFilterConnections(),
     onInsertPivotChart: () => pivotLatest.current.onInsertPivotChart(),
     onToggleFieldList: () => pivotLatest.current.onToggleFieldList(),
     onToggleButtons: () => pivotLatest.current.onToggleButtons(),
@@ -8733,21 +8888,82 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     },
   }), [inkHidden, sheetHasInk, workbookHasInk, sheetInkDeleteDisabled, workbookInkDeleteDisabled, sheet.id]);
 
-  function handleSelectSlicer(id: DocumentId | undefined) {
-    if (id !== undefined) {
-      setSelectedChartIds([]);
-      setSelectedDrawingIds([]);
-      setSelectedInkIds([]);
+  function applyExpandedSelection(
+    expanded: ReturnType<typeof expandFloatingGroupRefs>,
+    primary: { readonly kind: 'slicer' | 'timeline'; readonly id: DocumentId },
+    additive: boolean,
+  ) {
+    if (primary.kind === 'slicer') expanded.slicerIds.add(primary.id);
+    if (primary.kind === 'timeline') expanded.timelineIds.add(primary.id);
+    if (!additive) {
+      const dIds = [...expanded.drawingIds];
+      const cIds = [...expanded.chartIds];
+      const iIds = [...expanded.inkIds];
+      const sIds = [...expanded.slicerIds];
+      const tIds = [...expanded.timelineIds];
+      setSelectedDrawingIds(dIds);
+      setSelectedChartIds(cIds);
+      setSelectedInkIds(iIds);
+      setSelectedSlicerIds(sIds);
+      setSelectedSlicerId(primary.kind === 'slicer' ? primary.id : sIds.at(-1));
+      setSelectedTimelineIds(tIds);
+      setSelectedTimelineId(primary.kind === 'timeline' ? primary.id : tIds.at(-1));
       setFormatChartPaneOpen(false);
       setFormatPicturePane(undefined);
       setFormatShapePane(undefined);
       setFormatInkPane(undefined);
       setDrawingCropMode(false);
+      return;
     }
-    setSelectedSlicerId(id);
+    const isAlreadySelected = primary.kind === 'slicer'
+      ? selectedSlicerIds.includes(primary.id)
+      : selectedTimelineIds.includes(primary.id);
+    const toggleSet = (cur: readonly DocumentId[], ids: ReadonlySet<DocumentId>) => {
+      if (ids.size === 0) return cur;
+      if (isAlreadySelected) return cur.filter(x => !ids.has(x));
+      const next = [...cur];
+      for (const x of ids) {
+        if (!next.includes(x)) next.push(x);
+      }
+      return next;
+    };
+    const nextD = toggleSet(selectedDrawingIds, expanded.drawingIds);
+    const nextC = toggleSet(selectedChartIds, expanded.chartIds);
+    const nextI = toggleSet(selectedInkIds, expanded.inkIds);
+    const nextS = toggleSet(selectedSlicerIds, expanded.slicerIds);
+    const nextT = toggleSet(selectedTimelineIds, expanded.timelineIds);
+    setSelectedDrawingIds(nextD);
+    setSelectedChartIds(nextC);
+    setSelectedInkIds(nextI);
+    setSelectedSlicerIds(nextS);
+    setSelectedSlicerId(nextS.at(-1));
+    setSelectedTimelineIds(nextT);
+    setSelectedTimelineId(nextT.at(-1));
+  }
+
+  function handleSelectSlicer(id: DocumentId | undefined, additive = false) {
+    if (id === undefined) {
+      setSelectedSlicerId(undefined);
+      setSelectedSlicerIds([]);
+      return;
+    }
+    const expanded = expandFloatingGroupRefs(snapshot.document, sheet.id, [{ kind: 'slicer', id }]);
+    applyExpandedSelection(expanded, { kind: 'slicer', id }, additive);
+  }
+  function handleSelectTimeline(id: DocumentId | undefined, additive = false) {
+    if (id === undefined) {
+      setSelectedTimelineId(undefined);
+      setSelectedTimelineIds([]);
+      return;
+    }
+    const expanded = expandFloatingGroupRefs(snapshot.document, sheet.id, [{ kind: 'timeline', id }]);
+    applyExpandedSelection(expanded, { kind: 'timeline', id }, additive);
   }
   const activeSlicer = selectedSlicerId
     ? snapshot.document.slicers?.find(s => s.id === selectedSlicerId && s.sheetId === sheet.id)
+    : undefined;
+  const activeTimeline = selectedTimelineId
+    ? snapshot.document.timelines?.find(t => t.id === selectedTimelineId && t.sheetId === sheet.id)
     : undefined;
   const slicerRibbonProps = useMemo(() => (
     activeSlicer
@@ -8756,6 +8972,13 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         customSlicerStyles: snapshot.document.customSlicerStyles,
         defaultSlicerStyle: snapshot.document.defaultSlicerStyle,
         selectionPaneOpen,
+        selectedCount: selectedFloatingRefs.length,
+        canGroup: canGroupFloating,
+        canRegroup: canRegroupFloating,
+        canUngroup: canUngroupFloating,
+        snapToGrid: drawingSnapToGrid,
+        snapToShape: drawingSnapToShape,
+        showGridlines: view.gridlines,
         onUpdate: (patch: Parameters<typeof updateSlicer>[2]) => {
           const basis = session.capture();
           applyStructure(basis, updateSlicer(basis, activeSlicer.id, patch, makeId), undefined, false, patch.pivotIds === undefined);
@@ -8800,23 +9023,122 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         },
         onReorder: (action: Parameters<typeof reorderSlicer>[2]) => {
           const basis = session.capture();
-          applyStructure(basis, reorderSlicer(basis, activeSlicer.id, action), undefined, false, true);
+          if (selectedFloatingRefs.length > 1) {
+            applyStructure(basis, reorderFloatingObjects(basis, sheet.id, selectedFloatingRefs, action), undefined, false, true);
+          } else {
+            applyStructure(basis, reorderSlicer(basis, activeSlicer.id, action), undefined, false, true);
+          }
         },
+        onAlign: handleAlignDrawings,
+        onGroup: handleGroupFloating,
+        onRegroup: handleRegroupFloating,
+        onUngroup: handleUngroupFloating,
+        onToggleSnapToGrid: () => setDrawingSnapToGrid(v => !v),
+        onToggleSnapToShape: () => setDrawingSnapToShape(v => !v),
+        onToggleGridlines: () => ribbonHandlers.onView({ gridlines: !view.gridlines }),
         onToggleSelectionPane: () => setSelectionPaneOpen(open => !open),
         onDelete: () => {
           const basis = session.capture();
           applyStructure(basis, deleteSlicer(basis, activeSlicer.id, makeId));
           setSelectedSlicerId(undefined);
+          setSelectedSlicerIds([]);
           scheduleFocusGrid();
         },
         onFocusGrid: scheduleFocusGrid,
       }
       : undefined
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  ), [activeSlicer, snapshot.document.customSlicerStyles, snapshot.document.defaultSlicerStyle, selectionPaneOpen]);
+  ), [activeSlicer, snapshot.document.customSlicerStyles, snapshot.document.defaultSlicerStyle, selectionPaneOpen, selectedFloatingRefs.length, canGroupFloating, canRegroupFloating, canUngroupFloating, drawingSnapToGrid, drawingSnapToShape, view.gridlines]);
+  const timelineRibbonProps = useMemo(() => (
+    activeTimeline
+      ? {
+        timeline: activeTimeline,
+        customTimelineStyles: snapshot.document.customTimelineStyles,
+        defaultTimelineStyle: snapshot.document.defaultTimelineStyle,
+        selectionPaneOpen,
+        selectedCount: selectedFloatingRefs.length,
+        canGroup: canGroupFloating,
+        canRegroup: canRegroupFloating,
+        canUngroup: canUngroupFloating,
+        snapToGrid: drawingSnapToGrid,
+        snapToShape: drawingSnapToShape,
+        showGridlines: view.gridlines,
+        onUpdate: (patch: Parameters<typeof updateTimeline>[2]) => {
+          const basis = session.capture();
+          applyStructure(basis, updateTimeline(basis, activeTimeline.id, patch, makeId), undefined, false, patch.pivotIds === undefined);
+        },
+        onOpenConnections: () => setReportConnectionsTimelineId(activeTimeline.id),
+        onOpenNewTimelineStyle: () => setTimelineStyleModal({ mode: 'new' }),
+        onModifyCustomTimelineStyle: (style: CustomTimelineStyle) => setTimelineStyleModal({ mode: 'modify', initialStyle: style }),
+        onDuplicateTimelineStyle: (styleId: TimelineStyleId) => {
+          const existing = snapshot.document.customTimelineStyles?.find(cs => cs.id === styleId);
+          if (existing) {
+            setTimelineStyleModal({ mode: 'duplicate', initialStyle: existing });
+          } else {
+            const spec = resolveTimelineStyle(styleId, snapshot.document.customTimelineStyles);
+            const stripHash = (c?: string) => c && c.startsWith('#') && c.length === 7 ? c.slice(1) : undefined;
+            const wFill = stripHash(spec.cardBg);
+            const wBorder = stripHash(spec.cardBorder);
+            const hText = stripHash(spec.headerText);
+            const bFill = stripHash(spec.selectedBlockBg);
+            const bBorder = stripHash(spec.selectedBlockBorder);
+            setTimelineStyleModal({
+              mode: 'duplicate',
+              initialStyle: {
+                id: 'CustomTimelineStyle_Copy',
+                name: spec.label,
+                elements: {
+                  ...(wFill || wBorder ? { wholeTimeline: { ...(wFill ? { fillRgb: wFill } : {}), ...(wBorder ? { borderRgb: wBorder } : {}) } } : {}),
+                  ...(hText ? { header: { textRgb: hText, bold: true } } : {}),
+                  ...(bFill ? { selectedTimeBlock: { fillRgb: bFill, ...(bBorder ? { borderRgb: bBorder } : {}) } } : {}),
+                },
+              },
+            });
+          }
+        },
+        onDeleteCustomTimelineStyle: (styleId: CustomTimelineStyleId) => {
+          const basis = session.capture();
+          applyStructure(basis, deleteCustomTimelineStyle(basis, styleId), undefined, false, true);
+        },
+        onSetDefaultTimelineStyle: (styleId: TimelineStyleId) => {
+          const basis = session.capture();
+          applyStructure(basis, setDefaultTimelineStyle(basis, styleId), undefined, false, true);
+        },
+        onReorder: (action: Parameters<typeof reorderTimeline>[2]) => {
+          const basis = session.capture();
+          if (selectedFloatingRefs.length > 1) {
+            applyStructure(basis, reorderFloatingObjects(basis, sheet.id, selectedFloatingRefs, action), undefined, false, true);
+          } else {
+            applyStructure(basis, reorderTimeline(basis, activeTimeline.id, action), undefined, false, true);
+          }
+        },
+        onAlign: handleAlignDrawings,
+        onGroup: handleGroupFloating,
+        onRegroup: handleRegroupFloating,
+        onUngroup: handleUngroupFloating,
+        onToggleSnapToGrid: () => setDrawingSnapToGrid(v => !v),
+        onToggleSnapToShape: () => setDrawingSnapToShape(v => !v),
+        onToggleGridlines: () => ribbonHandlers.onView({ gridlines: !view.gridlines }),
+        onToggleSelectionPane: () => setSelectionPaneOpen(open => !open),
+        onDelete: () => {
+          const basis = session.capture();
+          applyStructure(basis, deleteTimeline(basis, activeTimeline.id, makeId));
+          setSelectedTimelineId(undefined);
+          setSelectedTimelineIds([]);
+          scheduleFocusGrid();
+        },
+        onFocusGrid: scheduleFocusGrid,
+      }
+      : undefined
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  ), [activeTimeline, snapshot.document.customTimelineStyles, snapshot.document.defaultTimelineStyle, selectionPaneOpen, selectedFloatingRefs.length, canGroupFloating, canRegroupFloating, canUngroupFloating, drawingSnapToGrid, drawingSnapToShape, view.gridlines]);
   const sheetSlicers = useMemo(
     () => (snapshot.document.slicers ?? []).filter(s => s.sheetId === sheet.id),
     [snapshot.document.slicers, sheet.id],
+  );
+  const sheetTimelines = useMemo(
+    () => (snapshot.document.timelines ?? []).filter(t => t.sheetId === sheet.id),
+    [snapshot.document.timelines, sheet.id],
   );
   const pivotRibbonProps = useMemo(() => (
     activePivot
@@ -8959,6 +9281,9 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       return;
     }
     setSelectedSlicerId(undefined);
+    setSelectedSlicerIds([]);
+    setSelectedTimelineId(undefined);
+    setSelectedTimelineIds([]);
     const expanded = expandFloatingGroupRefs(snapshot.document, sheet.id, [{ kind: 'drawing', id }]);
     if (additive) {
       const dSet = new Set(selectedDrawingIds);
@@ -8977,16 +9302,32 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       const nextInk = allPresent
         ? selectedInkIds.filter(iid => !expanded.inkIds.has(iid))
         : [...selectedInkIds, ...[...expanded.inkIds].filter(iid => !iSet.has(iid))];
-      if (nextDrawings.length + nextCharts.length + nextInk.length === 0) return;
+      const sSet = new Set(selectedSlicerIds);
+      const tSet = new Set(selectedTimelineIds);
+      const nextSlicers = allPresent
+        ? selectedSlicerIds.filter(sid => !expanded.slicerIds.has(sid))
+        : [...selectedSlicerIds, ...[...expanded.slicerIds].filter(sid => !sSet.has(sid))];
+      const nextTimelines = allPresent
+        ? selectedTimelineIds.filter(tid => !expanded.timelineIds.has(tid))
+        : [...selectedTimelineIds, ...[...expanded.timelineIds].filter(tid => !tSet.has(tid))];
+      if (nextDrawings.length + nextCharts.length + nextInk.length + nextSlicers.length + nextTimelines.length === 0) return;
       setSelectedDrawingIds(nextDrawings);
       setSelectedChartIds(nextCharts);
       setSelectedInkIds(nextInk);
+      setSelectedSlicerIds(nextSlicers);
+      setSelectedSlicerId(nextSlicers.at(-1));
+      setSelectedTimelineIds(nextTimelines);
+      setSelectedTimelineId(nextTimelines.at(-1));
       setDrawingCropMode(false);
       return;
     }
     setSelectedDrawingIds([...expanded.drawingIds]);
     setSelectedChartIds([...expanded.chartIds]);
     setSelectedInkIds([...expanded.inkIds]);
+    setSelectedSlicerIds([...expanded.slicerIds]);
+    setSelectedSlicerId([...expanded.slicerIds].at(-1));
+    setSelectedTimelineIds([...expanded.timelineIds]);
+    setSelectedTimelineId([...expanded.timelineIds].at(-1));
     if (expanded.chartIds.size === 0) setFormatChartPaneOpen(false);
     if (expanded.inkIds.size === 0) setFormatInkPane(undefined);
     if (!selectedDrawingSet.has(id)) setDrawingCropMode(false);
@@ -9359,6 +9700,9 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         setSelectedDrawingIds([]);
         setSelectedChartIds([]);
         setSelectedSlicerId(undefined);
+        setSelectedSlicerIds([]);
+        setSelectedTimelineId(undefined);
+        setSelectedTimelineIds([]);
       }
       setDrawTool(tool);
     },
@@ -9697,6 +10041,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         onToggleSelectObjects={stableToggleSelectObjects}
         {...(pivotRibbonProps && { pivotRibbon: pivotRibbonProps })}
         {...(slicerRibbonProps && { slicerRibbon: slicerRibbonProps })}
+        {...(timelineRibbonProps && { timelineRibbon: timelineRibbonProps })}
         {...(view.workbookView === 'pageLayout' && headerFooterEdit ? {
           headerFooterRibbon: ((): HeaderFooterRibbonProps => {
             const currentHf: PageHeaderFooter = resolvePageSetup(sheet.pageSetup).headerFooter ?? {};
@@ -9778,7 +10123,51 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             <Worksheet
             slicers={sheetSlicers}
             selectedSlicerId={selectedSlicerId}
+            selectedSlicerIds={selectedSlicerIds}
             onSelectSlicer={handleSelectSlicer}
+            timelines={sheetTimelines}
+            selectedTimelineId={selectedTimelineId}
+            selectedTimelineIds={selectedTimelineIds}
+            onSelectTimeline={handleSelectTimeline}
+            onSetTimelineRange={(timelineId, startDate, endDate) => {
+              const basis = session.capture();
+              applyStructure(basis, setTimelineRange(basis, timelineId, startDate, endDate, makeId));
+            }}
+            onUpdateTimelineAnchor={(timelineId, anchor) => {
+              const basis = session.capture();
+              applyStructure(basis, updateTimeline(basis, timelineId, { anchor }, makeId), undefined, true, true);
+            }}
+            onUpdateTimeline={(timelineId, patch) => {
+              const basis = session.capture();
+              applyStructure(basis, updateTimeline(basis, timelineId, patch, makeId), undefined, false, patch.pivotIds === undefined);
+            }}
+            onReorderTimeline={(timelineId, action) => {
+              const basis = session.capture();
+              if (selectedFloatingRefs.length > 1 && selectedTimelineIds.includes(timelineId)) {
+                applyStructure(basis, reorderFloatingObjects(basis, sheet.id, selectedFloatingRefs, action), undefined, true, true);
+              } else {
+                applyStructure(basis, reorderTimeline(basis, timelineId, action), undefined, true, true);
+              }
+            }}
+            onRefreshTimeline={timelineId => {
+              const basis = session.capture();
+              const target = basis.document.timelines?.find(t => t.id === timelineId);
+              if (target) {
+                for (const pid of target.pivotIds) {
+                  try { applyStructure(session.capture(), refreshPivotTable(session.capture(), pid, makeId)); } catch { /* ignore */ }
+                }
+              }
+            }}
+            onDeleteTimeline={timelineId => {
+              const basis = session.capture();
+              applyStructure(basis, deleteTimeline(basis, timelineId, makeId));
+              setSelectedTimelineId(undefined);
+              setSelectedTimelineIds([]);
+              scheduleFocusGrid();
+            }}
+            onOpenTimelineReportConnections={timelineId => setReportConnectionsTimelineId(timelineId)}
+            onOpenTimelineAltText={timelineId => openFilterObjectPane('timeline', timelineId, 'altText')}
+            onOpenTimelineSizeProperties={timelineId => openFilterObjectPane('timeline', timelineId, 'size')}
             onSetSlicerSelection={(slicerId, items) => {
               const basis = session.capture();
               applyStructure(basis, setSlicerSelection(basis, slicerId, items, makeId));
@@ -9793,7 +10182,11 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             }}
             onReorderSlicer={(slicerId, action) => {
               const basis = session.capture();
-              applyStructure(basis, reorderSlicer(basis, slicerId, action), undefined, true, true);
+              if (selectedFloatingRefs.length > 1 && selectedSlicerIds.includes(slicerId)) {
+                applyStructure(basis, reorderFloatingObjects(basis, sheet.id, selectedFloatingRefs, action), undefined, true, true);
+              } else {
+                applyStructure(basis, reorderSlicer(basis, slicerId, action), undefined, true, true);
+              }
             }}
             onRefreshSlicer={slicerId => {
               const basis = session.capture();
@@ -9805,10 +10198,14 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
               const basis = session.capture();
               applyStructure(basis, deleteSlicer(basis, slicerId, makeId));
               setSelectedSlicerId(undefined);
+              setSelectedSlicerIds([]);
               scheduleFocusGrid();
             }}
             onOpenSlicerReportConnections={slicerId => setReportConnectionsSlicerId(slicerId)}
-            onOpenSlicerSettings={slicerId => setSlicerSettingsId(slicerId)} key={sheet.id} ref={handle => {
+            onOpenSlicerSettings={slicerId => setSlicerSettingsId(slicerId)}
+            onOpenSlicerAltText={slicerId => openFilterObjectPane('slicer', slicerId, 'altText')}
+            customSortLists={preferences.customSortLists}
+            onOpenSlicerSizeProperties={slicerId => openFilterObjectPane('slicer', slicerId, 'size')} key={sheet.id} ref={handle => {
             worksheet.current = handle;
             if (handle && requestedFocus.current) {
               handle.focus();
@@ -9945,6 +10342,9 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             onSelectDrawings={ids => {
               setSelectedChartIds([]);
               setSelectedSlicerId(undefined);
+              setSelectedSlicerIds([]);
+              setSelectedTimelineId(undefined);
+              setSelectedTimelineIds([]);
               setFormatChartPaneOpen(false);
               setSelectedDrawingIds(ids);
               setSelectObjectsMode(false);
@@ -10204,6 +10604,39 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
               onClose={() => { setFormatShapePane(undefined); scheduleFocusGrid(); }}
             />
           </>}
+          {formatFilterObjectPane && !formatShapePane && !formatPicturePane && !formatChartPaneOpen && !pivotOpen && !selectionPaneOpen && (() => {
+            const slicerTarget = formatFilterObjectPane.kind === 'slicer'
+              ? snapshot.document.slicers?.find(s => s.id === formatFilterObjectPane.id && s.sheetId === sheet.id)
+              : undefined;
+            const timelineTarget = formatFilterObjectPane.kind === 'timeline'
+              ? snapshot.document.timelines?.find(t => t.id === formatFilterObjectPane.id && t.sheetId === sheet.id)
+              : undefined;
+            if (!slicerTarget && !timelineTarget) return null;
+            return <>
+              <div className="python-divider pivot-divider" role="separator"
+                aria-label={slicerTarget ? 'Resize Format Slicer pane' : 'Resize Format Timeline pane'}
+                aria-orientation="vertical" aria-valuemin={260} aria-valuemax={520} aria-valuenow={formatChartPaneWidth}
+                tabIndex={0} onPointerDown={beginFormatChartResize} onPointerMove={moveFormatChartResize}
+                onPointerUp={endFormatChartResize} onPointerCancel={endFormatChartResize} onKeyDown={resizeFormatChartKeys} />
+              <FormatFilterObjectPane
+                width={formatChartPaneWidth}
+                kind={formatFilterObjectPane.kind}
+                slicer={slicerTarget}
+                timeline={timelineTarget}
+                initialSection={formatFilterObjectPane.section}
+                requestSeq={formatFilterObjectPane.seq}
+                onUpdateSlicer={slicerTarget ? (patch => {
+                  const basis = session.capture();
+                  applyStructure(basis, updateSlicer(basis, slicerTarget.id, patch, makeId), undefined, false, true);
+                }) : undefined}
+                onUpdateTimeline={timelineTarget ? (patch => {
+                  const basis = session.capture();
+                  applyStructure(basis, updateTimeline(basis, timelineTarget.id, patch, makeId), undefined, false, true);
+                }) : undefined}
+                onClose={() => { setFormatFilterObjectPane(undefined); scheduleFocusGrid(); }}
+              />
+            </>;
+          })()}
           {formatInkPane && selectedInkStrokes.length > 0 && !formatShapePane && !formatPicturePane && !formatChartPaneOpen && !pivotOpen && <>
             <div className="python-divider pivot-divider" role="separator" aria-label="Resize Format Ink pane"
               aria-orientation="vertical" aria-valuemin={260} aria-valuemax={520} aria-valuenow={formatChartPaneWidth}
@@ -10229,9 +10662,13 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
               drawings={sheetDrawings}
               inkStrokes={sheetInkStrokes}
               charts={sheetCharts.map(item => item.chart)}
+              slicers={sheetSlicers}
+              timelines={sheetTimelines}
               selectedDrawingIds={selectedDrawingIds}
               selectedInkIds={selectedInkIds}
               selectedChartIds={selectedChartIds}
+              selectedSlicerIds={selectedSlicerIds}
+              selectedTimelineIds={selectedTimelineIds}
               onSelectDrawing={handleSelectDrawing}
               onSelectInk={(id, additive) => {
                 if (additive) {
@@ -10246,9 +10683,19 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
                 }
               }}
               onSelectChart={handleSelectChart}
+              onSelectSlicer={handleSelectSlicer}
+              onSelectTimeline={handleSelectTimeline}
               onRenameDrawing={(id, name) => handleUpdateDrawingMeta(id, { name })}
               onRenameInk={(id, name) => handleUpdateInkStrokes([{ id, patch: { name } }], 'Rename Ink')}
               onRenameChart={(id, name) => handleUpdateChart(id, { name })}
+              onRenameSlicer={(id, name) => {
+                const basis = session.capture();
+                applyStructure(basis, updateSlicer(basis, id, { name }, makeId), undefined, false, true);
+              }}
+              onRenameTimeline={(id, name) => {
+                const basis = session.capture();
+                applyStructure(basis, updateTimeline(basis, id, { name }, makeId), undefined, false, true);
+              }}
               onToggleDrawingHidden={(id, hidden) => handleUpdateDrawingMeta(id, { hidden })}
               onToggleInkHidden={(id, hidden) => {
                 handleUpdateInkStrokes([{ id, patch: { hidden: hidden || null } }], hidden ? 'Hide Ink' : 'Show Ink');
@@ -10259,6 +10706,14 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
               onReorderDrawing={handleReorderDrawing}
               onReorderInk={(id, action) => handleReorderInk([id], action)}
               onReorderChart={handleReorderChart}
+              onReorderSlicer={(id, action) => {
+                const basis = session.capture();
+                applyStructure(basis, reorderSlicer(basis, id, action), undefined, true, true);
+              }}
+              onReorderTimeline={(id, action) => {
+                const basis = session.capture();
+                applyStructure(basis, reorderTimeline(basis, id, action), undefined, true, true);
+              }}
               onClose={() => { setSelectionPaneOpen(false); scheduleFocusGrid(); }}
             />
           </>}
@@ -11855,6 +12310,81 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             scheduleFocusGrid();
           }}
           onCancel={() => { setSlicerStyleModal(undefined); scheduleFocusGrid(); }}
+        />
+      )}
+      {insertTimelinesOpen && activePivot && (
+        <InsertTimelinesDialog
+          fields={detectPivotDateFields(snapshot.document, activePivot)}
+          onInsert={selectedFields => {
+            const basis = session.capture();
+            const res = insertTimelines(basis, activePivot.id, selectedFields, makeId);
+            applyStructure(basis, res.command);
+            if (res.timelineIds[0]) handleSelectTimeline(res.timelineIds[0]);
+            setInsertTimelinesOpen(false);
+            scheduleFocusGrid();
+          }}
+          onCancel={() => { setInsertTimelinesOpen(false); scheduleFocusGrid(); }}
+        />
+      )}
+      {reportConnectionsTimelineId && (() => {
+        const targetTimeline = snapshot.document.timelines?.find(t => t.id === reportConnectionsTimelineId);
+        if (!targetTimeline) return null;
+        return (
+          <TimelineReportConnectionsDialog
+            timeline={targetTimeline}
+            document={snapshot.document}
+            onSave={pivotIds => {
+              const basis = session.capture();
+              applyStructure(basis, updateTimeline(basis, targetTimeline.id, { pivotIds }, makeId));
+              setReportConnectionsTimelineId(undefined);
+              scheduleFocusGrid();
+            }}
+            onCancel={() => { setReportConnectionsTimelineId(undefined); scheduleFocusGrid(); }}
+          />
+        );
+      })()}
+      {filterConnectionsPivotId && (() => {
+        const targetPivot = snapshot.document.pivots?.find(p => p.id === filterConnectionsPivotId);
+        if (!targetPivot) return null;
+        return (
+          <FilterConnectionsDialog
+            pivotId={targetPivot.id}
+            pivotName={targetPivot.name}
+            slicers={snapshot.document.slicers ?? []}
+            timelines={snapshot.document.timelines ?? []}
+            document={snapshot.document}
+            onSave={(slicerIds, timelineIds) => {
+              const basis = session.capture();
+              applyStructure(basis, setPivotFilterConnections(basis, targetPivot.id, slicerIds, timelineIds, makeId));
+              setFilterConnectionsPivotId(undefined);
+              scheduleFocusGrid();
+            }}
+            onCancel={() => { setFilterConnectionsPivotId(undefined); scheduleFocusGrid(); }}
+          />
+        );
+      })()}
+      {timelineStyleModal && (
+        <NewTimelineStyleDialog
+          theme={snapshot.document.theme}
+          existingCount={snapshot.document.customTimelineStyles?.length ?? 0}
+          mode={timelineStyleModal.mode}
+          initialStyle={timelineStyleModal.initialStyle}
+          onSubmit={(style, setAsDefault) => {
+            const basis = session.capture();
+            applyStructure(
+              basis,
+              saveCustomTimelineStyle(basis, style, {
+                ...(activeTimeline ? { applyToTimelineId: activeTimeline.id } : {}),
+                setAsDefault,
+              }),
+              undefined,
+              false,
+              true,
+            );
+            setTimelineStyleModal(undefined);
+            scheduleFocusGrid();
+          }}
+          onCancel={() => { setTimelineStyleModal(undefined); scheduleFocusGrid(); }}
         />
       )}
       {calculatedFieldDialogOpen && activePivot && (

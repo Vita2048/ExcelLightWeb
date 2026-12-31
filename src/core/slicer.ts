@@ -198,8 +198,11 @@ export interface SlicerDocument {
   readonly selectedItems?: readonly string[];
   readonly showHeader?: boolean;
   readonly sortOrder?: 'asc' | 'desc';
+  readonly useCustomLists?: boolean;
   readonly buttonHeight?: number;
   readonly zIndex?: number;
+  readonly groupId?: DocumentId;
+  readonly altText?: string;
 }
 
 export function nextSlicerName(document: WorkbookDocument, baseName: string): string {

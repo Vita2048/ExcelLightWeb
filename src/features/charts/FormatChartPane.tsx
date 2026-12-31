@@ -238,7 +238,6 @@ export function FormatChartPane({
     selectedElement.kind === 'trendline';
 
   const [tab, setTab] = useState<PaneTab>(initialTab ?? 'fillLine');
-  const [nameDraft, setNameDraft] = useState(chart.name);
   const [altDraft, setAltDraft] = useState(chart.altText ?? '');
   const altDescRef = useRef<HTMLTextAreaElement>(null);
 
@@ -259,9 +258,8 @@ export function FormatChartPane({
   }, [initialSection, requestSeq, chart.id]);
 
   useEffect(() => {
-    setNameDraft(chart.name);
     setAltDraft(chart.altText ?? '');
-  }, [chart.id, chart.name, chart.altText]);
+  }, [chart.id, chart.altText]);
 
   useEffect(() => {
     if (tab === 'fillLine' && !supportsFillLine) {
@@ -272,15 +270,6 @@ export function FormatChartPane({
       setTab('fillLine');
     }
   }, [tab, supportsFillLine, supportsSizeProps, supportsOptions]);
-
-  function commitAltName() {
-    const trimmed = nameDraft.trim();
-    if (trimmed && trimmed !== chart.name) {
-      onUpdateChart({ name: trimmed });
-    } else {
-      setNameDraft(chart.name);
-    }
-  }
 
   function commitAltDesc() {
     const trimmed = altDraft.trim();
@@ -656,17 +645,6 @@ export function FormatChartPane({
             >
               <summary>Alt Text</summary>
               <div className="format-chart-group">
-                <label className="format-chart-field-row">
-                  <span>Name</span>
-                  <input
-                    type="text"
-                    aria-label="Chart Name"
-                    value={nameDraft}
-                    onChange={e => setNameDraft(e.currentTarget.value)}
-                    onBlur={commitAltName}
-                    onKeyDown={e => { if (e.key === 'Enter') commitAltName(); }}
-                  />
-                </label>
                 <label className="format-picture-textarea-wrap">
                   <span>Description</span>
                   <textarea

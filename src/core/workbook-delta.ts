@@ -37,6 +37,7 @@ export function sameAuthoredWorkbook(left: WorkbookDocument, right: WorkbookDocu
   if (left.id !== right.id || left.formatVersion !== right.formatVersion || left.dateSystem !== right.dateSystem ||
       !equalDto(left.names, right.names) || !equalDto(left.pivots ?? [], right.pivots ?? []) ||
       !equalDto(left.slicers ?? [], right.slicers ?? []) ||
+      !equalDto(left.timelines ?? [], right.timelines ?? []) ||
       !equalDto(left.charts ?? [], right.charts ?? []) ||
       !equalDto(left.media ?? [], right.media ?? []) ||
       !equalDto(left.drawings ?? [], right.drawings ?? []) ||
@@ -45,8 +46,10 @@ export function sameAuthoredWorkbook(left: WorkbookDocument, right: WorkbookDocu
       !equalDto(left.customTableStyles ?? [], right.customTableStyles ?? []) ||
       !equalDto(left.customCellStyles ?? [], right.customCellStyles ?? []) ||
       !equalDto(left.customSlicerStyles ?? [], right.customSlicerStyles ?? []) ||
+      !equalDto(left.customTimelineStyles ?? [], right.customTimelineStyles ?? []) ||
       left.defaultTableStyle !== right.defaultTableStyle ||
       left.defaultSlicerStyle !== right.defaultSlicerStyle ||
+      left.defaultTimelineStyle !== right.defaultTimelineStyle ||
       !equalDto(left.defaultShapeStyle, right.defaultShapeStyle) ||
       left.defaultFontFamily !== right.defaultFontFamily ||
       left.defaultFontSize !== right.defaultFontSize ||
@@ -110,14 +113,14 @@ export interface SheetPatch {
   readonly afterOther?: unknown;
 }
 type WorkbookMetaKey =
-  | 'names' | 'pivots' | 'slicers' | 'charts' | 'media' | 'drawings'
-  | 'protection' | 'theme' | 'customTableStyles' | 'customCellStyles' | 'customSlicerStyles'
-  | 'defaultTableStyle' | 'defaultSlicerStyle' | 'defaultShapeStyle' | 'defaultFontFamily' | 'defaultFontSize';
+  | 'names' | 'pivots' | 'slicers' | 'timelines' | 'charts' | 'media' | 'drawings'
+  | 'protection' | 'theme' | 'customTableStyles' | 'customCellStyles' | 'customSlicerStyles' | 'customTimelineStyles'
+  | 'defaultTableStyle' | 'defaultSlicerStyle' | 'defaultTimelineStyle' | 'defaultShapeStyle' | 'defaultFontFamily' | 'defaultFontSize';
 
 const workbookMetaKeys: readonly WorkbookMetaKey[] = [
-  'names', 'pivots', 'slicers', 'charts', 'media', 'drawings',
-  'protection', 'theme', 'customTableStyles', 'customCellStyles', 'customSlicerStyles',
-  'defaultTableStyle', 'defaultSlicerStyle', 'defaultShapeStyle', 'defaultFontFamily', 'defaultFontSize',
+  'names', 'pivots', 'slicers', 'timelines', 'charts', 'media', 'drawings',
+  'protection', 'theme', 'customTableStyles', 'customCellStyles', 'customSlicerStyles', 'customTimelineStyles',
+  'defaultTableStyle', 'defaultSlicerStyle', 'defaultTimelineStyle', 'defaultShapeStyle', 'defaultFontFamily', 'defaultFontSize',
 ];
 
 export interface WorkbookMetaChange {
@@ -414,6 +417,7 @@ export function diffWorkbook(before: WorkbookDocument, after: WorkbookDocument):
   if (before.id !== after.id || before.dateSystem !== after.dateSystem || before.formatVersion !== after.formatVersion ||
       !equalDto(before.names, after.names) || !equalDto(before.pivots ?? [], after.pivots ?? []) ||
       !equalDto(before.slicers ?? [], after.slicers ?? []) ||
+      !equalDto(before.timelines ?? [], after.timelines ?? []) ||
       !equalDto(before.charts ?? [], after.charts ?? []) ||
       !equalDto(before.media ?? [], after.media ?? []) ||
       !equalDto(before.drawings ?? [], after.drawings ?? []) ||
@@ -422,8 +426,10 @@ export function diffWorkbook(before: WorkbookDocument, after: WorkbookDocument):
       !equalDto(before.customTableStyles ?? [], after.customTableStyles ?? []) ||
       !equalDto(before.customCellStyles ?? [], after.customCellStyles ?? []) ||
       !equalDto(before.customSlicerStyles ?? [], after.customSlicerStyles ?? []) ||
+      !equalDto(before.customTimelineStyles ?? [], after.customTimelineStyles ?? []) ||
       before.defaultTableStyle !== after.defaultTableStyle ||
       before.defaultSlicerStyle !== after.defaultSlicerStyle ||
+      before.defaultTimelineStyle !== after.defaultTimelineStyle ||
       !equalDto(before.defaultShapeStyle, after.defaultShapeStyle) ||
       before.defaultFontFamily !== after.defaultFontFamily ||
       before.defaultFontSize !== after.defaultFontSize ||
@@ -433,6 +439,7 @@ export function diffWorkbook(before: WorkbookDocument, after: WorkbookDocument):
     if (before.id === after.id && before.dateSystem === after.dateSystem && before.formatVersion === after.formatVersion &&
         equalDto(before.names, after.names) && equalDto(before.pivots ?? [], after.pivots ?? []) &&
         equalDto(before.slicers ?? [], after.slicers ?? []) &&
+        equalDto(before.timelines ?? [], after.timelines ?? []) &&
         equalDto(before.charts ?? [], after.charts ?? []) &&
         equalDto(before.media ?? [], after.media ?? []) &&
         equalDto(before.drawings ?? [], after.drawings ?? []) &&
@@ -441,8 +448,10 @@ export function diffWorkbook(before: WorkbookDocument, after: WorkbookDocument):
         equalDto(before.customTableStyles ?? [], after.customTableStyles ?? []) &&
         equalDto(before.customCellStyles ?? [], after.customCellStyles ?? []) &&
         equalDto(before.customSlicerStyles ?? [], after.customSlicerStyles ?? []) &&
+        equalDto(before.customTimelineStyles ?? [], after.customTimelineStyles ?? []) &&
         before.defaultTableStyle === after.defaultTableStyle &&
         before.defaultSlicerStyle === after.defaultSlicerStyle &&
+        before.defaultTimelineStyle === after.defaultTimelineStyle &&
         equalDto(before.defaultShapeStyle, after.defaultShapeStyle) &&
         before.defaultFontFamily === after.defaultFontFamily &&
         before.defaultFontSize === after.defaultFontSize &&

@@ -94,7 +94,6 @@ export function FormatShapePane({
   const [category, setCategory] = useState<FormatShapeCategory>(
     !isShape && initialCategory === 'fillLine' ? 'fillLine' : initialCategory,
   );
-  const [nameDraft, setNameDraft] = useState(drawing.name);
   const [altDraft, setAltDraft] = useState(drawing.altText ?? '');
   const [fillColorDraft, setFillColorDraft] = useState<string | undefined>(undefined);
   const [outlineColorDraft, setOutlineColorDraft] = useState<string | undefined>(undefined);
@@ -122,13 +121,12 @@ export function FormatShapePane({
   }, [initialSection, requestSeq, drawing.id]);
 
   useEffect(() => {
-    setNameDraft(drawing.name);
     setAltDraft(drawing.altText ?? '');
     setFillColorDraft(undefined);
     fillColorDraftRef.current = undefined;
     setOutlineColorDraft(undefined);
     outlineColorDraftRef.current = undefined;
-  }, [drawing.id, drawing.name, drawing.altText, isShape ? drawing.fill?.colorRgb : undefined, drawing.outline?.colorRgb]);
+  }, [drawing.id, drawing.altText, isShape ? drawing.fill?.colorRgb : undefined, drawing.outline?.colorRgb]);
 
   const fx = drawing.effects ?? {};
   const lockAspect = isShape && drawing.lockAspectRatio === true;
@@ -286,17 +284,6 @@ export function FormatShapePane({
       });
     } else {
       onUpdatePlacement({ height: clamped });
-    }
-  }
-
-  function commitAltName() {
-    const trimmed = nameDraft.trim();
-    if (!trimmed) {
-      setNameDraft(drawing.name);
-      return;
-    }
-    if (trimmed !== drawing.name) {
-      onUpdateMeta({ name: trimmed });
     }
   }
 
@@ -761,17 +748,6 @@ export function FormatShapePane({
             >
               <summary>Alt Text</summary>
               <div className="format-chart-group">
-                <label className="format-chart-field-row">
-                  <span>Name</span>
-                  <input
-                    type="text"
-                    aria-label="Shape Name"
-                    value={nameDraft}
-                    onChange={e => setNameDraft(e.currentTarget.value)}
-                    onBlur={commitAltName}
-                    onKeyDown={e => { if (e.key === 'Enter') commitAltName(); }}
-                  />
-                </label>
                 <label className="format-picture-textarea-wrap">
                   <span>Description</span>
                   <textarea

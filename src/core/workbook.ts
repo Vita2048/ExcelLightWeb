@@ -250,6 +250,7 @@ import type { SheetPageSetup, SheetViewMode } from './page-setup';
 import type { PivotTableDocument } from './pivot';
 import type { CustomPivotStyle, PivotStyleId } from './pivot-style';
 import type { CustomSlicerStyle, SlicerDocument, SlicerStyleId } from './slicer';
+import type { CustomTimelineStyle, TimelineDocument, TimelineStyleId } from './timeline';
 import type { ProtectedRange, SheetProtection, WorkbookProtection } from './protection';
 import type { CellTextRun } from './rich-text';
 import type { SparklineGroup } from './sparkline';
@@ -307,6 +308,7 @@ export interface WorkbookDocument {
   readonly names: readonly WorkbookName[];
   readonly pivots?: readonly PivotTableDocument[];
   readonly slicers?: readonly SlicerDocument[];
+  readonly timelines?: readonly TimelineDocument[];
   readonly charts?: readonly ChartDocument[];
   readonly media?: readonly MediaAsset[];
   readonly drawings?: readonly DrawingObject[];
@@ -316,9 +318,11 @@ export interface WorkbookDocument {
   readonly customPivotStyles?: readonly CustomPivotStyle[];
   readonly customCellStyles?: readonly CustomCellStyle[];
   readonly customSlicerStyles?: readonly CustomSlicerStyle[];
+  readonly customTimelineStyles?: readonly CustomTimelineStyle[];
   readonly defaultTableStyle?: TableStyleId;
   readonly defaultPivotStyle?: PivotStyleId;
   readonly defaultSlicerStyle?: SlicerStyleId;
+  readonly defaultTimelineStyle?: TimelineStyleId;
   readonly defaultShapeStyle?: DefaultShapeStyle;
   readonly defaultFontFamily?: string;
   readonly defaultFontSize?: number;

@@ -388,7 +388,8 @@ export function resolveGoToSpecial(
       const hasCharts = (document.charts ?? []).some(c => c.placement.sheetId === sheetId);
       const hasInk = (sheet.inkStrokes ?? []).length > 0;
       const hasSlicers = (document.slicers ?? []).some(s => s.sheetId === sheetId);
-      return (hasDrawings || hasCharts || hasInk || hasSlicers) ? { kind: 'objects' } : { kind: 'none' };
+      const hasTimelines = (document.timelines ?? []).some(t => t.sheetId === sheetId);
+      return (hasDrawings || hasCharts || hasInk || hasSlicers || hasTimelines) ? { kind: 'objects' } : { kind: 'none' };
     }
 
     case 'rowDifferences': {

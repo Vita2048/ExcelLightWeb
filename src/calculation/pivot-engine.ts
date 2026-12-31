@@ -1,5 +1,6 @@
 import { formatCellValue, formatNumber } from '../core/formats/cell-format';
 import { resolvePivotStylePalette } from '../core/pivot-style';
+import { dateMatchesTimelineRange, isDateNumberFormat, parsePivotDateValue } from '../core/timeline';
 import {
   defaultPivotValueLabel,
   type PivotAggregation,
@@ -162,11 +163,14 @@ function readCellScalar(cell: CellDocument | undefined): PivotScalar {
   }
 }
 
-export function formatPivotItemLabel(value: PivotScalar): string {
+export function formatPivotItemLabel(value: PivotScalar, numberFormat?: string): string {
   if (value === null) return '(blank)';
   if (typeof value === 'object') return value.value;
   if (typeof value === 'boolean') return value ? 'TRUE' : 'FALSE';
   if (typeof value === 'string') return value === '' ? '(blank)' : value;
+  if (numberFormat && isDateNumberFormat(numberFormat)) {
+    return formatNumber(value, numberFormat).text;
+  }
   return String(value);
 }
 
@@ -178,19 +182,12 @@ const calendarCustomLists: readonly (readonly string[])[] = [
   ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'],
 ];
 
-function compareScalars(
-  left: PivotScalar,
-  right: PivotScalar,
+export function comparePivotLabels(
+  leftLabel: string,
+  rightLabel: string,
   useCustomLists = true,
   customSortLists?: readonly (readonly string[])[],
 ): number {
-  if (left === null && right === null) return 0;
-  if (left === null) return 1;
-  if (right === null) return -1;
-  if (typeof left === 'number' && typeof right === 'number') return left - right;
-  if (typeof left === 'boolean' && typeof right === 'boolean') return Number(left) - Number(right);
-  const leftLabel = formatPivotItemLabel(left);
-  const rightLabel = formatPivotItemLabel(right);
   if (useCustomLists) {
     const leftLower = leftLabel.toLowerCase();
     const rightLower = rightLabel.toLowerCase();
@@ -204,6 +201,25 @@ function compareScalars(
     }
   }
   return leftLabel.localeCompare(rightLabel, undefined, { numeric: true, sensitivity: 'base' });
+}
+
+function compareScalars(
+  left: PivotScalar,
+  right: PivotScalar,
+  useCustomLists = true,
+  customSortLists?: readonly (readonly string[])[],
+): number {
+  if (left === null && right === null) return 0;
+  if (left === null) return 1;
+  if (right === null) return -1;
+  if (typeof left === 'number' && typeof right === 'number') return left - right;
+  if (typeof left === 'boolean' && typeof right === 'boolean') return Number(left) - Number(right);
+  return comparePivotLabels(
+    formatPivotItemLabel(left),
+    formatPivotItemLabel(right),
+    useCustomLists,
+    customSortLists,
+  );
 }
 
 export function resolvePivotSourceExtent(document: WorkbookDocument, source: PivotSource): PivotSourceArea | undefined {
@@ -1334,6 +1350,9 @@ function evaluatePivotInternal(
   const connectedSlicers = (document.slicers ?? []).filter(
     s => s.pivotIds.includes(pivot.id) && s.selectedItems && s.selectedItems.length > 0,
   );
+  const connectedTimelines = (document.timelines ?? []).filter(
+    t => t.pivotIds.includes(pivot.id) && (t.startDate || t.endDate),
+  );
   const filteredRecords = allRecords.filter(record =>
     pivot.filters.every(filter => {
       if (!filter.hiddenItems?.length) return true;
@@ -1341,8 +1360,25 @@ function evaluatePivotInternal(
       return !filter.hiddenItems.some(h => h.toLowerCase() === target);
     }) &&
     connectedSlicers.every(slicer => {
-      const target = formatPivotItemLabel(record[slicer.fieldName] ?? null).toLowerCase();
-      return slicer.selectedItems!.some(item => item.toLowerCase() === target);
+      const fmt = fieldFormats[slicer.fieldName];
+      const raw = record[slicer.fieldName] ?? null;
+      const target = formatPivotItemLabel(raw, fmt).toLowerCase();
+      const rawStr = formatPivotItemLabel(raw).toLowerCase();
+      const isoDate = parsePivotDateValue(raw, fmt);
+      return slicer.selectedItems!.some(item => {
+        const lower = item.toLowerCase();
+        if (lower === target || lower === rawStr) return true;
+        if (isoDate) {
+          const itemIso = parsePivotDateValue(item);
+          if (itemIso && itemIso === isoDate) return true;
+        }
+        return false;
+      });
+    }) &&
+    connectedTimelines.every(timeline => {
+      const parsed = parsePivotDateValue(record[timeline.fieldName] ?? null, fieldFormats[timeline.fieldName]);
+      if (!parsed) return false;
+      return dateMatchesTimelineRange(parsed, timeline.startDate, timeline.endDate);
     }),
   );
 
@@ -1692,6 +1728,7 @@ function evaluatePivotInternal(
     const base = line.path.map(n => `${n.fieldName}=${n.item.label.toLowerCase()}`).join('|');
     return line.kind === 'subtotal' ? `${base}|#SUB` : base;
   };
+  const colHeaderToggleStyle: CellStyle = showButtons ? { ...headerStyle, alignment: 'left', indent: 1 } : headerStyle;
   const seenColParents = new Set<string>();
   for (let c = 0; c < colLines.length; c++) {
     const colLine = colLines[c]!;
@@ -1702,6 +1739,15 @@ function evaluatePivotInternal(
         ? `Total ${gtVf.customName ?? defaultPivotValueLabel(gtVf.fieldName, gtVf.aggregation)}`
         : 'Grand Total';
       const gtRow = hasColValuesBand ? colLabelStartRow : rowHeaderRowOffset;
+      for (let r = colLabelStartRow; r < gtRow; r++) {
+        cells.push({
+          rowOffset: r,
+          colOffset: colIndex,
+          content: { kind: 'blank' },
+          style: headerStyle, role: 'grandTotal',
+          ...(gtVf && { fieldName: gtVf.fieldName, valueFieldId: gtVf.id }),
+        });
+      }
       cells.push({
         rowOffset: gtRow,
         colOffset: colIndex,
@@ -1736,12 +1782,14 @@ function evaluatePivotInternal(
             const parentRow = Math.min(rowHeaderRowOffset, colLabelStartRow + lvl);
             const firstSeen = !seenColParents.has(anc.key);
             if (firstSeen) seenColParents.add(anc.key);
+            const attachColCollapse = firstSeen && anc.children.length > 0 && pivot.columns.length > lvl + 1;
             cells.push({
               rowOffset: parentRow,
               colOffset: colIndex,
               content: firstSeen ? { kind: 'text', value: anc.item.displayLabel } : { kind: 'blank' },
-              style: headerStyle,
+              style: attachColCollapse ? colHeaderToggleStyle : headerStyle,
               role: 'colLabel',
+              ...(attachColCollapse && { collapsibleKey: anc.key, collapsed: false }),
               fieldName: anc.fieldName,
               formatKey: `colLabel:parent:${lvl}:${anc.key}:${colLine.valueIndex}`,
             });
@@ -1753,12 +1801,14 @@ function evaluatePivotInternal(
           : (colLine.node?.key ?? `col:${c}`);
         const firstSeenNode = !seenColParents.has(nodeDedupKey);
         if (firstSeenNode) seenColParents.add(nodeDedupKey);
+        const attachNodeCollapse = firstSeenNode && colLine.collapsibleKey !== undefined;
         cells.push({
           rowOffset: nodeRow,
           colOffset: colIndex,
           content: firstSeenNode ? { kind: 'text', value: topLabel } : { kind: 'blank' },
-          style: headerStyle,
+          style: attachNodeCollapse ? colHeaderToggleStyle : headerStyle,
           role: 'colLabel',
+          ...(attachNodeCollapse && { collapsibleKey: colLine.collapsibleKey, collapsed: colLine.collapsed }),
           ...(cfName && { fieldName: cfName }),
           formatKey: `colLabel:${colLine.kind}:${nodeLevel}:${axisPathKey(colLine)}:${colLine.valueIndex}`,
         });
@@ -1803,24 +1853,28 @@ function evaluatePivotInternal(
             const ancKey = `val:${colLine.valueIndex}:${anc.key}`;
             const firstSeen = !seenColParents.has(ancKey);
             if (firstSeen) seenColParents.add(ancKey);
+            const attachColCollapse = firstSeen && anc.children.length > 0 && pivot.columns.length > lvl + 1;
             cells.push({
               rowOffset: parentRow,
               colOffset: colIndex,
               content: firstSeen ? { kind: 'text', value: anc.item.displayLabel } : { kind: 'blank' },
-              style: headerStyle,
+              style: attachColCollapse ? colHeaderToggleStyle : headerStyle,
               role: 'colLabel',
+              ...(attachColCollapse && { collapsibleKey: anc.key, collapsed: false }),
               fieldName: anc.fieldName,
               formatKey: `colLabel:parent:${lvl}:${anc.key}:${colLine.valueIndex}`,
             });
           }
         }
         const nodeRow = Math.min(rowHeaderRowOffset, colLabelStartRow + 1 + nodeLevel);
+        const attachNodeCollapse = colLine.collapsibleKey !== undefined;
         cells.push({
           rowOffset: nodeRow,
           colOffset: colIndex,
           content: { kind: 'text', value: topLabel },
-          style: headerStyle,
+          style: attachNodeCollapse ? colHeaderToggleStyle : headerStyle,
           role: 'colLabel',
+          ...(attachNodeCollapse && { collapsibleKey: colLine.collapsibleKey, collapsed: colLine.collapsed }),
           ...(cfName && { fieldName: cfName }),
           formatKey: `colLabel:${colLine.kind}:${nodeLevel}:${axisPathKey(colLine)}:${colLine.valueIndex}`,
         });
@@ -1842,12 +1896,14 @@ function evaluatePivotInternal(
           const parentRow = Math.min(rowHeaderRowOffset, colLabelStartRow + lvl);
           const firstSeen = !seenColParents.has(anc.key);
           if (firstSeen) seenColParents.add(anc.key);
+          const attachColCollapse = firstSeen && anc.children.length > 0 && pivot.columns.length > lvl + 1;
           cells.push({
             rowOffset: parentRow,
             colOffset: colIndex,
             content: firstSeen ? { kind: 'text', value: anc.item.displayLabel } : { kind: 'blank' },
-            style: headerStyle,
+            style: attachColCollapse ? colHeaderToggleStyle : headerStyle,
             role: 'colLabel',
+            ...(attachColCollapse && { collapsibleKey: anc.key, collapsed: false }),
             fieldName: anc.fieldName,
             formatKey: `colLabel:parent:${lvl}:${anc.key}:${colLine.valueIndex}`,
           });
@@ -1858,16 +1914,28 @@ function evaluatePivotInternal(
       const cfName = colLine.node?.fieldName ?? pivot.columns[colLine.level ?? 0]?.fieldName;
       const colVf = !valuesInRows && hasMultipleValues ? pivot.values[colLine.valueIndex] : undefined;
       const colVfLabel = colVf ? (colVf.customName ?? defaultPivotValueLabel(colVf.fieldName, colVf.aggregation)) : undefined;
+      const attachNodeCollapse = colLine.collapsibleKey !== undefined;
       cells.push({
         rowOffset: rowPos, colOffset: colIndex,
         content: { kind: 'text', value: colVf && colVfLabel
           ? (valuesOuter ? `${colVfLabel} - ${topLabel}` : `${topLabel} - ${colVfLabel}`)
           : topLabel },
-        style: headerStyle, role: 'colLabel',
+        style: attachNodeCollapse ? colHeaderToggleStyle : headerStyle, role: 'colLabel',
+        ...(attachNodeCollapse && { collapsibleKey: colLine.collapsibleKey, collapsed: colLine.collapsed }),
         ...(cfName && { fieldName: cfName }),
         ...(colVf && { valueFieldId: colVf.id }),
         formatKey: `colLabel:${colLine.kind}:${colLine.level ?? 0}:${axisPathKey(colLine)}:${colLine.valueIndex}`,
       });
+      for (let r = rowPos + 1; r <= rowHeaderRowOffset; r++) {
+        cells.push({
+          rowOffset: r,
+          colOffset: colIndex,
+          content: { kind: 'blank' },
+          style: headerStyle,
+          role: 'colLabel',
+          ...(cfName && { fieldName: cfName }),
+        });
+      }
     } else if (hasMultipleValues && !valuesInRows) {
       const vf = pivot.values[colLine.valueIndex]!;
       cells.push({
@@ -2851,4 +2919,64 @@ export function queryPivotData(
   if (!cellVal || cellVal.kind === 'blank') return 0;
   if (cellVal.kind === 'error') return cellVal;
   return cellVal.value;
+}
+
+export function detectPivotDateFields(
+  document: WorkbookDocument,
+  pivot: PivotTableDocument,
+): readonly string[] {
+  const { fields, records, fieldFormats } = extractPivotRecords(document, pivot.source, pivot.fieldGroups);
+  if (records.length === 0) return [];
+  const dateFields: string[] = [];
+  for (const field of fields) {
+    const fmt = fieldFormats[field];
+    let hasDate = false;
+    let valid = true;
+    for (const record of records) {
+      const value = record[field];
+      if (value === null || value === undefined || value === '') continue;
+      const parsed = parsePivotDateValue(value, fmt);
+      if (!parsed) {
+        valid = false;
+        break;
+      }
+      hasDate = true;
+    }
+    if (hasDate && valid) {
+      dateFields.push(field);
+    }
+  }
+  return dateFields;
+}
+
+export interface TimelineDateBounds {
+  readonly minDate: string;
+  readonly maxDate: string;
+  readonly populatedDates: ReadonlySet<string>;
+}
+
+export function extractTimelineDateBounds(
+  document: WorkbookDocument,
+  pivotIds: readonly DocumentId[],
+  fieldName: string,
+): TimelineDateBounds | undefined {
+  const pivots = (document.pivots ?? []).filter(p => pivotIds.includes(p.id));
+  const populatedDates = new Set<string>();
+  let minDate: string | undefined;
+  let maxDate: string | undefined;
+
+  for (const pivot of pivots) {
+    const { records, fieldFormats } = extractPivotRecords(document, pivot.source, pivot.fieldGroups);
+    const fmt = fieldFormats[fieldName];
+    for (const record of records) {
+      const parsed = parsePivotDateValue(record[fieldName] ?? null, fmt);
+      if (!parsed) continue;
+      populatedDates.add(parsed);
+      if (minDate === undefined || parsed < minDate) minDate = parsed;
+      if (maxDate === undefined || parsed > maxDate) maxDate = parsed;
+    }
+  }
+
+  if (minDate === undefined || maxDate === undefined) return undefined;
+  return { minDate, maxDate, populatedDates };
 }

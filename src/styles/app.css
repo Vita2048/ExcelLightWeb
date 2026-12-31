@@ -181,7 +181,7 @@ button:disabled { cursor: default; opacity: .5; }
   .chart-title-text, .chart-axis-label, .chart-legend-label { fill: CanvasText; }
 }
 .worksheet-floating-layer { position: absolute; inset: 0; z-index: 2; overflow: hidden; pointer-events: none; isolation: isolate; }
-.worksheet-floating-layer[data-floating-dragging="true"] :is(.chart-frame.selected, .drawing-object.selected, .ink-stroke-group.selected, .ink-selection-box, .drawing-group-frame) {
+.worksheet-floating-layer[data-floating-dragging="true"] :is(.chart-frame.selected, .drawing-object.selected, .ink-stroke-group.selected, .ink-selection-box, .drawing-group-frame, .slicer-card.selected, .timeline-card.selected) {
   translate: var(--floating-drag-x, 0px) var(--floating-drag-y, 0px);
 }
 .worksheet-chart-layer { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
@@ -9586,5 +9586,264 @@ button.cell-style-tile {
   }
   .sheet-tabs button[data-tab-color][aria-current] {
     border-bottom-color: Highlight;
+  }
+}
+
+/* Native PivotTable Timelines (dark-only, forced-colors safe) */
+.timeline-card {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  border: 1.5px solid #5b9bd5;
+  border-radius: 3px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  overflow: visible;
+  user-select: none;
+  pointer-events: auto;
+  font-size: 12px;
+  color: var(--text);
+  padding: 6px 8px 6px;
+  gap: 3px;
+}
+
+.timeline-card.selected {
+  box-shadow: 0 0 0 1px #5b9bd5, 0 6px 18px rgba(0, 0, 0, 0.55);
+}
+
+.timeline-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 20px;
+  padding: 1px 4px;
+  border-radius: 2px;
+  cursor: move;
+}
+
+.timeline-caption {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.timeline-clear-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.timeline-clear-btn.is-active {
+  color: var(--text);
+}
+
+.timeline-clear-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: var(--border);
+}
+
+.timeline-clear-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.timeline-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 18px;
+  padding: 0 4px;
+  font-size: 11px;
+}
+
+.timeline-selection-label {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.timeline-level-select {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 4px;
+  cursor: pointer;
+}
+
+.timeline-level-select:hover,
+.timeline-level-select:focus-visible {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--border);
+  outline: none;
+}
+
+.timeline-level-select option {
+  background: var(--top-field);
+  color: var(--text);
+}
+
+.timeline-scroll-area {
+  flex: 1;
+  min-height: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0 2px;
+}
+
+.timeline-scroll-area.no-scrollbar {
+  scrollbar-width: none;
+}
+
+.timeline-scroll-area.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.timeline-empty {
+  padding: 12px 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.timeline-track {
+  display: flex;
+  flex-direction: column;
+  width: fit-content;
+}
+
+.timeline-group-row,
+.timeline-period-row,
+.timeline-blocks-row {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+}
+
+.timeline-group-label {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 3px;
+  border-left: 1px solid rgba(255, 255, 255, 0.14);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-sizing: border-box;
+  min-height: 15px;
+}
+
+.timeline-group-label:first-child {
+  border-left: none;
+}
+
+.timeline-period-label {
+  font-size: 10px;
+  text-align: center;
+  padding: 1px 0;
+  white-space: nowrap;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.timeline-blocks-row {
+  gap: 1px;
+  padding: 2px 0;
+  border-radius: 2px;
+}
+
+.timeline-block {
+  position: relative;
+  height: 22px;
+  box-sizing: border-box;
+  border: 1px solid transparent;
+  cursor: pointer;
+  flex: none;
+}
+
+.timeline-block.no-data {
+  opacity: 0.4;
+}
+
+.timeline-block.is-selected {
+  z-index: 2;
+}
+
+.timeline-block-handle {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  width: 6px;
+  cursor: ew-resize;
+  background: rgba(255, 255, 255, 0.65);
+  z-index: 3;
+}
+
+.timeline-block-handle.is-left {
+  left: -1px;
+  border-radius: 2px 0 0 2px;
+}
+
+.timeline-block-handle.is-right {
+  right: -1px;
+  border-radius: 0 2px 2px 0;
+}
+
+.timeline-show-grid {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 6px 14px;
+  align-items: center;
+  padding: 8px 6px 0;
+}
+
+.timeline-show-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.insert-timelines-empty {
+  margin: 0;
+  padding: 12px 4px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+@media (forced-colors: active) {
+  .timeline-card {
+    background: Canvas !important;
+    color: CanvasText !important;
+    border-color: CanvasText !important;
+  }
+  .timeline-card.selected {
+    border-color: Highlight !important;
+  }
+  .timeline-block {
+    background: ButtonFace !important;
+    border-color: ButtonText !important;
+  }
+  .timeline-block.is-selected {
+    background: Highlight !important;
+    border-color: HighlightText !important;
+  }
+  .timeline-block-handle {
+    background: HighlightText !important;
   }
 }

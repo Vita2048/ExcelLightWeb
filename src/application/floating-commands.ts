@@ -16,6 +16,8 @@ import {
   type InkPoint,
   type InkStroke,
 } from '../core/ink';
+import { nextSlicerName, type SlicerAnchor, type SlicerDocument } from '../core/slicer';
+import { nextTimelineName, type TimelineAnchor, type TimelineDocument } from '../core/timeline';
 import type { DocumentId, IdFactory, WorkbookDocument } from '../core/workbook';
 import { requireDocument } from '../core/workbook-validation';
 import {
@@ -29,7 +31,7 @@ import {
 import type { WorkbookSnapshot } from './workbook-protocol';
 import type { StructureCommand } from './workbook-session';
 
-export type FloatingObjectKind = 'drawing' | 'chart' | 'ink';
+export type FloatingObjectKind = 'drawing' | 'chart' | 'ink' | 'slicer' | 'timeline';
 
 export interface FloatingObjectRef {
   readonly kind: FloatingObjectKind;
@@ -41,7 +43,7 @@ export interface FloatingCapabilities {
 }
 
 export function capabilitiesForKind(kind: FloatingObjectKind): FloatingCapabilities {
-  return { rotate: kind !== 'chart' };
+  return { rotate: kind !== 'chart' && kind !== 'slicer' && kind !== 'timeline' };
 }
 
 /**
@@ -83,10 +85,14 @@ export function expandFloatingGroupRefs(
   readonly drawingIds: Set<DocumentId>;
   readonly chartIds: Set<DocumentId>;
   readonly inkIds: Set<DocumentId>;
+  readonly slicerIds: Set<DocumentId>;
+  readonly timelineIds: Set<DocumentId>;
 } {
   const drawingIds = new Set<DocumentId>();
   const chartIds = new Set<DocumentId>();
   const inkIds = new Set<DocumentId>();
+  const slicerIds = new Set<DocumentId>();
+  const timelineIds = new Set<DocumentId>();
   const touchedGroups = new Set<DocumentId>();
 
   const existingDrawings = (document.drawings ?? []).filter(
@@ -95,6 +101,8 @@ export function expandFloatingGroupRefs(
   const existingCharts = (document.charts ?? []).filter(c => c.placement.sheetId === sheetId);
   const sheet = document.sheets.find(s => s.id === sheetId);
   const existingInk = (sheet?.inkStrokes ?? []).filter(s => !s.hidden);
+  const existingSlicers = (document.slicers ?? []).filter(s => s.sheetId === sheetId);
+  const existingTimelines = (document.timelines ?? []).filter(t => t.sheetId === sheetId);
 
   for (const ref of refs) {
     if (ref.kind === 'drawing') {
@@ -108,6 +116,18 @@ export function expandFloatingGroupRefs(
       if (c) {
         chartIds.add(c.id);
         if (c.groupId) touchedGroups.add(c.groupId);
+      }
+    } else if (ref.kind === 'slicer') {
+      const sl = existingSlicers.find(item => item.id === ref.id);
+      if (sl) {
+        slicerIds.add(sl.id);
+        if (sl.groupId) touchedGroups.add(sl.groupId);
+      }
+    } else if (ref.kind === 'timeline') {
+      const tl = existingTimelines.find(item => item.id === ref.id);
+      if (tl) {
+        timelineIds.add(tl.id);
+        if (tl.groupId) touchedGroups.add(tl.groupId);
       }
     } else {
       const s = existingInk.find(item => item.id === ref.id);
@@ -128,9 +148,15 @@ export function expandFloatingGroupRefs(
     for (const s of existingInk) {
       if (s.groupId && touchedGroups.has(s.groupId)) inkIds.add(s.id);
     }
+    for (const sl of existingSlicers) {
+      if (sl.groupId && touchedGroups.has(sl.groupId)) slicerIds.add(sl.id);
+    }
+    for (const tl of existingTimelines) {
+      if (tl.groupId && touchedGroups.has(tl.groupId)) timelineIds.add(tl.id);
+    }
   }
 
-  return { drawingIds, chartIds, inkIds };
+  return { drawingIds, chartIds, inkIds, slicerIds, timelineIds };
 }
 
 export function groupFloatingObjects(
@@ -139,8 +165,8 @@ export function groupFloatingObjects(
   refs: readonly FloatingObjectRef[],
   makeId: IdFactory,
 ): StructureCommand {
-  const { drawingIds, chartIds, inkIds } = expandFloatingGroupRefs(basis.document, sheetId, refs);
-  const totalCount = drawingIds.size + chartIds.size + inkIds.size;
+  const { drawingIds, chartIds, inkIds, slicerIds, timelineIds } = expandFloatingGroupRefs(basis.document, sheetId, refs);
+  const totalCount = drawingIds.size + chartIds.size + inkIds.size + slicerIds.size + timelineIds.size;
   requireDocument(totalCount >= 2, 'Select at least two floating objects to group.');
   requireDocument(basis.document.sheets.some(s => s.id === sheetId), 'Target worksheet no longer exists.');
 
@@ -151,6 +177,16 @@ export function groupFloatingObjects(
   const nextCharts = (basis.document.charts ?? []).map(item =>
     item.placement.sheetId === sheetId && chartIds.has(item.id) ? { ...item, groupId } : item,
   );
+  const nextSlicers = slicerIds.size > 0
+    ? (basis.document.slicers ?? []).map(item =>
+        item.sheetId === sheetId && slicerIds.has(item.id) ? { ...item, groupId } : item,
+      )
+    : basis.document.slicers;
+  const nextTimelines = timelineIds.size > 0
+    ? (basis.document.timelines ?? []).map(item =>
+        item.sheetId === sheetId && timelineIds.has(item.id) ? { ...item, groupId } : item,
+      )
+    : basis.document.timelines;
   const nextSheets = basis.document.sheets.map(s => {
     if (s.id !== sheetId || inkIds.size === 0 || !s.inkStrokes?.length) return s;
     return {
@@ -163,7 +199,9 @@ export function groupFloatingObjects(
   const isTarget = (entry: FloatingRef) =>
     (entry.kind === 'drawing' && drawingIds.has(entry.id)) ||
     (entry.kind === 'chart' && chartIds.has(entry.id)) ||
-    (entry.kind === 'ink' && inkIds.has(entry.id));
+    (entry.kind === 'ink' && inkIds.has(entry.id)) ||
+    (entry.kind === 'slicer' && slicerIds.has(entry.id)) ||
+    (entry.kind === 'timeline' && timelineIds.has(entry.id));
 
   const unitEntries = combined.filter(isTarget);
   let lastTargetIdx = -1;
@@ -179,8 +217,13 @@ export function groupFloatingObjects(
     : rest.length;
   const ordered = [...rest.slice(0, insertAt), ...unitEntries, ...rest.slice(insertAt)];
 
+  const baseDoc: WorkbookDocument = {
+    ...(inkIds.size > 0 ? { ...basis.document, sheets: nextSheets } : basis.document),
+    ...(nextSlicers !== undefined ? { slicers: nextSlicers } : {}),
+    ...(nextTimelines !== undefined ? { timelines: nextTimelines } : {}),
+  };
   const docWithGroups = replaceWorkbookVisuals(
-    inkIds.size > 0 ? { ...basis.document, sheets: nextSheets } : basis.document,
+    baseDoc,
     nextDrawings,
     basis.document.media,
     nextCharts,
@@ -215,6 +258,18 @@ export function ungroupFloatingObjects(
     const { groupId: _removed, ...rest } = item;
     return rest;
   });
+  const nextSlicers = basis.document.slicers?.map(item => {
+    if (item.sheetId !== sheetId || !item.groupId || !targetGroups.has(item.groupId)) return item;
+    changed = true;
+    const { groupId: _removed, ...rest } = item;
+    return rest;
+  });
+  const nextTimelines = basis.document.timelines?.map(item => {
+    if (item.sheetId !== sheetId || !item.groupId || !targetGroups.has(item.groupId)) return item;
+    changed = true;
+    const { groupId: _removed, ...rest } = item;
+    return rest;
+  });
   const nextSheets = basis.document.sheets.map(s => {
     if (s.id !== sheetId || !s.inkStrokes?.length) return s;
     let sheetChanged = false;
@@ -233,7 +288,12 @@ export function ungroupFloatingObjects(
     kind: 'structure',
     label: 'Ungroup Objects',
     document: replaceWorkbookVisuals(
-      { ...basis.document, sheets: nextSheets },
+      {
+        ...basis.document,
+        sheets: nextSheets,
+        ...(nextSlicers ? { slicers: nextSlicers } : {}),
+        ...(nextTimelines ? { timelines: nextTimelines } : {}),
+      },
       nextDrawings,
       basis.document.media,
       nextCharts,
@@ -247,20 +307,22 @@ export function reorderFloatingObjects(
   refs: readonly FloatingObjectRef[],
   action: DrawingReorderAction,
 ): StructureCommand {
-  const { drawingIds, chartIds, inkIds } = expandFloatingGroupRefs(basis.document, sheetId, refs);
-  const totalCount = drawingIds.size + chartIds.size + inkIds.size;
+  const { drawingIds, chartIds, inkIds, slicerIds, timelineIds } = expandFloatingGroupRefs(basis.document, sheetId, refs);
+  const totalCount = drawingIds.size + chartIds.size + inkIds.size + slicerIds.size + timelineIds.size;
   requireDocument(totalCount > 0, 'Select at least one floating object.');
 
   const keySet = new Set<string>([
     ...[...drawingIds].map(id => refKey('drawing', id)),
     ...[...chartIds].map(id => refKey('chart', id)),
     ...[...inkIds].map(id => refKey('ink', id)),
+    ...[...slicerIds].map(id => refKey('slicer', id)),
+    ...[...timelineIds].map(id => refKey('timeline', id)),
   ]);
 
   const nextDoc = reorderSheetFloating(
     basis.document,
     sheetId,
-    entry => entry.kind !== 'slicer' && keySet.has(refKey(entry.kind, entry.id)),
+    entry => keySet.has(refKey(entry.kind, entry.id)),
     action,
   );
   const label =
@@ -282,13 +344,20 @@ export function updateFloatingPlacements(
     readonly drawings?: readonly { readonly id: DocumentId; readonly patch: Partial<DrawingPlacement> }[];
     readonly charts?: readonly { readonly id: DocumentId; readonly patch: Partial<ChartPlacement> }[];
     readonly ink?: readonly { readonly id: DocumentId; readonly points: readonly InkPoint[] }[];
+    readonly slicers?: readonly { readonly id: DocumentId; readonly patch: Partial<SlicerAnchor> }[];
+    readonly timelines?: readonly { readonly id: DocumentId; readonly patch: Partial<TimelineAnchor> }[];
   },
   label = 'Move/Resize Objects',
 ): StructureCommand {
   const drawingMap = new Map((updates.drawings ?? []).map(u => [u.id, u.patch]));
   const chartMap = new Map((updates.charts ?? []).map(u => [u.id, u.patch]));
   const inkMap = new Map((updates.ink ?? []).map(u => [u.id, u.points]));
-  requireDocument(drawingMap.size + chartMap.size + inkMap.size > 0, 'No object placement updates supplied.');
+  const slicerMap = new Map((updates.slicers ?? []).map(u => [u.id, u.patch]));
+  const timelineMap = new Map((updates.timelines ?? []).map(u => [u.id, u.patch]));
+  requireDocument(
+    drawingMap.size + chartMap.size + inkMap.size + slicerMap.size + timelineMap.size > 0,
+    'No object placement updates supplied.',
+  );
 
   const nextDrawings = (basis.document.drawings ?? []).map(item => {
     const patch = drawingMap.get(item.id);
@@ -305,6 +374,22 @@ export function updateFloatingPlacements(
     if (!patch) return item;
     return { ...item, placement: { ...item.placement, ...patch } };
   });
+
+  const nextSlicers = slicerMap.size > 0
+    ? basis.document.slicers?.map(item => {
+        const patch = slicerMap.get(item.id);
+        if (!patch) return item;
+        return { ...item, anchor: { ...item.anchor, ...patch } };
+      })
+    : basis.document.slicers;
+
+  const nextTimelines = timelineMap.size > 0
+    ? basis.document.timelines?.map(item => {
+        const patch = timelineMap.get(item.id);
+        if (!patch) return item;
+        return { ...item, anchor: { ...item.anchor, ...patch } };
+      })
+    : basis.document.timelines;
 
   const nextSheets = inkMap.size > 0
     ? basis.document.sheets.map(s => {
@@ -324,7 +409,12 @@ export function updateFloatingPlacements(
     kind: 'structure',
     label,
     document: replaceWorkbookVisuals(
-      { ...basis.document, sheets: nextSheets },
+      {
+        ...basis.document,
+        sheets: nextSheets,
+        ...(nextSlicers ? { slicers: nextSlicers } : {}),
+        ...(nextTimelines ? { timelines: nextTimelines } : {}),
+      },
       nextDrawings,
       basis.document.media,
       nextCharts,
@@ -340,10 +430,17 @@ export function deleteFloatingObjects(
   const drawingSet = new Set(refs.filter(r => r.kind === 'drawing').map(r => r.id));
   const chartSet = new Set(refs.filter(r => r.kind === 'chart').map(r => r.id));
   const inkSet = new Set(refs.filter(r => r.kind === 'ink').map(r => r.id));
-  requireDocument(drawingSet.size + chartSet.size + inkSet.size > 0, 'Select at least one object to delete.');
+  const slicerSet = new Set(refs.filter(r => r.kind === 'slicer').map(r => r.id));
+  const timelineSet = new Set(refs.filter(r => r.kind === 'timeline').map(r => r.id));
+  requireDocument(
+    drawingSet.size + chartSet.size + inkSet.size + slicerSet.size + timelineSet.size > 0,
+    'Select at least one object to delete.',
+  );
 
   const nextDrawings = (basis.document.drawings ?? []).filter(item => !drawingSet.has(item.id));
   const nextCharts = (basis.document.charts ?? []).filter(item => !chartSet.has(item.id));
+  const nextSlicers = basis.document.slicers?.filter(item => !slicerSet.has(item.id));
+  const nextTimelines = basis.document.timelines?.filter(item => !timelineSet.has(item.id));
   const nextSheets = inkSet.size > 0
     ? basis.document.sheets.map(s => {
         if (s.id !== sheetId || !s.inkStrokes?.length) return s;
@@ -351,11 +448,17 @@ export function deleteFloatingObjects(
       })
     : basis.document.sheets;
 
+  const { slicers: _s, timelines: _t, ...restDoc } = basis.document;
   return {
     kind: 'structure',
     label: 'Delete Objects',
     document: replaceWorkbookVisuals(
-      { ...basis.document, sheets: nextSheets },
+      {
+        ...restDoc,
+        sheets: nextSheets,
+        ...(nextSlicers && nextSlicers.length > 0 ? { slicers: nextSlicers } : {}),
+        ...(nextTimelines && nextTimelines.length > 0 ? { timelines: nextTimelines } : {}),
+      },
       nextDrawings,
       basis.document.media,
       nextCharts,
@@ -368,6 +471,8 @@ export interface FloatingClipboardPayload {
   readonly media: readonly MediaAsset[];
   readonly charts: readonly ChartDocument[];
   readonly inkStrokes: readonly InkStroke[];
+  readonly slicers?: readonly SlicerDocument[];
+  readonly timelines?: readonly TimelineDocument[];
 }
 
 export function pasteFloatingObjects(
@@ -382,6 +487,8 @@ export function pasteFloatingObjects(
   readonly createdDrawingIds: readonly DocumentId[];
   readonly createdChartIds: readonly DocumentId[];
   readonly createdInkIds: readonly DocumentId[];
+  readonly createdSlicerIds: readonly DocumentId[];
+  readonly createdTimelineIds: readonly DocumentId[];
 } {
   requireDocument(basis.document.sheets.some(s => s.id === sheetId), 'Target worksheet no longer exists.');
 
@@ -530,6 +637,54 @@ export function pasteFloatingObjects(
     createdInkIds.push(newId);
   }
 
+  const workingSlicers = [...(basis.document.slicers ?? [])];
+  const createdSlicerIds: DocumentId[] = [];
+  for (const src of payload.slicers ?? []) {
+    const newId = makeId();
+    const nextGroup = resolveGroupId(src.groupId);
+    const sameSheet = src.sheetId === sheetId;
+    const { groupId: _oldG, ...restSlicer } = src;
+    const cloned: SlicerDocument = {
+      ...restSlicer,
+      id: newId,
+      name: nextSlicerName({ ...basis.document, slicers: workingSlicers }, src.name),
+      sheetId,
+      anchor: {
+        ...src.anchor,
+        offsetX: (src.anchor.offsetX ?? 0) + (sameSheet ? offsetPx : 0),
+        offsetY: (src.anchor.offsetY ?? 0) + (sameSheet ? offsetPx : 0),
+      },
+      zIndex: nextZ++,
+      ...(nextGroup ? { groupId: nextGroup } : {}),
+    };
+    workingSlicers.push(cloned);
+    createdSlicerIds.push(newId);
+  }
+
+  const workingTimelines = [...(basis.document.timelines ?? [])];
+  const createdTimelineIds: DocumentId[] = [];
+  for (const src of payload.timelines ?? []) {
+    const newId = makeId();
+    const nextGroup = resolveGroupId(src.groupId);
+    const sameSheet = src.sheetId === sheetId;
+    const { groupId: _oldG, ...restTimeline } = src;
+    const cloned: TimelineDocument = {
+      ...restTimeline,
+      id: newId,
+      name: nextTimelineName({ ...basis.document, timelines: workingTimelines }, src.name),
+      sheetId,
+      anchor: {
+        ...src.anchor,
+        offsetX: (src.anchor.offsetX ?? 0) + (sameSheet ? offsetPx : 0),
+        offsetY: (src.anchor.offsetY ?? 0) + (sameSheet ? offsetPx : 0),
+      },
+      zIndex: nextZ++,
+      ...(nextGroup ? { groupId: nextGroup } : {}),
+    };
+    workingTimelines.push(cloned);
+    createdTimelineIds.push(newId);
+  }
+
   const nextSheets = createdInkIds.length > 0
     ? basis.document.sheets.map(s => (s.id === sheetId ? { ...s, inkStrokes: workingInk } : s))
     : basis.document.sheets;
@@ -539,7 +694,12 @@ export function pasteFloatingObjects(
       kind: 'structure',
       label,
       document: replaceWorkbookVisuals(
-        { ...basis.document, sheets: nextSheets },
+        {
+          ...basis.document,
+          sheets: nextSheets,
+          ...(workingSlicers.length > 0 ? { slicers: workingSlicers } : {}),
+          ...(workingTimelines.length > 0 ? { timelines: workingTimelines } : {}),
+        },
         workingDrawings,
         workingMedia,
         workingCharts,
@@ -548,5 +708,7 @@ export function pasteFloatingObjects(
     createdDrawingIds,
     createdChartIds,
     createdInkIds,
+    createdSlicerIds,
+    createdTimelineIds,
   };
 }
