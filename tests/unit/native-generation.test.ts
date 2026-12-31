@@ -81,7 +81,7 @@ test('adding and removing a cycle invalidates its members through inactive branc
     item.id === 'b' ? cell('b', 1, 2, '=A1') : item) }] };
   const second = runNativeGeneration(cyclic, 'automatic', first.generation);
   expect(second.generation.graph).not.toBe(first.generation.graph);
-  expect(values(second)).toEqual([['s', 1, 2, '#REF!'], ['s', 1, 1, '#REF!'], ['s', 1, 3, 99]]);
+  expect(values(second)).toEqual([['s', 1, 2, 0], ['s', 1, 1, 0], ['s', 1, 3, 0]]);
   const recovered = apply(cyclic, second);
   const fixed = { ...recovered, sheets: [{ ...recovered.sheets[0]!, cells: recovered.sheets[0]!.cells.map(item =>
     item.id === 'b' ? cell('b', 1, 2, 2) : item) }] };

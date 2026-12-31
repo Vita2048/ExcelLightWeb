@@ -8,11 +8,13 @@ import {
   evaluateNextStep,
   findCircularReferences,
   findFormulaErrors,
+  parseNumberStoredAsText,
   removeArrows,
   renderEvaluationSegments,
   restartEvaluation,
   stepInEvaluation,
   stepOutEvaluation,
+  traceCircularReferenceArrows,
   traceDependentsStep,
   traceErrorArrows,
   tracePrecedentsStep,
@@ -305,5 +307,58 @@ describe('Formula Auditing engine', () => {
     session = evaluateNextStep(doc, session); // 20
     expect(session.frames.at(-1)?.done).toBe(true);
     expect(renderEvaluationSegments(doc, session)).toEqual([{ text: '20', italic: true }]);
+  });
+
+  it('detects numbers stored as text according to active separators', () => {
+    expect(parseNumberStoredAsText('007')).toBe(7);
+    expect(parseNumberStoredAsText('1,234')).toBe(1234);
+    expect(parseNumberStoredAsText('-42.5')).toBe(-42.5);
+    expect(parseNumberStoredAsText('1e3')).toBe(1000);
+    expect(parseNumberStoredAsText('')).toBeUndefined();
+    expect(parseNumberStoredAsText('   ')).toBeUndefined();
+    expect(parseNumberStoredAsText('abc')).toBeUndefined();
+    expect(parseNumberStoredAsText("'x")).toBeUndefined();
+    expect(parseNumberStoredAsText('1,5', { decimal: '.', group: ',' })).toBeUndefined();
+    expect(parseNumberStoredAsText('1,5', { decimal: ',', group: ' ' })).toBe(1.5);
+  });
+
+  it('builds blue tracer arrows for circular reference cycles and self-references', () => {
+    const doc = buildSampleWorkbook();
+    const s1 = doc.sheets[0]!.id;
+    expect(traceCircularReferenceArrows(doc)).toEqual([]);
+
+    const pairDoc: WorkbookDocument = {
+      ...doc,
+      sheets: [{
+        ...doc.sheets[0]!,
+        cells: [
+          { id: 'c1', row: 1, column: 7, content: { kind: 'formula', source: '=G2+1' } },
+          { id: 'c2', row: 2, column: 7, content: { kind: 'formula', source: '=G1+1' } },
+        ],
+      }],
+    };
+    const pairArrows = traceCircularReferenceArrows(pairDoc);
+    expect(pairArrows).toHaveLength(2);
+    expect(pairArrows.every(a => a.kind === 'precedent' && !a.isError && !a.crossSheet)).toBe(true);
+    expect(pairArrows.map(a => `${a.from.top}->${a.to.row}`).sort()).toEqual(['1->2', '2->1']);
+
+    const selfDoc: WorkbookDocument = {
+      ...doc,
+      sheets: [{
+        ...doc.sheets[0]!,
+        cells: [
+          { id: 's1', row: 3, column: 7, content: { kind: 'formula', source: '=G3+1' } },
+        ],
+      }],
+    };
+    const selfArrows = traceCircularReferenceArrows(selfDoc);
+    expect(selfArrows).toHaveLength(1);
+    expect(selfArrows[0]).toMatchObject({
+      kind: 'precedent',
+      isError: false,
+      crossSheet: false,
+      from: { sheetId: s1, top: 3, left: 7, bottom: 3, right: 7 },
+      to: { sheetId: s1, row: 3, column: 7 },
+    });
   });
 });

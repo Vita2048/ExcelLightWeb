@@ -4,10 +4,12 @@ import {
 } from 'react';
 import {
   describeFormulaError,
+  parseNumberStoredAsText,
   resolveCrossSheetLinksForArrow,
   type AuditArrow,
   type CrossSheetLink,
 } from '../calculation/formula-auditing';
+import type { NumberSeparators } from '../core/formats/cell-format';
 import { CellErrorMenu } from '../features/formulas/CellErrorMenu';
 import { evaluateSheetConditionalFormats, type SheetConditionalFormatResult } from '../calculation/conditional-format';
 import { evaluateSheetInvalidValidationCells } from '../calculation/data-validation';
@@ -391,7 +393,9 @@ interface WorksheetProps {
   readonly backgroundErrorChecking?: boolean;
   readonly errorIndicatorColor?: string;
   readonly ignoredErrors?: ReadonlyMap<string, string>;
+  readonly numberSeparators?: NumberSeparators | undefined;
   readonly onIgnoreError?: (target: CellReference, formulaSource: string) => void;
+  readonly onConvertTextToNumber?: (target: CellReference, value: number) => void;
   readonly onEvaluateErrorCell?: (target: CellReference) => void;
   readonly onEditErrorInFormulaBar?: (target: CellReference) => void;
   readonly onOpenErrorOptions?: () => void;
@@ -1859,13 +1863,17 @@ export function Worksheet(props: WorksheetProps) {
     if (props.backgroundErrorChecking === false) return undefined;
     const set = new Set<number>();
     for (const cell of sheet.cells) {
-      if (cell.content.kind !== 'formula' || cell.cache?.kind !== 'error') continue;
       const key = `${sheet.id}:${cell.row}:${cell.column}`;
-      if (props.ignoredErrors?.get(key) === cell.content.source) continue;
-      set.add(cellKey(cell));
+      if (cell.content.kind === 'formula' && cell.cache?.kind === 'error') {
+        if (props.ignoredErrors?.get(key) === cell.content.source) continue;
+        set.add(cellKey(cell));
+      } else if (cell.content.kind === 'text' && parseNumberStoredAsText(cell.content.value, props.numberSeparators) !== undefined) {
+        if (props.ignoredErrors?.get(key) === 'text:' + cell.content.value) continue;
+        set.add(cellKey(cell));
+      }
     }
     return set.size ? set : undefined;
-  }, [props.backgroundErrorChecking, props.ignoredErrors, sheet.id, sheet.cells]);
+  }, [props.backgroundErrorChecking, props.ignoredErrors, props.numberSeparators, sheet.id, sheet.cells]);
 
   const pageBreakDragRef = useRef<{
     pointerId: number;
@@ -4529,27 +4537,51 @@ export function Worksheet(props: WorksheetProps) {
       })()}
       {!props.rangePicking && !props.editor && props.backgroundErrorChecking !== false && (() => {
         const activeCellDoc = findCell(sheet, selection.anchor);
-        if (!activeCellDoc || activeCellDoc.content.kind !== 'formula' || activeCellDoc.cache?.kind !== 'error') {
-          return null;
-        }
+        if (!activeCellDoc) return null;
         const errKey = `${sheet.id}:${selection.anchor.row}:${selection.anchor.column}`;
-        if (props.ignoredErrors?.get(errKey) === activeCellDoc.content.source) return null;
-        const bounds = cellBounds(selection.anchor.row, selection.anchor.column);
-        if (!bounds) return null;
-        const meta = describeFormulaError(activeCellDoc.cache.value);
-        return (
-          <CellErrorMenu
-            target={{ sheetId: sheet.id, row: selection.anchor.row, column: selection.anchor.column }}
-            formulaSource={activeCellDoc.content.source}
-            errorTitle={meta.title}
-            anchorBounds={bounds}
-            viewport={{ left, top, width: view.width, height: view.height }}
-            onShowCalculationSteps={target => props.onEvaluateErrorCell?.(target)}
-            onIgnoreError={(target, source) => props.onIgnoreError?.(target, source)}
-            onEditInFormulaBar={target => props.onEditErrorInFormulaBar?.(target)}
-            onOpenOptions={() => props.onOpenErrorOptions?.()}
-          />
-        );
+        const target = { sheetId: sheet.id, row: selection.anchor.row, column: selection.anchor.column };
+        if (activeCellDoc.content.kind === 'formula' && activeCellDoc.cache?.kind === 'error') {
+          if (props.ignoredErrors?.get(errKey) === activeCellDoc.content.source) return null;
+          const bounds = cellBounds(selection.anchor.row, selection.anchor.column);
+          if (!bounds) return null;
+          const meta = describeFormulaError(activeCellDoc.cache.value);
+          return (
+            <CellErrorMenu
+              kind="formula"
+              target={target}
+              formulaSource={activeCellDoc.content.source}
+              errorTitle={meta.title}
+              anchorBounds={bounds}
+              viewport={{ left, top, width: view.width, height: view.height }}
+              onShowCalculationSteps={t => props.onEvaluateErrorCell?.(t)}
+              onIgnoreError={(t, source) => props.onIgnoreError?.(t, source)}
+              onEditInFormulaBar={t => props.onEditErrorInFormulaBar?.(t)}
+              onOpenOptions={() => props.onOpenErrorOptions?.()}
+            />
+          );
+        }
+        if (activeCellDoc.content.kind === 'text') {
+          const parsed = parseNumberStoredAsText(activeCellDoc.content.value, props.numberSeparators);
+          if (parsed === undefined) return null;
+          const sig = 'text:' + activeCellDoc.content.value;
+          if (props.ignoredErrors?.get(errKey) === sig) return null;
+          const bounds = cellBounds(selection.anchor.row, selection.anchor.column);
+          if (!bounds) return null;
+          return (
+            <CellErrorMenu
+              kind="number-as-text"
+              target={target}
+              formulaSource={sig}
+              errorTitle="Number Stored as Text"
+              anchorBounds={bounds}
+              viewport={{ left, top, width: view.width, height: view.height }}
+              onConvertToNumber={t => props.onConvertTextToNumber?.(t, parsed)}
+              onIgnoreError={(t, source) => props.onIgnoreError?.(t, source)}
+              onEditInFormulaBar={t => props.onEditErrorInFormulaBar?.(t)}
+            />
+          );
+        }
+        return null;
       })()}
     </div>
   );

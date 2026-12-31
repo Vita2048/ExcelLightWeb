@@ -158,7 +158,7 @@ test('uses the desktop New Name and Name Manager dialogs', async ({ page }) => {
   await expect(manager.getByRole('button', { name: 'Select range from worksheet' })).toHaveText('...');
   await manager.getByRole('button', { name: 'Select range from worksheet' }).click();
   await expect(manager).toBeHidden();
-  await expect(page.getByRole('textbox', { name: 'Name box' })).toHaveValue('A1');
+  await expect(page.getByRole('textbox', { name: 'Name box' })).toHaveValue('TaxRate');
   await expect(page.getByRole('gridcell', { name: 'A1, 5' })).toHaveAttribute('aria-selected', 'true');
   await page.getByRole('grid').press('Escape');
   await expect(manager).toBeVisible();
@@ -574,4 +574,38 @@ test('supports Create from Selection, Apply Names, Use in Formula, and Paste Nam
   await page.locator('.inline-cell-input').press(')');
   await page.locator('.inline-cell-input').press('Enter');
   await expect(page.getByRole('gridcell', { name: 'I5, 10' })).toBeAttached();
+});
+
+test('Name Box creates defined names, lists them in dropdown, and restores address on invalid entry', async ({ page }) => {
+  await page.goto(path);
+  const nameBox = page.getByRole('textbox', { name: 'Name box' });
+  await go(page, 'B2', '42');
+  await go(page, 'B2');
+  await nameBox.fill('Test');
+  await nameBox.press('Enter');
+  await expect(nameBox).toHaveValue('Test');
+  await expect(page.getByRole('grid')).toBeFocused();
+
+  await go(page, 'A1');
+  await expect(nameBox).toHaveValue('A1');
+
+  await page.getByRole('button', { name: 'Show defined names' }).click();
+  const listbox = page.getByRole('listbox', { name: 'Defined names' });
+  await expect(listbox).toBeVisible();
+  await listbox.getByRole('option', { name: 'Test', exact: true }).click();
+  await expect(listbox).toBeHidden();
+  await expect(nameBox).toHaveValue('Test');
+  await expect(page.getByRole('gridcell', { name: 'B2, 42' })).toHaveAttribute('aria-selected', 'true');
+
+  // Invalid Name Box entries restore the current selection and report in the status bar
+  await go(page, 'C3');
+  await nameBox.fill('Sheet9!A1');
+  await nameBox.press('Enter');
+  await expect(nameBox).toHaveValue('C3');
+  await expect(page.getByRole('grid')).toBeFocused();
+  await expect(page.locator('.status-bar')).toContainText('valid reference');
+
+  await nameBox.fill('invalid name');
+  await nameBox.press('Enter');
+  await expect(nameBox).toHaveValue('C3');
 });

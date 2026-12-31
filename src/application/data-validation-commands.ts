@@ -19,6 +19,7 @@ import {
   resolvedCellStyle,
   type CellExtent,
   type CellReference,
+  type CellStyle,
   type Coordinate,
   type DocumentId,
   type IdFactory,
@@ -28,7 +29,7 @@ import {
 import { inferFormulaNumberFormat } from '../core/formats/formula-auto-format';
 import { normalizeCellTextRuns, type CellTextRun } from '../core/rich-text';
 import { requireDocument, validateExtent } from '../core/workbook-validation';
-import { inferEntryNumberFormat, parseEntry } from './editing-commands';
+import { inferEntryNumberFormat, isQuotePrefixedEntry, parseEntry } from './editing-commands';
 import { unlockedRangesForSheet, type WorkbookSnapshot } from './workbook-protocol';
 import type { SetCellsCommand, StructureCommand } from './workbook-session';
 
@@ -263,9 +264,23 @@ export function commitValidatedCellEdit(
     ? content.kind === 'formula'
       ? inferFormulaNumberFormat(basis.document, target.sheetId, content.source, options?.locale)
       : content.kind === 'number'
-        ? inferEntryNumberFormat(rawText, style, options?.numberSeparators)
+        ? inferEntryNumberFormat(rawText, style, options?.numberSeparators, options?.locale)
         : undefined
     : undefined;
+  const quotePrefixed = isQuotePrefixedEntry(rawText, style) && content.kind === 'text';
+  const hadQuotePrefix = Boolean(existing?.style?.quotePrefix);
+  const quotePrefixChanged = quotePrefixed !== hadQuotePrefix;
+  const updateStyle = Boolean(inferredFormat) || quotePrefixChanged;
+  let nextStyle: CellStyle | undefined;
+  if (updateStyle) {
+    const baseStyle = inferredFormat ? { ...style, numberFormat: inferredFormat } : existing?.style;
+    if (quotePrefixed) {
+      nextStyle = { ...baseStyle, quotePrefix: true };
+    } else if (baseStyle) {
+      const { quotePrefix: _removed, ...rest } = baseStyle;
+      nextStyle = Object.keys(rest).length > 0 ? rest : undefined;
+    }
+  }
   return {
     ok: true,
     command: {
@@ -274,7 +289,7 @@ export function commitValidatedCellEdit(
       edits: [{
         target,
         content,
-        ...(inferredFormat ? { preserveStyle: false, style: { ...style, numberFormat: inferredFormat } } : {}),
+        ...(updateStyle ? { preserveStyle: false as const, ...(nextStyle !== undefined ? { style: nextStyle } : {}) } : {}),
         ...(options?.replaceRichText ? {
           preserveRichText: false as const,
           ...(content.kind === 'text' && styledRuns ? { richText: styledRuns } : {}),

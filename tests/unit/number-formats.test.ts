@@ -3,7 +3,7 @@ import { formatCellValue, formatNumber } from '../../src/core/formats/cell-forma
 import { isNumberFormat } from '../../src/core/formats/format-code';
 import { explicitFormatLocale, formatLocales, withFormatLocale } from '../../src/core/formats/format-locales';
 import { changeDecimals, commaStyle, customPresets, formatName, presets, specialLocales, typeChoices } from '../../src/core/formats/number-catalog';
-import { parseTemporalEntry, temporalEntry } from '../../src/core/formats/temporal';
+import { parseTemporalEntry, parseTemporalWithFormat, temporalEntry } from '../../src/core/formats/temporal';
 
 it('validates catalog codes and preserves the selected LCID across roundtrips', () => {
   for (const [category, code] of Object.entries(presets)) {
@@ -103,4 +103,22 @@ it('round-trips leap-day and localized temporal entry, rejects overflow, and ret
   expect(temporalEntry(-1, csDate)).toBeUndefined();
   expect(temporalEntry(2_958_466, csDate)).toBeUndefined();
   expect(parseTemporalEntry('3/14/2012', '0.00" days"')).toBeUndefined();
+});
+
+it('parses typed dates and times in General cells while rejecting non-dates', () => {
+  const fixedNow = new Date(Date.UTC(2026, 0, 1));
+  expect(parseTemporalWithFormat('1/2/2026', undefined, 'en-US', fixedNow)?.inferredFormat).toBe('M/d/yyyy'.toLowerCase());
+  expect(parseTemporalWithFormat('1/2/2026', 'General', 'en-US', fixedNow)?.serial).toBe(46024);
+  expect(parseTemporalWithFormat('1/2', undefined, 'en-US', fixedNow)).toEqual({ serial: 46024, inferredFormat: 'd-mmm' });
+  expect(parseTemporalWithFormat('Jan 5', undefined, 'en-US', fixedNow)).toEqual({ serial: 46027, inferredFormat: 'd-mmm' });
+  expect(parseTemporalWithFormat('5-Jan-2026', undefined, 'en-US', fixedNow)).toEqual({ serial: 46027, inferredFormat: 'd-mmm-yy' });
+  expect(parseTemporalWithFormat('2026-01-15', undefined, 'en-US', fixedNow)).toEqual({ serial: 46037, inferredFormat: 'yyyy-mm-dd' });
+  expect(parseTemporalWithFormat('12:30', undefined, 'en-US', fixedNow)).toEqual({ serial: 12.5 / 24, inferredFormat: 'h:mm' });
+  expect(parseTemporalWithFormat('12:30 PM', undefined, 'en-US', fixedNow)).toEqual({ serial: 12.5 / 24, inferredFormat: 'h:mm AM/PM' });
+  expect(parseTemporalWithFormat('1/2/2026 12:30', undefined, 'en-US', fixedNow)).toEqual({ serial: 46024 + 12.5 / 24, inferredFormat: 'm/d/yyyy h:mm' });
+  expect(parseTemporalWithFormat('1,5', undefined, 'en-US', fixedNow)).toBeUndefined();
+  expect(parseTemporalWithFormat('1/0', undefined, 'en-US', fixedNow)).toBeUndefined();
+  expect(parseTemporalWithFormat('plan 5', undefined, 'en-US', fixedNow)).toBeUndefined();
+  expect(parseTemporalWithFormat('--5', undefined, 'en-US', fixedNow)).toBeUndefined();
+  expect(parseTemporalWithFormat('2/30/2026', undefined, 'en-US', fixedNow)).toBeUndefined();
 });

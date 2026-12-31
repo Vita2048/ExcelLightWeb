@@ -112,14 +112,22 @@ export function temporalEntry(serial: number, code?: string, locale?: string): s
   return entryDate(days, culture.shortDate) + (parts.time || ticks ? ' ' + clock : '');
 }
 
-function parseClock(text: string): number | undefined {
+function parseClockWithFormat(text: string): { readonly serial: number; readonly format: string } | undefined {
   const match = /^(\d{1,2}):(\d{2})(?::(\d{2})([.,]\d{1,7})?)?(?:\s*([ap])m)?$/iu.exec(text);
   if (!match) return;
   const [, hour, minute, second, fraction, period] = match;
   const h = Number(hour), m = Number(minute), s = Number(second ?? 0);
   if (m > 59 || s > 59 || (period ? h < 1 || h > 12 : h > 23)) return;
   const hours = period ? h % 12 + (period.toLowerCase() === 'p' ? 12 : 0) : h;
-  return (hours * 3600 + m * 60 + s + Number(fraction?.replace(',', '.') ?? 0)) / 86_400;
+  const serial = (hours * 3600 + m * 60 + s + Number(fraction?.replace(',', '.') ?? 0)) / 86_400;
+  const format = second !== undefined
+    ? (period ? 'h:mm:ss AM/PM' : 'h:mm:ss')
+    : (period ? 'h:mm AM/PM' : 'h:mm');
+  return { serial, format };
+}
+
+function parseClock(text: string): number | undefined {
+  return parseClockWithFormat(text)?.serial;
 }
 
 const monthCandidatesCache = new Map<string, readonly { readonly month: number; readonly candidates: readonly string[] }[]>();
@@ -160,35 +168,119 @@ export function parseRomanDate(text: string): [number, number, number] | undefin
   return [entryYear(match[3]!), month, day];
 }
 
-function parseDate(text: string, pattern: string, tag: string): [number, number, number] | undefined {
-  const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})$/u.exec(text);
-  if (iso) return [Number(iso[1]), Number(iso[2]), Number(iso[3])];
-  const roman = parseRomanDate(text);
-  if (roman) return roman;
-  const order = [...pattern.replace(/"[^"]*"/gu, '').matchAll(/y+|M+|d+/gu)].map(match => match[0]![0]);
-  const split = (input: string) => input.split(/[\s.,/-]+/u).filter(Boolean);
-  const numericText = [...pattern.matchAll(/"([^"]*)"/gu)].reduce((value, match) => value.replace(match[1]!, ''), text);
-  if (!/\d/u.test(numericText)) return;
-  const fields = split(numericText);
-  if (fields.some(field => !/^\d+$/u.test(field))) {
-    const normalized = numericText.toLocaleLowerCase(tag);
-    for (const { month, candidates } of monthNameCandidates(tag)) {
-      for (const candidate of candidates) {
-        if (!normalized.includes(candidate)) continue;
-        const values = split(normalized.replace(candidate, '@'));
-        if (values.length !== 3 || !values.includes('@')) continue;
-        const dates = values.filter(value => value !== '@');
-        if (dates.length !== 2 || dates.some(value => !/^\d+$/u.test(value))) continue;
-        const longYear = dates.findIndex(value => value.length === 4);
-        const yearIndex = longYear >= 0 ? longYear : order[0] === 'y' ? 0 : 1;
-        return [entryYear(dates[yearIndex]!), month, Number(dates[1 - yearIndex])];
+function matchMonthToken(token: string, tag: string): number | undefined {
+  const normalized = token.toLocaleLowerCase(tag);
+  const stripped = normalized.endsWith('.') ? normalized.slice(0, -1) : normalized;
+  if (!stripped) return undefined;
+  for (const { month, candidates } of monthNameCandidates(tag)) {
+    for (const candidate of candidates) {
+      const candidateStripped = candidate.endsWith('.') ? candidate.slice(0, -1) : candidate;
+      if (normalized === candidate || stripped === candidate || stripped === candidateStripped) {
+        return month;
       }
     }
   }
-  if (fields.length !== 3 || fields.some(field => !/^\d+$/u.test(field))) return;
-  const yearText = fields[order.indexOf('y')];
-  if (!yearText || yearText.length > 4) return;
-  return [entryYear(yearText), Number(fields[order.indexOf('M')]), Number(fields[order.indexOf('d')])];
+  return undefined;
+}
+
+function datePatternFormat(pattern: string): string {
+  return pattern.replace(/"[^"]*"|M+/gu, match => match.startsWith('"') ? match : match.toLowerCase());
+}
+
+function parseDateWithFormat(
+  text: string,
+  pattern: string,
+  tag: string,
+  now?: Date,
+): { readonly parts: [number, number, number]; readonly format: string } | undefined {
+  const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})$/u.exec(text);
+  if (iso) return { parts: [Number(iso[1]), Number(iso[2]), Number(iso[3])], format: 'yyyy-mm-dd' };
+  const roman = parseRomanDate(text);
+  if (roman) return { parts: roman, format: 'd-mmm-yy' };
+  const order = [...pattern.replace(/"[^"]*"/gu, '').matchAll(/y+|M+|d+/gu)].map(match => match[0]![0]);
+  const split = (input: string) => input.split(/[\s.,/-]+/u).filter(Boolean);
+  const numericText = [...pattern.matchAll(/"([^"]*)"/gu)].reduce((value, match) => value.replace(match[1]!, ''), text).trim();
+  if (!/\d/u.test(numericText)) return;
+
+  // Named-month dates: exact token equality (never substring match).
+  const tokens = split(numericText);
+  if (tokens.some(token => !/^\d+$/u.test(token))) {
+    let month: number | undefined;
+    let monthIndex = -1;
+    for (let i = 0; i < tokens.length; i++) {
+      const matched = matchMonthToken(tokens[i]!, tag);
+      if (matched !== undefined) {
+        if (month !== undefined) return undefined;
+        month = matched;
+        monthIndex = i;
+      }
+    }
+    if (month === undefined) return undefined;
+    const nums = tokens.filter((_, i) => i !== monthIndex);
+    if (nums.some(n => !/^\d+$/u.test(n))) return undefined;
+    if (nums.length === 2) {
+      const longYear = nums.findIndex(value => value.length === 4);
+      const yearIndex = longYear >= 0 ? longYear : order[0] === 'y' ? 0 : 1;
+      const yearText = nums[yearIndex]!;
+      if (yearText.length > 4) return undefined;
+      return { parts: [entryYear(yearText), month, Number(nums[1 - yearIndex])], format: 'd-mmm-yy' };
+    }
+    if (nums.length === 1) {
+      const valueText = nums[0]!;
+      if (valueText.length === 4) {
+        const year = Number(valueText);
+        if (year >= 1900 && year <= 9999) {
+          return { parts: [year, month, 1], format: 'mmm-yy' };
+        }
+        return undefined;
+      }
+      if (valueText.length <= 2) {
+        const day = Number(valueText);
+        if (day >= 1 && day <= 31) {
+          return { parts: [(now ?? new Date()).getFullYear(), month, day], format: 'd-mmm' };
+        }
+      }
+    }
+    return undefined;
+  }
+
+  // 3-part numeric date with uniform '/', '-', or '.' (when the locale pattern uses '.').
+  const allowDot = pattern.replace(/"[^"]*"/gu, '').includes('.');
+  const threePart = /^(\d{1,4})([/-]|\.)(\d{1,2})\2(\d{1,4})\s*\.?$/u.exec(numericText);
+  if (threePart && (threePart[2] !== '.' || allowDot) && (!numericText.endsWith('.') || threePart[2] === '.')) {
+    const fields = [threePart[1]!, threePart[3]!, threePart[4]!];
+    const yearText = fields[order.indexOf('y')];
+    if (!yearText || yearText.length > 4) return;
+    return {
+      parts: [entryYear(yearText), Number(fields[order.indexOf('M')]), Number(fields[order.indexOf('d')])],
+      format: datePatternFormat(pattern),
+    };
+  }
+
+  // 3-part numeric date with locale separators (e.g. "14. března" already handled; handle "dd. mm. yyyy").
+  if (allowDot && tokens.length === 3 && tokens.every(t => /^\d+$/u.test(t)) && !numericText.includes(',') && !/\s/u.test(numericText.replace(/\.\s+/gu, '.'))) {
+    const yearText = tokens[order.indexOf('y')];
+    if (yearText && yearText.length <= 4) {
+      return {
+        parts: [entryYear(yearText), Number(tokens[order.indexOf('M')]), Number(tokens[order.indexOf('d')])],
+        format: datePatternFormat(pattern),
+      };
+    }
+  }
+
+  // 2-part partial numeric date with '/' or '-' ONLY (never '.' or ',').
+  const twoPart = /^(\d{1,2})([/-])(\d{1,2})$/u.exec(numericText);
+  if (twoPart) {
+    const first = Number(twoPart[1]);
+    const second = Number(twoPart[3]);
+    const currentYear = (now ?? new Date()).getFullYear();
+    const dmy = order.indexOf('d') < order.indexOf('M');
+    const month = dmy ? second : first;
+    const day = dmy ? first : second;
+    return { parts: [currentYear, month, day], format: 'd-mmm' };
+  }
+
+  return undefined;
 }
 
 function entryYear(text: string): number {
@@ -196,25 +288,47 @@ function entryYear(text: string): number {
   return text.length <= 2 ? year + (year <= 49 ? 2000 : 1900) : year;
 }
 
-export function parseTemporalEntry(input: string, code?: string, locale?: string): number | undefined {
+export function parseTemporalWithFormat(
+  input: string,
+  code?: string,
+  locale?: string,
+  now?: Date,
+): { readonly serial: number; readonly inferredFormat: string } | undefined {
+  const trimmed = input.trim();
+  if (!trimmed) return undefined;
   const parts = temporalParts(code);
-  const romanFallback = !parts.date && !parts.time ? parseRomanDate(input.trim()) : undefined;
-  if (!parts.date && !parts.time && !romanFallback) return;
-  const clock = parseClock(input);
-  if (clock !== undefined && !romanFallback) return clock;
-  const match = /^(.+?)(?:[ T](\d{1,2}:\d{2}.*))?$/u.exec(input);
-  if (!match) return;
+  const isGeneral = !code || /^general$/iu.test(code.trim());
+  const romanFallback = !parts.date && !parts.time ? parseRomanDate(trimmed) : undefined;
+  if (!parts.date && !parts.time && !isGeneral && !romanFallback) return undefined;
+  const clock = !romanFallback ? parseClockWithFormat(trimmed) : undefined;
+  if (clock !== undefined) return { serial: clock.serial, inferredFormat: clock.format };
+  const match = /^(.+?)(?:[ T](\d{1,2}:\d{2}.*))?$/u.exec(trimmed);
+  if (!match) return undefined;
   const culture = explicitFormatLocale(code) ?? formatLocale(locale);
-  const time = match[2] === undefined ? 0 : parseClock(match[2]);
-  if (time === undefined) return;
-  const dateText = match[1]!.replace(/\p{Cf}/gu, '');
-  if (/^(?:29[./-]0?2[./-]1900|0?2\/29\/1900)$/u.test(dateText)) return 60 + time;
-  const date = romanFallback ?? parseDate(dateText, culture.shortDate, culture.tag);
-  if (!date) return;
-  const [year, month, day] = date;
-  if (year < 1900 || year > 9999 || month < 1 || month > 12 || day < 1 || day > 31) return;
-  if (year === 1900 && month === 2 && day === 29) return 60 + time;
+  const timeResult = match[2] === undefined ? undefined : parseClockWithFormat(match[2]);
+  if (match[2] !== undefined && timeResult === undefined) return undefined;
+  const time = timeResult?.serial ?? 0;
+  const dateText = match[1]!.replace(/\p{Cf}/gu, '').trim();
+  if (/^(?:29[./-]0?2[./-]1900|0?2\/29\/1900)$/u.test(dateText)) {
+    return {
+      serial: 60 + time,
+      inferredFormat: timeResult ? `${datePatternFormat(culture.shortDate)} ${timeResult.format}` : datePatternFormat(culture.shortDate),
+    };
+  }
+  const dateResult = romanFallback
+    ? { parts: romanFallback, format: 'd-mmm-yy' }
+    : parseDateWithFormat(dateText, culture.shortDate, culture.tag, now);
+  if (!dateResult) return undefined;
+  const [year, month, day] = dateResult.parts;
+  if (year < 1900 || year > 9999 || month < 1 || month > 12 || day < 1 || day > 31) return undefined;
+  const inferredFormat = timeResult ? `${dateResult.format} ${timeResult.format}` : dateResult.format;
+  if (year === 1900 && month === 2 && day === 29) return { serial: 60 + time, inferredFormat };
   const stamp = Date.UTC(year, month - 1, day);
-  if (new Date(stamp).getUTCMonth() !== month - 1) return;
-  return (stamp - Date.UTC(1899, 11, 31)) / dayMs + (stamp >= Date.UTC(1900, 2, 1) ? 1 : 0) + time;
+  if (new Date(stamp).getUTCMonth() !== month - 1) return undefined;
+  const serial = (stamp - Date.UTC(1899, 11, 31)) / dayMs + (stamp >= Date.UTC(1900, 2, 1) ? 1 : 0) + time;
+  return { serial, inferredFormat };
+}
+
+export function parseTemporalEntry(input: string, code?: string, locale?: string): number | undefined {
+  return parseTemporalWithFormat(input, code, locale)?.serial;
 }

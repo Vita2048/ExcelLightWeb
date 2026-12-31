@@ -275,6 +275,7 @@ function validateStyle(style: CellStyle): void {
   requireDocument(style.readingOrder === undefined || ['ltr', 'rtl'].includes(style.readingOrder), 'Invalid text direction.');
   requireDocument(style.locked === undefined || typeof style.locked === 'boolean', 'Invalid cell locked flag.');
   requireDocument(style.hidden === undefined || typeof style.hidden === 'boolean', 'Invalid cell hidden flag.');
+  requireDocument(style.quotePrefix === undefined || typeof style.quotePrefix === 'boolean', 'Invalid cell quote prefix flag.');
   requireDocument(style.borders === undefined ||
     /^[trbl]{0,4}$/u.test(style.borders) && new Set(style.borders).size === style.borders.length, 'Invalid borders.');
   requireDocument(style.numberFormat === undefined || validText(style.numberFormat, limits.numberFormatLength) &&

@@ -1,4 +1,5 @@
 import type { FormulaSpillResult } from '../application/workbook-protocol';
+import type { NumberSeparators } from '../core/formats/cell-format';
 import {
   columnLetters,
   parseFormula,
@@ -1529,4 +1530,86 @@ export function stepOutEvaluation(
       },
     ],
   };
+}
+
+/** Builds blue tracer arrows connecting cells participating in circular reference cycles. */
+export function traceCircularReferenceArrows(document: WorkbookDocument): readonly AuditArrow[] {
+  const graph = prepareNativeGraph(document);
+  if (graph.cycles.size === 0) return [];
+  const cycleNodes = [...graph.cycles];
+  const arrows: AuditArrow[] = [];
+  const seen = new Set<string>();
+  for (const node of cycleNodes) {
+    for (const area of directPrecedents(document, node.target)) {
+      if (!cycleNodes.some(other => areaContainsPoint(area, other.target))) continue;
+      const id = `circular:${area.sheetId}:${area.top}:${area.left}:${area.bottom}:${area.right}->${node.target.sheetId}:${node.target.row}:${node.target.column}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      arrows.push({
+        id,
+        kind: 'precedent',
+        level: 1,
+        from: area,
+        to: node.target,
+        crossSheet: area.sheetId !== node.target.sheetId,
+        isError: false,
+      });
+    }
+  }
+  return arrows;
+}
+
+/**
+ * Parses a text cell value as a finite plain number using the active separators.
+ * Returns `undefined` for blanks, non-numeric strings, or malformed grouping.
+ */
+export function parseNumberStoredAsText(
+  text: string,
+  separators: NumberSeparators = { decimal: '.', group: ',' },
+): number | undefined {
+  const trimmed = text.trim();
+  if (!trimmed) return undefined;
+  let body = trimmed;
+  let sign = '';
+  if (body[0] === '+' || body[0] === '-') {
+    sign = body[0]!;
+    body = body.slice(1);
+  }
+  if (!body) return undefined;
+  let exp = '';
+  const expMatch = /[eE]([+-]?\d+)$/u.exec(body);
+  if (expMatch) {
+    exp = 'e' + expMatch[1]!;
+    body = body.slice(0, expMatch.index);
+  }
+  const dec = separators.decimal;
+  const grp = separators.group;
+  let intPart = body;
+  let fracPart = '';
+  let hasDecimal = false;
+  if (dec) {
+    const decIdx = body.indexOf(dec);
+    if (decIdx >= 0) {
+      if (body.indexOf(dec, decIdx + dec.length) >= 0) return undefined;
+      intPart = body.slice(0, decIdx);
+      fracPart = body.slice(decIdx + dec.length);
+      hasDecimal = true;
+    }
+  }
+  if (grp) {
+    const spaceLikeGroup = grp === ' ' || grp === '\u00a0' || grp === '\u202f';
+    const normalizedInt = spaceLikeGroup ? intPart.replace(/[ \u00a0\u202f]/gu, grp) : intPart;
+    if (normalizedInt.includes(grp)) {
+      const escapedGrp = grp.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+      const groupedPattern = new RegExp(`^\\d{1,3}(?:${escapedGrp}\\d{3})+$`, 'u');
+      if (!groupedPattern.test(normalizedInt)) return undefined;
+      intPart = normalizedInt.split(grp).join('');
+    }
+  }
+  if (intPart && !/^\d+$/u.test(intPart)) return undefined;
+  if (fracPart && !/^\d+$/u.test(fracPart)) return undefined;
+  if (!intPart && !fracPart) return undefined;
+  const canonical = `${sign}${intPart || '0'}${hasDecimal && fracPart ? '.' + fracPart : ''}${exp}`;
+  const value = Number(canonical);
+  return Number.isFinite(value) ? value : undefined;
 }

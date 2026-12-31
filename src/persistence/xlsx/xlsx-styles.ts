@@ -307,6 +307,7 @@ interface XfRecord {
   readonly numFmtId: number;
   readonly alignment?: Element;
   readonly protection?: Element;
+  readonly quotePrefix?: boolean;
 }
 
 export function readDxfElement(element: Element, report: XlsxReport,
@@ -433,6 +434,7 @@ export function readStyles(
     const protection = applyProtection === '0' || applyProtection === 'false'
       ? undefined
       : firstChild(xf, 'protection');
+    const quotePrefix = attr(xf, 'quotePrefix') === '1' || attr(xf, 'quotePrefix') === 'true';
     return {
       fontId: numericAttribute(xf, 'fontId', 0),
       fillId: numericAttribute(xf, 'fillId', 0),
@@ -440,6 +442,7 @@ export function readStyles(
       numFmtId: numericAttribute(xf, 'numFmtId', 0),
       ...(firstChild(xf, 'alignment') ? { alignment: firstChild(xf, 'alignment')! } : {}),
       ...(protection ? { protection } : {}),
+      ...(quotePrefix ? { quotePrefix: true } : {}),
     };
   });
 
@@ -514,6 +517,7 @@ export function readStyles(
         ? { justifyLastLine: true } : {}),
       ...(lockedAttr === '0' || lockedAttr === 'false' ? { locked: false } : {}),
       ...(hiddenAttr === '1' || hiddenAttr === 'true' ? { hidden: true } : {}),
+      ...(xf.quotePrefix ? { quotePrefix: true } : {}),
     };
     const result = Object.keys(style).length > 0 ? style : undefined;
     if (font?.shadow) report.add(exchangeCodes.fontEffects, 'Unsupported font effects are omitted.');
@@ -1027,6 +1031,7 @@ export function createStyleWriter(
       (fill ? ' applyFill="1"' : '') + (border ? ' applyBorder="1"' : '') +
       (alignment ? ' applyAlignment="1"' : '') +
       (protection ? ' applyProtection="1"' : '') +
+      (style.quotePrefix ? ' quotePrefix="1"' : '') +
       (children ? '>' + children + '</xf>' : '/>'));
     xfIndex.set(key, id);
     return id;

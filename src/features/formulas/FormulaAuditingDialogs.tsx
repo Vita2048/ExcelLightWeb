@@ -161,3 +161,40 @@ export function AuditJumpDialog({
     </ModalDialog>
   );
 }
+
+/** Warning dialog displayed when a newly entered formula creates a circular reference. */
+export function CircularReferenceDialog({ onClose }: { readonly onClose: () => void }) {
+  return (
+    <ModalDialog
+      title="Circular Reference Warning"
+      className="circular-warning-dialog"
+      size="sm"
+      onSubmit={event => {
+        event.preventDefault();
+        onClose();
+      }}
+      onCancel={onClose}
+      footer={
+        <div className="dialog-actions">
+          <button type="submit" data-variant="primary">OK</button>
+        </div>
+      }
+    >
+      <div className="circular-warning-body">
+        <svg className="circular-warning-icon" width="28" height="28" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 3 L2 21 H22 Z" fill="#e5a93c" stroke="#1e1e1e" strokeWidth="1.4" strokeLinejoin="round" />
+          <path d="M12 9.5 V14.5" stroke="#1e1e1e" strokeWidth="2" strokeLinecap="round" />
+          <circle cx="12" cy="17.5" r="1.2" fill="#1e1e1e" />
+        </svg>
+        <div className="circular-warning-copy">
+          <p>
+            There are one or more circular references where a formula refers to its own cell either directly or indirectly. This might cause them to calculate incorrectly.
+          </p>
+          <p>
+            Try removing or changing these references, or moving the formulas to different cells.
+          </p>
+        </div>
+      </div>
+    </ModalDialog>
+  );
+}

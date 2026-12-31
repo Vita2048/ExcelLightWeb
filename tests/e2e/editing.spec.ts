@@ -88,7 +88,7 @@ test('direct entry, formula bar, F2 and Escape share a draft and restore grid fo
   await inline.press('Escape');
 });
 
-test('F2 and double-click open the cell editor with the existing content selected, and typing replaces it', async ({ page }) => {
+test('F2 and double-click open the cell editor with the caret at the end, and typing appends to it', async ({ page }) => {
   await page.goto(path);
   const grid = await go(page, 'A1');
   await page.getByRole('textbox', { name: 'Formula bar' }).fill('existing');
@@ -102,7 +102,9 @@ test('F2 and double-click open the cell editor with the existing content selecte
   expect(await inline.evaluate(node => {
     const input = node as HTMLTextAreaElement;
     return [input.selectionStart, input.selectionEnd, input.value];
-  })).toEqual([0, 8, 'existing']);
+  })).toEqual([8, 8, 'existing']);
+  await page.keyboard.type('X');
+  await expect(inline).toHaveValue('existingX');
   await inline.press('Escape');
   await expect(grid).toBeFocused();
 
@@ -113,11 +115,11 @@ test('F2 and double-click open the cell editor with the existing content selecte
   expect(await inline.evaluate(node => {
     const input = node as HTMLTextAreaElement;
     return [input.selectionStart, input.selectionEnd, input.value];
-  })).toEqual([0, 8, 'existing']);
-  await page.keyboard.type('replacement');
-  await expect(inline).toHaveValue('replacement');
+  })).toEqual([8, 8, 'existing']);
+  await page.keyboard.type('Y');
+  await expect(inline).toHaveValue('existingY');
   await inline.press('Enter');
-  await expect(cell(page, 'A1', 'replacement')).toBeAttached();
+  await expect(cell(page, 'A1', 'existingY')).toBeAttached();
 });
 
 test('formula hints follow the active function and caret in both editors', async ({ page }) => {
@@ -323,4 +325,79 @@ test('late ribbon clipboard reads cannot paste into the old or new selection', a
   await expect(cell(page, 'A1', 'blank')).toBeAttached();
   await expect(cell(page, 'B1', 'blank')).toBeAttached();
   await expect(page.getByRole('button', { name: 'Undo' })).toBeDisabled();
+});
+
+test('recognizes typed dates, times, parenthesized negatives, and leading apostrophe text prefixes', async ({ page }) => {
+  await page.goto(path);
+  const formula = page.getByRole('textbox', { name: 'Formula bar' });
+  const enter = async (address: string, value: string) => {
+    await go(page, address);
+    await formula.fill(value);
+    await formula.press('Enter');
+  };
+
+  // B2: typed dates and times in en-US General cells
+  await enter('A1', '1/2/2026');
+  await enter('A2', '1/2');
+  await enter('A3', 'Jan 5');
+  await enter('A4', '5-Jan-2026');
+  await enter('A5', '2026-01-15');
+  await enter('A6', '12:30');
+  await enter('B1', '=ISNUMBER(A1)');
+  await enter('B2', '=ISNUMBER(A2)');
+  await enter('B3', '=ISNUMBER(A3)');
+  await enter('B4', '=ISNUMBER(A4)');
+  await enter('B5', '=ISNUMBER(A5)');
+  await enter('B6', '=ISNUMBER(A6)');
+  await expect(cell(page, 'B1', 'TRUE')).toBeAttached();
+  await expect(cell(page, 'B2', 'TRUE')).toBeAttached();
+  await expect(cell(page, 'B3', 'TRUE')).toBeAttached();
+  await expect(cell(page, 'B4', 'TRUE')).toBeAttached();
+  await expect(cell(page, 'B5', 'TRUE')).toBeAttached();
+  await expect(cell(page, 'B6', 'TRUE')).toBeAttached();
+
+  // B3: parenthesized negative numbers
+  await enter('C1', '(5)');
+  await enter('C2', '(1,234)');
+  await enter('D1', '=C1*2');
+  await enter('D2', '=C2*2');
+  await expect(cell(page, 'D1', '-10')).toBeAttached();
+  await expect(cell(page, 'D2', '-2468')).toBeAttached();
+
+  // B4: leading apostrophe text prefix
+  await enter('E1', "'007");
+  await enter('E2', "''x");
+  await enter('F1', '=LEN(E1)');
+  await expect(cell(page, 'E1', '007')).toBeAttached();
+  await expect(cell(page, 'E2', "'x")).toBeAttached();
+  await expect(cell(page, 'F1', '3')).toBeAttached();
+  await go(page, 'E1');
+  await expect(formula).toHaveValue("'007");
+
+  // Use system separators (en-US): grouped number 1,112 is recognized as a number
+  await enter('G1', '1,112');
+  await enter('H1', '=ISNUMBER(G1)');
+  await enter('H2', '=G1*2');
+  await expect(cell(page, 'H1', 'TRUE')).toBeAttached();
+  await expect(cell(page, 'H2', '2224')).toBeAttached();
+
+  // Number Stored as Text smart-tag menu & Convert to Number (no Error Checking Options...)
+  await go(page, 'E1');
+  const smartTag = page.getByRole('button', { name: 'Error checking options' });
+  await expect(smartTag).toBeVisible();
+  await smartTag.click();
+  const menu = page.getByRole('menu', { name: 'Error checking options' });
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Number Stored as Text' })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Convert to Number' })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Ignore Error' })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Edit in Formula Bar' })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Error Checking Options...' })).toHaveCount(0);
+  await menu.getByRole('menuitem', { name: 'Convert to Number' }).click();
+  await expect(formula).toHaveValue('7');
+  await expect(cell(page, 'E1', '7')).toBeAttached();
+  await expect(smartTag).toHaveCount(0);
+  await page.getByRole('grid').press('Control+z');
+  await expect(cell(page, 'E1', '007')).toBeAttached();
+  await expect(formula).toHaveValue("'007");
 });

@@ -4,25 +4,29 @@ import type { CellReference } from '../../core/workbook';
 import { positionRibbonPopup } from '../shell/RibbonFlyout';
 
 export interface CellErrorMenuProps {
+  readonly kind?: 'formula' | 'number-as-text';
   readonly target: CellReference;
   readonly formulaSource: string;
   readonly errorTitle: string;
   readonly anchorBounds: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number };
   readonly viewport: { readonly left: number; readonly top: number; readonly width: number; readonly height: number };
-  readonly onShowCalculationSteps: (target: CellReference) => void;
+  readonly onShowCalculationSteps?: (target: CellReference) => void;
+  readonly onConvertToNumber?: (target: CellReference) => void;
   readonly onIgnoreError: (target: CellReference, formulaSource: string) => void;
   readonly onEditInFormulaBar: (target: CellReference) => void;
-  readonly onOpenOptions: () => void;
+  readonly onOpenOptions?: () => void;
 }
 
-/** Smart-tag button and Excel-style popup menu displayed beside an active formula error cell. */
+/** Smart-tag button and Excel-style popup menu displayed beside an active error cell. */
 export function CellErrorMenu({
+  kind = 'formula',
   target,
   formulaSource,
   errorTitle,
   anchorBounds,
   viewport,
   onShowCalculationSteps,
+  onConvertToNumber,
   onIgnoreError,
   onEditInFormulaBar,
   onOpenOptions,
@@ -137,16 +141,29 @@ export function CellErrorMenu({
           <div className="cell-error-menu-header" role="menuitem" aria-disabled="true">
             {errorTitle}
           </div>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setOpen(false);
-              onShowCalculationSteps(target);
-            }}
-          >
-            <span className="ribbon-flyout-label">Show Calculation Steps</span>
-          </button>
+          {kind === 'number-as-text' ? (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                onConvertToNumber?.(target);
+              }}
+            >
+              <span className="ribbon-flyout-label">Convert to Number</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                onShowCalculationSteps?.(target);
+              }}
+            >
+              <span className="ribbon-flyout-label">Show Calculation Steps</span>
+            </button>
+          )}
           <div role="none" className="ribbon-flyout-divider">
             <button
               type="button"
@@ -169,18 +186,20 @@ export function CellErrorMenu({
           >
             <span className="ribbon-flyout-label">Edit in Formula Bar</span>
           </button>
-          <div role="none" className="ribbon-flyout-divider">
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setOpen(false);
-                onOpenOptions();
-              }}
-            >
-              <span className="ribbon-flyout-label">Error Checking Options...</span>
-            </button>
-          </div>
+          {kind !== 'number-as-text' && onOpenOptions && (
+            <div role="none" className="ribbon-flyout-divider">
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpen(false);
+                  onOpenOptions();
+                }}
+              >
+                <span className="ribbon-flyout-label">Error Checking Options...</span>
+              </button>
+            </div>
+          )}
         </div>,
         document.body,
       )}

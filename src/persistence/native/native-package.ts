@@ -2743,7 +2743,7 @@ function readStyle(obj: Record<string, unknown>, preserveEmpty = false): CellSty
     'bold', 'numberFormat', 'fill', 'fillTheme', 'fontFamily', 'fontScheme', 'fontSize', 'italic', 'underline',
     'textRgb', 'textTheme', 'borders', 'alignment', 'wrap', 'doubleUnderline', 'verticalAlignment',
     'strikethrough', 'script', 'underlineKind', 'fillDetails', 'borderDetails',
-    'textRotation', 'indent', 'shrinkToFit', 'readingOrder', 'justifyLastLine', 'locked', 'hidden',
+    'textRotation', 'indent', 'shrinkToFit', 'readingOrder', 'justifyLastLine', 'locked', 'hidden', 'quotePrefix',
   );
 
   const bold = Object.hasOwn(obj, 'bold') ? requireBool(obj.bold, 'bold') : false;
@@ -2792,6 +2792,7 @@ function readStyle(obj: Record<string, unknown>, preserveEmpty = false): CellSty
   const locked = hasLocked ? requireBool(obj.locked, 'locked') : undefined;
   const hasHidden = Object.hasOwn(obj, 'hidden') && obj.hidden !== null;
   const hidden = hasHidden ? requireBool(obj.hidden, 'hidden') : undefined;
+  const quotePrefix = Object.hasOwn(obj, 'quotePrefix') ? requireBool(obj.quotePrefix, 'quotePrefix') : false;
 
   const result: CellStyle = {
     ...(bold ? { bold: true } : {}),
@@ -2822,6 +2823,7 @@ function readStyle(obj: Record<string, unknown>, preserveEmpty = false): CellSty
     ...(justifyLastLine ? { justifyLastLine: true } : {}),
     ...(locked !== undefined ? { locked } : {}),
     ...(hidden !== undefined ? { hidden } : {}),
+    ...(quotePrefix ? { quotePrefix: true } : {}),
   };
 
   return Object.keys(result).length > 0 || preserveEmpty ? result : undefined;
@@ -3386,6 +3388,7 @@ function serializeStyle(s: CellStyle): Record<string, unknown> {
     ...(s.justifyLastLine ? { justifyLastLine: true } : {}),
     ...(s.locked !== undefined ? { locked: s.locked } : {}),
     ...(s.hidden !== undefined ? { hidden: s.hidden } : {}),
+    ...(s.quotePrefix ? { quotePrefix: true } : {}),
     ...(s.strikethrough ? { strikethrough: true } : {}),
     ...(s.script !== undefined ? { script: s.script } : {}),
     ...(s.underlineKind !== undefined ? { underlineKind: s.underlineKind } : {}),

@@ -174,6 +174,7 @@ export interface CellStyle {
   readonly justifyLastLine?: boolean;
   readonly locked?: boolean;
   readonly hidden?: boolean;
+  readonly quotePrefix?: boolean;
 }
 
 export const formulaErrors = Object.freeze(['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!', '#N/A', '#SPILL!', '#CALC!'] as const);

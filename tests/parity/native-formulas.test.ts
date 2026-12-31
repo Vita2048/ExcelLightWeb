@@ -282,9 +282,9 @@ it('traverses inactive references and reports complete cycles while preserving l
   const result = calculateNative(document);
   expect([...result.diagnostics.keys()].sort()).toEqual(['a', 'b', 'c', 'inactive']);
   const byColumn = new Map(result.updates.map(({ target, cache }) => [target.column, cache?.value]));
-  expect([...Array(5)].map((_, i) => byColumn.get(i + 1))).toEqual(Array(5).fill('#REF!'));
+  expect([...Array(5)].map((_, i) => byColumn.get(i + 1))).toEqual(Array(5).fill(0));
   expect(byColumn.get(6)).toBe(42);
-  expect(byColumn.get(7)).toBe('missing');
+  expect(byColumn.get(7)).toBe(0);
   expect(result.dependencies.get('lazy')).toEqual([{ sheetId: 'one', row: 1, column: 4 }]);
 });
 

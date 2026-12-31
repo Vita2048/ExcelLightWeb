@@ -275,9 +275,9 @@ export function useWorksheetEditing(
     const text = replacement ?? (original?.spillKind === 'formula' && !cseAnchor ? '' : editorText(effectiveOriginal, originalStyle));
     const sameText = replacement === undefined || replacement === (original?.content.kind === 'text' ? original.content.value : text);
     const runs = original?.content.kind === 'text' && original.richText?.length && sameText ? original.richText : undefined;
-    // F2 and double-click open the existing content selected, matching the desktop grid editor.
-    const selectText = initialSelectText ?? (surface === 'inline' && replacement === undefined && text.length > 0
-      ? { start: 0, end: text.length } : undefined);
+    // F2 and double-click place the caret at the end of the existing content, matching Excel.
+    const selectText = initialSelectText ?? (surface === 'inline' && replacement === undefined
+      ? { start: text.length, end: text.length } : undefined);
     showDraft({ surface, sessionId: session.sessionId, target, original, originalStyle, text,
       direct: surface === 'inline' && replacement !== undefined && !functionDraft && !initialSelectText, functionDraft,
       runs, formatted: Boolean(runs), selection: selectText ?? { start: text.length, end: text.length },

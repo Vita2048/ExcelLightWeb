@@ -733,11 +733,10 @@ export function evaluateNative(inputs: ReturnType<typeof indexNativeInputs>, gra
       }
     } else if (cycles.has(node)) {
       diagnostics.set(cell.id, 'Circular reference');
-      const errCache = error('#REF!');
       if (cseExtent && cseExtent.rows * cseExtent.columns > 1) {
-        ({ cache, spill } = materializeCseResult(sheet, cell, cseExtent.rows, cseExtent.columns, 1, 1, () => errCache));
+        ({ cache, spill } = materializeCseResult(sheet, cell, cseExtent.rows, cseExtent.columns, 1, 1, () => 0));
       } else {
-        cache = errCache;
+        cache = { kind: 'number', value: 0 };
       }
     } else if (!expression) {
       diagnostics.set(cell.id, 'Malformed formula');

@@ -69,7 +69,42 @@ button:disabled { cursor: default; opacity: .5; }
   height: 30px; min-width: 0; padding: 2px 7px;
   background: var(--top-field); border: 1px solid var(--border); border-radius: 3px;
 }
-.name-box { width: clamp(76px, 16vw, 133px); }
+.name-box-combo {
+  position: relative; display: flex; align-items: stretch; flex: none;
+  width: clamp(92px, 16vw, 152px); height: 30px;
+  background: var(--top-field); border: 1px solid var(--border); border-radius: 3px;
+}
+.name-box-combo:focus-within { border-color: var(--accent); }
+.name-box-form { flex: 1; min-width: 0; display: flex; }
+.formula-bar .name-box {
+  flex: 1; min-width: 0; height: 100%; border: 0; background: transparent;
+  padding: 2px 4px 2px 7px; border-radius: 0;
+}
+.formula-bar .name-box:focus { outline: none; }
+.name-box-toggle {
+  flex: none; width: 22px; display: inline-flex; align-items: center; justify-content: center;
+  border: 0; background: transparent; color: var(--muted); cursor: pointer; padding: 0;
+}
+.name-box-toggle:hover { background: var(--raised); color: var(--text); }
+.name-box-menu {
+  position: absolute; top: calc(100% + 2px); left: 0; min-width: 100%; max-width: 280px;
+  max-height: 240px; overflow-y: auto; z-index: 40;
+  background: var(--panel); border: 1px solid var(--accent); border-radius: 3px;
+  padding: 2px 0; margin: 0; list-style: none; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+.name-box-option {
+  padding: 4px 10px; font-size: 13px; color: var(--text); cursor: pointer;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.name-box-option:hover, .name-box-option.is-active { background: var(--accent); color: #fff; }
+.name-box-empty { padding: 4px 10px; font-size: 12px; color: var(--muted); }
+@media (forced-colors: active) {
+  .name-box-combo { background: Field; border-color: ButtonText; }
+  .name-box-combo:focus-within { border-color: Highlight; }
+  .name-box-toggle { color: ButtonText; }
+  .name-box-menu { background: Canvas; border-color: Highlight; }
+  .name-box-option:hover, .name-box-option.is-active { background: Highlight; color: HighlightText; }
+}
 .formula-symbol { text-align: center; width: 24px; color: var(--muted); font: italic 16px Georgia, serif; }
 .formula-value { flex: 1; resize: none; white-space: pre; padding-top: 4px; }
 
@@ -9846,4 +9881,21 @@ button.cell-style-tile {
   .timeline-block-handle {
     background: HighlightText !important;
   }
+}
+
+.circular-warning-body {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+.circular-warning-icon {
+  flex: none;
+  margin-top: 2px;
+}
+.circular-warning-copy p {
+  margin: 0 0 10px;
+  line-height: 1.45;
+}
+.circular-warning-copy p:last-child {
+  margin-bottom: 0;
 }

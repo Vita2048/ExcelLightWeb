@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  autoSum, captureClipboard, clear, clipboardText, fill, parseEntry, pasteBlock, pasteText, type EditRange,
+  autoSum, captureClipboard, clear, clipboardText, editorEntryText, fill, inferEntryNumberFormat, parseEntry, pasteBlock, pasteText, type EditRange,
 } from '../../src/application/editing-commands';
+import { commitValidatedCellEdit } from '../../src/application/data-validation-commands';
 import { addConditionalFormatRule } from '../../src/application/conditional-format-commands';
 import { setCellComment } from '../../src/application/comment-commands';
 import { setDataValidation } from '../../src/application/data-validation-commands';
@@ -66,6 +67,61 @@ describe('S06 typed entry and TSV', () => {
     expect(parseEntry('=1+2')).toEqual(formula('=1+2'));
     expect(parseEntry('=PY()', { numberFormat: '@' })).toEqual(text('=PY()'));
     expect(() => parseEntry('=Py()')).toThrow(/identity/);
+  });
+
+  it('parses parenthesized negative numbers, dates/times in General cells, and leading apostrophe text prefixes', () => {
+    // B3: parenthesized negative numbers
+    expect(parseEntry('(5)', undefined, 'en-US')).toEqual(number(-5));
+    expect(inferEntryNumberFormat('(5)', undefined, undefined, 'en-US')).toBeUndefined();
+    expect(parseEntry('(1,234)', undefined, 'en-US')).toEqual(number(-1234));
+    expect(inferEntryNumberFormat('(1,234)', undefined, undefined, 'en-US')).toBe('#,##0');
+    expect(parseEntry('(1,234.50)', undefined, 'en-US')).toEqual(number(-1234.5));
+    expect(inferEntryNumberFormat('(1,234.50)', undefined, undefined, 'en-US')).toBe('#,##0.00');
+    expect(parseEntry('(-5)', undefined, 'en-US')).toEqual(text('(-5)'));
+    expect(parseEntry('(+5)', undefined, 'en-US')).toEqual(text('(+5)'));
+    expect(parseEntry('(1,5)', undefined, 'en-US')).toEqual(text('(1,5)'));
+
+    // B2: dates & times in General cells
+    expect(parseEntry('1/2/2026', undefined, 'en-US').kind).toBe('number');
+    expect(inferEntryNumberFormat('1/2/2026', undefined, undefined, 'en-US')).toBe('m/d/yyyy');
+    expect(parseEntry('1/2', undefined, 'en-US').kind).toBe('number');
+    expect(inferEntryNumberFormat('1/2', undefined, undefined, 'en-US')).toBe('d-mmm');
+    expect(parseEntry('Jan 5', undefined, 'en-US').kind).toBe('number');
+    expect(parseEntry('5-Jan-2026', undefined, 'en-US').kind).toBe('number');
+    expect(parseEntry('2026-01-15', undefined, 'en-US').kind).toBe('number');
+    expect(parseEntry('12:30', undefined, 'en-US')).toEqual(number(12.5 / 24));
+    expect(inferEntryNumberFormat('12:30', undefined, undefined, 'en-US')).toBe('h:mm');
+    expect(parseEntry('1,5', undefined, 'en-US')).toEqual(text('1,5'));
+
+    // B4: leading apostrophe text prefix (quotePrefix)
+    const { session: s, at, find, makeId } = workbook();
+    const res1 = commitValidatedCellEdit(s.capture(), at(1, 1), "'007", makeId, { locale: 'en-US' });
+    expect(res1.ok).toBe(true);
+    if (res1.ok) s.execute(res1.command);
+    expect(find(1, 1)?.content).toEqual(text('007'));
+    expect(find(1, 1)?.style?.quotePrefix).toBe(true);
+    expect(editorEntryText(find(1, 1), 'en-US')).toBe("'007");
+
+    const res2 = commitValidatedCellEdit(s.capture(), at(1, 2), "''x", makeId, { locale: 'en-US' });
+    expect(res2.ok).toBe(true);
+    if (res2.ok) s.execute(res2.command);
+    expect(find(1, 2)?.content).toEqual(text("'x"));
+    expect(find(1, 2)?.style?.quotePrefix).toBe(true);
+    expect(editorEntryText(find(1, 2), 'en-US')).toBe("''x");
+
+    // Re-editing without leading apostrophe clears quotePrefix
+    const res3 = commitValidatedCellEdit(s.capture(), at(1, 1), 'abc', makeId, { locale: 'en-US' });
+    expect(res3.ok).toBe(true);
+    if (res3.ok) s.execute(res3.command);
+    expect(find(1, 1)?.content).toEqual(text('abc'));
+    expect(find(1, 1)?.style?.quotePrefix).toBeUndefined();
+
+    // Text format '@' preserves literal apostrophe
+    expect(parseEntry("'007", { numberFormat: '@' })).toEqual(text("'007"));
+
+    // System separators (en-US): grouped thousands number 1,112 parses as number
+    expect(parseEntry('1,112', undefined, 'en-US', { makeId, numberSeparators: { decimal: '.', group: ',' } }))
+      .toEqual(number(1112));
   });
 
   it('preserves blank, empty text, leading zeros, quotes and multiline fields through TSV', () => {

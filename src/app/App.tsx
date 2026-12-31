@@ -49,7 +49,7 @@ import {
 import { freezeFromCaret, setFreeze } from '../application/view-commands';
 import { FindReplaceDialog, type SearchOutcome } from '../features/search/FindReplaceDialog';
 import { ZoomDialog } from '../features/view/ZoomDialog';
-import { columnLetters, parseFormula } from '../core/formula-references';
+import { columnLetters, parseFormula, quoteSheet } from '../core/formula-references';
 import type { RowMask } from '../core/row-mask';
 import {
   CustomAutoFilterDialog, FilterDropdown, Top10AutoFilterDialog, type FilterColorOptions,
@@ -94,7 +94,7 @@ import {
   showHideDetailAtSelection, sortCollapsedSubtotalGroups, toggleOutlineGroup, ungroupAxis,
   type SubtotalRequest,
 } from '../application/outline-commands';
-import type { WorkbookSnapshot } from '../application/workbook-protocol';
+import { unlockedRangesForSheet, type WorkbookSnapshot } from '../application/workbook-protocol';
 import { loadNativePackage, saveNativePackage } from '../persistence/native';
 import {
   defaultRecentWorkbooksLimit, defaultWorkspacePreferences, LocalWorkspaceError, LocalWorkspaceStore, WorkspaceConflictError, WorkspaceLease,
@@ -240,6 +240,7 @@ import {
 } from '../application/protection-commands';
 import { cseExtentOf, findCseAnchorAt, isMultiCellCseAnchor } from '../core/cse-arrays';
 import {
+  assertSheetUnlockedForEdit,
   canSelectCell,
   findFirstSelectableCell,
   hasSheetPermission,
@@ -402,7 +403,7 @@ import {
 import { resetChartToStyle, type ChartSelectedElement } from '../features/charts/chart-chrome';
 import type { ComboPresetId, CoreChartCategoryTab } from '../features/charts/chart-catalog';
 import {
-  extentContains, inferCreateFromSelectionDefaults, lastColumn, lastRow, nameRefersTo, normalizeAnchorArrayFormula,
+  extentContains, findWorkbookName, inferCreateFromSelectionDefaults, isValidWorkbookIdentifier, lastColumn, lastRow, nameRefersTo, normalizeAnchorArrayFormula,
   ownsTableFilter, parseDefinedNameFormula, parseRefersToAreas, planCreateNamesFromSelection, resolveWorkbookNameAreas, tableDesign, tableInputExtent, tablesOnSheet, visibleDefinedNames,
   type CreateFromSelectionOptions, type CreateNameCandidate,
 } from '../core/workbook-names';
@@ -421,12 +422,14 @@ import type { Axis } from '../core/axis-edit';
 import type { NativeFunction } from '../calculation/formula-functions';
 import { NativeScheduler, type CalculationMode, type CalculationStatus } from '../calculation/native-scheduler';
 import { defaultWorkbookFontFamily, defaultWorkbookFontSize, defaultWorkbookSheetCount, documentLimits, findCell, findReferencedCell, newWorkbook, resolvedCellStyle, worksheetViewport, type CellBorder, type CellExtent, type CellReference, type CellStyle, type Coordinate, type DocumentId, type NewWorkbookOptions, type SheetDocument, type WorkbookDocument } from '../core/workbook';
-import { requireDocument } from '../core/workbook-validation';
+import { ordinalNameKey, requireDocument } from '../core/workbook-validation';
 import {
   findCircularReferences,
   formatAuditAreaLabel,
+  formatAuditCellAddress,
   removeArrows,
   traceDependentsStep,
+  traceCircularReferenceArrows,
   traceErrorArrows,
   tracePrecedentsStep,
   type AuditArea,
@@ -437,7 +440,7 @@ import {
 } from '../calculation/formula-auditing';
 import { ErrorCheckingDialog } from '../features/formulas/ErrorCheckingDialog';
 import { EvaluateFormulaDialog } from '../features/formulas/EvaluateFormulaDialog';
-import { AddWatchDialog, AuditJumpDialog } from '../features/formulas/FormulaAuditingDialogs';
+import { AddWatchDialog, AuditJumpDialog, CircularReferenceDialog } from '../features/formulas/FormulaAuditingDialogs';
 import { WatchWindowPane } from '../features/formulas/WatchWindowPane';
 import { Ribbon, type FormulaAuditingRibbonProps, type SheetView } from '../features/shell/Ribbon';
 import { CellEditor, type CellEditorProps } from '../features/editing/CellEditor';
@@ -582,36 +585,166 @@ function visibleIndex(index: number, manual: readonly number[], limit: number,
   return seek(index + 1, 1, limit) ?? seek(index - 1, -1, 1) ?? index;
 }
 
-function NameBox({ selection, goTo, cancel }: {
+type NameBoxResult = { readonly ok: true } | { readonly ok: false; readonly message: string };
+
+function nameBoxMatchForSelection(
+  document: WorkbookDocument,
+  sheetId: DocumentId,
+  selection: GridSelection,
+): string | undefined {
+  const selected = selectionAreas(selection).map(a => ({
+    row: a.top,
+    column: a.left,
+    rows: a.bottom - a.top + 1,
+    columns: a.right - a.left + 1,
+  }));
+  for (const entry of visibleDefinedNames(document, sheetId)) {
+    const resolved = resolveWorkbookNameAreas(document, entry.name, sheetId);
+    if (!resolved || resolved.sheetId !== sheetId || resolved.areas.length !== selected.length) continue;
+    const allMatch = resolved.areas.every((area, index) => {
+      const target = selected[index]!;
+      return area.row === target.row && area.column === target.column &&
+        area.rows === target.rows && area.columns === target.columns;
+    });
+    if (allMatch) return entry.name;
+  }
+  return undefined;
+}
+
+function navigableNameBoxEntries(document: WorkbookDocument, sheetId: DocumentId): readonly string[] {
+  const visibleSheetIds = new Set(document.sheets.filter(s => !s.hidden).map(s => s.id));
+  const items: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of visibleDefinedNames(document, sheetId)) {
+    const resolved = resolveWorkbookNameAreas(document, entry.name, sheetId);
+    if (!resolved || !visibleSheetIds.has(resolved.sheetId)) continue;
+    const key = ordinalNameKey(entry.name);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    items.push(entry.name);
+  }
+  for (const entry of document.names) {
+    if (!entry.isTable || entry.area.invalid || !visibleSheetIds.has(entry.area.sheetId)) continue;
+    const key = ordinalNameKey(entry.name);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    items.push(entry.name);
+  }
+  return items.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+}
+
+function NameBox({ selection, matchedName, names, onSubmit, onSelectName, onError, cancel }: {
   selection: GridSelection;
-  goTo: (value: string) => boolean;
+  matchedName?: string | undefined;
+  names: readonly string[];
+  onSubmit: (value: string) => NameBoxResult;
+  onSelectName: (name: string) => NameBoxResult;
+  onError: (message: string) => void;
   cancel: () => void;
 }) {
   const [draft, setDraft] = useState<string>();
-  const selected = selectionAddress(selection);
+  const [open, setOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const selected = matchedName ?? selectionAddress(selection);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => window.removeEventListener('pointerdown', onPointerDown);
+  }, [open]);
+
+  function selectFromMenu(name: string) {
+    setOpen(false);
+    setActiveIndex(-1);
+    setDraft(undefined);
+    const result = onSelectName(name);
+    if (!result.ok) {
+      onError(result.message);
+    }
+    cancel();
+  }
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const input = event.currentTarget.elements.namedItem('address') as HTMLInputElement;
-    if (goTo(input.value)) {
-      setDraft(undefined);
-    } else {
-      input.setCustomValidity(`Enter a visible cell address from A1 to ${worksheetViewport.address.slice(3)}.`);
-      input.reportValidity();
+    const raw = inputRef.current?.value ?? '';
+    setDraft(undefined);
+    setOpen(false);
+    setActiveIndex(-1);
+    const result = onSubmit(raw);
+    if (!result.ok) {
+      onError(result.message);
+      cancel();
     }
   }
+
   return (
-    <form onSubmit={submit}>
-      <input className="name-box" name="address" aria-label="Name box" title="Go to a cell address"
-        value={draft ?? selected} onFocus={event => event.currentTarget.select()}
-        onChange={event => { event.currentTarget.setCustomValidity(''); setDraft(event.currentTarget.value); }}
-        onBlur={event => { event.currentTarget.setCustomValidity(''); setDraft(undefined); }}
-        onKeyDown={event => {
-          if (event.key === 'Escape') {
-            event.currentTarget.setCustomValidity('');
-            cancel();
-          }
-        }} />
-    </form>
+    <div ref={containerRef} className="name-box-combo">
+      <form className="name-box-form" onSubmit={submit}>
+        <input ref={inputRef} className="name-box" name="address" aria-label="Name box"
+          title="Go to a cell address or name the selection"
+          value={draft ?? selected}
+          onFocus={event => event.currentTarget.select()}
+          onChange={event => {
+            setDraft(event.currentTarget.value);
+            if (open) setOpen(false);
+          }}
+          onBlur={() => setDraft(undefined)}
+          onKeyDown={event => {
+            if (event.key === 'Escape') {
+              setOpen(false);
+              setActiveIndex(-1);
+              setDraft(undefined);
+              cancel();
+            } else if (event.key === 'ArrowDown' && open && names.length > 0) {
+              event.preventDefault();
+              setActiveIndex(current => (current + 1) % names.length);
+            } else if (event.key === 'ArrowUp' && open && names.length > 0) {
+              event.preventDefault();
+              setActiveIndex(current => (current <= 0 ? names.length - 1 : current - 1));
+            } else if (event.key === 'Enter' && open && activeIndex >= 0 && activeIndex < names.length) {
+              event.preventDefault();
+              selectFromMenu(names[activeIndex]!);
+            }
+          }} />
+      </form>
+      <button type="button" className="name-box-toggle" aria-label="Show defined names"
+        aria-haspopup="listbox" aria-expanded={open} tabIndex={-1}
+        onMouseDown={event => event.preventDefault()}
+        onClick={() => {
+          setOpen(current => {
+            const next = !current;
+            setActiveIndex(next && names.length > 0 ? Math.max(0, names.indexOf(selected)) : -1);
+            return next;
+          });
+        }}>
+        <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.4"
+          strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="m2.25 3.75 2.75 2.75 2.75-2.75" />
+        </svg>
+      </button>
+      {open && (
+        <ul className="name-box-menu" role="listbox" aria-label="Defined names">
+          {names.length === 0 ? (
+            <li className="name-box-empty" aria-disabled="true">No defined names</li>
+          ) : names.map((name, index) => (
+            <li key={name} role="option" aria-selected={name === selected}
+              className={'name-box-option' + (index === activeIndex ? ' is-active' : '')}
+              onMouseDown={event => event.preventDefault()}
+              onMouseEnter={() => setActiveIndex(index)}
+              onClick={() => selectFromMenu(name)}>
+              {name}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 
@@ -760,9 +893,10 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     const grp = preferences.thousandsSeparator ?? systemSeparators.group;
     return dec ? { decimal: dec, group: grp } : undefined;
   }, [preferences.useSystemSeparators, preferences.decimalSeparator, preferences.thousandsSeparator, systemSeparators]);
-  const editingSeparators = useMemo<NumberSeparators | undefined>(() => (
-    customSeparators ?? (systemSeparators.decimal !== '.' || systemSeparators.group !== ',' ? systemSeparators : undefined)
-  ), [customSeparators, systemSeparators]);
+  const editingSeparators = useMemo<NumberSeparators>(
+    () => customSeparators ?? systemSeparators,
+    [customSeparators, systemSeparators],
+  );
   setNumberSeparatorOverride(customSeparators);
   const numberSeparatorsKey = customSeparators ? `${customSeparators.decimal}|${customSeparators.group}` : '';
   const separator = useMemo<',' | ';'>(
@@ -1256,6 +1390,9 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const [watchEntries, setWatchEntries] = useState<readonly WatchEntry[]>([]);
   const [evaluateFormulaTarget, setEvaluateFormulaTarget] = useState<CellReference>();
   const [errorCheckingOpen, setErrorCheckingOpen] = useState(false);
+  const [circularWarningOpen, setCircularWarningOpen] = useState(false);
+  const prevCircularKeysRef = useRef<ReadonlySet<string>>(new Set());
+  const prevCircularWorkbookIdRef = useRef<string>(snapshot.document.id);
   const [addWatchOpen, setAddWatchOpen] = useState(false);
   const [auditJumpTargets, setAuditJumpTargets] = useState<readonly CrossSheetLink[]>();
   const [ignoredErrors, setIgnoredErrors] = useState<ReadonlyMap<string, string>>(() => new Map());
@@ -1264,6 +1401,42 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [snapshot.document.sheets, snapshot.document.names],
   );
+  const circularStatus = useMemo(() => {
+    if (circularReferences.length === 0) return '';
+    const onSheet = circularReferences.find(c => c.target.sheetId === sheet.id);
+    const first = onSheet ?? circularReferences[0]!;
+    const label = onSheet ? formatAuditCellAddress(first.target) : first.address;
+    return `Circular References: ${label}`;
+  }, [circularReferences, sheet.id]);
+  useEffect(() => {
+    const currentKeys = new Set(circularReferences.map(c => `${c.target.sheetId}:${c.target.row}:${c.target.column}`));
+    if (prevCircularWorkbookIdRef.current !== snapshot.document.id) {
+      prevCircularWorkbookIdRef.current = snapshot.document.id;
+      prevCircularKeysRef.current = currentKeys;
+      setCircularWarningOpen(false);
+      return;
+    }
+    let added = false;
+    for (const key of currentKeys) {
+      if (!prevCircularKeysRef.current.has(key)) {
+        added = true;
+        break;
+      }
+    }
+    prevCircularKeysRef.current = currentKeys;
+    if (added) {
+      setCircularWarningOpen(true);
+    } else {
+      setAuditArrows(current => {
+        if (!current.some(arrow => arrow.id.startsWith('circular:'))) return current;
+        const preserved = current.filter(arrow => !arrow.id.startsWith('circular:'));
+        if (currentKeys.size === 0) return preserved;
+        const nextCircular = traceCircularReferenceArrows(snapshot.document);
+        const seen = new Set(preserved.map(arrow => arrow.id));
+        return [...preserved, ...nextCircular.filter(arrow => !seen.has(arrow.id))];
+      });
+    }
+  }, [circularReferences, snapshot.document]);
   const [hyperlinkDialog, setHyperlinkDialog] = useState<{
     readonly sheetId: DocumentId;
     readonly anchor: Coordinate;
@@ -1837,6 +2010,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     setWatchEntries([]);
     setEvaluateFormulaTarget(undefined);
     setErrorCheckingOpen(false);
+    setCircularWarningOpen(false);
     setAddWatchOpen(false);
     setAuditJumpTargets(undefined);
     setIgnoredErrors(new Map());
@@ -2526,42 +2700,9 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     setPreferences(current => ({ ...current, nativeCalculation: mode }));
   }
 
-  function goTo(value: string) {
-    const point = parseAddress(value);
-    if (point) {
-      if (!worksheet.current?.goTo(point)) return false;
-    } else {
-      const resolved = resolveWorkbookNameAreas(snapshot.document, value, sheet.id);
-      if (!resolved) return false;
-      const targetSheet = snapshot.document.sheets.find(s => s.id === resolved.sheetId);
-      if (!targetSheet || targetSheet.hidden) return false;
-      const areas: Area[] = resolved.areas.map(a => ({
-        top: a.row,
-        left: a.column,
-        bottom: a.row + a.rows - 1,
-        right: a.column + a.columns - 1,
-      }));
-      const first = areas[0]!;
-      const nextSelection: GridSelection = {
-        anchor: { row: first.top, column: first.left },
-        end: { row: first.bottom, column: first.right },
-        kind: 'cells',
-        additional: areas.slice(1),
-      };
-      if (resolved.sheetId === sheet.id) {
-        if (!setSelection(nextSelection)) return false;
-        worksheet.current?.reveal(nextSelection.anchor, true);
-      } else {
-        if (!python.barrier()) return false;
-        editing.selectionChanged();
-        setPreviewedComment(undefined);
-        setSelections(current => new Map(current).set(resolved.sheetId, nextSelection));
-        setActiveSheetId(resolved.sheetId);
-        requestAnimationFrame(() => {
-          worksheet.current?.reveal(nextSelection.anchor, true);
-        });
-      }
-    }
+  const invalidNameBoxMessage = 'You must enter a valid reference you want to go to, or type a valid name for the selection.';
+
+  function clearFloatingSelectionForGoTo() {
     setSelectedChartIds([]);
     setSelectedDrawingIds([]);
     setSelectedInkIds([]);
@@ -2571,7 +2712,113 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     setPendingDrawTool(undefined);
     setSelectObjectsMode(false);
     setSelectionPaneOpen(false);
+  }
+
+  function navigateToAreas(targetSheetId: DocumentId, targetAreas: readonly CellExtent[]): boolean {
+    const targetSheet = snapshot.document.sheets.find(s => s.id === targetSheetId);
+    if (!targetSheet || targetSheet.hidden || targetAreas.length === 0) return false;
+    const areas: Area[] = targetAreas.map(a => ({
+      top: a.row,
+      left: a.column,
+      bottom: a.row + a.rows - 1,
+      right: a.column + a.columns - 1,
+    }));
+    const first = areas[0]!;
+    const nextSelection: GridSelection = {
+      anchor: { row: first.top, column: first.left },
+      end: { row: first.bottom, column: first.right },
+      kind: 'cells',
+      additional: areas.slice(1),
+    };
+    if (targetSheetId === sheet.id) {
+      if (!setSelection(nextSelection)) return false;
+      worksheet.current?.reveal(nextSelection.anchor, true);
+      worksheet.current?.focus();
+    } else {
+      if (!python.barrier()) return false;
+      editing.selectionChanged();
+      setPreviewedComment(undefined);
+      setSelections(current => new Map(current).set(targetSheetId, nextSelection));
+      setActiveSheetId(targetSheetId);
+      requestAnimationFrame(() => {
+        worksheet.current?.reveal(nextSelection.anchor, true);
+        worksheet.current?.focus();
+      });
+    }
+    clearFloatingSelectionForGoTo();
     return true;
+  }
+
+  function goTo(value: string): NameBoxResult {
+    const trimmed = value.trim();
+    if (!trimmed) {
+      worksheet.current?.focus();
+      return { ok: true };
+    }
+    const point = parseAddress(trimmed);
+    if (point) {
+      if (!worksheet.current?.goTo(point)) {
+        return { ok: false, message: `Enter a visible cell address from A1 to ${worksheetViewport.address.slice(3)}.` };
+      }
+      clearFloatingSelectionForGoTo();
+      return { ok: true };
+    }
+    if (trimmed.includes(':') || trimmed.includes('!')) {
+      try {
+        const extent = parseNameExtent(snapshot.document, sheet.id, trimmed);
+        if (!navigateToAreas(extent.sheetId, [extent])) {
+          return { ok: false, message: invalidNameBoxMessage };
+        }
+        return { ok: true };
+      } catch {
+        return { ok: false, message: invalidNameBoxMessage };
+      }
+    }
+    const resolved = resolveWorkbookNameAreas(snapshot.document, trimmed, sheet.id);
+    if (resolved) {
+      if (!navigateToAreas(resolved.sheetId, resolved.areas)) {
+        return { ok: false, message: invalidNameBoxMessage };
+      }
+      return { ok: true };
+    }
+    if (findWorkbookName(snapshot.document, trimmed, sheet.id)) {
+      return { ok: false, message: invalidNameBoxMessage };
+    }
+    if (!isValidWorkbookIdentifier(trimmed)) {
+      return { ok: false, message: invalidNameBoxMessage };
+    }
+    if (snapshot.document.names.length >= documentLimits.names) {
+      return { ok: false, message: `Cannot create more than ${documentLimits.names} defined names.` };
+    }
+    const key = ordinalNameKey(trimmed);
+    if (snapshot.document.names.some(n => n.scopeSheetId === undefined && ordinalNameKey(n.name) === key)) {
+      return { ok: false, message: invalidNameBoxMessage };
+    }
+    const selectedAreas = selectionAreas(selection);
+    if (selectedAreas.length === 0) {
+      return { ok: false, message: invalidNameBoxMessage };
+    }
+    const first = selectedAreas[0]!;
+    const area: WorkbookName['area'] = {
+      sheetId: sheet.id,
+      row: first.top,
+      column: first.left,
+      rows: first.bottom - first.top + 1,
+      columns: first.right - first.left + 1,
+    };
+    const formula = selectedAreas.length > 1
+      ? '=(' + selectedAreas.map(a =>
+          quoteSheet(sheet.name) + '$' + columnLetters(a.left) + '$' + a.top +
+          (a.top === a.bottom && a.left === a.right ? '' : ':$' + columnLetters(a.right) + '$' + a.bottom)
+        ).join(',') + ')'
+      : undefined;
+    try {
+      const basis = session.capture();
+      applyStructure(basis, defineName(basis, { id: makeId(), name: trimmed, area, ...(formula ? { formula } : {}) }));
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : invalidNameBoxMessage };
+    }
   }
 
   function ranges(): EditRange[] {
@@ -8616,6 +8863,57 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     scheduleFocusGrid();
   }
 
+  function handleConvertTextToNumber(target: CellReference, value: number) {
+    if (!editing.commit()) return;
+    const basis = session.capture();
+    const targetSheet = basis.document.sheets.find(s => s.id === target.sheetId);
+    if (!targetSheet) return;
+    const existing = findCell(targetSheet, target);
+    const { quotePrefix: _qp, numberFormat, ...restStyle } = existing?.style ?? {};
+    const nextStyle: CellStyle = {
+      ...restStyle,
+      ...(numberFormat && numberFormat !== '@' ? { numberFormat } : {}),
+    };
+    const hasStyle = Object.keys(nextStyle).length > 0;
+    try {
+      assertSheetUnlockedForEdit(
+        targetSheet,
+        { row: target.row, column: target.column, rows: 1, columns: 1 },
+        unlockedRangesForSheet(basis, targetSheet.id),
+      );
+      const outcome = session.execute({
+        kind: 'set-cells',
+        label: 'Convert to number',
+        edits: [{
+          target,
+          content: { kind: 'number', value },
+          preserveStyle: false,
+          ...(hasStyle ? { style: nextStyle } : {}),
+        }],
+      });
+      if (outcome.changed) {
+        workbookChanged(true);
+      }
+      scheduleFocusGrid();
+    } catch (error) {
+      editing.report(error instanceof Error ? error.message : 'Cannot convert cell to number.');
+      scheduleFocusGrid();
+    }
+  }
+
+  function handleDismissCircularWarning() {
+    setCircularWarningOpen(false);
+    const nextArrows = traceCircularReferenceArrows(snapshot.document);
+    if (nextArrows.length > 0) {
+      setAuditArrows(current => {
+        const preserved = current.filter(arrow => !arrow.id.startsWith('circular:'));
+        const seen = new Set(preserved.map(arrow => arrow.id));
+        return [...preserved, ...nextArrows.filter(arrow => !seen.has(arrow.id))];
+      });
+    }
+    scheduleFocusGrid();
+  }
+
   function handleResetIgnoredErrors() {
     setIgnoredErrors(new Map());
   }
@@ -10114,7 +10412,15 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
 
       <main className="workbook" aria-label="Workbook" inert={(backstageOpen && !rangePicker) || !!workspaceConflict}>
         {(view.formulaBar || editing.draft?.surface === 'formula') && <div className="formula-bar">
-          <NameBox selection={selection} goTo={goTo} cancel={() => worksheet.current?.focus()} />
+          <NameBox
+            selection={selection}
+            matchedName={nameBoxMatchForSelection(snapshot.document, sheet.id, selection)}
+            names={navigableNameBoxEntries(snapshot.document, sheet.id)}
+            onSubmit={goTo}
+            onSelectName={goTo}
+            onError={message => editing.report(message)}
+            cancel={() => worksheet.current?.focus()}
+          />
           <span className="formula-symbol" aria-hidden="true">ƒx</span>
           <CellEditor {...editorProps('formula')} />
         </div>}
@@ -10478,7 +10784,9 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             backgroundErrorChecking={preferences.backgroundErrorChecking ?? true}
             errorIndicatorColor={preferences.errorIndicatorColor ?? '00B050'}
             ignoredErrors={ignoredErrors}
+            numberSeparators={editingSeparators}
             onIgnoreError={handleIgnoreError}
+            onConvertTextToNumber={handleConvertTextToNumber}
             onEvaluateErrorCell={target => handleEvaluateFormula(target)}
             onEditErrorInFormulaBar={handleEditCellInFormulaBar}
             onOpenErrorOptions={handleOpenOptionsDialog}
@@ -10983,12 +11291,12 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       </main>
 
       <footer className="status-bar" aria-label="Worksheet status" inert={backstageOpen || !!workspaceConflict}>
-        <span className={editing.status || fileStatus || recoveryStatus || calculationMessage ? 'edit-status' : 'ready'} role="status"
+        <span className={editing.status || fileStatus || recoveryStatus || calculationMessage || circularStatus ? 'edit-status' : 'ready'} role="status"
           data-calculating={pythonExecutionState?.running || calculation.pending === 'calculate' ? 'true' : undefined}>
           {[editing.status, fileStatus, recoveryStatus, painter && (painter.locked ? 'Format Painter locked' : 'Format Painter active') +
-            ' · Select a destination or press Enter · Esc cancels', borderTool && borderModes[borderTool.mode] + ' · Esc exits', calculationMessage].filter(Boolean).join(' · ') || 'Ready'}
+            ' · Select a destination or press Enter · Esc cancels', borderTool && borderModes[borderTool.mode] + ' · Esc exits', calculationMessage, circularStatus].filter(Boolean).join(' · ') || 'Ready'}
         </span>
-        {!editing.status && !fileStatus && !recoveryStatus && !calculationMessage && <span className="grid-keyboard-hint" aria-hidden="true">F2 to edit · Esc, then Tab to leave</span>}
+        {!editing.status && !fileStatus && !recoveryStatus && !calculationMessage && !circularStatus && <span className="grid-keyboard-hint" aria-hidden="true">F2 to edit · Esc, then Tab to leave</span>}
         <output className="selection-stats" aria-label="Selection statistics" aria-live="off">
           <span>Sum: {customSeparators && customSeparators.decimal !== '.' ? statisticsFormat.format(stats.sum).replace('.', customSeparators.decimal) : statisticsFormat.format(stats.sum)}</span>
           <span>Average: {stats.average === undefined ? '—' : customSeparators && customSeparators.decimal !== '.' ? statisticsFormat.format(stats.average).replace('.', customSeparators.decimal) : statisticsFormat.format(stats.average)}</span>
@@ -12861,6 +13169,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         locale={locale}
         onClose={() => { setEvaluateFormulaTarget(undefined); scheduleFocusGrid(); }}
       />}
+      {circularWarningOpen && <CircularReferenceDialog onClose={handleDismissCircularWarning} />}
       {errorCheckingOpen && <ErrorCheckingDialog
         document={snapshot.document}
         activeSheetId={sheet.id}

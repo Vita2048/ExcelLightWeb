@@ -42,7 +42,7 @@ import { cellKey, defaultPythonSource, documentLimits as limits, findCell, findC
   type AxisDimension, type CellContent, type CellDocument, type CellExtent, type CellReference, type CellStyle, type Coordinate, type PythonBlock, type SheetDocument,
 } from '../core/workbook';
 import { equalDto } from '../core/workbook-delta';
-import { parseRomanDate, parseTemporalEntry, temporalEntry } from '../core/formats/temporal';
+import { parseTemporalEntry, parseTemporalWithFormat, temporalEntry } from '../core/formats/temporal';
 import type { NumberSeparators } from '../core/formats/cell-format';
 import { requireDocument } from '../core/workbook-validation';
 import {
@@ -230,7 +230,7 @@ function currencyFormatFor(symbol: string, hasDecimals: boolean): string {
 export function parseFormattedNumericEntry(
   rawTrimmed: string,
   numberSeparators?: NumberSeparators,
-): { readonly value: number; readonly inferredFormat: string } | undefined {
+): { readonly value: number; readonly inferredFormat?: string } | undefined {
   if (!rawTrimmed || rawTrimmed.startsWith('=')) return undefined;
 
   let negative = false;
@@ -284,19 +284,42 @@ export function parseFormattedNumericEntry(
     }
   }
 
+  // Parenthesized negative number: "(5)" -> -5, "(1,234)" -> -1234. Reject "(-5)" / "(+5)".
+  if (negative && core && core[0] !== '+' && core[0] !== '-') {
+    const seps = numberSeparators ?? { decimal: '.', group: ',' };
+    const parsed = parseLocalizedNumber(core, seps);
+    if (parsed !== undefined && Number.isFinite(parsed)) {
+      const spaceLikeGroup = seps.group === ' ' || seps.group === '\u00a0' || seps.group === '\u202f';
+      const hasGrouping = Boolean(
+        seps.group && (spaceLikeGroup ? /[ \u00a0\u202f]/u.test(core) : core.includes(seps.group)),
+      );
+      const hasDecimals = Boolean(seps.decimal && core.includes(seps.decimal));
+      return {
+        value: -parsed,
+        ...(hasGrouping ? { inferredFormat: hasDecimals ? '#,##0.00' : '#,##0' } : {}),
+      };
+    }
+  }
+
   return undefined;
+}
+
+export function isQuotePrefixedEntry(text: string, style?: CellStyle): boolean {
+  return style?.numberFormat !== '@' && text.startsWith("'");
 }
 
 export function inferEntryNumberFormat(
   text: string,
   style?: CellStyle,
   numberSeparators?: NumberSeparators,
+  locale?: string,
 ): string | undefined {
   if (style?.numberFormat && !/^general$/iu.test(style.numberFormat)) return undefined;
   const trimmed = text.trim();
   const formatted = parseFormattedNumericEntry(trimmed, numberSeparators);
   if (formatted) return formatted.inferredFormat;
-  if (parseRomanDate(trimmed)) return 'd-mmm-yy';
+  const temporal = parseTemporalWithFormat(trimmed, style?.numberFormat, locale);
+  if (temporal) return temporal.inferredFormat;
   return undefined;
 }
 
@@ -311,6 +334,7 @@ export function parseEntry(text: string, style?: CellStyle, locale?: string,
   }): CellContent {
   if (text === '') return blank;
   if (style?.numberFormat === '@') return { kind: 'text', value: text };
+  if (text.startsWith("'")) return { kind: 'text', value: text.slice(1) };
   if (isPythonEntry(text)) {
     if (options?.existing?.kind === 'python') return options.existing;
     requireDocument(options?.makeId, 'Python entry needs a workbook identity factory.');
@@ -363,6 +387,9 @@ export function editorEntryText(
     return numberSeparators && numberSeparators.decimal !== '.'
       ? raw.replace('.', numberSeparators.decimal)
       : raw;
+  }
+  if (cell?.content.kind === 'text' && style?.quotePrefix) {
+    return "'" + cell.content.value;
   }
   return entryText(cell);
 }
@@ -667,17 +694,30 @@ export function pasteText(basis: WorkbookSnapshot, target: EditRange, text: stri
           : applyPasteOperation(existing?.content ?? blank, parsedContent, operation);
         if (finalContent === undefined) return;
         const inferredFmt = !field.quoted && !(valuesOnly && isFormula) && parsedContent.kind === 'number' && !valuesOnly
-          ? inferEntryNumberFormat(field.text, resolvedDestStyle)
+          ? inferEntryNumberFormat(field.text, resolvedDestStyle, undefined, locale)
           : undefined;
-        const stylePatch = pasteNumberFormats
+        const quotePrefixed = !field.quoted && !(valuesOnly && isFormula) && isQuotePrefixedEntry(field.text, resolvedDestStyle);
+        const hadQuotePrefix = Boolean(existing?.style?.quotePrefix);
+        const quotePrefixChanged = quotePrefixed !== hadQuotePrefix;
+        const baseStyle = pasteNumberFormats
           ? mergeNumberFormatStyle(existing?.style, inferredFmt)
           : inferredFmt
             ? { ...existing?.style, numberFormat: inferredFmt }
-            : undefined;
+            : existing?.style;
+        let stylePatch: CellStyle | undefined = baseStyle;
+        if (quotePrefixChanged) {
+          if (quotePrefixed) {
+            stylePatch = { ...baseStyle, quotePrefix: true };
+          } else if (baseStyle) {
+            const { quotePrefix: _removed, ...rest } = baseStyle;
+            stylePatch = Object.keys(rest).length > 0 ? rest : undefined;
+          }
+        }
+        const updateStyle = pasteNumberFormats || inferredFmt !== undefined || quotePrefixChanged;
         edits.push({
           target: at,
           content: finalContent,
-          ...((pasteNumberFormats || inferredFmt !== undefined) && { preserveStyle: false, ...(stylePatch !== undefined && { style: stylePatch }) }),
+          ...(updateStyle && { preserveStyle: false, ...(stylePatch !== undefined && { style: stylePatch }) }),
           resetCache: true,
         });
       }));

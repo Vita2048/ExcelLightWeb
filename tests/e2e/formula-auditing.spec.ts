@@ -74,9 +74,20 @@ test('Formula Auditing ribbon controls, arrow tracing, and grid focus preservati
   await page.keyboard.press('ArrowRight');
   await expect(page.getByRole('textbox', { name: 'Name box' })).toHaveValue('D1');
 
-  // Circular References submenu lists cycle cells and navigates on click
+  // Circular References warning dialog, automatic blue cycle arrows, status bar notice, and submenu navigation
+  const beforeCycle = await canvas.screenshot();
   await enter(page, 'E1', '=F1+1');
   await enter(page, 'F1', '=E1+1');
+  const circDialog = page.getByRole('dialog', { name: 'Circular Reference Warning' });
+  await expect(circDialog).toBeVisible();
+  await expect(circDialog).toContainText('one or more circular references');
+  await circDialog.getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(circDialog).toBeHidden();
+  await expect(page.getByRole('gridcell', { name: 'E1, 0', exact: true })).toBeAttached();
+  await expect(page.getByRole('gridcell', { name: 'F1, 0', exact: true })).toBeAttached();
+  await expect(page.locator('.status-bar')).toContainText('Circular References:');
+  const afterCycle = await canvas.screenshot();
+  expect(Buffer.compare(beforeCycle, afterCycle)).not.toBe(0);
   await go(page, 'A1');
   await group.getByRole('button', { name: 'Error Checking options', exact: true }).click();
   const circItem = page.getByRole('menu', { name: 'Error Checking options' }).getByRole('menuitem', { name: 'Circular References' });
@@ -86,6 +97,16 @@ test('Formula Auditing ribbon controls, arrow tracing, and grid focus preservati
   await expect(circSubmenu.getByRole('menuitem', { name: 'Sheet1!E1' })).toBeVisible();
   await circSubmenu.getByRole('menuitem', { name: 'Sheet1!F1' }).click();
   await expect(page.getByRole('textbox', { name: 'Name box' })).toHaveValue('F1');
+
+  // Removing the circular reference clears the status warning and the blue cycle arrows automatically
+  await enter(page, 'F1', '10');
+  await expect(page.locator('.status-bar')).not.toContainText('Circular References:');
+  const afterFixed = await canvas.screenshot();
+  expect(Buffer.compare(afterCycle, afterFixed)).not.toBe(0);
+  // Clicking Remove Arrows after automatic cleanup leaves the canvas identical (no leftover blue arrows).
+  await group.getByRole('button', { name: 'Remove Arrows', exact: true }).click();
+  const afterRemoveClick = await canvas.screenshot();
+  expect(Buffer.compare(afterFixed, afterRemoveClick)).toBe(0);
 });
 
 test('Evaluate Formula supports step-by-step evaluation, Step In, Step Out, and Restart', async ({ page }) => {
