@@ -338,7 +338,8 @@ test('entering F2 edit mode or copying text clears green copy marquee and switch
   await expect(page.getByRole('button', { name: 'Paste', exact: true })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Paste options', exact: true })).toBeDisabled();
 
-  // Copying inside the inline editor re-enables Paste with text-only options and keeps the marquee cleared
+  // Copying selected text inside the inline editor re-enables Paste with text-only options and keeps the marquee cleared
+  await page.locator('[data-cell-editor="inline"]').selectText();
   await copyActiveElement(page);
   await page.keyboard.press('Escape');
   await expect(grid).toBeFocused();
