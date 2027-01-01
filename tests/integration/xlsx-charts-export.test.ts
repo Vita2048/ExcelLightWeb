@@ -175,7 +175,7 @@ describe('XLSX export parity: Live 2D Charts', () => {
     expect(got.series[1]?.secondaryAxis).toBe(true);
   });
 
-  it('round-trips pie, scatter, radar, and stacked area chart types and flags unsupported chartEx types', async () => {
+  it('round-trips pie, scatter, radar, and stacked area chart types, exports chartEx types cleanly, and flags unexportable charts', async () => {
     const makeId = makeGuidFactory();
     const base = baseDocWithData(makeId);
     const sheetId = base.sheets[0]!.id;
@@ -219,7 +219,7 @@ describe('XLSX export parity: Live 2D Charts', () => {
     expect(reimported.document.charts?.[3]?.hiddenEmptyMode).toBe('zero');
     expect(reimported.document.charts?.[3]?.showHiddenCells).toBe(true);
 
-    const reportWithUnsupported = inspectXlsxExport({
+    const reportWithChartEx = inspectXlsxExport({
       ...base,
       charts: [{
         id: makeId(), name: 'Treemap', chartType: 'treemap',
@@ -227,6 +227,18 @@ describe('XLSX export parity: Live 2D Charts', () => {
         source: { kind: 'range', formula: '=Data!$A$1:$B$4' }, seriesBy: 'columns',
         series: [{ id: makeId(), categoriesRef: '=Data!$A$2:$A$4', valuesRef: '=Data!$B$2:$B$4' }],
         elements: defaultChartElements('treemap'), hiddenEmptyMode: 'gaps', showHiddenCells: false, styleId: 1, paletteId: 'colorful-1',
+      }],
+    });
+    expect(reportWithChartEx.has(exchangeCodes.charts)).toBe(false);
+
+    const reportWithUnsupported = inspectXlsxExport({
+      ...base,
+      charts: [{
+        id: makeId(), name: 'Unsupported Combo', chartType: 'combo',
+        placement: { sheetId, row: 1, column: 5, offsetX: 0, offsetY: 0, width: 320, height: 240 },
+        source: { kind: 'range', formula: '=Data!$A$1:$B$4' }, seriesBy: 'columns',
+        series: [{ id: makeId(), chartType: 'treemap', categoriesRef: '=Data!$A$2:$A$4', valuesRef: '=Data!$B$2:$B$4' }],
+        elements: defaultChartElements('combo'), hiddenEmptyMode: 'gaps', showHiddenCells: false, styleId: 1, paletteId: 'colorful-1',
       }],
     });
     expect(reportWithUnsupported.has(exchangeCodes.charts)).toBe(true);
