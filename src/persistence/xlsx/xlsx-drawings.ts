@@ -69,8 +69,11 @@ import { normalizeTextRuns, resolvedTextRuns } from '../../core/shape-text-runs'
 import { documentLimits, type AxisDimension, type DocumentId, type IdFactory, type SheetDocument, type WorkbookDocument } from '../../core/workbook';
 import { ordinalNameKey } from '../../core/workbook-validation';
 import {
+  buildChartExXml,
   buildChartXml,
+  chartExRelType,
   chartRelType,
+  isChartExType,
   isExportableOoxmlChart,
   type ChartSheetMeta,
 } from './xlsx-charts';
@@ -246,6 +249,7 @@ export interface ExportedInkPart {
 export interface ExportedChartPart {
   readonly path: string;
   readonly xml: string;
+  readonly isChartEx?: boolean;
 }
 
 export interface WorkbookDrawingsExport {
@@ -2264,6 +2268,9 @@ export function importDrawings(
             }
             const graphicData = descendantElements(choiceEl ?? child, 'graphicData')[0];
             const uri = (attr(graphicData, 'uri') ?? '').toLowerCase();
+            if (uri.includes('/chartex') || uri.includes('/chart')) {
+              continue;
+            }
             if (uri.includes('/slicer') || uri.includes('/timeslicer') || uri.includes('/timeline')) {
               const gf = (choiceEl ?? child) ? firstChild(choiceEl ?? child, 'graphicFrame') : undefined;
               const nv = gf ? firstChild(gf, 'nvGraphicFramePr') : undefined;
@@ -3093,22 +3100,41 @@ export function buildWorkbookDrawingsExport(
 
     for (const chart of sheetCharts) {
       const chartNum = nextChartNum++;
-      const chartPath = `xl/charts/chart${chartNum}.xml`;
+      const useChartEx = isChartExType(chart.chartType);
+      const chartFileName = useChartEx ? `chartEx${chartNum}.xml` : `chart${chartNum}.xml`;
+      const chartPath = `xl/charts/${chartFileName}`;
       const rId = `rId${nextRelNum++}`;
       const shapeId = nextShapeNum++;
-      chartParts.push({ path: chartPath, xml: buildChartXml(document, chart) });
+      chartParts.push({
+        path: chartPath,
+        xml: useChartEx ? buildChartExXml(document, chart) : buildChartXml(document, chart),
+        ...(useChartEx && { isChartEx: true }),
+      });
       rels.push(
-        `<Relationship Id="${rId}" Type="${chartRelType}" Target="../charts/chart${chartNum}.xml"/>`,
+        `<Relationship Id="${rId}" Type="${useChartEx ? chartExRelType : chartRelType}" Target="../charts/${chartFileName}"/>`,
       );
       const isOnChartSheet = sheet.kind === 'chartsheet';
       const rect = placementToPixelRect(chart.placement, axis);
-      const frameXml =
-        `<xdr:graphicFrame macro="">` +
-        `<xdr:nvGraphicFramePr><xdr:cNvPr id="${shapeId}" name="${escapeAttribute(chart.name)}"/><xdr:cNvGraphicFramePr${isOnChartSheet ? '><a:graphicFrameLocks noGrp="1"/></xdr:cNvGraphicFramePr>' : '/>'}</xdr:nvGraphicFramePr>` +
-        `<xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm>` +
-        `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">` +
-        `<c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="${relationshipNamespace}" r:id="${rId}"/>` +
-        `</a:graphicData></a:graphic></xdr:graphicFrame>`;
+      const frameXml = useChartEx
+        ? `<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">` +
+          `<mc:Choice xmlns:cx1="http://schemas.microsoft.com/office/drawing/2015/9/8/chartex" Requires="cx1">` +
+          `<xdr:graphicFrame macro="">` +
+          `<xdr:nvGraphicFramePr><xdr:cNvPr id="${shapeId}" name="${escapeAttribute(chart.name)}"/><xdr:cNvGraphicFramePr${isOnChartSheet ? '><a:graphicFrameLocks noGrp="1"/></xdr:cNvGraphicFramePr>' : '/>'}</xdr:nvGraphicFramePr>` +
+          `<xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm>` +
+          `<a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/drawing/2014/chartex">` +
+          `<cx:chart xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex" xmlns:r="${relationshipNamespace}" r:id="${rId}"/>` +
+          `</a:graphicData></a:graphic></xdr:graphicFrame>` +
+          `</mc:Choice>` +
+          `<mc:Fallback><xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="0" name=""/><xdr:cNvSpPr><a:spLocks noTextEdit="1"/></xdr:cNvSpPr></xdr:nvSpPr>` +
+          `<xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${Math.round(rect.width * emuPerPx)}" cy="${Math.round(rect.height * emuPerPx)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr>` +
+          `<xdr:txBody><a:bodyPr vertOverflow="clip" horzOverflow="clip"/><a:lstStyle/><a:p><a:r><a:rPr sz="1100"/><a:t>This chart isn&apos;t available in your version of Excel.</a:t></a:r></a:p></xdr:txBody></xdr:sp></mc:Fallback>` +
+          `</mc:AlternateContent>`
+        : `<xdr:graphicFrame macro="">` +
+          `<xdr:nvGraphicFramePr><xdr:cNvPr id="${shapeId}" name="${escapeAttribute(chart.name)}"/><xdr:cNvGraphicFramePr${isOnChartSheet ? '><a:graphicFrameLocks noGrp="1"/></xdr:cNvGraphicFramePr>' : '/>'}</xdr:nvGraphicFramePr>` +
+          `<xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm>` +
+          `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">` +
+          `<c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="${relationshipNamespace}" r:id="${rId}"/>` +
+          `</a:graphicData></a:graphic></xdr:graphicFrame>`;
       anchorEntries.push({
         zIndex: chart.placement.zIndex ?? 0,
         order: nextOrder++,

@@ -778,6 +778,31 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const [backstageOpen, setBackstageOpen] = useState(false);
   const [fileBusy, setFileBusy] = useState(false);
   const fileBusyRef = useRef(false);
+  const [openProgress, setOpenProgress] = useState<{
+    readonly fileName: string;
+    readonly stage: string;
+    readonly percent: number;
+    readonly visible: boolean;
+  } | null>(null);
+  const openProgressTimerRef = useRef<number>(0);
+  const beginOpenProgress = (fileName: string, stage: string, percent: number) => {
+    window.clearTimeout(openProgressTimerRef.current);
+    setOpenProgress({ fileName, stage, percent, visible: false });
+    openProgressTimerRef.current = window.setTimeout(() => {
+      setOpenProgress(cur => cur && cur.fileName === fileName ? { ...cur, visible: true } : cur);
+    }, 200);
+  };
+  const updateOpenProgress = (stage: string, percent: number) => {
+    setOpenProgress(cur => cur ? { ...cur, stage, percent } : cur);
+  };
+  const hideOpenProgressTemporarily = () => {
+    window.clearTimeout(openProgressTimerRef.current);
+    setOpenProgress(cur => cur ? { ...cur, visible: false } : cur);
+  };
+  const endOpenProgress = () => {
+    window.clearTimeout(openProgressTimerRef.current);
+    setOpenProgress(null);
+  };
   const recoveryEpoch = useRef(0);
   const lastInteractionAt = useRef(0);
   const pointerActiveRef = useRef(false);
@@ -2279,7 +2304,14 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       throw new LocalWorkspaceError('Open an .exlt, .xlsx, .csv, or .tsv file.');
     }
     setFileStatus('Opening ' + chosen.file.name + '…');
-    let document = await loadNativePackage(chosen.file);
+    beginOpenProgress(chosen.file.name, 'Loading workbook package…', 25);
+    let document: WorkbookDocument;
+    try {
+      document = await loadNativePackage(chosen.file);
+      updateOpenProgress('Finalizing workbook…', 90);
+    } finally {
+      endOpenProgress();
+    }
     for (const pivot of document.pivots ?? []) {
       if (pivot.refreshOnOpen) {
         const latest = (document.pivots ?? []).find(p => p.id === pivot.id) ?? pivot;
@@ -2308,38 +2340,50 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
 
   async function openXlsxWorkbook(chosen: OpenedNativeFile) {
     setFileStatus('Opening ' + chosen.file.name + '…');
-    const { document: rawDoc, report } = await importXlsx(chosen.file);
-    let document = rawDoc;
-    for (const pivot of document.pivots ?? []) {
-      if (pivot.refreshOnOpen) {
-        const latest = (document.pivots ?? []).find(p => p.id === pivot.id) ?? pivot;
-        try {
-          document = materializePivotDocument(document, latest, makeId, {
-            preserveColumnWidths: true,
-            ...(preferences.customSortLists?.length && { customSortLists: preferences.customSortLists }),
-          });
-        } catch {
-          // Keep imported cells if refreshOnOpen fails on open.
+    beginOpenProgress(chosen.file.name, 'Reading workbook archive…', 5);
+    try {
+      const { document: rawDoc, report } = await importXlsx(chosen.file, {
+        onProgress: (stage, percent) => updateOpenProgress(stage, percent),
+      });
+      let document = rawDoc;
+      for (const pivot of document.pivots ?? []) {
+        if (pivot.refreshOnOpen) {
+          const latest = (document.pivots ?? []).find(p => p.id === pivot.id) ?? pivot;
+          try {
+            document = materializePivotDocument(document, latest, makeId, {
+              preserveColumnWidths: true,
+              ...(preferences.customSortLists?.length && { customSortLists: preferences.customSortLists }),
+            });
+          } catch {
+            // Keep imported cells if refreshOnOpen fails on open.
+          }
         }
       }
-    }
-    if (report.issues.length > 0) {
-      const choice = await askXlsxReport('XLSX import report', report.issues);
-      if (choice === 'cancel') {
-        setFileStatus('XLSX import cancelled. Your current workbook was kept.');
-        return;
+      if (report.issues.length > 0) {
+        hideOpenProgressTemporarily();
+        const choice = await askXlsxReport('XLSX import report', report.issues);
+        if (choice === 'cancel') {
+          setFileStatus('XLSX import cancelled. Your current workbook was kept.');
+          return;
+        }
+        beginOpenProgress(chosen.file.name, 'Saving local workspace copy…', 92);
+      } else {
+        updateOpenProgress('Saving local workspace copy…', 92);
       }
+      const version = fileVersion(chosen.file);
+      const name = chosen.file.name.replace(/\.xlsx$/iu, '') || chosen.file.name;
+      const packageBlob = await saveNativePackage(document);
+      updateOpenProgress('Opening worksheet…', 100);
+      const record: LocalWorkspaceRecord = {
+        id: document.id, name, package: packageBlob, createdAt: Date.now(), updatedAt: Date.now(),
+        lastUsedAt: Date.now(), source: 'xlsx', sourceFileName: chosen.file.name,
+        fileSize: version.size, fileLastModified: version.lastModified,
+      };
+      await adoptOpened(document, record, true, chosen.handle);
+      setFileStatus('Opened ' + chosen.file.name + '. This workbook is stored in this browser; Export writes a separate .xlsx copy.');
+    } finally {
+      endOpenProgress();
     }
-    const version = fileVersion(chosen.file);
-    const name = chosen.file.name.replace(/\.xlsx$/iu, '') || chosen.file.name;
-    const packageBlob = await saveNativePackage(document);
-    const record: LocalWorkspaceRecord = {
-      id: document.id, name, package: packageBlob, createdAt: Date.now(), updatedAt: Date.now(),
-      lastUsedAt: Date.now(), source: 'xlsx', sourceFileName: chosen.file.name,
-      fileSize: version.size, fileLastModified: version.lastModified,
-    };
-    await adoptOpened(document, record, true, chosen.handle);
-    setFileStatus('Opened ' + chosen.file.name + '. This workbook is stored in this browser; Export writes a separate .xlsx copy.');
   }
 
   async function openCsvWorkbook(chosen: OpenedNativeFile) {
@@ -11592,6 +11636,27 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           }
           setPythonTrustPrompt(undefined);
         }} />}
+      {openProgress?.visible && (
+        <div className="open-progress-backdrop" role="status" aria-live="polite">
+          <div className="open-progress-card">
+            <div className="open-progress-header">
+              <p className="open-progress-title">Opening {openProgress.fileName}</p>
+              <span className="open-progress-pct">{Math.round(openProgress.percent)}%</span>
+            </div>
+            <p className="open-progress-stage">{openProgress.stage}</p>
+            <div
+              className="open-progress-track"
+              role="progressbar"
+              aria-label={`Opening ${openProgress.fileName}`}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(openProgress.percent)}
+            >
+              <div className="open-progress-fill" style={{ width: `${Math.max(0, Math.min(100, openProgress.percent))}%` }} />
+            </div>
+          </div>
+        </div>
+      )}
       {formulaCorrection && <FormulaCorrectionDialog
         proposed={formulaCorrection.proposed}
         onAccept={() => { const p = formulaCorrection; setFormulaCorrection(null); p.accept(); }}

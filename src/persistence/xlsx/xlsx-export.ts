@@ -27,7 +27,7 @@ import {
   writeSheetPageSetUpPrXml,
   writeSheetPageSetupXml,
 } from './xlsx-page-setup';
-import { chartContentType, isExportableOoxmlChart } from './xlsx-charts';
+import { chartContentType, chartExContentType, isExportableOoxmlChart } from './xlsx-charts';
 import {
   buildWorkbookTablesExport,
   hasUnexportableDefinedNames,
@@ -679,7 +679,7 @@ function contentTypesXml(
     extraDrawingPaths.map(p =>
       `<Override PartName="/${escapeAttribute(p)}" ContentType="${drawingContentType}"/>`).join('') +
     drawingsExport.chartParts.map(chart =>
-      `<Override PartName="/${escapeAttribute(chart.path)}" ContentType="${chartContentType}"/>`).join('') +
+      `<Override PartName="/${escapeAttribute(chart.path)}" ContentType="${chart.isChartEx ? chartExContentType : chartContentType}"/>`).join('') +
     drawingsExport.inkParts.map(ink =>
       `<Override PartName="/${escapeAttribute(ink.path)}" ContentType="${inkContentType}"/>`).join('') +
     '</Types>';

@@ -2849,10 +2849,13 @@ function readBorderDetails(obj: Record<string, unknown>): CellStyle['borderDetai
   for (const [pascalKey, edgeVal] of Object.entries(obj)) {
     if (edgeVal === null || edgeVal === undefined) continue;
     const edgeObj = requireObject(edgeVal, 'border edge');
-    rejectUnknown(edgeObj, 'Style', 'Rgb');
+    rejectUnknown(edgeObj, 'Style', 'Rgb', 'ColorTheme');
     const style = requireString(requireProperty(edgeObj, 'Style'), 'Style');
     const rgb = Object.hasOwn(edgeObj, 'Rgb') && edgeObj.Rgb !== null ? requireString(edgeObj.Rgb, 'Rgb') : undefined;
-    res[mapping[pascalKey]!] = { style, ...(rgb ? { rgb } : {}) };
+    const colorTheme = Object.hasOwn(edgeObj, 'ColorTheme') && edgeObj.ColorTheme !== null
+      ? readThemeColorRef(edgeObj.ColorTheme, 'ColorTheme')
+      : undefined;
+    res[mapping[pascalKey]!] = { style, ...(rgb ? { rgb } : {}), ...(colorTheme ? { colorTheme } : {}) };
   }
   return res;
 }
@@ -3408,12 +3411,12 @@ function serializeStyle(s: CellStyle): Record<string, unknown> {
     ...(s.underlineKind !== undefined ? { underlineKind: s.underlineKind } : {}),
     ...(s.borderDetails ? {
       borderDetails: {
-        ...(s.borderDetails.top ? { Top: { Style: s.borderDetails.top.style, ...(s.borderDetails.top.rgb ? { Rgb: s.borderDetails.top.rgb } : {}) } } : {}),
-        ...(s.borderDetails.right ? { Right: { Style: s.borderDetails.right.style, ...(s.borderDetails.right.rgb ? { Rgb: s.borderDetails.right.rgb } : {}) } } : {}),
-        ...(s.borderDetails.bottom ? { Bottom: { Style: s.borderDetails.bottom.style, ...(s.borderDetails.bottom.rgb ? { Rgb: s.borderDetails.bottom.rgb } : {}) } } : {}),
-        ...(s.borderDetails.left ? { Left: { Style: s.borderDetails.left.style, ...(s.borderDetails.left.rgb ? { Rgb: s.borderDetails.left.rgb } : {}) } } : {}),
-        ...(s.borderDetails.diagonalUp ? { DiagonalUp: { Style: s.borderDetails.diagonalUp.style, ...(s.borderDetails.diagonalUp.rgb ? { Rgb: s.borderDetails.diagonalUp.rgb } : {}) } } : {}),
-        ...(s.borderDetails.diagonalDown ? { DiagonalDown: { Style: s.borderDetails.diagonalDown.style, ...(s.borderDetails.diagonalDown.rgb ? { Rgb: s.borderDetails.diagonalDown.rgb } : {}) } } : {}),
+        ...(s.borderDetails.top ? { Top: { Style: s.borderDetails.top.style, ...(s.borderDetails.top.rgb ? { Rgb: s.borderDetails.top.rgb } : {}), ...(s.borderDetails.top.colorTheme ? { ColorTheme: s.borderDetails.top.colorTheme } : {}) } } : {}),
+        ...(s.borderDetails.right ? { Right: { Style: s.borderDetails.right.style, ...(s.borderDetails.right.rgb ? { Rgb: s.borderDetails.right.rgb } : {}), ...(s.borderDetails.right.colorTheme ? { ColorTheme: s.borderDetails.right.colorTheme } : {}) } } : {}),
+        ...(s.borderDetails.bottom ? { Bottom: { Style: s.borderDetails.bottom.style, ...(s.borderDetails.bottom.rgb ? { Rgb: s.borderDetails.bottom.rgb } : {}), ...(s.borderDetails.bottom.colorTheme ? { ColorTheme: s.borderDetails.bottom.colorTheme } : {}) } } : {}),
+        ...(s.borderDetails.left ? { Left: { Style: s.borderDetails.left.style, ...(s.borderDetails.left.rgb ? { Rgb: s.borderDetails.left.rgb } : {}), ...(s.borderDetails.left.colorTheme ? { ColorTheme: s.borderDetails.left.colorTheme } : {}) } } : {}),
+        ...(s.borderDetails.diagonalUp ? { DiagonalUp: { Style: s.borderDetails.diagonalUp.style, ...(s.borderDetails.diagonalUp.rgb ? { Rgb: s.borderDetails.diagonalUp.rgb } : {}), ...(s.borderDetails.diagonalUp.colorTheme ? { ColorTheme: s.borderDetails.diagonalUp.colorTheme } : {}) } } : {}),
+        ...(s.borderDetails.diagonalDown ? { DiagonalDown: { Style: s.borderDetails.diagonalDown.style, ...(s.borderDetails.diagonalDown.rgb ? { Rgb: s.borderDetails.diagonalDown.rgb } : {}), ...(s.borderDetails.diagonalDown.colorTheme ? { ColorTheme: s.borderDetails.diagonalDown.colorTheme } : {}) } } : {}),
       },
     } : {}),
     ...(s.fillDetails ? {

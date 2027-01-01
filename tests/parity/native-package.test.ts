@@ -642,4 +642,63 @@ describe('WorkbookSession adoption and save safety', () => {
     expect(reloaded.names[0]!.name).toBe('MyValue');
     expect(reloaded.names[0]!.isTable).toBe(false);
   });
+
+  it('round-trips borderDetails colorTheme on all six border edges', async () => {
+    let next = 0;
+    const makeId = () => `00000000-0000-4000-8000-${String(++next).padStart(12, '0')}`;
+    const base = newWorkbook(makeId);
+    const sheet = base.sheets[0]!;
+    const doc: WorkbookDocument = {
+      ...base,
+      sheets: [{
+        ...sheet,
+        cells: [{
+          id: makeId(),
+          row: 1,
+          column: 1,
+          content: { kind: 'text', value: 'Bordered' },
+          style: {
+            borderDetails: {
+              top: { style: 'thin', colorTheme: { slot: 'accent1', tint: 0.4 } },
+              right: { style: 'thin', colorTheme: { slot: 'accent2' } },
+              bottom: { style: 'medium', rgb: '1F4E78', colorTheme: { slot: 'accent1', tint: -0.25 } },
+              left: { style: 'thin', colorTheme: { slot: 'dk1' } },
+              diagonalUp: { style: 'thin', colorTheme: { slot: 'accent3', tint: 0.6 } },
+              diagonalDown: { style: 'thin', colorTheme: { slot: 'accent3', tint: 0.6 } },
+            },
+          },
+        }],
+      }],
+    };
+    const saved = await saveNativePackage(doc);
+    const reloaded = await loadNativePackage(saved);
+    expect(reloaded.sheets[0]!.cells[0]!.style?.borderDetails).toEqual(doc.sheets[0]!.cells[0]!.style?.borderDetails);
+  });
+
+  it('reports monotonic progress from importXlsx on multi-sheet workbooks', async () => {
+    const { importXlsx, writeXlsx } = await import('../../src/persistence/xlsx');
+    let next = 0;
+    const makeId = () => `00000000-0000-4000-8000-${String(++next).padStart(12, '0')}`;
+    const base = newWorkbook(makeId);
+    const s1 = base.sheets[0]!;
+    const doc: WorkbookDocument = {
+      ...base,
+      sheets: [
+        { ...s1, cells: [{ id: makeId(), row: 1, column: 1, content: { kind: 'text', value: 'A' } }] },
+        { ...s1, id: makeId(), name: 'Sheet2', cells: [{ id: makeId(), row: 1, column: 1, content: { kind: 'number', value: 42 } }] },
+      ],
+    };
+    const { blob } = await writeXlsx(doc);
+    const seen: number[] = [];
+    const imported = await importXlsx(blob, {
+      onProgress: (_stage, percent) => seen.push(percent),
+    });
+    expect(imported.document.sheets).toHaveLength(2);
+    expect(seen.length).toBeGreaterThanOrEqual(4);
+    for (let i = 1; i < seen.length; i++) {
+      expect(seen[i]!).toBeGreaterThanOrEqual(seen[i - 1]!);
+    }
+    const saved = await saveNativePackage(imported.document);
+    expect(saved.size).toBeGreaterThan(0);
+  });
 });

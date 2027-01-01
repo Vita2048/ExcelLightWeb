@@ -48,8 +48,25 @@ import {
 
 export const chartRelType = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart';
 export const chartContentType = 'application/vnd.openxmlformats-officedocument.drawingml.chart+xml';
+export const chartExRelType = 'http://schemas.microsoft.com/office/2014/relationships/chartEx';
+export const chartExContentType = 'application/vnd.ms-office.chartex+xml';
 const chartNamespace = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
+const chartExNamespace = 'http://schemas.microsoft.com/office/drawing/2014/chartex';
 const drawingMainNamespace = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+
+const chartExTypes = new Set<ChartType>([
+  'pareto',
+  'histogram',
+  'boxWhisker',
+  'waterfall',
+  'funnel',
+  'treemap',
+  'sunburst',
+]);
+
+export function isChartExType(type: ChartType): boolean {
+  return chartExTypes.has(type);
+}
 
 export interface ChartOoxmlRel {
   readonly id: string;
@@ -510,11 +527,135 @@ function resolvePivotSourceId(
   return pivots.find(p => p.name.toLowerCase() === targetPivotLower)?.id;
 }
 
+function resolveChartExFormula(
+  raw: string | undefined,
+  chartDefinedNames: ReadonlyMap<string, string> | undefined,
+): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const resolved = chartDefinedNames?.get(trimmed.toLowerCase()) ?? trimmed;
+  return resolved.startsWith('=') ? resolved : `=${resolved}`;
+}
+
+function parseChartExXml(
+  document: WorkbookDocument,
+  root: Element,
+  placement: ChartPlacement,
+  makeId: IdFactory,
+  chartDefinedNames?: ReadonlyMap<string, string>,
+): ChartDocument | undefined {
+  const chartDataEl = firstChild(root, 'chartData');
+  const dataById = new Map<string, { catFormula?: string; valFormula?: string }>();
+  if (chartDataEl) {
+    for (const dataEl of childElements(chartDataEl, 'data')) {
+      const id = attr(dataEl, 'id') ?? '';
+      let catFormula: string | undefined;
+      let valFormula: string | undefined;
+      for (const dimEl of childElements(dataEl)) {
+        const dimType = attr(dimEl, 'type');
+        const fEl = firstChild(dimEl, 'f');
+        const resolved = resolveChartExFormula(fEl ? textOf(fEl) : undefined, chartDefinedNames);
+        if (!resolved) continue;
+        if (dimType === 'cat' && !catFormula) catFormula = resolved;
+        else if (dimType === 'val' && !valFormula) valFormula = resolved;
+      }
+      dataById.set(id, {
+        ...(catFormula && { catFormula }),
+        ...(valFormula && { valFormula }),
+      });
+    }
+  }
+
+  const chartEl = firstChild(root, 'chart');
+  if (!chartEl) return undefined;
+  const plotArea = firstChild(chartEl, 'plotArea');
+  const region = plotArea ? firstChild(plotArea, 'plotAreaRegion') : undefined;
+  const seriesEls = region ? childElements(region, 'series') : [];
+  if (seriesEls.length === 0) return undefined;
+
+  const hasParetoLine = seriesEls.some(el => (attr(el, 'layoutId') ?? '').toLowerCase() === 'paretoline');
+  const firstLayout = (attr(seriesEls[0]!, 'layoutId') ?? '');
+  let chartType: ChartType | undefined;
+  if (hasParetoLine) chartType = 'pareto';
+  else if (firstLayout === 'clusteredColumn') chartType = 'histogram';
+  else if (firstLayout === 'boxWhisker') chartType = 'boxWhisker';
+  else if (firstLayout === 'waterfall') chartType = 'waterfall';
+  else if (firstLayout === 'funnel') chartType = 'funnel';
+  else if (firstLayout === 'treemap') chartType = 'treemap';
+  else if (firstLayout === 'sunburst') chartType = 'sunburst';
+  if (!chartType) return undefined;
+
+  const resolvedSeries: ChartSeries[] = [];
+  for (const sEl of seriesEls) {
+    const layoutId = (attr(sEl, 'layoutId') ?? '').toLowerCase();
+    if (chartType === 'pareto' && layoutId === 'paretoline') continue;
+    const dataIdEl = firstChild(sEl, 'dataId');
+    const dataId = dataIdEl ? (attr(dataIdEl, 'val') ?? '0') : '0';
+    const dataInfo = dataById.get(dataId);
+    if (!dataInfo?.valFormula) continue;
+    const txEl = firstChild(sEl, 'tx');
+    const vEl = txEl ? descendantElements(txEl, 'v')[0] : undefined;
+    const tEl = txEl ? descendantElements(txEl, 't')[0] : undefined;
+    const name = (vEl ? textOf(vEl)?.trim() : undefined) || (tEl ? textOf(tEl)?.trim() : undefined);
+    resolvedSeries.push({
+      id: makeId(),
+      ...(name && { name }),
+      valuesRef: dataInfo.valFormula,
+      ...(dataInfo.catFormula && { categoriesRef: dataInfo.catFormula }),
+    });
+  }
+  if (resolvedSeries.length === 0) return undefined;
+
+  const titleEl = firstChild(chartEl, 'title');
+  let titleText: string | undefined;
+  if (titleEl) {
+    const txEl = firstChild(titleEl, 'tx');
+    const vEl = txEl ? descendantElements(txEl, 'v')[0] : undefined;
+    const tEls = txEl ? descendantElements(txEl, 't') : [];
+    const richText = tEls.map(el => textOf(el) ?? '').join('').trim();
+    titleText = (vEl ? textOf(vEl)?.trim() : undefined) || richText || undefined;
+  }
+
+  const legendEl = firstChild(chartEl, 'legend');
+  const legendPosAttr = legendEl ? (attr(legendEl, 'pos') ?? 'b') : 'b';
+  const legendPosition: ChartLegendPosition = legendPosAttr === 't'
+    ? 'top'
+    : legendPosAttr === 'l'
+      ? 'left'
+      : legendPosAttr === 'r'
+        ? 'right'
+        : 'bottom';
+
+  const baseElements = defaultChartElements(chartType);
+  const sourceFormula = resolvedSeries[0]!.categoriesRef ?? resolvedSeries[0]!.valuesRef;
+
+  return {
+    id: makeId(),
+    name: nextChartName(document),
+    chartType,
+    placement,
+    source: { kind: 'range', formula: sourceFormula },
+    seriesBy: 'columns',
+    series: resolvedSeries,
+    elements: {
+      ...baseElements,
+      ...(titleText && { title: { show: true, text: titleText } }),
+      legend: legendEl ? { show: true, position: legendPosition } : { show: false, position: 'bottom' },
+    },
+    hiddenEmptyMode: 'gaps',
+    showHiddenCells: false,
+    styleId: 1,
+    paletteId: 'colorful-1',
+  };
+}
+
 function parseChartXml(
   document: WorkbookDocument,
   chartBytes: Uint8Array,
   placement: ChartPlacement,
   makeId: IdFactory,
+  chartDefinedNames?: ReadonlyMap<string, string>,
 ): ChartDocument | undefined {
   let root: Element;
   try {
@@ -523,6 +664,9 @@ function parseChartXml(
     return undefined;
   }
   if (root.localName !== 'chartSpace') return undefined;
+  if (root.namespaceURI?.toLowerCase().includes('chartex') || firstChild(root, 'chartData')) {
+    return parseChartExXml(document, root, placement, makeId, chartDefinedNames);
+  }
   const chartEl = firstChild(root, 'chart');
   const plotArea = firstChild(chartEl, 'plotArea');
   if (!chartEl || !plotArea) return undefined;
@@ -801,6 +945,7 @@ export function importCharts(
   sheetMetas: readonly ChartSheetMeta[],
   parts: ReadonlyMap<string, Uint8Array>,
   makeId: IdFactory,
+  chartDefinedNames?: ReadonlyMap<string, string>,
 ): ImportChartsResult {
   const importedChartParts = new Set<string>();
   const importedDrawingParts = new Set<string>();
@@ -866,7 +1011,7 @@ export function importCharts(
           }
           const sheet = nextDoc.sheets.find(s => s.id === sheetMeta.id);
           const placement = readAnchorPlacement(anchorEl, sheetMeta.id, sheet);
-          const parsed = parseChartXml(nextDoc, chartBytes, placement, makeId);
+          const parsed = parseChartXml(nextDoc, chartBytes, placement, makeId, chartDefinedNames);
           if (!parsed) {
             hasUnsupportedCharts = true;
             continue;
@@ -940,10 +1085,61 @@ const exportableOoxmlChartTypes = new Set<ChartType>([
 
 export function isExportableOoxmlChart(chart: ChartDocument): boolean {
   if (chart.series.length === 0) return false;
+  if (chartExTypes.has(chart.chartType)) return true;
   if (chart.chartType === 'combo') {
     return chart.series.every(s => exportableOoxmlChartTypes.has(s.chartType ?? 'clusteredColumn'));
   }
   return exportableOoxmlChartTypes.has(chart.chartType);
+}
+
+export function buildChartExXml(_document: WorkbookDocument, chart: ChartDocument): string {
+  const dataXml = chart.series.map((s, idx) => {
+    const catXml = s.categoriesRef
+      ? `<cx:strDim type="cat"><cx:f>${escapeText(stripLeadingEquals(s.categoriesRef))}</cx:f></cx:strDim>`
+      : '';
+    const valXml = `<cx:numDim type="val"><cx:f>${escapeText(stripLeadingEquals(s.valuesRef))}</cx:f></cx:numDim>`;
+    return `<cx:data id="${idx}">${catXml}${valXml}</cx:data>`;
+  }).join('');
+
+  const seriesXml = chart.series.map((s, idx) => {
+    const txXml = s.name
+      ? `<cx:tx><cx:txData><cx:v>${escapeText(s.name)}</cx:v></cx:txData></cx:tx>`
+      : '';
+    if (chart.chartType === 'pareto' || chart.chartType === 'histogram') {
+      const colSeries =
+        `<cx:series layoutId="clusteredColumn">${txXml}<cx:dataId val="${idx}"/>` +
+        `<cx:layoutPr><cx:binning intervalClosed="r"/></cx:layoutPr><cx:axisId val="1"/></cx:series>`;
+      if (chart.chartType === 'pareto' && idx === 0) {
+        return colSeries + `<cx:series layoutId="paretoLine" ownerIdx="0"><cx:dataId val="${idx}"/><cx:axisId val="2"/></cx:series>`;
+      }
+      return colSeries;
+    }
+    return `<cx:series layoutId="${chart.chartType}">${txXml}<cx:dataId val="${idx}"/><cx:axisId val="1"/></cx:series>`;
+  }).join('');
+
+  const titleText = chart.elements.title?.show && chart.elements.title.text
+    ? chart.elements.title.text
+    : undefined;
+  const titleXml = titleText
+    ? `<cx:title pos="t" align="ctr" overlay="0"><cx:tx><cx:txData><cx:v>${escapeText(titleText)}</cx:v></cx:txData></cx:tx></cx:title>`
+    : '';
+  const legendXml = chart.elements.legend?.show
+    ? `<cx:legend pos="${chart.elements.legend.position === 'top' ? 't' : chart.elements.legend.position === 'left' ? 'l' : chart.elements.legend.position === 'right' ? 'r' : 'b'}"/>`
+    : '';
+  const axesXml = chart.chartType === 'pareto'
+    ? `<cx:axis id="0"><cx:catScaling gapWidth="0"/><cx:tickLabels/></cx:axis>` +
+      `<cx:axis id="1"><cx:valScaling/><cx:majorGridlines/><cx:tickLabels/></cx:axis>` +
+      `<cx:axis id="2"><cx:valScaling max="1" min="0"/><cx:units unit="percentage"/><cx:tickLabels/></cx:axis>`
+    : `<cx:axis id="0"><cx:catScaling/><cx:tickLabels/></cx:axis>` +
+      `<cx:axis id="1"><cx:valScaling/><cx:majorGridlines/><cx:tickLabels/></cx:axis>`;
+
+  return (
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    `<cx:chartSpace xmlns:a="${drawingMainNamespace}" xmlns:r="${relationshipNamespace}" xmlns:cx="${chartExNamespace}">` +
+    `<cx:chartData>${dataXml}</cx:chartData>` +
+    `<cx:chart>${titleXml}<cx:plotArea><cx:plotAreaRegion>${seriesXml}</cx:plotAreaRegion>${axesXml}</cx:plotArea>${legendXml}</cx:chart>` +
+    `</cx:chartSpace>`
+  );
 }
 
 function stripLeadingEquals(formula: string): string {

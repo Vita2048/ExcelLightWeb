@@ -2378,10 +2378,12 @@ function importDefinedNames(
 ): {
   readonly names: readonly WorkbookName[];
   readonly printBySheetId: ReadonlyMap<DocumentId, SheetDefinedPrint>;
+  readonly chartDefinedNames: ReadonlyMap<string, string>;
 } {
   const container = firstChild(workbookRoot, 'definedNames');
   const printBySheetId = new Map<DocumentId, SheetDefinedPrint>();
-  if (!container) return { names: [], printBySheetId };
+  const chartDefinedNames = new Map<string, string>();
+  if (!container) return { names: [], printBySheetId, chartDefinedNames };
   const tableNames = new Set(tables.map(t => t.name.toUpperCase()));
   const seenKeys = new Set<string>();
   const sheetByName = new Map(sheetMetas.map(s => [ordinalNameKey(s.name), s]));
@@ -2424,6 +2426,11 @@ function importDefinedNames(
     }
 
     if (rawLocalId === undefined && rawFormula === '#N/A' && internalCacheNames.has(upperName)) {
+      continue;
+    }
+
+    if (rawLocalId === undefined && /^_XLCHART\./u.test(upperName)) {
+      if (rawFormula) chartDefinedNames.set(rawName.toLowerCase(), rawFormula);
       continue;
     }
 
@@ -2554,13 +2561,24 @@ function importDefinedNames(
         '.',
     );
   }
-  return { names: imported, printBySheetId };
+  return { names: imported, printBySheetId, chartDefinedNames };
 }
 
-export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFactory }): Promise<XlsxImport> {
+export async function importXlsx(
+  file: Blob,
+  options?: {
+    readonly makeId?: IdFactory;
+    readonly onProgress?: (stage: string, percent: number) => void;
+  },
+): Promise<XlsxImport> {
   const makeId = options?.makeId ?? (() => crypto.randomUUID());
+  const onProgress = options?.onProgress;
+  const yieldUi = () => new Promise<void>(resolve => setTimeout(resolve, 0));
+  onProgress?.('Reading workbook archive…', 5);
   const report = new XlsxReport();
   const { parts, entries } = await readPackage(file);
+  onProgress?.('Parsing theme, styles, and strings…', 18);
+  if (onProgress) await yieldUi();
   scanEntries(entries, report);
   checkContentType(parts);
   const workbookBytes = parts.get('xl/workbook.xml');
@@ -2646,7 +2664,7 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
 
   const { tables, filterBySheetId, importedTableParts, tableDxfOverrides } = importTables(sheetMetas, parts, styles, report, makeId);
   const internalCacheNames = collectInternalCacheDefinedNames(parts);
-  const { names: definedNames, printBySheetId } = importDefinedNames(workbook.root, sheetMetas, tables, makeId, report, internalCacheNames);
+  const { names: definedNames, printBySheetId, chartDefinedNames } = importDefinedNames(workbook.root, sheetMetas, tables, makeId, report, internalCacheNames);
   const allNames = [...tables, ...definedNames];
 
   const dynamicArrayCm = readDynamicArrayMetadata(parts.get((sheetMetadataTarget ?? 'xl/metadata.xml').toLowerCase()));
@@ -2661,7 +2679,15 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
     }
     return out as CellStyle;
   };
-  const sheets: SheetDocument[] = sheetMetas.map(meta => {
+  const sheets: SheetDocument[] = [];
+  const yieldStride = sheetMetas.length > 25 ? 2 : 1;
+  for (let si = 0; si < sheetMetas.length; si++) {
+    const meta = sheetMetas[si]!;
+    if (onProgress) {
+      const pct = 28 + Math.round((si / Math.max(1, sheetMetas.length)) * 44);
+      onProgress(`Reading sheet ${si + 1} of ${sheetMetas.length} (${meta.name})…`, pct);
+      if (si % yieldStride === 0) await yieldUi();
+    }
     if (meta.kind === 'chartsheet') {
       const sheetPr = firstChild(meta.root, 'sheetPr');
       const tabColorEl = firstChild(sheetPr, 'tabColor');
@@ -2669,13 +2695,14 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
       const tabColor = resolvedTabColor !== 'default' && resolvedTabColor !== 'loss' ? resolvedTabColor.rgb : undefined;
       const protection = readSheetProtection(meta.root, report);
       const pageSetup = readSheetPageSetup(meta.root, report, printBySheetId.get(meta.id));
-      return {
+      sheets.push({
         ...emptyChartSheet(meta.id, meta.name),
         ...(meta.hidden ? { hidden: true } : {}),
         ...(tabColor !== undefined ? { tabColor } : {}),
         ...(protection !== undefined ? { protection } : {}),
         ...(pageSetup !== undefined ? { pageSetup } : {}),
-      };
+      });
+      continue;
     }
     const externalRels = readExternalHyperlinkRelationships(parts, meta.targetPath);
     const rawSheet = readWorksheet(meta.root, meta.id, meta.name, meta.merges, allNames, filterBySheetId.get(meta.id),
@@ -2700,11 +2727,14 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
     const commentsRel = meta.rels.find(rel => rel.type === commentsRelType);
     const vmlRel = meta.rels.find(rel => rel.type === vmlDrawingRelType);
     const commentsBytes = commentsRel ? parts.get(commentsRel.target.toLowerCase()) : undefined;
-    if (!commentsBytes) return baseSheet;
+    if (!commentsBytes) {
+      sheets.push(baseSheet);
+      continue;
+    }
     const vmlBytes = vmlRel ? parts.get(vmlRel.target.toLowerCase()) : undefined;
     const comments = readSheetComments(commentsBytes, vmlBytes, baseSheet);
-    return comments.length > 0 ? { ...baseSheet, comments } : baseSheet;
-  });
+    sheets.push(comments.length > 0 ? { ...baseSheet, comments } : baseSheet);
+  }
 
   const workbookProtection = readWorkbookProtection(workbook.root, report);
   const baseDocument: WorkbookDocument = {
@@ -2719,13 +2749,17 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
     ...(workbookProtection ? { protection: workbookProtection } : {}),
   };
 
+  onProgress?.('Importing PivotTables…', 76);
+  if (onProgress) await yieldUi();
   const { document: withPivotsDoc, importedPivotParts } = importPivotTables(baseDocument, sheetMetas, parts, styles, makeId);
+  onProgress?.('Importing charts and drawings…', 82);
+  if (onProgress) await yieldUi();
   const {
     document: withChartsDoc,
     importedChartParts,
     importedDrawingParts: chartDrawingParts,
     hasUnsupportedCharts,
-  } = importCharts(withPivotsDoc, sheetMetas, parts, makeId);
+  } = importCharts(withPivotsDoc, sheetMetas, parts, makeId, chartDefinedNames);
   const wdpEntries = entries.filter(name => /^xl\/media\/.+\.(wdp|jxr|hdp)$/iu.test(name));
   let decodedWdpMedia: Map<string, Uint8Array> | undefined;
   if (wdpEntries.length > 0) {
@@ -3013,6 +3047,8 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
     }
     throw error;
   }
+  onProgress?.('Finalizing workbook…', 90);
+  if (onProgress) await yieldUi();
   return {
     document: {
       ...document,
