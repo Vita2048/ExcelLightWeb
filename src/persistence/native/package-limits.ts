@@ -22,4 +22,8 @@ export interface SaveRequest {
   readonly fault?: SaveFault;
   readonly beforeReplace?: () => void;
   readonly limits?: PackageLimits;
+  /** Round-trip load & deep-equality verification after writing. Defaults to true. */
+  readonly verify?: boolean;
+  /** Deflate compression level (0-9). Defaults to 1 for fast browser-local saves. */
+  readonly compressionLevel?: number;
 }

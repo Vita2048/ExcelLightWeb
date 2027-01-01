@@ -197,3 +197,20 @@ it('creates new workbooks with optional default font, sheet view, and sheet coun
   expect(() => validateWorkbook({ ...custom, defaultFontSize: 4 })).toThrow(/default font size/iu);
   expect(() => validateWorkbook({ ...custom, defaultFontFamily: '' })).toThrow(/default font family/iu);
 });
+
+it('ownDto memoizes shared acyclic subtrees, strips undefined, freezes output, and rejects cycles', () => {
+  const shared = { bold: true, unused: undefined as string | undefined };
+  const owned = ownDto({ first: shared, second: shared, list: [shared, undefined] });
+  expect(owned.first).toBe(owned.second);
+  expect(owned.list[0]).toBe(owned.first);
+  expect(Object.isFrozen(owned)).toBe(true);
+  expect(Object.isFrozen(owned.first)).toBe(true);
+  expect(Object.isFrozen(owned.list)).toBe(true);
+  expect(Object.hasOwn(owned.first, 'unused')).toBe(false);
+  expect(owned.list[1]).toBeUndefined();
+  expect(ownDto(owned)).toBe(owned);
+
+  const cyclic: Record<string, unknown> = { name: 'root' };
+  cyclic.self = cyclic;
+  expect(() => ownDto(cyclic)).toThrow(/acyclic/iu);
+});

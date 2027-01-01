@@ -64,19 +64,19 @@ export function parseStrictJson(text: string): unknown {
     if (text.charCodeAt(pos) !== 0x22) error();
     pos++; // skip opening quote
     let start = pos;
-    let result = '';
+    let result: string | undefined;
     while (pos < len) {
       const ch = text.charCodeAt(pos);
       if (ch === 0x22) { // '"' closing
-        result += text.slice(start, pos);
+        const chunk = text.slice(start, pos);
         pos++;
-        return result;
+        return result === undefined ? chunk : result + chunk;
       }
       if (ch < 0x20) { // unescaped control character
         error();
       }
       if (ch === 0x5c) { // '\' escape
-        result += text.slice(start, pos);
+        result = (result ?? '') + text.slice(start, pos);
         pos++;
         if (pos >= len) error();
         const esc = text.charCodeAt(pos++);
@@ -142,7 +142,6 @@ export function parseStrictJson(text: string): unknown {
     depth++;
     if (depth > 16) error();
     const obj: Record<string, unknown> = {};
-    const seenKeys = new Set<string>();
     skipWhitespace();
     if (pos < len && text.charCodeAt(pos) === 0x7d) { // '}'
       pos++;
@@ -153,15 +152,18 @@ export function parseStrictJson(text: string): unknown {
       skipWhitespace();
       if (pos >= len || text.charCodeAt(pos) !== 0x22) error();
       const key = parseString();
-      if (seenKeys.has(key)) {
+      if (Object.hasOwn(obj, key)) {
         throw new PackageException('Duplicate JSON property.');
       }
-      seenKeys.add(key);
       skipWhitespace();
       if (pos >= len || text.charCodeAt(pos) !== 0x3a) error(); // ':'
       pos++; // skip ':'
       const value = parseValue();
-      obj[key] = value;
+      if (key === '__proto__') {
+        Object.defineProperty(obj, key, { value, enumerable: true, writable: true, configurable: true });
+      } else {
+        obj[key] = value;
+      }
       skipWhitespace();
       if (pos >= len) error();
       if (text.charCodeAt(pos) === 0x7d) { // '}'

@@ -3078,14 +3078,18 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
     throw new Error('Injected write failure.');
   }
 
-  const writer = new ZipWriter(new BlobWriter('application/zip'), { useWebWorkers: false, zip64: false });
+  const writer = new ZipWriter(new BlobWriter('application/zip'), {
+    useWebWorkers: false,
+    zip64: false,
+    level: request?.compressionLevel ?? 1,
+  });
 
   try {
     const manifestJson = JSON.stringify({
       formatVersion: owned.formatVersion,
       workbookId: owned.id,
       dateSystem: owned.dateSystem,
-    }, null, 2);
+    });
     await writer.add('manifest.json', new TextReader(manifestJson));
 
     const workbookObj: Record<string, unknown> = {
@@ -3211,7 +3215,7 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
       id: sheet.id,
       name: sheet.name,
     }));
-    await writer.add('workbook.json', new TextReader(JSON.stringify(workbookObj, null, 2)));
+    await writer.add('workbook.json', new TextReader(JSON.stringify(workbookObj)));
 
     for (const sheet of owned.sheets) {
       const sheetObj: Record<string, unknown> = {
@@ -3357,7 +3361,7 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
         sheetObj.kind = 'chartsheet';
       }
 
-      await writer.add(`sheets/${sheet.id}.json`, new TextReader(JSON.stringify(sheetObj, null, 2)));
+      await writer.add(`sheets/${sheet.id}.json`, new TextReader(JSON.stringify(sheetObj)));
     }
   } catch (err) {
     await writer.close().catch(() => {});
@@ -3367,10 +3371,12 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
   const blob = await writer.close();
 
   // Verification step
-  const loaded = await loadNativePackage(blob, limits);
-  const expected = normalizeAxisDimensionsForComparison(owned);
-  if (!equalDto(expected, loaded)) {
-    throw new PackageException(`Saved package did not match the document at ${firstDtoDifference(expected, loaded) ?? 'an unknown field'}.`);
+  if (request?.verify !== false) {
+    const loaded = await loadNativePackage(blob, limits);
+    const expected = normalizeAxisDimensionsForComparison(owned);
+    if (!equalDto(expected, loaded)) {
+      throw new PackageException(`Saved package did not match the document at ${firstDtoDifference(expected, loaded) ?? 'an unknown field'}.`);
+    }
   }
 
   request?.beforeReplace?.();

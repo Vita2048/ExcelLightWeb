@@ -423,7 +423,7 @@ import { WorkbookSession, type SetCellsCommand, type StructureCommand, type Work
 import type { Axis } from '../core/axis-edit';
 import type { NativeFunction } from '../calculation/formula-functions';
 import { NativeScheduler, type CalculationMode, type CalculationStatus } from '../calculation/native-scheduler';
-import { defaultWorkbookFontFamily, defaultWorkbookFontSize, defaultWorkbookSheetCount, documentLimits, findCell, findReferencedCell, isChartSheet, newWorkbook, resolvedCellStyle, worksheetViewport, type CellBorder, type CellExtent, type CellReference, type CellStyle, type Coordinate, type DocumentId, type NewWorkbookOptions, type SheetDocument, type WorkbookDocument } from '../core/workbook';
+import { defaultWorkbookFontFamily, defaultWorkbookFontSize, defaultWorkbookSheetCount, documentLimits, findCell, findReferencedCell, isChartSheet, newWorkbook, ownDto, resolvedCellStyle, worksheetViewport, type CellBorder, type CellExtent, type CellReference, type CellStyle, type Coordinate, type DocumentId, type NewWorkbookOptions, type SheetDocument, type WorkbookDocument } from '../core/workbook';
 import { ordinalNameKey, requireDocument } from '../core/workbook-validation';
 import {
   findCircularReferences,
@@ -1809,7 +1809,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       window.clearTimeout(timer);
       void (async () => {
         try {
-          const packageBlob = await saveNativePackage(captured.document);
+          const packageBlob = await saveNativePackage(captured.document, { verify: false });
           if (!live || epoch !== recoveryEpoch.current || !session.isCurrent(captured) || !session.isDirty) return;
           await localStore.writeRecovery({
             id: 'recovery:' + captured.document.id,
@@ -2372,7 +2372,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       }
       const version = fileVersion(chosen.file);
       const name = chosen.file.name.replace(/\.xlsx$/iu, '') || chosen.file.name;
-      const packageBlob = await saveNativePackage(document);
+      document = ownDto(document);
+      const packageBlob = await saveNativePackage(document, { verify: false });
       updateOpenProgress('Opening worksheet…', 100);
       const record: LocalWorkspaceRecord = {
         id: document.id, name, package: packageBlob, createdAt: Date.now(), updatedAt: Date.now(),
@@ -2400,10 +2401,11 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     const result = buildWorkbookFromCsv(bytes, chosen.file.name, options, makeId);
     const version = fileVersion(chosen.file);
     const name = chosen.file.name.replace(/\.(?:csv|tsv)$/iu, '') || chosen.file.name;
-    const packageBlob = await saveNativePackage(result.document);
+    const ownedDocument = ownDto(result.document);
+    const packageBlob = await saveNativePackage(ownedDocument, { verify: false });
     const now = Date.now();
     const record: LocalWorkspaceRecord = {
-      id: result.document.id,
+      id: ownedDocument.id,
       name,
       package: packageBlob,
       createdAt: now,
@@ -2414,7 +2416,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       fileSize: version.size,
       fileLastModified: version.lastModified,
     };
-    await adoptOpened(result.document, record, true);
+    await adoptOpened(ownedDocument, record, true);
     setFileStatus(`Imported ${chosen.file.name} (${result.rowCount} rows × ${result.columnCount} columns).`);
     scheduleFocusGrid();
   }
@@ -8395,7 +8397,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     const captured = session.capture();
     const lease = workspaceLease.current;
     if (!lease || lease.activeId !== captured.document.id) throw new LocalWorkspaceError('The workbook recovery lease is not active.');
-    const packageBlob = await saveNativePackage(captured.document);
+    const packageBlob = await saveNativePackage(captured.document, { verify: false });
     if (!session.isCurrent(captured) || !session.isDirty) return false;
     await localStore.writeRecovery({
       id: 'recovery:' + captured.document.id,

@@ -475,9 +475,11 @@ function isOwned(value: object): boolean {
 }
 
 export function ownDto<T>(value: T): T {
-  return clone(value, new Set<object>());
+  const seen = new Map<object, object>();
+  const path = new Set<object>();
+  return clone(value);
 
-  function clone<V>(item: V, path: Set<object>): V {
+  function clone<V>(item: V): V {
     if (item === null || typeof item !== 'object') {
       if (typeof item === 'function' || typeof item === 'symbol' || typeof item === 'bigint') {
         throw new DocumentError('Expected a plain document value.');
@@ -485,17 +487,41 @@ export function ownDto<T>(value: T): T {
       return item;
     }
     if (isOwned(item)) return item;
+    const cached = seen.get(item);
+    if (cached !== undefined) return cached as V;
     const array = Array.isArray(item);
     if (path.has(item) || (!array && Object.getPrototypeOf(item) !== Object.prototype)) {
       throw new DocumentError('Expected an acyclic plain document record.');
     }
     path.add(item);
-    const copy = array ? Array.from(item, entry => clone(entry, path)) : Object.fromEntries(
-      Object.entries(item).filter(([, entry]) => entry !== undefined).map(([key, entry]) => [key, clone(entry, path)]),
-    );
+    let copy: object;
+    if (array) {
+      const len = item.length;
+      const arr = new Array(len);
+      for (let i = 0; i < len; i++) {
+        arr[i] = clone(item[i]);
+      }
+      copy = arr;
+    } else {
+      const obj: Record<string, unknown> = {};
+      const src = item as Record<string, unknown>;
+      for (const key in src) {
+        if (!Object.hasOwn(src, key)) continue;
+        const entry = src[key];
+        if (entry === undefined) continue;
+        const cloned = clone(entry);
+        if (key === '__proto__') {
+          Object.defineProperty(obj, key, { value: cloned, enumerable: true, writable: true, configurable: true });
+        } else {
+          obj[key] = cloned;
+        }
+      }
+      copy = obj;
+    }
     path.delete(item);
     Object.freeze(copy);
     owned.add(copy);
+    seen.set(item, copy);
     return copy as V;
   }
 }

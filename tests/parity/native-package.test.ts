@@ -701,4 +701,28 @@ describe('WorkbookSession adoption and save safety', () => {
     const saved = await saveNativePackage(imported.document);
     expect(saved.size).toBeGreaterThan(0);
   });
+
+  it('saves valid compact packages when verify is false and round-trips cleanly', async () => {
+    let next = 0;
+    const makeId = () => `00000000-0000-4000-8000-${String(++next).padStart(12, '0')}`;
+    const doc = newWorkbook(makeId);
+    const saved = await saveNativePackage(doc, { verify: false, compressionLevel: 1 });
+    expect(saved.size).toBeGreaterThan(0);
+    const loaded = await loadNativePackage(saved);
+    expect(loaded).toEqual(doc);
+  });
+
+  it('preserves strict JSON checks including __proto__ duplicates, control chars, trailing commas, and escapes', async () => {
+    const { parseStrictJson } = await import('../../src/persistence/native/json-syntax');
+    expect(() => parseStrictJson('{"__proto__":1,"__proto__":2}')).toThrow('Duplicate JSON property.');
+    expect(() => parseStrictJson('{"a":1,"a":2}')).toThrow('Duplicate JSON property.');
+    expect(() => parseStrictJson('{"a":1,}')).toThrow('Malformed package JSON.');
+    expect(() => parseStrictJson('{"a":"hello\nworld"}')).toThrow('Malformed package JSON.');
+    expect(() => parseStrictJson('{"a":' + '{"b":'.repeat(16) + '1' + '}'.repeat(16) + '}')).toThrow('Malformed package JSON.');
+    const parsedProto = parseStrictJson('{"__proto__":{"polluted":true},"ok":"plain","esc":"a\\nb\\t\\"\\\\\\/\\u0041"}') as Record<string, unknown>;
+    expect(Object.prototype.hasOwnProperty.call(parsedProto, '__proto__')).toBe(true);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    expect(parsedProto.ok).toBe('plain');
+    expect(parsedProto.esc).toBe('a\nb\t"\\/A');
+  });
 });
