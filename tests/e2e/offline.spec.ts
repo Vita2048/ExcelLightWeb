@@ -28,6 +28,7 @@ for (const path of ['/', appPath]) {
     await expect(page.getByRole('grid')).toBeVisible();
     const policy = await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content');
     expect(policy).toContain("'wasm-unsafe-eval'");
+    expect(policy).toContain("connect-src 'self' data: https: wss:");
     const first = await page.evaluate(async () => {
       const registration = await navigator.serviceWorker.ready;
       return { scope: new URL(registration.scope).pathname, controlled: !!navigator.serviceWorker.controller };
@@ -57,6 +58,7 @@ for (const path of ['/', appPath]) {
   await expect(page.getByRole('grid')).toBeVisible();
   const policy = await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content');
   expect(policy).toContain("'wasm-unsafe-eval'");
+  expect(policy).toContain("connect-src 'self' data: https: wss:");
   const first = await page.evaluate(async () => {
     const registration = await navigator.serviceWorker.ready;
     return { scope: new URL(registration.scope).pathname, controlled: !!navigator.serviceWorker.controller };
