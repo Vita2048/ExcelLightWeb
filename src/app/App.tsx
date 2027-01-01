@@ -2261,6 +2261,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
 
   async function adoptOpened(document: WorkbookDocument, record: LocalWorkspaceRecord, saved = true,
     sourceFileHandle?: WorkspaceFileHandle) {
+    endOpenProgress();
     const basis = session.capture();
     if (!await confirmReplacement()) return;
     const lease = workspaceLease.current!;
@@ -2380,6 +2381,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         lastUsedAt: Date.now(), source: 'xlsx', sourceFileName: chosen.file.name,
         fileSize: version.size, fileLastModified: version.lastModified,
       };
+      endOpenProgress();
       await adoptOpened(document, record, true, chosen.handle);
       setFileStatus('Opened ' + chosen.file.name + '. This workbook is stored in this browser; Export writes a separate .xlsx copy.');
     } finally {

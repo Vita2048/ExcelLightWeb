@@ -294,6 +294,7 @@ test('imports, exports, and re-imports XLSX hyperlinks without loss warnings', a
   });
   await expect(page.getByRole('dialog', { name: 'XLSX import report' })).toHaveCount(0);
   await expect(backstage).toHaveCount(0);
+  await expect(page.locator('.open-progress-backdrop')).toHaveCount(0);
 
   const a1 = await cellCenter(page, 1, 1, 64, 20);
   await page.mouse.move(a1.x, a1.y);
@@ -337,8 +338,10 @@ test('imports, exports, and re-imports XLSX hyperlinks without loss warnings', a
   // Clean import without loss warnings opens directly without showing XLSX import report
   await expect(page.getByRole('dialog', { name: 'XLSX import report' })).toHaveCount(0);
   await expect(backstage).toHaveCount(0);
+  await expect(page.locator('.open-progress-backdrop')).toHaveCount(0);
 
-  await page.mouse.move(a1.x, a1.y);
+  const reimportedA1 = await cellCenter(page, 1, 1, 64, 20);
+  await page.mouse.move(reimportedA1.x, reimportedA1.y);
   await expect(page.getByRole('tooltip')).toContainText('From XLSX');
 
   const b1 = await cellCenter(page, 1, 2, 64, 20);
