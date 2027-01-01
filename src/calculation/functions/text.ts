@@ -74,13 +74,13 @@ function parseExcelScalarText(raw: string, ctx: FunctionContext): number {
   const numeric = ctx.number(stripped);
   if (Number.isFinite(numeric)) return pct ? numeric / 100 : numeric;
   if (!pct) {
-    const dt = parseDateText(trimmed, ctx.locale);
+    const dt = parseDateText(trimmed, ctx.locale, ctx.dateSystem);
     if (Number.isFinite(dt)) return dt;
     const tm = parseTimeText(trimmed);
     if (Number.isFinite(tm)) return tm;
     const space = trimmed.indexOf(' ');
     if (space > 0) {
-      const dPart = parseDateText(trimmed.slice(0, space), ctx.locale);
+      const dPart = parseDateText(trimmed.slice(0, space), ctx.locale, ctx.dateSystem);
       const tPart = parseTimeText(trimmed.slice(space + 1));
       if (Number.isFinite(dPart) && Number.isFinite(tPart)) return dPart + tPart;
     }
@@ -382,11 +382,11 @@ export const textFunctions: readonly FunctionSpec[] = [
       if (values.length !== 2) return error('#VALUE!');
       const raw = values[0] ?? null;
       const fmt = ctx.text(values[1]!);
-      if (typeof raw === 'number') return formatNumber(raw, fmt, ctx.locale).text;
-      if (raw === null) return formatNumber(0, fmt, ctx.locale).text;
+      if (typeof raw === 'number') return formatNumber(raw, fmt, ctx.locale, ctx.dateSystem).text;
+      if (raw === null) return formatNumber(0, fmt, ctx.locale, ctx.dateSystem).text;
       if (typeof raw === 'boolean') return ctx.text(raw);
       const parsed = parseExcelScalarText(raw, ctx);
-      if (Number.isFinite(parsed)) return formatNumber(parsed, fmt, ctx.locale).text;
+      if (Number.isFinite(parsed)) return formatNumber(parsed, fmt, ctx.locale, ctx.dateSystem).text;
       if (fmt === '@' || fmt.toUpperCase() === 'GENERAL') return raw;
       if (fmt.includes('@')) return fmt.replaceAll('@', raw);
       return raw;
@@ -761,7 +761,7 @@ export const textFunctions: readonly FunctionSpec[] = [
       const pattern = noCommas
         ? (places > 0 ? `0.${'0'.repeat(places)}` : '0')
         : (places > 0 ? `#,##0.${'0'.repeat(places)}` : '#,##0');
-      return formatNumber(rounded, pattern, ctx.locale).text.replaceAll('\u00a0', ' ');
+      return formatNumber(rounded, pattern, ctx.locale, ctx.dateSystem).text.replaceAll('\u00a0', ' ');
     },
   },
   {
@@ -793,7 +793,7 @@ export const textFunctions: readonly FunctionSpec[] = [
       const pattern = ctx.locale.toLowerCase().startsWith('cs')
         ? `${mag}" Kč";-${mag}" Kč"`
         : `$${mag};($${mag})`;
-      return formatNumber(rounded, pattern, ctx.locale).text.replaceAll('\u00a0', ' ');
+      return formatNumber(rounded, pattern, ctx.locale, ctx.dateSystem).text.replaceAll('\u00a0', ' ');
     },
   },
 ];

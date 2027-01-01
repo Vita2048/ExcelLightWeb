@@ -226,13 +226,26 @@ describe('NativePackage hostile rejection and budget enforcement', () => {
     await expect(loadNativePackage(blob)).rejects.toThrow('Unsupported package version 2. This build reads version 1.');
   });
 
-  it('rejects non-1900 date system', async () => {
+  it('rejects unsupported date system', async () => {
+    const blob = await createZip({
+      'manifest.json': JSON.stringify({ formatVersion: 1, workbookId: '11111111-1111-1111-1111-111111111111', dateSystem: '1999' }),
+      'workbook.json': validWorkbook,
+      'sheets/22222222-2222-2222-2222-222222222222.json': validSheet,
+    });
+    await expect(loadNativePackage(blob)).rejects.toThrow("Date system '1999' is not supported. This prototype does not convert other epochs.");
+  });
+
+  it('round-trips native 1904 date system', async () => {
     const blob = await createZip({
       'manifest.json': JSON.stringify({ formatVersion: 1, workbookId: '11111111-1111-1111-1111-111111111111', dateSystem: '1904' }),
       'workbook.json': validWorkbook,
       'sheets/22222222-2222-2222-2222-222222222222.json': validSheet,
     });
-    await expect(loadNativePackage(blob)).rejects.toThrow("Date system '1904' is not supported. This prototype does not convert other epochs.");
+    const loaded = await loadNativePackage(blob);
+    expect(loaded.dateSystem).toBe('1904');
+    const resaved = await saveNativePackage(loaded);
+    const reloaded = await loadNativePackage(resaved);
+    expect(reloaded.dateSystem).toBe('1904');
   });
 
   it('rejects mismatched workbook GUID', async () => {
@@ -608,5 +621,25 @@ describe('WorkbookSession adoption and save safety', () => {
     const saved = await saveNativePackage(doc);
     const reloaded = await loadNativePackage(saved);
     expect(sameAuthoredWorkbook(reloaded, doc)).toBe(true);
+  });
+
+  it('round-trips a defined name created via defineName without explicit isTable', async () => {
+    const { defineName } = await import('../../src/application/table-commands');
+    let next = 0;
+    const makeId = () => `00000000-0000-4000-8000-${String(++next).padStart(12, '0')}`;
+    const base = newWorkbook(makeId);
+    const session = new WorkbookSession(base, { makeId });
+    const basis = session.capture();
+    const cmd = defineName(basis, {
+      id: makeId(),
+      name: 'MyValue',
+      area: { sheetId: base.sheets[0]!.id, row: 1, column: 1, rows: 1, columns: 1 },
+    });
+    expect(cmd.document.names[0]!.isTable).toBe(false);
+
+    const saved = await saveNativePackage(cmd.document);
+    const reloaded = await loadNativePackage(saved);
+    expect(reloaded.names[0]!.name).toBe('MyValue');
+    expect(reloaded.names[0]!.isTable).toBe(false);
   });
 });

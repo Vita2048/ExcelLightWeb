@@ -25,24 +25,25 @@ function dateSpec(
     evaluate(args, ctx) {
       const values = evaluateScalarArgs(args, ctx);
       if (!Array.isArray(values)) return values;
-      return dateFunction(name, values, ctx.today, ctx.number, ctx.locale);
+      return dateFunction(name, values, ctx.today, ctx.number, ctx.locale, ctx.dateSystem);
     },
   };
 }
 
 function parseSerial(raw: Scalar, ctx: FunctionContext): number | FormulaError {
   if (isError(raw)) return raw;
+  const maxSerial = ctx.dateSystem === '1904' ? lastSerial - 1462 : lastSerial;
   const n = ctx.number(raw);
-  if (Number.isFinite(n)) return n < 0 || n >= lastSerial + 1 ? error('#NUM!') : n;
+  if (Number.isFinite(n)) return n < 0 || n >= maxSerial + 1 ? error('#NUM!') : n;
   if (typeof raw === 'string') {
-    const dt = parseDateText(raw, ctx.locale);
+    const dt = parseDateText(raw, ctx.locale, ctx.dateSystem);
     if (Number.isFinite(dt)) return dt;
     const tm = parseTimeText(raw);
     if (Number.isFinite(tm)) return tm;
     const space = raw.trim().indexOf(' ');
     if (space > 0) {
       const trimmed = raw.trim();
-      const d = parseDateText(trimmed.slice(0, space), ctx.locale);
+      const d = parseDateText(trimmed.slice(0, space), ctx.locale, ctx.dateSystem);
       const t = parseTimeText(trimmed.slice(space + 1));
       if (Number.isFinite(d) && Number.isFinite(t)) return d + t;
     }
@@ -248,11 +249,11 @@ export const datetimeFunctions: readonly FunctionSpec[] = [
       const raw = values[0];
       if (typeof raw !== 'string') return error('#VALUE!');
       const trimmed = raw.trim();
-      const dt = parseDateText(trimmed, ctx.locale);
+      const dt = parseDateText(trimmed, ctx.locale, ctx.dateSystem);
       if (Number.isFinite(dt)) return Math.trunc(dt);
       const space = trimmed.indexOf(' ');
       if (space > 0) {
-        const d = parseDateText(trimmed.slice(0, space), ctx.locale);
+        const d = parseDateText(trimmed.slice(0, space), ctx.locale, ctx.dateSystem);
         const t = parseTimeText(trimmed.slice(space + 1));
         if (Number.isFinite(d) && Number.isFinite(t)) return Math.trunc(d);
       }
@@ -276,7 +277,7 @@ export const datetimeFunctions: readonly FunctionSpec[] = [
       if (Number.isFinite(tm)) return tm;
       const space = trimmed.indexOf(' ');
       if (space > 0) {
-        const d = parseDateText(trimmed.slice(0, space), ctx.locale);
+        const d = parseDateText(trimmed.slice(0, space), ctx.locale, ctx.dateSystem);
         const t = parseTimeText(trimmed.slice(space + 1));
         if (Number.isFinite(d) && Number.isFinite(t)) return t;
       }
@@ -298,13 +299,13 @@ export const datetimeFunctions: readonly FunctionSpec[] = [
       const months = Math.trunc(ctx.number(values[1]!));
       if (!Number.isFinite(months)) return error('#VALUE!');
       const s = Math.trunc(start);
-      const [y, m, d] = s < 1 ? [1900, 1, 0] : excelDateParts(s);
+      const [y, m, d] = ctx.dateSystem === '1904' ? excelDateParts(s, 1904) : s < 1 ? [1900, 1, 0] : excelDateParts(s);
       const totalMonths = (y * 12 + (m - 1)) + months;
       const targetYear = Math.floor(totalMonths / 12);
       const targetMonth = (totalMonths % 12 + 12) % 12 + 1;
-      if (targetYear < 1900 || targetYear > 9999) return error('#NUM!');
+      if (targetYear < (ctx.dateSystem === '1904' ? 1904 : 1900) || targetYear > 9999) return error('#NUM!');
       const clampedDay = Math.min(Math.max(d, 1), daysInMonth(targetYear, targetMonth));
-      return dateToSerial(targetYear, targetMonth, clampedDay);
+      return dateToSerial(targetYear, targetMonth, clampedDay, ctx.dateSystem);
     },
   },
   {
@@ -322,12 +323,12 @@ export const datetimeFunctions: readonly FunctionSpec[] = [
       const months = Math.trunc(ctx.number(values[1]!));
       if (!Number.isFinite(months)) return error('#VALUE!');
       const s = Math.trunc(start);
-      const [y, m] = s < 1 ? [1900, 1] : excelDateParts(s);
+      const [y, m] = ctx.dateSystem === '1904' ? excelDateParts(s, 1904) : s < 1 ? [1900, 1] : excelDateParts(s);
       const totalMonths = (y * 12 + (m - 1)) + months;
       const targetYear = Math.floor(totalMonths / 12);
       const targetMonth = (totalMonths % 12 + 12) % 12 + 1;
-      if (targetYear < 1900 || targetYear > 9999) return error('#NUM!');
-      return dateToSerial(targetYear, targetMonth, daysInMonth(targetYear, targetMonth));
+      if (targetYear < (ctx.dateSystem === '1904' ? 1904 : 1900) || targetYear > 9999) return error('#NUM!');
+      return dateToSerial(targetYear, targetMonth, daysInMonth(targetYear, targetMonth), ctx.dateSystem);
     },
   },
   {
@@ -349,8 +350,8 @@ export const datetimeFunctions: readonly FunctionSpec[] = [
       if (s > e) return error('#NUM!');
       const unit = ctx.text(values[2]!).trim().toUpperCase();
       if (unit === 'D') return e - s;
-      const [y1, m1, d1] = s < 1 ? [1900, 1, 0] : excelDateParts(s);
-      const [y2, m2, d2] = e < 1 ? [1900, 1, 0] : excelDateParts(e);
+      const [y1, m1, d1] = ctx.dateSystem === '1904' ? excelDateParts(s, 1904) : s < 1 ? [1900, 1, 0] : excelDateParts(s);
+      const [y2, m2, d2] = ctx.dateSystem === '1904' ? excelDateParts(e, 1904) : e < 1 ? [1900, 1, 0] : excelDateParts(e);
       if (unit === 'Y') {
         let years = y2 - y1;
         if (m2 < m1 || (m2 === m1 && d2 < d1)) years--;

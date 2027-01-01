@@ -13,6 +13,7 @@ import { isExcelHtmlTable, parseExcelHtmlClipboard } from '../../persistence/cli
 import type { WorkbookSession } from '../../application/workbook-session';
 import type { WorkbookSnapshot } from '../../application/workbook-protocol';
 import { equalDto } from '../../core/workbook-delta';
+import { analyzeFormulaCorrection } from '../../core/formula-autocorrect';
 import { stepFontSizeValue, type AppearancePatch } from '../../core/formats/appearance';
 import {
   applyStyleToCellTextRange,
@@ -99,6 +100,12 @@ export type ValidationViolationHandlers = {
   readonly cancel: () => void;
 };
 
+export type FormulaCorrectionPrompt = {
+  readonly proposed: string;
+  readonly accept: () => void;
+  readonly reject: () => void;
+};
+
 export function useWorksheetEditing(
   session: WorkbookSession, changed: (compound: boolean, history?: boolean) => void, separator: ',' | ';', locale: string,
   makeId: () => string, focusGrid: () => void, focusEditor: (surface: EditSurface, reset?: boolean) => void,
@@ -107,6 +114,7 @@ export function useWorksheetEditing(
   autoDecimalPlaces?: number,
   numberSeparators?: import('../../core/formats/cell-format').NumberSeparators,
   allowCanonicalDot?: boolean,
+  onFormulaCorrection?: (prompt: FormulaCorrectionPrompt) => void,
 ) {
   const liveDraft = useRef<Draft | null>(null);
   const composing = useRef(false);
@@ -535,7 +543,96 @@ export function useWorksheetEditing(
       const basis = session.capture();
       const actual = findReferencedCell(basis.document, current.target);
       const actualStyle = resolvedStyleAt(basis.document, current.target, actual);
-      const canonical = actualStyle?.numberFormat === '@' ? current.text : presentFormula(current.text, separator, ',');
+      let canonical = actualStyle?.numberFormat === '@' ? current.text : presentFormula(current.text, separator, ',');
+      if (actualStyle?.numberFormat !== '@') {
+        const correction = analyzeFormulaCorrection(canonical);
+        if (correction?.silent) {
+          canonical = correction.corrected;
+        } else if (correction && !correction.silent && onFormulaCorrection) {
+          const corrected = correction.corrected;
+          validationAlertOpen.current = true;
+          onFormulaCorrection({
+            proposed: presentFormula(corrected, ',', separator),
+            accept: () => {
+              validationAlertOpen.current = false;
+              try {
+                const freshBasis = session.capture();
+                const res = commitValidatedCellEdit(freshBasis, current.target, corrected, makeId, {
+                  locale,
+                  replaceRichText: true,
+                  ...(autoDecimalPlaces !== undefined ? { autoDecimalPlaces } : {}),
+                  ...(numberSeparators !== undefined ? { numberSeparators } : {}),
+                  ...(allowCanonicalDot !== undefined ? { allowCanonicalDot } : {}),
+                });
+                if (!res.ok) {
+                  if (onValidationViolation) {
+                    validationAlertOpen.current = true;
+                    onValidationViolation({
+                      violation: res.violation,
+                      retry: () => {
+                        requestAnimationFrame(() => {
+                          focusEditor(current.surface, true);
+                          validationAlertOpen.current = false;
+                        });
+                      },
+                      accept: () => {
+                        validationAlertOpen.current = false;
+                        try {
+                          const forcedBasis = session.capture();
+                          const forced = commitValidatedCellEdit(forcedBasis, current.target, corrected, makeId, {
+                            locale,
+                            confirmWarning: true,
+                            replaceRichText: true,
+                            ...(autoDecimalPlaces !== undefined ? { autoDecimalPlaces } : {}),
+                            ...(numberSeparators !== undefined ? { numberSeparators } : {}),
+                            ...(allowCanonicalDot !== undefined ? { allowCanonicalDot } : {}),
+                          });
+                          if (forced.ok) {
+                            const outcome = session.execute(forced.command);
+                            if (outcome.changed) changed(false);
+                          }
+                          showDraft(null);
+                          setStatus('');
+                          requestAnimationFrame(focusGrid);
+                        } catch (err) {
+                          reject(err);
+                        }
+                      },
+                      cancel: () => {
+                        validationAlertOpen.current = false;
+                        showDraft(null);
+                        setStatus('');
+                        requestAnimationFrame(focusGrid);
+                      },
+                    });
+                    return;
+                  }
+                  setStatus(res.violation.message);
+                  return;
+                }
+                const outcome = session.execute(res.command);
+                if (outcome.changed) {
+                  if (localClipboard.current?.block.cut) {
+                    localClipboard.current = null;
+                    setClipboardSource(null);
+                  }
+                  changed(false);
+                }
+                showDraft(null);
+                setStatus('');
+                requestAnimationFrame(focusGrid);
+              } catch (err) {
+                reject(err);
+              }
+            },
+            reject: () => {
+              validationAlertOpen.current = false;
+              requestAnimationFrame(() => focusEditor(current.surface));
+            },
+          });
+          return false;
+        }
+      }
       const formula = draftIsFormula(current.text, current.originalStyle);
       const nextRuns = formula ? undefined : normalizeCellTextRuns(current.runs ?? [], current.originalStyle);
       const originalRuns = current.original?.content.kind === 'text' ? current.original.richText : undefined;

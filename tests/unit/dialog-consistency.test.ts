@@ -88,6 +88,7 @@ describe('Dialog design system consistency', () => {
       'src/features/formatting/NewCellStyleDialog.tsx',
       'src/features/search/FindReplaceDialog.tsx',
       'src/features/search/GoToDialog.tsx',
+      'src/features/editing/FormulaCorrectionDialog.tsx',
       'src/features/search/GoToSpecialDialog.tsx',
       'src/features/pivot/FieldSettingsDialog.tsx',
       'src/features/pivot/NewPivotStyleDialog.tsx',

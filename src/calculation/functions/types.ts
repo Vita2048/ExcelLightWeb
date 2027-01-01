@@ -11,6 +11,7 @@ export interface FunctionContext {
   readonly number: (value: Scalar) => number;
   readonly text: (value: Exclude<Scalar, FormulaErrorLike>) => string;
   readonly locale: string;
+  readonly dateSystem?: '1900' | '1904';
   readonly today: number;
   readonly now: number;
   readonly target: { readonly sheetId: string; readonly row: number; readonly column: number };

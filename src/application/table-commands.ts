@@ -102,10 +102,11 @@ function renamePython(document: WorkbookDocument, oldName: string, newName: stri
 }
 
 function put(document: WorkbookDocument, entry: WorkbookName): WorkbookDocument {
-  const prior = document.names.find(name => name.id === entry.id);
-  requireDocument(!prior || !!prior.isTable === !!entry.isTable, 'A definition cannot change kind.');
-  const result = { ...document, names: prior ? document.names.map(name => name === prior ? entry : name) : [...document.names, entry] };
-  return prior && prior.name !== entry.name ? renamePython(result, prior.name, entry.name) : result;
+  const normalized: WorkbookName = { ...entry, isTable: Boolean(entry.isTable) };
+  const prior = document.names.find(name => name.id === normalized.id);
+  requireDocument(!prior || !!prior.isTable === !!normalized.isTable, 'A definition cannot change kind.');
+  const result = { ...document, names: prior ? document.names.map(name => name === prior ? normalized : name) : [...document.names, normalized] };
+  return prior && prior.name !== normalized.name ? renamePython(result, prior.name, normalized.name) : result;
 }
 
 function tableById(document: WorkbookDocument, id: string): WorkbookName {

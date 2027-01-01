@@ -6,8 +6,9 @@ import {
   type ChartSeries,
 } from '../../core/chart';
 import { formatCellValue } from '../../core/formats/cell-format';
-import { findCell, resolvedCellStyle, type DocumentId, type IdFactory, type SheetDocument, type WorkbookDocument } from '../../core/workbook';
-import type { ChartUpdatePatch } from '../../application/chart-commands';
+import { findCell, isChartSheet, resolvedCellStyle, documentLimits, type DocumentId, type IdFactory, type SheetDocument, type WorkbookDocument } from '../../core/workbook';
+import { ordinalNameKey } from '../../core/workbook-validation';
+import { nextChartSheetName, type ChartUpdatePatch } from '../../application/chart-commands';
 import {
   inferChartSeriesFromSource,
   parseInlineNumericArray,
@@ -814,6 +815,39 @@ function ChartHiddenEmptyCellsDialog({
   );
 }
 
+export type MoveChartTarget =
+  | { readonly kind: 'newSheet'; readonly name: string }
+  | { readonly kind: 'objectIn'; readonly sheetId: DocumentId };
+
+function MoveChartNewSheetIcon() {
+  return (
+    <svg className="move-chart-icon" width="40" height="34" viewBox="0 0 40 34" aria-hidden="true">
+      <rect x="2" y="2" width="36" height="27" rx="1.5" fill="#1e293b" stroke="#60a5fa" strokeWidth="1.2" />
+      <rect x="5" y="5" width="30" height="21" fill="#0f172a" stroke="#475569" strokeWidth="0.9" />
+      <line x1="9" y1="22" x2="31" y2="22" stroke="#94a3b8" strokeWidth="1" />
+      <rect x="11" y="13" width="4.5" height="9" fill="#60a5fa" />
+      <rect x="17.75" y="8" width="4.5" height="14" fill="#3b82f6" />
+      <rect x="24.5" y="11" width="4.5" height="11" fill="#93c5fd" />
+      <polygon points="8,29 11,32 23,32 26,29" fill="#1e293b" stroke="#60a5fa" strokeWidth="1" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function MoveChartObjectInIcon() {
+  return (
+    <svg className="move-chart-icon" width="40" height="34" viewBox="0 0 40 34" aria-hidden="true">
+      <rect x="2" y="2" width="36" height="27" rx="1.5" fill="#1e293b" stroke="#64748b" strokeWidth="1.1" />
+      <path d="M2 8.5 H38 M2 15 H38 M2 21.5 H38 M11 2 V29 M20 2 V29 M29 2 V29" stroke="#334155" strokeWidth="0.9" />
+      <polygon points="8,29 11,32 23,32 26,29" fill="#1e293b" stroke="#64748b" strokeWidth="1" strokeLinejoin="round" />
+      <rect x="7" y="7" width="26" height="17" rx="1" fill="#0f172a" stroke="#60a5fa" strokeWidth="1.2" />
+      <line x1="11" y1="20.5" x2="29" y2="20.5" stroke="#94a3b8" strokeWidth="0.9" />
+      <rect x="12.5" y="14" width="3.5" height="6.5" fill="#60a5fa" />
+      <rect x="18.25" y="10" width="3.5" height="10.5" fill="#3b82f6" />
+      <rect x="24" y="12.5" width="3.5" height="8" fill="#93c5fd" />
+    </svg>
+  );
+}
+
 export function MoveChartDialog({
   sheets,
   chart,
@@ -822,11 +856,43 @@ export function MoveChartDialog({
 }: {
   readonly sheets: readonly SheetDocument[];
   readonly chart: ChartDocument;
-  readonly onSubmit: (targetSheetId: DocumentId) => void;
+  readonly onSubmit: (target: MoveChartTarget) => void;
   readonly onCancel: () => void;
 }) {
-  const selectId = useId();
-  const [targetSheetId, setTargetSheetId] = useState<DocumentId>(chart.placement.sheetId);
+  const radioName = useId();
+  const newSheetRadioId = useId();
+  const newSheetInputId = useId();
+  const objectInRadioId = useId();
+  const objectInSelectId = useId();
+  const currentSheet = sheets.find(s => s.id === chart.placement.sheetId);
+  const currentIsChartSheet = Boolean(currentSheet && isChartSheet(currentSheet));
+  const worksheets = useMemo(() => sheets.filter(s => !isChartSheet(s)), [sheets]);
+
+  const [mode, setMode] = useState<'newSheet' | 'objectIn'>(currentIsChartSheet ? 'newSheet' : 'objectIn');
+  const [newSheetName, setNewSheetName] = useState<string>(() =>
+    currentIsChartSheet && currentSheet ? currentSheet.name : nextChartSheetName(sheets),
+  );
+  const [targetSheetId, setTargetSheetId] = useState<DocumentId>(() =>
+    !currentIsChartSheet && currentSheet ? currentSheet.id : (worksheets[0]?.id ?? ''),
+  );
+  const [error, setError] = useState<string | undefined>(undefined);
+
+  function validateSheetName(raw: string): string | undefined {
+    const trimmed = raw.trim();
+    if (!trimmed) return 'Sheet name cannot be empty.';
+    if (trimmed.length > documentLimits.sheetNameLength) {
+      return `Sheet name cannot exceed ${documentLimits.sheetNameLength} characters.`;
+    }
+    if (/^'|'$|[\u0000-\u001f:\\/?*\[\]]/u.test(trimmed)) {
+      return 'Sheet name contains invalid characters.';
+    }
+    const key = ordinalNameKey(trimmed);
+    const excludeId = currentIsChartSheet ? currentSheet?.id : undefined;
+    if (sheets.some(s => s.id !== excludeId && ordinalNameKey(s.name) === key)) {
+      return `A sheet named "${trimmed}" already exists.`;
+    }
+    return undefined;
+  }
 
   return (
     <ModalDialog
@@ -836,24 +902,98 @@ export function MoveChartDialog({
       bodyClassName="move-chart-body"
       onSubmit={event => {
         event.preventDefault();
-        onSubmit(targetSheetId);
+        if (mode === 'newSheet') {
+          const validationError = validateSheetName(newSheetName);
+          if (validationError) {
+            setError(validationError);
+            return;
+          }
+          onSubmit({ kind: 'newSheet', name: newSheetName.trim() });
+          return;
+        }
+        if (!targetSheetId) {
+          setError('Select a destination worksheet.');
+          return;
+        }
+        onSubmit({ kind: 'objectIn', sheetId: targetSheetId });
       }}
       onCancel={onCancel}
       footer={<DialogActions onCancel={onCancel} />}
     >
-        <p className="move-chart-prompt">Choose where you want the chart to be placed:</p>
-        <div className="move-chart-row">
-          <label htmlFor={selectId}>Object in:</label>
-          <select
-            id={selectId}
-            value={targetSheetId}
-            onChange={event => setTargetSheetId(event.currentTarget.value)}
-          >
-            {sheets.map(s => (
-              <option key={s.id} value={s.id}>{s.name}</option>
-            ))}
-          </select>
-        </div>
+      <p className="move-chart-prompt">Choose where you want the chart to be placed:</p>
+      <div className="move-chart-row">
+        <MoveChartNewSheetIcon />
+        <label className="move-chart-radio-label" htmlFor={newSheetRadioId}>
+          <input
+            id={newSheetRadioId}
+            type="radio"
+            name={radioName}
+            checked={mode === 'newSheet'}
+            onChange={() => {
+              setMode('newSheet');
+              setError(undefined);
+            }}
+          />
+          <span>New sheet:</span>
+        </label>
+        <input
+          id={newSheetInputId}
+          type="text"
+          aria-label="New sheet name"
+          value={newSheetName}
+          maxLength={documentLimits.sheetNameLength}
+          onFocus={() => {
+            setMode('newSheet');
+            setError(undefined);
+          }}
+          onChange={event => {
+            setMode('newSheet');
+            setNewSheetName(event.currentTarget.value);
+            setError(undefined);
+          }}
+        />
+      </div>
+      <div className="move-chart-row">
+        <MoveChartObjectInIcon />
+        <label className="move-chart-radio-label" htmlFor={objectInRadioId}>
+          <input
+            id={objectInRadioId}
+            type="radio"
+            name={radioName}
+            checked={mode === 'objectIn'}
+            disabled={worksheets.length === 0}
+            onChange={() => {
+              setMode('objectIn');
+              setError(undefined);
+            }}
+          />
+          <span>Object in:</span>
+        </label>
+        <select
+          id={objectInSelectId}
+          aria-label="Destination worksheet"
+          value={targetSheetId}
+          disabled={worksheets.length === 0}
+          onFocus={() => {
+            if (worksheets.length > 0) {
+              setMode('objectIn');
+              setError(undefined);
+            }
+          }}
+          onChange={event => {
+            setMode('objectIn');
+            setTargetSheetId(event.currentTarget.value);
+            setError(undefined);
+          }}
+        >
+          {worksheets.map(s => (
+            <option key={s.id} value={s.id}>{s.name}</option>
+          ))}
+        </select>
+      </div>
+      {error && (
+        <p className="move-chart-error" role="alert">{error}</p>
+      )}
     </ModalDialog>
   );
 }

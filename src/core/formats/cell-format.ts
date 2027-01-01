@@ -1,4 +1,4 @@
-import type { CellCache, CellContent, CellDocument } from '../workbook';
+import type { CellCache, CellContent, CellDocument, DateSystem } from '../workbook';
 import { formatSections, type FormatSection, type FormatToken } from './format-code';
 import { explicitFormatLocale, formatLocale } from './format-locales';
 import { temporalDisplay } from './temporal';
@@ -12,6 +12,17 @@ export interface NumberSeparators {
 }
 
 let activeSeparators: NumberSeparators | undefined;
+let activeDateSystem: DateSystem = '1900';
+
+export function getActiveDateSystem(): DateSystem {
+  return activeDateSystem;
+}
+
+export function setActiveDateSystem(next: DateSystem): void {
+  if (activeDateSystem === next) return;
+  activeDateSystem = next;
+  formattedCache = new WeakMap<CellDocument, FormattedCell>();
+}
 
 export function getNumberSeparatorOverride(): NumberSeparators | undefined {
   return activeSeparators;
@@ -182,9 +193,9 @@ function fractionNumber(value: number, tokens: readonly FormatToken[], slash: nu
   return integerMask(whole, leading) + (showFraction ? fraction : ' '.repeat(fraction.length)) + tokens.slice(end).map(literal).join('');
 }
 
-function numberSection(value: number, section: FormatSection, culture: Culture): string {
+function numberSection(value: number, section: FormatSection, culture: Culture, dateSystem: DateSystem = '1900'): string {
   const tokens = section.tokens;
-  if (section.date || section.time) return temporalDisplay(value, tokens, culture.tag, literal) ?? generalNumber(value);
+  if (section.date || section.time) return temporalDisplay(value, tokens, culture.tag, literal, dateSystem) ?? generalNumber(value);
   if (tokens.some(token => token.kind === 'general' || symbol(token, '@'))) {
     return tokens.map(token => {
       if (token.kind === 'general' || symbol(token, '@')) return generalNumber(value);
@@ -216,7 +227,7 @@ function numberSection(value: number, section: FormatSection, culture: Culture):
     implicitExponent + integerMask(exponentTokens, exponentDigits);
 }
 
-export function formatNumber(value: number, code?: string, locale?: string): FormattedCell {
+export function formatNumber(value: number, code?: string, locale?: string, dateSystem: DateSystem = activeDateSystem): FormattedCell {
   const parsed = code ? formatSections(code) : null;
   if (!parsed || /^general$/iu.test(code ?? '')) return { text: generalNumber(value) };
   // A trailing text section does not change the positive/negative/zero rules.
@@ -234,7 +245,7 @@ export function formatNumber(value: number, code?: string, locale?: string): For
     ? { ...baseCulture, decimal: activeSeparators.decimal, group: activeSeparators.group }
     : baseCulture;
   const unsigned = index === 1 || index === 0 && !!section.condition;
-  const formatted = numberSection(unsigned ? Math.abs(value) : value, section, culture);
+  const formatted = numberSection(unsigned ? Math.abs(value) : value, section, culture, dateSystem);
   return { text: formatted, ...(section.color && { color: section.color }) };
 }
 
@@ -266,7 +277,7 @@ export function displayCellValue(cell: CellDocument | undefined, source = false)
 let formattedCache = new WeakMap<CellDocument, FormattedCell>();
 const emptyFormatted: FormattedCell = Object.freeze({ text: '' });
 
-export function formatCellValue(cell: CellDocument | undefined, code?: string): FormattedCell {
+export function formatCellValue(cell: CellDocument | undefined, code?: string, dateSystem: DateSystem = activeDateSystem): FormattedCell {
   if (!cell) return emptyFormatted;
   const effectiveCode = code !== undefined ? code : cell.style?.numberFormat;
   const useDefault = effectiveCode === cell.style?.numberFormat;
@@ -277,7 +288,7 @@ export function formatCellValue(cell: CellDocument | undefined, code?: string): 
   const value = displayCellValue(cell);
   let formatted: FormattedCell;
   if (!value || value.kind === 'blank' || value.kind === 'formula' || value.kind === 'python') formatted = emptyFormatted;
-  else if (value.kind === 'number') formatted = formatNumber(value.value, effectiveCode);
+  else if (value.kind === 'number') formatted = formatNumber(value.value, effectiveCode, undefined, dateSystem);
   else if (value.kind === 'text') formatted = formatText(value.value, effectiveCode);
   else if (value.kind === 'boolean') formatted = { text: value.value ? 'TRUE' : 'FALSE' };
   else formatted = { text: value.value };

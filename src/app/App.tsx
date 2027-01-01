@@ -288,6 +288,7 @@ import {
 import type { SparklineRibbonProps } from '../features/sparklines/SparklineRibbon';
 import {
   createChart,
+  moveChartToNewChartSheet,
   moveChartToSheet,
   moveResizeChart,
   updateChart,
@@ -394,7 +395,8 @@ import {
 import { formatAbsoluteAreaRef, inferChartSeriesFromSource, resolveChartData, resolveFormulaExtent, transposeChartSeries } from '../charts/chart-data';
 import { chartRangeHighlights } from '../charts/chart-highlights';
 import { buildComboPresetOverrides, InsertChartDialog, type ComboSeriesOverride } from '../features/charts/InsertChartDialog';
-import { MoveChartDialog, SelectDataDialog, type SelectDataPickTarget } from '../features/charts/ChartDialogs';
+import { MoveChartDialog, SelectDataDialog, type MoveChartTarget, type SelectDataPickTarget } from '../features/charts/ChartDialogs';
+import { ChartSheetView, type ChartSheetViewHandle } from '../features/charts/ChartSheetView';
 import {
   FormatChartPane,
   type FormatChartPaneSection,
@@ -421,7 +423,7 @@ import { WorkbookSession, type SetCellsCommand, type StructureCommand, type Work
 import type { Axis } from '../core/axis-edit';
 import type { NativeFunction } from '../calculation/formula-functions';
 import { NativeScheduler, type CalculationMode, type CalculationStatus } from '../calculation/native-scheduler';
-import { defaultWorkbookFontFamily, defaultWorkbookFontSize, defaultWorkbookSheetCount, documentLimits, findCell, findReferencedCell, newWorkbook, resolvedCellStyle, worksheetViewport, type CellBorder, type CellExtent, type CellReference, type CellStyle, type Coordinate, type DocumentId, type NewWorkbookOptions, type SheetDocument, type WorkbookDocument } from '../core/workbook';
+import { defaultWorkbookFontFamily, defaultWorkbookFontSize, defaultWorkbookSheetCount, documentLimits, findCell, findReferencedCell, isChartSheet, newWorkbook, resolvedCellStyle, worksheetViewport, type CellBorder, type CellExtent, type CellReference, type CellStyle, type Coordinate, type DocumentId, type NewWorkbookOptions, type SheetDocument, type WorkbookDocument } from '../core/workbook';
 import { ordinalNameKey, requireDocument } from '../core/workbook-validation';
 import {
   findCircularReferences,
@@ -459,13 +461,14 @@ import {
   type FillSeriesOptions,
 } from '../application/fill-commands';
 import { inferFormulaNumberFormat } from '../core/formats/formula-auto-format';
-import { setNumberSeparatorOverride, type NumberSeparators } from '../core/formats/cell-format';
+import { setActiveDateSystem, setNumberSeparatorOverride, type NumberSeparators } from '../core/formats/cell-format';
 import { localeArgumentSeparator } from '../features/formulas/formula-presentation';
 import { InsertFunctionDialog } from '../features/formulas/InsertFunctionDialog';
 import { FunctionArgumentsDialog } from '../features/formulas/FunctionArgumentsDialog';
 import { formulaHighlightPalette, formulaReferenceHighlights, type FormulaReferenceHighlight } from '../features/formulas/formula-highlights';
 import { formatArgumentReference, initialFunctionArguments, recordRecentFunction, sanitizeRecentFunctions, type InsertFunctionFilter } from '../features/formulas/function-library';
-import { useWorksheetEditing, type AfterEditKey, type EditAction, type EditSurface, type ValidationViolationHandlers } from '../features/editing/useWorksheetEditing';
+import { FormulaCorrectionDialog } from '../features/editing/FormulaCorrectionDialog';
+import { useWorksheetEditing, type AfterEditKey, type EditAction, type EditSurface, type FormulaCorrectionPrompt, type ValidationViolationHandlers } from '../features/editing/useWorksheetEditing';
 import { Worksheet, type HorizontalScrollMetrics, type WorksheetHandle } from '../grid/Worksheet';
 import { HorizontalScrollbar, type HorizontalScrollbarHandle } from '../features/shell/HorizontalScrollbar';
 import type { WorksheetFigure } from '../grid/Worksheet';
@@ -633,10 +636,11 @@ function navigableNameBoxEntries(document: WorkbookDocument, sheetId: DocumentId
   return items.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
 }
 
-function NameBox({ selection, matchedName, names, onSubmit, onSelectName, onError, cancel }: {
+function NameBox({ selection, matchedName, names, disabled, onSubmit, onSelectName, onError, cancel }: {
   selection: GridSelection;
   matchedName?: string | undefined;
   names: readonly string[];
+  disabled?: boolean;
   onSubmit: (value: string) => NameBoxResult;
   onSelectName: (name: string) => NameBoxResult;
   onError: (message: string) => void;
@@ -687,7 +691,7 @@ function NameBox({ selection, matchedName, names, onSubmit, onSelectName, onErro
   return (
     <div ref={containerRef} className="name-box-combo">
       <form className="name-box-form" onSubmit={submit}>
-        <input ref={inputRef} className="name-box" name="address" aria-label="Name box"
+        <input ref={inputRef} className="name-box" name="address" aria-label="Name box" disabled={disabled}
           title="Go to a cell address or name the selection"
           value={draft ?? selected}
           onFocus={event => event.currentTarget.select()}
@@ -715,7 +719,7 @@ function NameBox({ selection, matchedName, names, onSubmit, onSelectName, onErro
           }} />
       </form>
       <button type="button" className="name-box-toggle" aria-label="Show defined names"
-        aria-haspopup="listbox" aria-expanded={open} tabIndex={-1}
+        aria-haspopup="listbox" aria-expanded={open} tabIndex={-1} disabled={disabled}
         onMouseDown={event => event.preventDefault()}
         onClick={() => {
           setOpen(current => {
@@ -898,6 +902,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     [customSeparators, systemSeparators],
   );
   setNumberSeparatorOverride(customSeparators);
+  setActiveDateSystem(snapshot.document.dateSystem);
   const numberSeparatorsKey = customSeparators ? `${customSeparators.decimal}|${customSeparators.group}` : '';
   const separator = useMemo<',' | ';'>(
     () => (customSeparators ? (customSeparators.decimal === ',' ? ';' : ',') : localeArgumentSeparator(locale)),
@@ -919,37 +924,52 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const [selections, setSelections] = useState<ReadonlyMap<DocumentId, GridSelection>>(() => new Map());
   const [view, setView] = useState(defaultView);
   const worksheet = useRef<WorksheetHandle>(null);
+  const chartSheetViewRef = useRef<ChartSheetViewHandle>(null);
   const root = useRef<HTMLDivElement>(null);
   const requestedFocus = useRef(false);
   const pageLayoutRef = useRef<PageLayoutViewHandle>(null);
   const isPageLayoutRef = useRef(view.workbookView === 'pageLayout');
   isPageLayoutRef.current = view.workbookView === 'pageLayout';
+  const activeIsChartSheetRef = useRef(false);
   const hScrollbarRef = useRef<HorizontalScrollbarHandle | null>(null);
   const worksheetHScrollMetricsRef = useRef<HorizontalScrollMetrics | null>(null);
   const pageLayoutHScrollMetricsRef = useRef<HorizontalScrollMetrics | null>(null);
+  const chartSheetHScrollMetricsRef = useRef<HorizontalScrollMetrics | null>(null);
   const handleHorizontalScrollChange = useCallback((metrics: HorizontalScrollMetrics) => {
     worksheetHScrollMetricsRef.current = metrics;
-    if (!isPageLayoutRef.current) {
+    if (!isPageLayoutRef.current && !activeIsChartSheetRef.current) {
       hScrollbarRef.current?.updateMetrics(metrics);
     }
   }, []);
   const handlePageLayoutHorizontalScrollChange = useCallback((metrics: HorizontalScrollMetrics) => {
     pageLayoutHScrollMetricsRef.current = metrics;
-    if (isPageLayoutRef.current) {
+    if (isPageLayoutRef.current && !activeIsChartSheetRef.current) {
+      hScrollbarRef.current?.updateMetrics(metrics);
+    }
+  }, []);
+  const handleChartSheetHorizontalScrollChange = useCallback((metrics: HorizontalScrollMetrics) => {
+    chartSheetHScrollMetricsRef.current = metrics;
+    if (activeIsChartSheetRef.current) {
       hScrollbarRef.current?.updateMetrics(metrics);
     }
   }, []);
   const attachHScrollbarRef = useCallback((instance: HorizontalScrollbarHandle | null) => {
     hScrollbarRef.current = instance;
-    const activeMetrics = isPageLayoutRef.current
-      ? pageLayoutHScrollMetricsRef.current
-      : worksheetHScrollMetricsRef.current;
+    const activeMetrics = activeIsChartSheetRef.current
+      ? chartSheetHScrollMetricsRef.current
+      : isPageLayoutRef.current
+        ? pageLayoutHScrollMetricsRef.current
+        : worksheetHScrollMetricsRef.current;
     if (instance && activeMetrics) {
       instance.updateMetrics(activeMetrics);
     }
   }, []);
   useLayoutEffect(() => {
-    if (view.workbookView === 'pageLayout') {
+    if (activeIsChartSheetRef.current) {
+      if (chartSheetHScrollMetricsRef.current) {
+        hScrollbarRef.current?.updateMetrics(chartSheetHScrollMetricsRef.current);
+      }
+    } else if (view.workbookView === 'pageLayout') {
       if (pageLayoutHScrollMetricsRef.current) {
         hScrollbarRef.current?.updateMetrics(pageLayoutHScrollMetricsRef.current);
       }
@@ -1295,10 +1315,14 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     python.sync(pythonTarget);
     if (pythonTarget) setPythonOpen(true);
   }, [pythonTarget, pythonTargetKey, pythonHiddenFor, python.sync, python.context, python.wantsReference]);
-  const focusGrid = () => worksheet.current?.focus();
+  const focusGrid = () => {
+    if (chartSheetViewRef.current) chartSheetViewRef.current.focus();
+    else worksheet.current?.focus();
+  };
   useEffect(() => {
     if (!backstageOpen && (document.activeElement === document.body || document.activeElement === document.documentElement)) {
-      worksheet.current?.focus();
+      if (chartSheetViewRef.current) chartSheetViewRef.current.focus();
+      else worksheet.current?.focus();
     }
   }, []);
   const scheduleFocusGrid = () => {
@@ -1306,9 +1330,11 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     requestAnimationFrame(() => {
       const current = document.activeElement;
       if (current && current !== origin && current !== document.body && current !== document.documentElement) return;
-      worksheet.current?.focus();
+      if (chartSheetViewRef.current) chartSheetViewRef.current.focus();
+      else worksheet.current?.focus();
     });
   };
+  const [formulaCorrection, setFormulaCorrection] = useState<FormulaCorrectionPrompt | null>(null);
   const editing = useWorksheetEditing(session, (compound, history) => workbookChanged(compound, history), separator, locale, makeId, focusGrid, (surface, reset) => {
     const el = root.current?.querySelector<HTMLElement>('[data-cell-editor="' + surface + '"]');
     if (!el) return;
@@ -1319,7 +1345,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     else restoreEditorSelectionOffsets(el, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER);
   }, handlers => setValidationViolation(handlers), (sheetId, range, resume) => {
     setUnlockRangeDialog({ sheetId, range, resume });
-  }, preferences.autoDecimalEnabled ? (preferences.autoDecimalPlaces ?? 2) : undefined, editingSeparators, preferences.useSystemSeparators !== false);
+  }, preferences.autoDecimalEnabled ? (preferences.autoDecimalPlaces ?? 2) : undefined, editingSeparators, preferences.useSystemSeparators !== false, prompt => setFormulaCorrection(prompt));
 
   const tables = useMemo(() => tablesOnSheet(snapshot.document, sheet.id), [snapshot.document, sheet.id]);
   const activeTable = useMemo(() => tables.find(t => extentContains(t.area, selection.anchor)), [tables, selection.anchor]);
@@ -1732,14 +1758,12 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     window.addEventListener('pointerdown', onPointerDown, opts);
     window.addEventListener('pointerup', onPointerUp, opts);
     window.addEventListener('pointercancel', onPointerUp, opts);
-    window.addEventListener('pointermove', markActivity, opts);
     window.addEventListener('keydown', markActivity, opts);
     window.addEventListener('wheel', markActivity, opts);
     return () => {
       window.removeEventListener('pointerdown', onPointerDown, true);
       window.removeEventListener('pointerup', onPointerUp, true);
       window.removeEventListener('pointercancel', onPointerUp, true);
-      window.removeEventListener('pointermove', markActivity, true);
       window.removeEventListener('keydown', markActivity, true);
       window.removeEventListener('wheel', markActivity, true);
     };
@@ -1753,19 +1777,11 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     const scheduledAt = performance.now();
     let live = true;
     let timer = 0;
-    const runRecovery = () => {
-      if (!live) return;
-      if (pointerActiveRef.current) {
-        timer = window.setTimeout(runRecovery, 500);
-        return;
-      }
-      const now = performance.now();
-      const idleFor = now - lastInteractionAt.current;
-      const waited = now - scheduledAt;
-      if (idleFor < 2500 && waited < 15000) {
-        timer = window.setTimeout(runRecovery, Math.max(100, Math.min(2500 - idleFor, 15000 - waited)));
-        return;
-      }
+    let started = false;
+    const writeNow = () => {
+      if (started || !live) return;
+      started = true;
+      window.clearTimeout(timer);
       void (async () => {
         try {
           const packageBlob = await saveNativePackage(captured.document);
@@ -1786,8 +1802,33 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         }
       })();
     };
-    timer = window.setTimeout(runRecovery, 2500);
-    return () => { live = false; window.clearTimeout(timer); };
+    const runRecovery = () => {
+      if (!live || started) return;
+      if (pointerActiveRef.current) {
+        timer = window.setTimeout(runRecovery, 250);
+        return;
+      }
+      const now = performance.now();
+      const idleFor = now - lastInteractionAt.current;
+      const waited = now - scheduledAt;
+      if (idleFor < 400 && waited < 5000) {
+        timer = window.setTimeout(runRecovery, Math.max(100, Math.min(400 - idleFor, 5000 - waited)));
+        return;
+      }
+      writeNow();
+    };
+    const flushOnHide = () => {
+      if (document.visibilityState === 'hidden') writeNow();
+    };
+    timer = window.setTimeout(runRecovery, 400);
+    window.addEventListener('pagehide', writeNow);
+    document.addEventListener('visibilitychange', flushOnHide);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+      window.removeEventListener('pagehide', writeNow);
+      document.removeEventListener('visibilitychange', flushOnHide);
+    };
   }, [activeFile.name, localStore, pendingRecovery, preferencesReady, session, snapshot, workspaceConflict]);
 
   function askReplacement(): Promise<ReplacementChoice> {
@@ -2814,7 +2855,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       : undefined;
     try {
       const basis = session.capture();
-      applyStructure(basis, defineName(basis, { id: makeId(), name: trimmed, area, ...(formula ? { formula } : {}) }));
+      applyStructure(basis, defineName(basis, { id: makeId(), name: trimmed, area, isTable: false, ...(formula ? { formula } : {}) }));
       return { ok: true };
     } catch (error) {
       return { ok: false, message: error instanceof Error ? error.message : invalidNameBoxMessage };
@@ -4435,12 +4476,22 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     setChangeTypeChartId(undefined);
   }
 
-  function handleMoveChartSubmit(chartId: DocumentId, targetSheetId: DocumentId) {
+  function handleMoveChartSubmit(chartId: DocumentId, target: MoveChartTarget) {
     if (!editing.commit()) return;
     const basis = session.capture();
-    applyStructure(basis, moveChartToSheet(basis, chartId, targetSheetId), targetSheetId);
-    setSelectedChartIds([chartId]);
-    setMoveChartId(undefined);
+    try {
+      if (target.kind === 'newSheet') {
+        const result = moveChartToNewChartSheet(basis, chartId, target.name, makeId);
+        applyStructure(basis, result.command, result.sheetId);
+        setSelectedChartIds([chartId]);
+      } else {
+        applyStructure(basis, moveChartToSheet(basis, chartId, target.sheetId), target.sheetId);
+        setSelectedChartIds([chartId]);
+      }
+      setMoveChartId(undefined);
+    } catch (error) {
+      editing.reject(error);
+    }
   }
 
   function handleInsertPivotChart(explicitPivotId?: DocumentId) {
@@ -8006,12 +8057,23 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     if (selectedInkStrokes.length === 0) setFormatInkPane(undefined);
   }, [selectedInkStrokes.length]);
 
+  const activeIsChartSheet = isChartSheet(sheet);
+  activeIsChartSheetRef.current = activeIsChartSheet;
   const sheetCharts = useMemo(
     () => (snapshot.document.charts ?? [])
       .filter(chart => chart.placement.sheetId === sheet.id)
       .map(chart => ({ chart, data: resolveChartData(snapshot.document, chart) })),
     [snapshot.document, sheet.id],
   );
+  useEffect(() => {
+    if (!activeIsChartSheet) return;
+    if (sheetCharts.length > 0) {
+      const firstChartId = sheetCharts[0]!.chart.id;
+      setSelectedChartIds(prev => (prev.length === 1 && prev[0] === firstChartId ? prev : [firstChartId]));
+    } else {
+      setSelectedChartIds(prev => (prev.length === 0 ? prev : []));
+    }
+  }, [activeIsChartSheet, sheet.id, sheetCharts]);
   const selectedChartSet = useMemo(() => new Set(selectedChartIds), [selectedChartIds]);
   const selectedChartsOnSheet = useMemo(
     () => sheetCharts.filter(c => selectedChartSet.has(c.chart.id)).map(c => c.chart),
@@ -10148,6 +10210,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       </header>
 
       <Ribbon inert={backstageOpen || !!workspaceConflict} fileBackstageOpen={backstageOpen} onFileBackstage={ribbonHandlers.onFileBackstage} onFocusGrid={ribbonHandlers.onFocusGrid}
+        isChartSheet={activeIsChartSheet}
         onAlign={ribbonHandlers.onAlign} onMerge={ribbonHandlers.onMerge} merged={activeMerged} borders={ribbonBorders}
         getCell={getActiveCell} style={ribbonStyle} fontMixed={ribbonFontMixed}
         defaultFontFamily={snapshot.document.defaultFontFamily}
@@ -10411,21 +10474,57 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       />
 
       <main className="workbook" aria-label="Workbook" inert={(backstageOpen && !rangePicker) || !!workspaceConflict}>
-        {(view.formulaBar || editing.draft?.surface === 'formula') && <div className="formula-bar">
+        {(view.formulaBar || (!activeIsChartSheet && editing.draft?.surface === 'formula')) && <div className={'formula-bar' + (activeIsChartSheet ? ' is-disabled' : '')}>
           <NameBox
             selection={selection}
-            matchedName={nameBoxMatchForSelection(snapshot.document, sheet.id, selection)}
+            matchedName={activeIsChartSheet ? undefined : nameBoxMatchForSelection(snapshot.document, sheet.id, selection)}
             names={navigableNameBoxEntries(snapshot.document, sheet.id)}
+            disabled={activeIsChartSheet}
             onSubmit={goTo}
             onSelectName={goTo}
             onError={message => editing.report(message)}
-            cancel={() => worksheet.current?.focus()}
+            cancel={() => focusGrid()}
           />
           <span className="formula-symbol" aria-hidden="true">ƒx</span>
-          <CellEditor {...editorProps('formula')} />
+          {activeIsChartSheet ? (
+            <input
+              type="text"
+              className="formula-input"
+              aria-label="Formula bar"
+              disabled
+              value=""
+              readOnly
+            />
+          ) : (
+            <CellEditor {...editorProps('formula')} />
+          )}
         </div>}
         <div className="worksheet-row">
           <div className="worksheet-viewport">
+            {activeIsChartSheet ? (
+              <ChartSheetView
+                ref={chartSheetViewRef}
+                document={snapshot.document}
+                sheet={sheet}
+                chart={sheetCharts[0]?.chart}
+                zoom={view.zoom}
+                selectedElement={selectedChartElement}
+                onSelectElement={setSelectedChartElement}
+                onUpdateChart={handleUpdateChart}
+                onOpenSelectData={id => setSelectDataModal({ chartId: id })}
+                onOpenChangeChartType={id => setChangeTypeChartId(id)}
+                onOpenMoveChart={id => setMoveChartId(id)}
+                onOpenFormatChartPane={(id, el) => {
+                  setSelectedChartIds([id]);
+                  if (el) setSelectedChartElement(el);
+                  handleOpenFormatChartPane(el && el.kind !== 'chartArea' ? undefined : 'fillLine');
+                }}
+                onCopyChart={handleCopyChart}
+                onResetChartToStyle={handleResetChartToStyle}
+                onAdjacentSheet={chooseAdjacent}
+                onHorizontalScrollChange={handleChartSheetHorizontalScrollChange}
+              />
+            ) : (
             <Worksheet
             slicers={sheetSlicers}
             selectedSlicerId={selectedSlicerId}
@@ -10793,7 +10892,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             onToggleOutlineGroup={handleToggleOutlineGroup}
             onOutlineLevel={handleOutlineLevel}
           />
-          {view.workbookView === 'pageLayout' && (
+            )}
+          {!activeIsChartSheet && view.workbookView === 'pageLayout' && (
             <PageLayoutView
               ref={pageLayoutRef}
               workbook={session.active}
@@ -11253,10 +11353,24 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           >⋮</div>
           <HorizontalScrollbar
             ref={attachHScrollbarRef}
-            onScrollTo={x => (isPageLayoutRef.current ? pageLayoutRef.current?.scrollHorizontalTo(x) : worksheet.current?.scrollHorizontalTo(x))}
-            onScrollBy={dx => (isPageLayoutRef.current ? pageLayoutRef.current?.scrollHorizontalBy(dx) : worksheet.current?.scrollHorizontalBy(dx))}
+            onScrollTo={x => (
+              activeIsChartSheetRef.current
+                ? chartSheetViewRef.current?.scrollHorizontalTo(x)
+                : isPageLayoutRef.current
+                  ? pageLayoutRef.current?.scrollHorizontalTo(x)
+                  : worksheet.current?.scrollHorizontalTo(x)
+            )}
+            onScrollBy={dx => (
+              activeIsChartSheetRef.current
+                ? chartSheetViewRef.current?.scrollHorizontalBy(dx)
+                : isPageLayoutRef.current
+                  ? pageLayoutRef.current?.scrollHorizontalBy(dx)
+                  : worksheet.current?.scrollHorizontalBy(dx)
+            )}
             onDragChange={dragging => {
-              if (!isPageLayoutRef.current) worksheet.current?.setHorizontalScrollDragging(dragging);
+              if (!isPageLayoutRef.current && !activeIsChartSheetRef.current) {
+                worksheet.current?.setHorizontalScrollDragging(dragging);
+              }
             }}
           />
           {splitterMenu && createPortal(
@@ -11308,7 +11422,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             className="status-view-button"
             aria-label="Normal"
             title="Normal"
-            aria-pressed={view.workbookView === 'normal'}
+            disabled={activeIsChartSheet}
+            aria-pressed={!activeIsChartSheet && view.workbookView === 'normal'}
             onClick={() => { onView({ workbookView: 'normal' }); scheduleFocusGrid(); }}
           >
             <RibbonGlyph name="Normal" size={14} />
@@ -11318,7 +11433,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             className="status-view-button"
             aria-label="Page Layout"
             title="Page Layout"
-            aria-pressed={view.workbookView === 'pageLayout'}
+            disabled={activeIsChartSheet}
+            aria-pressed={!activeIsChartSheet && view.workbookView === 'pageLayout'}
             onClick={() => { onView({ workbookView: 'pageLayout' }); scheduleFocusGrid(); }}
           >
             <RibbonGlyph name="Page Layout" size={14} />
@@ -11328,7 +11444,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
             className="status-view-button"
             aria-label="Page Break Preview"
             title="Page Break Preview"
-            aria-pressed={view.workbookView === 'pageBreakPreview'}
+            disabled={activeIsChartSheet}
+            aria-pressed={!activeIsChartSheet && view.workbookView === 'pageBreakPreview'}
             onClick={() => { onView({ workbookView: 'pageBreakPreview' }); scheduleFocusGrid(); }}
           >
             <RibbonGlyph name="Page Break Preview" size={14} />
@@ -11475,6 +11592,11 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
           }
           setPythonTrustPrompt(undefined);
         }} />}
+      {formulaCorrection && <FormulaCorrectionDialog
+        proposed={formulaCorrection.proposed}
+        onAccept={() => { const p = formulaCorrection; setFormulaCorrection(null); p.accept(); }}
+        onReject={() => { const p = formulaCorrection; setFormulaCorrection(null); p.reject(); }}
+      />}
       {fileMessage && <FileMessageDialog title={fileMessage.title} message={fileMessage.message} onClose={() => setFileMessage(undefined)} />}
       {xlsxReport && <XlsxReportDialog title={xlsxReport.title} issues={xlsxReport.issues}
         onChoice={finishXlsxReport} />}
@@ -12384,7 +12506,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       {moveChart && <MoveChartDialog
         sheets={sheets}
         chart={moveChart}
-        onSubmit={targetSheetId => handleMoveChartSubmit(moveChart.id, targetSheetId)}
+        onSubmit={target => handleMoveChartSubmit(moveChart.id, target)}
         onCancel={() => setMoveChartId(undefined)}
       />}
       {compressDialogDrawingId && <CompressPicturesDialog

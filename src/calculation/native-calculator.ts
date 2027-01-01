@@ -137,6 +137,7 @@ function defaultFilterText(cell: CellDocument | undefined, sheet?: SheetDocument
 export interface CalculationOptions {
   readonly clock?: () => Date;
   readonly locale?: string;
+  readonly dateSystem?: '1900' | '1904';
   /** Override the shared display key for a caller-supplied set of filter criteria. */
   readonly filterText?: (cell: CellDocument | undefined) => string;
   /** Deterministic PRNG hook for volatile random functions such as RANDARRAY. */
@@ -426,7 +427,7 @@ export function prepareNativeGraph(document: WorkbookDocument) {
     for (const input of list) input.dependents.push(node);
     dependencies.set(id, list.map(input => input.target));
   }
-  return { nodes, resolvedReferences, dependencies, names: document.names, pivots: document.pivots ?? [], ...evaluationOrder(nodes.values()) };
+  return { nodes, resolvedReferences, dependencies, names: document.names, pivots: document.pivots ?? [], dateSystem: document.dateSystem, ...evaluationOrder(nodes.values()) };
 }
 
 function* walkCalls(expression: FormulaExpression): Iterable<FormulaExpression> {
@@ -462,9 +463,10 @@ const emptyEnv: ReadonlyMap<string, FormulaValue> = new Map();
 export function evaluateNative(inputs: ReturnType<typeof indexNativeInputs>, graph: ReturnType<typeof prepareNativeGraph>,
   selected: ReadonlySet<FormulaNode> | undefined, options: CalculationOptions, previewMode = false,
   fullPreviewSpill = false): NativeCalculation {
+  const dateSystem = options.dateSystem ?? graph.dateSystem ?? '1900';
   const clockDate = options.clock?.() ?? new Date();
-  const today = todaySerial(clockDate);
-  const now = nowSerial(clockDate);
+  const today = todaySerial(clockDate, dateSystem);
+  const now = nowSerial(clockDate, dateSystem);
   const random = options.random ?? Math.random;
   const numberFormat = new Intl.NumberFormat(options.locale);
   const locale = numberFormat.resolvedOptions().locale;
@@ -483,7 +485,7 @@ export function evaluateNative(inputs: ReturnType<typeof indexNativeInputs>, gra
   const docView = {
     id: '',
     formatVersion: 1 as const,
-    dateSystem: '1900' as const,
+    dateSystem,
     sheets: [...inputs.values()].map(entry => entry.sheet),
     names,
     ...(pivots.length > 0 && { pivots }),
@@ -1140,6 +1142,7 @@ export function evaluateNative(inputs: ReturnType<typeof indexNativeInputs>, gra
               number,
               text,
               locale,
+              dateSystem,
               today,
               now,
               target,
@@ -1365,6 +1368,7 @@ export function previewFormula(
     dependencies: new Map<string, readonly CellReference[]>(),
     names: document.names,
     pivots: document.pivots ?? [],
+    dateSystem: document.dateSystem,
     order: [node],
     cycles: new Set<FormulaNode>(),
   };
@@ -1440,6 +1444,7 @@ export function evaluateFormulaValueAt(
     dependencies: new Map<string, readonly CellReference[]>(),
     names: document.names,
     pivots: document.pivots ?? [],
+    dateSystem: document.dateSystem,
     order: [node],
     cycles: new Set<FormulaNode>(),
   };

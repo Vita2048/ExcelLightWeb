@@ -200,7 +200,7 @@ function attachCartesianOverlays(
   const errorBars: ChartErrorBarGeom[] = [];
 
   for (const entry of activeSeries) {
-    const color = getSeriesColor(chart.paletteId, entry.index, entry.series.sourceSeries.fillRgb, theme);
+    const color = getSeriesColor(chart.paletteId, entry.series.sourceSeries.colorIndex ?? entry.index, entry.series.sourceSeries.fillRgb, theme);
     const pts = entry.series.points;
 
     for (const trend of entry.series.sourceSeries.trendlines ?? []) {
@@ -293,7 +293,7 @@ function computeComboLayout(
     safeH,
     activeSeries.map(e => ({
       label: e.series.name,
-      color: getSeriesColor(chart.paletteId, e.index, e.series.sourceSeries.fillRgb, theme),
+      color: getSeriesColor(chart.paletteId, e.series.sourceSeries.colorIndex ?? e.index, e.series.sourceSeries.fillRgb, theme),
       seriesIndex: e.index,
     })),
   );
@@ -378,7 +378,7 @@ function computeComboLayout(
     const subType: ChartType = entry.series.chartType === 'combo'
       ? (sIdx < Math.ceil(activeSeries.length / 2) ? 'clusteredColumn' : 'line')
       : entry.series.chartType;
-    const color = getSeriesColor(chart.paletteId, entry.index, entry.series.sourceSeries.fillRgb, theme);
+    const color = getSeriesColor(chart.paletteId, entry.series.sourceSeries.colorIndex ?? entry.index, entry.series.sourceSeries.fillRgb, theme);
     const valToY = entry.series.secondaryAxis ? sToY : pToY;
     const scaleUsed = entry.series.secondaryAxis ? sScale : pScale;
     const baselineY = valToY(Math.max(scaleUsed.min, Math.min(scaleUsed.max, 0)));
@@ -649,7 +649,7 @@ export function computeChartLayout(
       data, chart, safeW, safeH,
       activeSeries.slice(0, 1).map(e => ({
         label: e.series.name,
-        color: getSeriesColor(chart.paletteId, e.index, e.series.sourceSeries.fillRgb, theme),
+        color: getSeriesColor(chart.paletteId, e.series.sourceSeries.colorIndex ?? e.index, e.series.sourceSeries.fillRgb, theme),
         seriesIndex: e.index,
       })),
     );
@@ -669,7 +669,7 @@ export function computeChartLayout(
     const vals = primary.series.points.map(p => Math.max(0, p.value ?? 0));
     const maxVal = Math.max(1e-9, ...vals);
     const bandH = plotArea.height / vals.length;
-    const fill = getSeriesColor(chart.paletteId, primary.index, primary.series.sourceSeries.fillRgb, theme);
+    const fill = getSeriesColor(chart.paletteId, primary.series.sourceSeries.colorIndex ?? primary.index, primary.series.sourceSeries.fillRgb, theme);
     const bars: ChartBarRect[] = vals.map((v, i) => {
       const w = Math.max(4, (v / maxVal) * plotArea.width);
       const h = Math.max(4, bandH * 0.68);
@@ -837,7 +837,7 @@ export function computeChartLayout(
       data, chart, safeW, safeH,
       activeSeries.map(e => ({
         label: e.series.name,
-        color: getSeriesColor(chart.paletteId, e.index, e.series.sourceSeries.fillRgb, theme),
+        color: getSeriesColor(chart.paletteId, e.series.sourceSeries.colorIndex ?? e.index, e.series.sourceSeries.fillRgb, theme),
         seriesIndex: e.index,
       })),
     );
@@ -872,7 +872,7 @@ export function computeChartLayout(
     const boxW = Math.max(12, Math.min(48, bandW * 0.45));
     const boxWhiskers: ChartBoxWhiskerGeom[] = statsList.map(({ entry, stats }, i) => {
       const cx = plotArea.x + (i + 0.5) * bandW;
-      const color = getSeriesColor(chart.paletteId, entry.index, entry.series.sourceSeries.fillRgb, theme);
+      const color = getSeriesColor(chart.paletteId, entry.series.sourceSeries.colorIndex ?? entry.index, entry.series.sourceSeries.fillRgb, theme);
       return {
         x: cx - boxW / 2,
         width: boxW,
@@ -1137,7 +1137,7 @@ export function computeChartLayout(
     data, chart, safeW, safeH,
     activeSeries.map(e => ({
       label: e.series.name,
-      color: getSeriesColor(chart.paletteId, e.index, e.series.sourceSeries.fillRgb, theme),
+      color: getSeriesColor(chart.paletteId, e.series.sourceSeries.colorIndex ?? e.index, e.series.sourceSeries.fillRgb, theme),
       seriesIndex: e.index,
     })),
   );
@@ -1188,7 +1188,7 @@ export function computeChartLayout(
   const isFilled = chart.chartType === 'filledRadar';
   const showMarkers = chart.chartType === 'radarMarkers';
   const polygons = activeSeries.map(entry => {
-    const color = getSeriesColor(chart.paletteId, entry.index, entry.series.sourceSeries.fillRgb, theme);
+    const color = getSeriesColor(chart.paletteId, entry.series.sourceSeries.colorIndex ?? entry.index, entry.series.sourceSeries.fillRgb, theme);
     const pts = data.categories.map((_, i) => {
       const v = entry.series.points[i]?.value ?? scale.min;
       const frac = Math.max(0, Math.min(1, (v - scale.min) / Math.max(1e-9, scale.max - scale.min)));

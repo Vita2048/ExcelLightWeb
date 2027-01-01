@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { resolveChartData } from '../../charts/chart-data';
 import type { ChartDocument } from '../../core/chart';
-import type { DocumentId, WorkbookDocument } from '../../core/workbook';
+import { pageSetupLimits, paperSizes, resolvePageSetup } from '../../core/page-setup';
+import { isChartSheet, type DocumentId, type WorkbookDocument } from '../../core/workbook';
 import { ChartCanvas, serializeChartSvg } from '../charts/ChartCanvas';
 
 export interface PrintChartRasterizerProps {
@@ -32,13 +33,30 @@ export function PrintChartRasterizer({
   }, [workbook.charts, workbook.sheets, sheetId]);
 
   const resolvedEntries = useMemo(
-    () => charts.map(chart => ({
-      chart,
-      data: resolveChartData(workbook, chart),
-      width: Math.max(1, Math.round(chart.placement.width)),
-      height: Math.max(1, Math.round(chart.placement.height)),
-      theme: workbook.theme,
-    })),
+    () => {
+      const sheetById = new Map(workbook.sheets.map(s => [s.id, s]));
+      return charts.map(chart => {
+        const owner = sheetById.get(chart.placement.sheetId);
+        let width = Math.max(1, Math.round(chart.placement.width));
+        let height = Math.max(1, Math.round(chart.placement.height));
+        if (owner && isChartSheet(owner)) {
+          const setup = resolvePageSetup({ orientation: 'landscape', ...owner.pageSetup });
+          const paper = paperSizes.find(p => p.code === setup.paperSize) ?? paperSizes[0]!;
+          const ppi = pageSetupLimits.pixelsPerInch;
+          const wIn = setup.orientation === 'landscape' ? paper.heightInches : paper.widthInches;
+          const hIn = setup.orientation === 'landscape' ? paper.widthInches : paper.heightInches;
+          width = Math.max(100, Math.round((wIn - setup.margins.left - setup.margins.right) * ppi));
+          height = Math.max(100, Math.round((hIn - setup.margins.top - setup.margins.bottom) * ppi));
+        }
+        return {
+          chart,
+          data: resolveChartData(workbook, chart),
+          width,
+          height,
+          theme: workbook.theme,
+        };
+      });
+    },
     [workbook, charts],
   );
 

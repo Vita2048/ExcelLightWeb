@@ -82,6 +82,7 @@ export interface ResolvedChartData {
   readonly title: string;
   readonly categories: readonly string[];
   readonly allCategories: readonly string[];
+  readonly categoryLevels?: readonly (readonly string[])[];
   readonly series: readonly ResolvedChartSeries[];
   readonly visibleCategoryIndices: readonly number[];
 }
@@ -911,9 +912,64 @@ export function resolveChartData(document: WorkbookDocument, chart: ChartDocumen
 
   // Resolve categories from the first series with categoriesRef, or numeric 1..N fallback.
   let rawCategories: string[] = [];
+  let rawCategoryLevels: string[][] | undefined;
   const firstCatRef = effectiveSeries.find(s => s.categoriesRef)?.categoriesRef;
   if (firstCatRef) {
-    rawCategories = resolveVisiblePoints(firstCatRef).map(({ sheet, point }) => readCellFormattedText(sheet, point));
+    const catAreas = resolveFormulaAreas(document, chart.placement.sheetId, firstCatRef);
+    const singleCat = catAreas.length === 1 ? catAreas[0]! : undefined;
+    const catSheet = singleCat ? sheetById(document, singleCat.sheetId) : undefined;
+    if (singleCat && catSheet && singleCat.rows > 1 && singleCat.columns > 1) {
+      const vis = chart.showHiddenCells ? undefined : getSheetVisibility(visCache, catSheet);
+      if (chart.seriesBy === 'rows') {
+        const lastByRow = new Array<string>(singleCat.rows).fill('');
+        const levelCount = singleCat.rows;
+        rawCategoryLevels = Array.from({ length: levelCount }, () => []);
+        for (let c = 0; c < singleCat.columns; c++) {
+          const col = singleCat.column + c;
+          if (vis && vis.hiddenCols.has(col)) continue;
+          const levelValues = new Array<string>(levelCount).fill('');
+          const parts: string[] = [];
+          for (let r = 0; r < singleCat.rows; r++) {
+            const row = singleCat.row + r;
+            if (vis && (vis.hiddenRows.has(row) || vis.filterMask.has(row))) continue;
+            let text = readCellFormattedText(catSheet, { row, column: col }).trim();
+            if (r < singleCat.rows - 1) {
+              if (text) lastByRow[r] = text;
+              else text = lastByRow[r]!;
+            }
+            levelValues[levelCount - 1 - r] = text;
+            if (text) parts.push(text);
+          }
+          for (let lvl = 0; lvl < levelCount; lvl++) rawCategoryLevels[lvl]!.push(levelValues[lvl]!);
+          rawCategories.push(parts.join(' '));
+        }
+      } else {
+        const lastByCol = new Array<string>(singleCat.columns).fill('');
+        const levelCount = singleCat.columns;
+        rawCategoryLevels = Array.from({ length: levelCount }, () => []);
+        for (let r = 0; r < singleCat.rows; r++) {
+          const row = singleCat.row + r;
+          if (vis && (vis.hiddenRows.has(row) || vis.filterMask.has(row))) continue;
+          const levelValues = new Array<string>(levelCount).fill('');
+          const parts: string[] = [];
+          for (let c = 0; c < singleCat.columns; c++) {
+            const col = singleCat.column + c;
+            if (vis && vis.hiddenCols.has(col)) continue;
+            let text = readCellFormattedText(catSheet, { row, column: col }).trim();
+            if (c < singleCat.columns - 1) {
+              if (text) lastByCol[c] = text;
+              else text = lastByCol[c]!;
+            }
+            levelValues[levelCount - 1 - c] = text;
+            if (text) parts.push(text);
+          }
+          for (let lvl = 0; lvl < levelCount; lvl++) rawCategoryLevels[lvl]!.push(levelValues[lvl]!);
+          rawCategories.push(parts.join(' '));
+        }
+      }
+    } else {
+      rawCategories = resolveVisiblePoints(firstCatRef).map(({ sheet, point }) => readCellFormattedText(sheet, point));
+    }
   }
 
   const resolvedSeriesRaw: {
@@ -1034,10 +1090,15 @@ export function resolveChartData(document: WorkbookDocument, chart: ChartDocumen
     categories.push(label);
   }
 
+  const categoryLevels = rawCategoryLevels && rawCategoryLevels.length >= 2
+    ? rawCategoryLevels.map(lvl => visibleCategoryIndices.map(i => lvl[i] ?? ''))
+    : undefined;
+
   return {
     title: resolveChartTitle(document, chart),
     categories,
     allCategories,
+    ...(categoryLevels ? { categoryLevels } : {}),
     visibleCategoryIndices,
     series: resolvedSeriesRaw.map(item => ({
       id: item.series.id,

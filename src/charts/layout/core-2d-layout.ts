@@ -103,6 +103,7 @@ export interface ChartAxisTick {
 export interface ChartAxisLayout {
   readonly line: { readonly x1: number; readonly y1: number; readonly x2: number; readonly y2: number };
   readonly ticks: readonly ChartAxisTick[];
+  readonly groupDividers?: readonly { readonly x1: number; readonly y1: number; readonly x2: number; readonly y2: number }[];
   readonly title?: ChartTextElement;
 }
 
@@ -403,7 +404,7 @@ export function computeCore2DChartLayout(
     }))
     : activeSeries.map(entry => ({
       label: entry.series.name,
-      color: getSeriesColor(chart.paletteId, entry.index, entry.series.sourceSeries.fillRgb, theme),
+      color: getSeriesColor(chart.paletteId, entry.series.sourceSeries.colorIndex ?? entry.index, entry.series.sourceSeries.fillRgb, theme),
       seriesIndex: entry.index,
     }));
 
@@ -643,7 +644,11 @@ export function computeCore2DChartLayout(
   const leftPad = (isBar ? 74 : 52) + legendLayout.padLeft + titlePad.left;
   const rightPad = 18 + legendLayout.padRight;
   const topPad = titleOffset + legendLayout.padTop + 6;
-  const bottomPad = 32 + legendLayout.padBottom + titlePad.bottom;
+  const extraMultiLevelBottom =
+    !isBar && data.categoryLevels && data.categoryLevels.length >= 2
+      ? (data.categoryLevels.length - 1) * 18
+      : 0;
+  const bottomPad = 32 + legendLayout.padBottom + titlePad.bottom + extraMultiLevelBottom;
   const plotArea: ChartRect = {
     x: leftPad,
     y: topPad,
@@ -721,7 +726,7 @@ export function computeCore2DChartLayout(
     const showMarkers = hasMarkersType(chart.chartType);
 
     for (const entry of scatterPointsBySeries) {
-      const color = getSeriesColor(chart.paletteId, entry.index, entry.series.sourceSeries.fillRgb, theme);
+      const color = getSeriesColor(chart.paletteId, entry.series.sourceSeries.colorIndex ?? entry.index, entry.series.sourceSeries.fillRgb, theme);
       if (isBubble) {
         for (const p of entry.pts) {
           const r = 6 + Math.sqrt(p.size / Math.max(1e-9, maxSize)) * Math.min(26, Math.min(plotArea.width, plotArea.height) * 0.14);
@@ -885,7 +890,7 @@ export function computeCore2DChartLayout(
 
     for (let sIdx = 0; sIdx < activeSeries.length; sIdx++) {
       const entry = activeSeries[sIdx]!;
-      const color = getSeriesColor(chart.paletteId, entry.index, entry.series.sourceSeries.fillRgb, theme);
+      const color = getSeriesColor(chart.paletteId, entry.series.sourceSeries.colorIndex ?? entry.index, entry.series.sourceSeries.fillRgb, theme);
       for (let c = 0; c < catCount; c++) {
         const pt = entry.series.points[c];
         if (!pt || pt.value === null) continue;
@@ -898,7 +903,7 @@ export function computeCore2DChartLayout(
           else negStacks[c] = next;
           const x1 = valToX(Math.min(prev, next));
           const x2 = valToX(Math.max(prev, next));
-          const h = Math.max(4, bandH * 0.62);
+          const h = Math.max(0.5, bandH * 0.62);
           const y = plotArea.y + c * bandH + (bandH - h) / 2;
           bars.push({
             x: x1, y, width: Math.max(1, x2 - x1), height: h, fill: color,
@@ -909,7 +914,7 @@ export function computeCore2DChartLayout(
         } else {
           const groupPad = bandH * 0.16;
           const innerH = (bandH - groupPad * 2) / activeSeries.length;
-          const h = Math.max(3, innerH * 0.84);
+          const h = Math.max(0.25, innerH * 0.84);
           const y = plotArea.y + c * bandH + groupPad + sIdx * innerH + (innerH - h) / 2;
           const vx = valToX(plotted);
           bars.push({
@@ -985,7 +990,7 @@ export function computeCore2DChartLayout(
     const negStacks = new Array<number>(catCount).fill(0);
     for (let sIdx = 0; sIdx < activeSeries.length; sIdx++) {
       const entry = activeSeries[sIdx]!;
-      const color = getSeriesColor(chart.paletteId, entry.index, entry.series.sourceSeries.fillRgb, theme);
+      const color = getSeriesColor(chart.paletteId, entry.series.sourceSeries.colorIndex ?? entry.index, entry.series.sourceSeries.fillRgb, theme);
       for (let c = 0; c < catCount; c++) {
         const pt = entry.series.points[c];
         if (!pt || pt.value === null) continue;
@@ -998,7 +1003,7 @@ export function computeCore2DChartLayout(
           else negStacks[c] = next;
           const y1 = valToY(Math.max(prev, next));
           const y2 = valToY(Math.min(prev, next));
-          const w = Math.max(4, bandW * 0.58);
+          const w = Math.max(0.5, bandW * 0.58);
           const x = plotArea.x + c * bandW + (bandW - w) / 2;
           bars.push({
             x, y: y1, width: w, height: Math.max(1, y2 - y1), fill: color,
@@ -1009,7 +1014,7 @@ export function computeCore2DChartLayout(
         } else {
           const groupPad = bandW * 0.16;
           const innerW = (bandW - groupPad * 2) / activeSeries.length;
-          const w = Math.max(3, innerW * 0.84);
+          const w = Math.max(0.25, innerW * 0.84);
           const x = plotArea.x + c * bandW + groupPad + sIdx * innerW + (innerW - w) / 2;
           const vy = valToY(plotted);
           bars.push({
@@ -1034,7 +1039,7 @@ export function computeCore2DChartLayout(
     const prevTops = new Array<number>(catCount).fill(0);
     for (let sIdx = 0; sIdx < activeSeries.length; sIdx++) {
       const entry = activeSeries[sIdx]!;
-      const color = getSeriesColor(chart.paletteId, entry.index, entry.series.sourceSeries.fillRgb, theme);
+      const color = getSeriesColor(chart.paletteId, entry.series.sourceSeries.colorIndex ?? entry.index, entry.series.sourceSeries.fillRgb, theme);
       const segments: { x: number; y: number; baseY: number; idx: number; rawV: number; formatted: string }[][] = [];
       let currentSeg: { x: number; y: number; baseY: number; idx: number; rawV: number; formatted: string }[] = [];
 
@@ -1106,16 +1111,67 @@ export function computeCore2DChartLayout(
     }
   }
 
-  const labelStep = Math.max(1, Math.ceil(catCount / Math.max(2, Math.floor(plotArea.width / 54))));
   const xTicks: ChartAxisTick[] = [];
-  for (let i = 0; i < catCount; i += labelStep) {
-    const cat = data.categories[i] ?? '';
-    xTicks.push({
-      x: plotArea.x + (i + 0.5) * bandW,
-      y: plotArea.y + plotArea.height + 14,
-      label: cat.length > 12 ? cat.slice(0, 11) + '…' : cat,
-      anchor: 'middle',
-    });
+  const xGroupDividers: { x1: number; y1: number; x2: number; y2: number }[] = [];
+  const levels = data.categoryLevels;
+  if (!isBar && levels && levels.length >= 2) {
+    const inner = levels[0]!;
+    const maxInnerChars = Math.max(12, Math.floor(bandW / 6.5));
+    for (let i = 0; i < catCount; i++) {
+      const cat = inner[i] ?? '';
+      xTicks.push({
+        x: plotArea.x + (i + 0.5) * bandW,
+        y: plotArea.y + plotArea.height + 14,
+        label: cat.length > maxInnerChars ? cat.slice(0, maxInnerChars - 1) + '…' : cat,
+        anchor: 'middle',
+      });
+    }
+    const axisTopY = plotArea.y + plotArea.height;
+    for (let lvl = 1; lvl < levels.length; lvl++) {
+      const arr = levels[lvl]!;
+      const yBottom = axisTopY + 6 + (lvl + 1) * 18;
+      let start = 0;
+      while (start < catCount) {
+        const val = arr[start] ?? '';
+        let end = start + 1;
+        while (end < catCount && (arr[end] ?? '') === val) end++;
+        const spanW = (end - start) * bandW;
+        const maxOuterChars = Math.max(12, Math.floor(spanW / 6.5));
+        if (val) {
+          xTicks.push({
+            x: plotArea.x + ((start + end) / 2) * bandW,
+            y: axisTopY + 14 + lvl * 18,
+            label: val.length > maxOuterChars ? val.slice(0, maxOuterChars - 1) + '…' : val,
+            anchor: 'middle',
+          });
+        }
+        xGroupDividers.push({
+          x1: plotArea.x + start * bandW,
+          y1: axisTopY,
+          x2: plotArea.x + start * bandW,
+          y2: yBottom,
+        });
+        start = end;
+      }
+      xGroupDividers.push({
+        x1: plotArea.x + catCount * bandW,
+        y1: axisTopY,
+        x2: plotArea.x + catCount * bandW,
+        y2: yBottom,
+      });
+    }
+  } else {
+    const labelStep = Math.max(1, Math.ceil(catCount / Math.max(2, Math.floor(plotArea.width / 54))));
+    const maxChars = Math.max(12, Math.floor((bandW * labelStep) / 6.5));
+    for (let i = 0; i < catCount; i += labelStep) {
+      const cat = data.categories[i] ?? '';
+      xTicks.push({
+        x: plotArea.x + (i + 0.5) * bandW,
+        y: plotArea.y + plotArea.height + 14,
+        label: cat.length > maxChars ? cat.slice(0, maxChars - 1) + '…' : cat,
+        anchor: 'middle',
+      });
+    }
   }
 
   return {
@@ -1128,6 +1184,7 @@ export function computeCore2DChartLayout(
     xAxis: {
       line: { x1: plotArea.x, y1: baselineY, x2: plotArea.x + plotArea.width, y2: baselineY },
       ticks: xTicks,
+      ...(xGroupDividers.length > 0 ? { groupDividers: xGroupDividers } : {}),
     },
     yAxis: {
       line: { x1: plotArea.x, y1: plotArea.y, x2: plotArea.x, y2: plotArea.y + plotArea.height },

@@ -44,7 +44,7 @@ export async function openNativeProbe(blob: Blob) {
     }
   });
   const manifest = parsePart(parts.get('manifest.json'));
-  if (manifest.formatVersion !== 1 || manifest.dateSystem !== '1900') throw new Error('Unsupported native package format');
+  if (manifest.formatVersion !== 1 || (manifest.dateSystem !== '1900' && manifest.dateSystem !== '1904')) throw new Error('Unsupported native package format');
   const workbook = parsePart(parts.get('workbook.json'));
   if (id(manifest.workbookId) !== id(workbook.workbookId)) throw new Error('Workbook GUID does not match manifest');
   const order = workbook.sheets;

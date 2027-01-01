@@ -163,13 +163,13 @@ function readCellScalar(cell: CellDocument | undefined): PivotScalar {
   }
 }
 
-export function formatPivotItemLabel(value: PivotScalar, numberFormat?: string): string {
+export function formatPivotItemLabel(value: PivotScalar, numberFormat?: string, date1904 = false): string {
   if (value === null) return '(blank)';
   if (typeof value === 'object') return value.value;
   if (typeof value === 'boolean') return value ? 'TRUE' : 'FALSE';
   if (typeof value === 'string') return value === '' ? '(blank)' : value;
   if (numberFormat && isDateNumberFormat(numberFormat)) {
-    return formatNumber(value, numberFormat).text;
+    return formatNumber(value, numberFormat, undefined, date1904 ? '1904' : '1900').text;
   }
   return String(value);
 }
@@ -1347,17 +1347,27 @@ function evaluatePivotInternal(
   evalOptions?: PivotEvaluationOptions,
 ): InternalPivotResult {
   const { fields, records: allRecords, fieldFormats } = extractPivotRecords(document, pivot.source, pivot.fieldGroups);
+  const date1904 = document.dateSystem === '1904';
   const connectedSlicers = (document.slicers ?? []).filter(
     s => s.pivotIds.includes(pivot.id) && s.selectedItems && s.selectedItems.length > 0,
   );
   const connectedTimelines = (document.timelines ?? []).filter(
     t => t.pivotIds.includes(pivot.id) && (t.startDate || t.endDate),
   );
-  const filteredRecords = allRecords.filter(record =>
+  const rawTimelineSource = connectedTimelines.length > 0 && pivot.fieldGroups?.length
+    ? extractPivotRecords(document, pivot.source)
+    : undefined;
+  const filteredRecords = allRecords.filter((record, recIdx) =>
     pivot.filters.every(filter => {
       if (!filter.hiddenItems?.length) return true;
-      const target = formatPivotItemLabel(record[filter.fieldName] ?? null).toLowerCase();
-      return !filter.hiddenItems.some(h => h.toLowerCase() === target);
+      const raw = record[filter.fieldName] ?? null;
+      const fmt = fieldFormats[filter.fieldName];
+      const rawLower = formatPivotItemLabel(raw).toLowerCase();
+      const fmtLower = fmt ? formatPivotItemLabel(raw, fmt, date1904).toLowerCase() : rawLower;
+      return !filter.hiddenItems.some(h => {
+        const lower = h.toLowerCase();
+        return lower === rawLower || lower === fmtLower;
+      });
     }) &&
     connectedSlicers.every(slicer => {
       const fmt = fieldFormats[slicer.fieldName];
@@ -1376,7 +1386,9 @@ function evaluatePivotInternal(
       });
     }) &&
     connectedTimelines.every(timeline => {
-      const parsed = parsePivotDateValue(record[timeline.fieldName] ?? null, fieldFormats[timeline.fieldName]);
+      const rawRec = rawTimelineSource?.records[recIdx] ?? record;
+      const rawFmt = rawTimelineSource?.fieldFormats[timeline.fieldName] ?? fieldFormats[timeline.fieldName];
+      const parsed = parsePivotDateValue(rawRec[timeline.fieldName] ?? null, rawFmt);
       if (!parsed) return false;
       return dateMatchesTimelineRange(parsed, timeline.startDate, timeline.endDate);
     }),
@@ -1469,9 +1481,34 @@ function evaluatePivotInternal(
     for (let i = 0; i < pivot.filters.length; i++) {
       const filter = pivot.filters[i]!;
       const hidden = new Set((filter.hiddenItems ?? []).map(h => h.toLowerCase()));
-      const distinct = [...new Set(allRecords.map(r => formatPivotItemLabel(r[filter.fieldName] ?? null)))];
-      const visible = distinct.filter(item => !hidden.has(item.toLowerCase()));
-      const summary = visible.length === distinct.length ? '(All)' : visible.length === 1 ? visible[0]! : '(Multiple Items)';
+      const fmt = fieldFormats[filter.fieldName];
+      const distinctByKey = new Map<string, { readonly key: string; readonly raw: PivotScalar; readonly label: string }>();
+      for (const r of allRecords) {
+        const raw = r[filter.fieldName] ?? null;
+        const key = formatPivotItemLabel(raw);
+        if (!distinctByKey.has(key)) {
+          distinctByKey.set(key, { key, raw, label: formatPivotItemLabel(raw, fmt, date1904) });
+        }
+      }
+      const distinct = [...distinctByKey.values()];
+      const visible = distinct.filter(item => !hidden.has(item.key.toLowerCase()) && !hidden.has(item.label.toLowerCase()));
+      let filterContent: CellContent;
+      let filterNumberFormat: string | undefined;
+      if (visible.length === distinct.length) {
+        filterContent = { kind: 'text', value: '(All)' };
+      } else if (visible.length === 1) {
+        const single = visible[0]!;
+        if (typeof single.raw === 'number') {
+          filterContent = { kind: 'number', value: single.raw };
+          filterNumberFormat = fmt;
+        } else if (typeof single.raw === 'boolean') {
+          filterContent = { kind: 'boolean', value: single.raw };
+        } else {
+          filterContent = { kind: 'text', value: single.label };
+        }
+      } else {
+        filterContent = { kind: 'text', value: '(Multiple Items)' };
+      }
       const fRow = overThenDown ? Math.floor(i / wrap) : (i % wrap);
       const fCol = (overThenDown ? (i % wrap) : Math.floor(i / wrap)) * 3;
       if (fRow > maxFilterRow) maxFilterRow = fRow;
@@ -1488,10 +1525,12 @@ function evaluatePivotInternal(
       });
       cells.push({
         rowOffset: fRow, colOffset: fCol + 1,
-        content: { kind: 'text', value: summary },
+        content: filterContent,
         style: {
+          alignment: 'left',
           ...(palette.filterFill && { fillRgb: palette.filterFill }),
           ...(palette.filterText && { textRgb: palette.filterText }),
+          ...(filterNumberFormat && { numberFormat: filterNumberFormat }),
         },
         role: 'filter', fieldName: filter.fieldName,
         formatKey: `filter:${filter.fieldName}:val`,
@@ -2683,8 +2722,19 @@ export function collectFieldCollapsibleKeys(
   const fieldIndex = pivot.rows.findIndex(rf => rf.fieldName === fieldName);
   if (fieldIndex < 0 || fieldIndex >= pivot.rows.length - 1) return [];
   const { records: allRecords, fieldFormats } = extractPivotRecords(document, pivot.source, pivot.fieldGroups);
+  const date1904 = document.dateSystem === '1904';
   const visibleRecords = allRecords.filter(record =>
-    pivot.filters.every(filter => !filter.hiddenItems?.length || !filter.hiddenItems.includes(formatPivotItemLabel(record[filter.fieldName] ?? null))) &&
+    pivot.filters.every(filter => {
+      if (!filter.hiddenItems?.length) return true;
+      const raw = record[filter.fieldName] ?? null;
+      const fmt = fieldFormats[filter.fieldName];
+      const rawLower = formatPivotItemLabel(raw).toLowerCase();
+      const fmtLower = fmt ? formatPivotItemLabel(raw, fmt, date1904).toLowerCase() : rawLower;
+      return !filter.hiddenItems.some(h => {
+        const lower = h.toLowerCase();
+        return lower === rawLower || lower === fmtLower;
+      });
+    }) &&
     pivot.rows.every(rf => !rf.hiddenItems?.length || !rf.hiddenItems.includes(formatPivotItemLabel(record[rf.fieldName] ?? null))) &&
     pivot.columns.every(cf => !cf.hiddenItems?.length || !cf.hiddenItems.includes(formatPivotItemLabel(record[cf.fieldName] ?? null))),
   );
@@ -2925,7 +2975,7 @@ export function detectPivotDateFields(
   document: WorkbookDocument,
   pivot: PivotTableDocument,
 ): readonly string[] {
-  const { fields, records, fieldFormats } = extractPivotRecords(document, pivot.source, pivot.fieldGroups);
+  const { fields, records, fieldFormats } = extractPivotRecords(document, pivot.source);
   if (records.length === 0) return [];
   const dateFields: string[] = [];
   for (const field of fields) {
@@ -2966,7 +3016,7 @@ export function extractTimelineDateBounds(
   let maxDate: string | undefined;
 
   for (const pivot of pivots) {
-    const { records, fieldFormats } = extractPivotRecords(document, pivot.source, pivot.fieldGroups);
+    const { records, fieldFormats } = extractPivotRecords(document, pivot.source);
     const fmt = fieldFormats[fieldName];
     for (const record of records) {
       const parsed = parsePivotDateValue(record[fieldName] ?? null, fmt);

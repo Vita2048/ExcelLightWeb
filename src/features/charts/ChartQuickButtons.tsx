@@ -749,7 +749,7 @@ export function ChartQuickButtons({
                     />
                     <span
                       className="chart-filter-dot"
-                      style={{ background: getSeriesColor(chart.paletteId, idx, s.sourceSeries.fillRgb, theme) }}
+                      style={{ background: getSeriesColor(chart.paletteId, s.sourceSeries.colorIndex ?? idx, s.sourceSeries.fillRgb, theme) }}
                     />
                     <span>{s.name}</span>
                   </label>

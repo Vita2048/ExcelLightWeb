@@ -43,10 +43,20 @@ export function PivotFilterDropdown({
     }
   }, [fieldNames, selectedField]);
 
-  const { distinctItems, currentHidden, hiddenKey, distinctKey } = useMemo(() => {
-    const { records } = extractPivotRecords(workbookDoc, pivot.source);
-    const items = [...new Set(records.map(rec => formatPivotItemLabel(rec[selectedField] ?? null)))];
-    items.sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+  const { distinctItems, displayLabels, currentHidden, hiddenKey, distinctKey } = useMemo(() => {
+    const { records, fieldFormats } = extractPivotRecords(workbookDoc, pivot.source, pivot.fieldGroups);
+    const fmt = fieldFormats[selectedField];
+    const date1904 = workbookDoc.dateSystem === '1904';
+    const byKey = new Map<string, string>();
+    for (const rec of records) {
+      const raw = rec[selectedField] ?? null;
+      const key = formatPivotItemLabel(raw);
+      if (!byKey.has(key)) {
+        byKey.set(key, formatPivotItemLabel(raw, fmt, date1904));
+      }
+    }
+    const items = [...byKey.keys()];
+    items.sort((a, b) => (byKey.get(a) ?? a).localeCompare(byKey.get(b) ?? b, undefined, { numeric: true, sensitivity: 'base' }));
     const config = kind === 'reportFilter'
       ? pivot.filters.find(f => f.fieldName === selectedField)
       : kind === 'rowLabel'
@@ -55,11 +65,12 @@ export function PivotFilterDropdown({
     const hidden = config?.hiddenItems ?? [];
     return {
       distinctItems: items,
+      displayLabels: byKey,
       currentHidden: new Set(hidden),
       hiddenKey: [...hidden].sort().join('\u0000'),
       distinctKey: items.join('\u0000'),
     };
-  }, [workbookDoc, pivot.source, pivot.filters, pivot.rows, pivot.columns, kind, selectedField]);
+  }, [workbookDoc, pivot.source, pivot.fieldGroups, pivot.filters, pivot.rows, pivot.columns, kind, selectedField]);
 
   const [multiSelect, setMultiSelect] = useState(() => {
     const vis = distinctItems.filter(item => !currentHidden.has(item));
@@ -102,7 +113,10 @@ export function PivotFilterDropdown({
   const needle = query.trim().toLowerCase();
   const shown = needle.length === 0
     ? distinctItems
-    : distinctItems.filter(item => item.toLowerCase().includes(needle));
+    : distinctItems.filter(item =>
+        (displayLabels.get(item) ?? item).toLowerCase().includes(needle) ||
+        item.toLowerCase().includes(needle),
+      );
   const shownSelected = shown.filter(item => chosen.has(item)).length;
   const allChecked = shown.length > 0 && shownSelected === shown.length;
   const someChecked = shownSelected > 0 && !allChecked;
@@ -276,7 +290,7 @@ export function PivotFilterDropdown({
                   className={'pivot-filter-single-option' + (singleChoice === item ? ' selected' : '')}
                   onClick={() => setSingleChoice(item)}
                 >
-                  {item}
+                  {displayLabels.get(item) ?? item}
                 </button>
               ))}
             </div>
@@ -300,7 +314,7 @@ export function PivotFilterDropdown({
                       checked={chosen.has(item)}
                       onChange={event => toggleItem(item, event.currentTarget.checked)}
                     />{' '}
-                    {item}
+                    {displayLabels.get(item) ?? item}
                   </label>
                 ))}
               </div>

@@ -44,6 +44,7 @@ export interface WorkbookSlicersExport {
 export function buildWorkbookSlicersExport(
   document: WorkbookDocument,
   pivotInfoByPivotId: ReadonlyMap<DocumentId, PivotExportSlicerInfo>,
+  nameOverrides?: ReadonlyMap<DocumentId, string>,
 ): WorkbookSlicersExport {
   const list = document.slicers ?? [];
   if (list.length === 0) {
@@ -88,8 +89,9 @@ export function buildWorkbookSlicersExport(
     const pivotCacheId = pInfo?.cacheId ?? 1;
     const sharedLabels = pInfo?.sharedItemsByField.get(slicer.fieldName) ?? [];
     const selectedSet = slicer.selectedItems !== undefined ? new Set(slicer.selectedItems) : undefined;
+    const anyMatched = selectedSet === undefined || sharedLabels.some(label => selectedSet.has(label));
     const itemEls = sharedLabels.map((label, idx) => {
-      const isSelected = selectedSet === undefined || selectedSet.has(label);
+      const isSelected = selectedSet === undefined || !anyMatched || selectedSet.has(label);
       return isSelected ? `<i x="${idx}" s="1"/>` : `<i x="${idx}"/>`;
     }).join('');
     const itemsXml = sharedLabels.length > 0
@@ -101,6 +103,8 @@ export function buildWorkbookSlicersExport(
     const cacheXml =
       '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
       '<slicerCacheDefinition xmlns="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" ' +
+      'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="x" ' +
+      'xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ' +
       `name="${escapeAttribute(cacheName)}" sourceName="${escapeAttribute(slicer.fieldName)}">` +
       `<pivotTables>${pivotRefs}</pivotTables>` +
       `<data><tabular pivotCacheId="${pivotCacheId}"${customListAttr}>${itemsXml}</tabular></data>` +
@@ -127,8 +131,9 @@ export function buildWorkbookSlicersExport(
   for (const [sheetId, sheetSlicers] of slicersBySheet.entries()) {
     const slicerEls = sheetSlicers.map(slicer => {
       const cacheName = cacheNameBySlicerId.get(slicer.id)!;
+      const exportName = nameOverrides?.get(slicer.id) ?? slicer.name;
       const attrs: string[] = [
-        `name="${escapeAttribute(slicer.name)}"`,
+        `name="${escapeAttribute(exportName)}"`,
         `cache="${escapeAttribute(cacheName)}"`,
         `caption="${escapeAttribute(slicer.caption)}"`,
       ];
@@ -143,7 +148,9 @@ export function buildWorkbookSlicersExport(
 
     const slicerXml =
       '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
-      '<slicers xmlns="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main">' +
+      '<slicers xmlns="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" ' +
+      'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="x" ' +
+      'xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
       slicerEls +
       '</slicers>';
 
@@ -166,7 +173,9 @@ export function buildSlicerGraphicFrameInnerXml(
   slicer: SlicerDocument,
   frameId: number,
   boundsEmu?: { readonly x: number; readonly y: number; readonly cx: number; readonly cy: number },
+  exportName?: string,
 ): string {
+  const name = exportName ?? slicer.name;
   const emuPerPx = 9525;
   const cx = boundsEmu?.cx ?? Math.max(emuPerPx, Math.round(slicer.anchor.width * emuPerPx));
   const cy = boundsEmu?.cy ?? Math.max(emuPerPx, Math.round(slicer.anchor.height * emuPerPx));
@@ -174,18 +183,21 @@ export function buildSlicerGraphicFrameInnerXml(
     ? `<xdr:xfrm><a:off x="${boundsEmu.x}" y="${boundsEmu.y}"/><a:ext cx="${boundsEmu.cx}" cy="${boundsEmu.cy}"/></xdr:xfrm>`
     : `<xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm>`;
   const fallbackOff = boundsEmu ? `<a:off x="${boundsEmu.x}" y="${boundsEmu.y}"/>` : `<a:off x="0" y="0"/>`;
+  const frameXml =
+    `<xdr:graphicFrame macro="">` +
+    `<xdr:nvGraphicFramePr><xdr:cNvPr id="${frameId}" name="${escapeAttribute(name)}"/>` +
+    `<xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>` +
+    xfrmXml +
+    `<a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/drawing/2010/slicer">` +
+    `<sle:slicer xmlns:sle="http://schemas.microsoft.com/office/drawing/2010/slicer" name="${escapeAttribute(name)}"/>` +
+    `</a:graphicData></a:graphic>` +
+    `</xdr:graphicFrame>`;
+  if (boundsEmu) return frameXml;
 
   return (
     `<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">` +
     `<mc:Choice xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" Requires="a14">` +
-    `<xdr:graphicFrame macro="">` +
-    `<xdr:nvGraphicFramePr><xdr:cNvPr id="${frameId}" name="${escapeAttribute(slicer.name)}"/>` +
-    `<xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>` +
-    xfrmXml +
-    `<a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/drawing/2010/slicer">` +
-    `<sle:slicer xmlns:sle="http://schemas.microsoft.com/office/drawing/2010/slicer" name="${escapeAttribute(slicer.name)}"/>` +
-    `</a:graphicData></a:graphic>` +
-    `</xdr:graphicFrame>` +
+    frameXml +
     `</mc:Choice>` +
     `<mc:Fallback>` +
     `<xdr:sp macro="" textlink="">` +

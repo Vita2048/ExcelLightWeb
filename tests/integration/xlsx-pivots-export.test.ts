@@ -607,7 +607,8 @@ describe('XLSX export parity: Live PivotTables & PivotCaches', () => {
     const { blob } = await writeXlsx(session.active);
     const parts = await partsOf(blob);
     const cacheXml = parts.get('xl/pivotCache/pivotCacheDefinition1.xml')!;
-    expect(cacheXml).toContain('<fieldGroup base="0"><rangePr groupBy="months"');
+    expect(cacheXml).toContain('<fieldGroup><rangePr groupBy="months"');
+    expect(cacheXml).not.toContain('<fieldGroup base="0"><rangePr groupBy="months"');
     expect(cacheXml).toContain('<cacheField name="Years" numFmtId="0" databaseField="0"><fieldGroup base="0"><rangePr groupBy="years"');
 
     const reimported = await importXlsx(blob);
@@ -752,5 +753,276 @@ describe('XLSX export parity: Live PivotTables & PivotCaches', () => {
       expect(rePivot.source.rangeSets).toHaveLength(2);
       expect(rePivot.source.pageFieldNames).toEqual(['Page1']);
     }
+  });
+
+  it('round-trips rowPageCount/colPageCount offset and formatted date Report Filter cells in OOXML', async () => {
+    const makeId = makeGuidFactory();
+    const base = newWorkbook(makeId);
+    const sheetId = base.sheets[0]!.id;
+    let doc: WorkbookDocument = {
+      ...base,
+      sheets: [{
+        ...base.sheets[0]!,
+        cells: [
+          { id: makeId(), row: 1, column: 1, content: { kind: 'text', value: 'Name' } },
+          { id: makeId(), row: 1, column: 2, content: { kind: 'text', value: 'Quality' } },
+          { id: makeId(), row: 1, column: 3, content: { kind: 'text', value: 'BakeDate' } },
+          { id: makeId(), row: 1, column: 4, content: { kind: 'text', value: 'Month' } },
+          { id: makeId(), row: 1, column: 5, content: { kind: 'text', value: 'Orders' } },
+          { id: makeId(), row: 2, column: 1, content: { kind: 'text', value: 'Scone' } },
+          { id: makeId(), row: 2, column: 2, content: { kind: 'number', value: 5.19 } },
+          { id: makeId(), row: 2, column: 3, content: { kind: 'number', value: 42858 }, style: { numberFormat: 'm/d/yyyy' } },
+          { id: makeId(), row: 2, column: 4, content: { kind: 'text', value: 'May' } },
+          { id: makeId(), row: 2, column: 5, content: { kind: 'number', value: 122 } },
+          { id: makeId(), row: 3, column: 1, content: { kind: 'text', value: 'Cake' } },
+          { id: makeId(), row: 3, column: 2, content: { kind: 'number', value: 4.1 } },
+          { id: makeId(), row: 3, column: 3, content: { kind: 'number', value: 42481 }, style: { numberFormat: 'm/d/yyyy' } },
+          { id: makeId(), row: 3, column: 4, content: { kind: 'text', value: 'Apr' } },
+          { id: makeId(), row: 3, column: 5, content: { kind: 'number', value: 90 } },
+        ],
+      }],
+    };
+    const session = new WorkbookSession(doc, { makeId });
+    session.execute(createPivotTable(session.capture(), {
+      name: 'pvtFilter',
+      source: { kind: 'range', area: { sheetId, row: 1, column: 1, rows: 3, columns: 5 } },
+      target: { sheetId, row: 1, column: 7 },
+      filters: [
+        { fieldName: 'Name' },
+        { fieldName: 'Quality', hiddenItems: ['4.1'] },
+        { fieldName: 'BakeDate', hiddenItems: ['42481'] },
+      ],
+      rows: [{ fieldName: 'Month' }],
+      columns: [],
+      values: [{ id: makeId(), fieldName: 'Orders', aggregation: 'sum' }],
+    }, makeId));
+
+    const { blob } = await writeXlsx(session.active);
+    const parts = await partsOf(blob);
+    const ptXml = parts.get('xl/pivotTables/pivotTable1.xml')!;
+    expect(ptXml).toMatch(/<location ref="G5:[^"]+"[^>]*rowPageCount="3" colPageCount="1"/);
+
+    const reimported = await importXlsx(blob);
+    expect(reimported.report.has('pivots')).toBe(false);
+    const rePivot = reimported.document.pivots![0]!;
+    expect(rePivot.target.row).toBe(1);
+    expect(rePivot.target.column).toBe(7);
+
+    const bakeDateCell = reimported.document.sheets[0]!.cells.find(c => c.row === 3 && c.column === 8);
+    expect(bakeDateCell?.content).toEqual({ kind: 'number', value: 42858 });
+    expect(bakeDateCell?.style?.numberFormat).toBe('m/d/yyyy');
+    expect(bakeDateCell?.style?.alignment).toBe('left');
+    expect(bakeDateCell?.spillKind).toBe('pivot');
+
+    // Fresh .xlsx import preserves the authored column width without re-auto-fitting.
+    const beforeCol = session.active.sheets[0]!.columns.find(c => c.index === 8);
+    const filterValCol = reimported.document.sheets[0]!.columns.find(c => c.index === 8);
+    expect(filterValCol?.size).toBe(beforeCol?.size);
+  });
+
+  it('exports valid in-place month-grouped Date column indices within groupItems bounds', async () => {
+    const makeId = makeGuidFactory();
+    const base = newWorkbook(makeId);
+    const sheetId = base.sheets[0]!.id;
+    const dates = [
+      45658, 45689, 45717, 45748, 45778, 45809, 45839, 45870,
+      45901, 45931, 45962, 45992, 45660, 45695, 45725, 45760,
+    ];
+    const doc: WorkbookDocument = {
+      ...base,
+      sheets: [{
+        ...base.sheets[0]!,
+        cells: [
+          { id: makeId(), row: 1, column: 1, content: { kind: 'text', value: 'Region' } },
+          { id: makeId(), row: 1, column: 2, content: { kind: 'text', value: 'Date' } },
+          { id: makeId(), row: 1, column: 3, content: { kind: 'text', value: 'Revenue' } },
+          ...dates.flatMap((serial, idx) => [
+            { id: makeId(), row: idx + 2, column: 1, content: { kind: 'text' as const, value: idx % 2 === 0 ? 'Czechia' : 'France' } },
+            { id: makeId(), row: idx + 2, column: 2, content: { kind: 'number' as const, value: serial }, style: { numberFormat: 'yyyy-mm-dd' } },
+            { id: makeId(), row: idx + 2, column: 3, content: { kind: 'number' as const, value: (idx + 1) * 100 } },
+          ]),
+        ],
+      }],
+    };
+    const session = new WorkbookSession(doc, { makeId });
+    session.execute(createPivotTable(session.capture(), {
+      source: { kind: 'range', area: { sheetId, row: 1, column: 1, rows: dates.length + 1, columns: 3 } },
+      target: { sheetId, row: 1, column: 5 },
+      columns: [{ fieldName: 'Region' }, { fieldName: 'Date' }],
+      values: [{ id: makeId(), fieldName: 'Revenue', aggregation: 'sum' }],
+    }, makeId));
+    const pivotId = session.active.pivots![0]!.id;
+    session.execute(updatePivotLayout(session.capture(), pivotId, {
+      fieldGroups: [{ name: 'Date', baseField: 'Date', groupBy: 'months' }],
+    }, makeId));
+
+    const { blob } = await writeXlsx(session.active);
+    const parts = await partsOf(blob);
+    const cacheXml = parts.get('xl/pivotCache/pivotCacheDefinition1.xml')!;
+    const ptXml = parts.get('xl/pivotTables/pivotTable1.xml')!;
+
+    // In-place <fieldGroup> must omit self-referencing base="1" and include startDate/endDate + 14 groupItems.
+    expect(cacheXml).toContain('<fieldGroup><rangePr groupBy="months" startDate="');
+    expect(cacheXml).toContain('<groupItems count="14">');
+    expect(cacheXml).not.toMatch(/<fieldGroup base="\d+"><rangePr groupBy="months"/);
+
+    // Every <item x="..."/> in the Date <pivotField> must be < 14 (within groupItems bounds).
+    const pivotFieldMatches = [...ptXml.matchAll(/<pivotField[^>]*>[\s\S]*?<\/pivotField>/gu)];
+    const datePf = pivotFieldMatches[1]?.[0] ?? '';
+    const dateItemXs = [...datePf.matchAll(/<item x="(\d+)"/gu)].map(m => Number(m[1]));
+    expect(dateItemXs.length).toBe(14);
+    expect(Math.max(...dateItemXs)).toBe(13);
+
+    // Every <x v="..."/> inside <colItems> for Date must be < 14.
+    const colItemsXml = ptXml.match(/<colItems[^>]*>[\s\S]*?<\/colItems>/u)?.[0] ?? '';
+    const colXVals = [...colItemsXml.matchAll(/<x v="(\d+)"/gu)].map(m => Number(m[1]));
+    expect(colXVals.length).toBeGreaterThan(0);
+    expect(colXVals.every(v => v < 14)).toBe(true);
+
+    const reimported = await importXlsx(blob);
+    expect(reimported.report.has('pivots')).toBe(false);
+    expect(reimported.document.pivots![0]!.fieldGroups?.[0]).toMatchObject({ name: 'Date', baseField: 'Date', groupBy: 'months' });
+  });
+
+  it('exports grouped Date slicer + timeline + shape without AlternateContent inside grpSp, out-of-bounds slicerCache, or duplicate names', async () => {
+    const makeId = makeGuidFactory();
+    const base = newWorkbook(makeId);
+    const sheetId = base.sheets[0]!.id;
+    const dates = [46023, 46054, 46082, 46113]; // Jan, Feb, Mar, Apr 2026
+    const doc: WorkbookDocument = {
+      ...base,
+      sheets: [{
+        ...base.sheets[0]!,
+        cells: [
+          { id: makeId(), row: 1, column: 1, content: { kind: 'text', value: 'Region' } },
+          { id: makeId(), row: 1, column: 2, content: { kind: 'text', value: 'Date' } },
+          { id: makeId(), row: 1, column: 3, content: { kind: 'text', value: 'Revenue' } },
+          ...dates.flatMap((serial, idx) => [
+            { id: makeId(), row: idx + 2, column: 1, content: { kind: 'text' as const, value: idx % 2 === 0 ? 'Czechia' : 'France' } },
+            { id: makeId(), row: idx + 2, column: 2, content: { kind: 'number' as const, value: serial }, style: { numberFormat: 'yyyy-mm-dd' } },
+            { id: makeId(), row: idx + 2, column: 3, content: { kind: 'number' as const, value: (idx + 1) * 100 } },
+          ]),
+        ],
+      }],
+    };
+    const session = new WorkbookSession(doc, { makeId });
+    session.execute(createPivotTable(session.capture(), {
+      source: { kind: 'range', area: { sheetId, row: 1, column: 1, rows: dates.length + 1, columns: 3 } },
+      target: { sheetId, row: 1, column: 5 },
+      columns: [{ fieldName: 'Region' }, { fieldName: 'Date' }],
+      values: [{ id: makeId(), fieldName: 'Revenue', aggregation: 'sum' }],
+    }, makeId));
+    const pivotId = session.active.pivots![0]!.id;
+    session.execute(updatePivotLayout(session.capture(), pivotId, {
+      fieldGroups: [{ name: 'Date', baseField: 'Date', groupBy: 'months' }],
+    }, makeId));
+
+    const groupId = makeId();
+    const withObjects: WorkbookDocument = {
+      ...session.active,
+      slicers: [{
+        id: makeId(),
+        name: 'Date',
+        caption: 'Date',
+        sheetId,
+        fieldName: 'Date',
+        pivotIds: [pivotId],
+        selectedItems: ['Jan', 'Feb'],
+        anchor: { row: 10, column: 5, offsetX: 0, offsetY: 0, width: 180, height: 180 },
+        columns: 1,
+        style: 'SlicerStyleLight1',
+        showHeader: true,
+        groupId,
+      }],
+      timelines: [{
+        id: makeId(),
+        name: 'Date',
+        caption: 'Date',
+        sheetId,
+        fieldName: 'Date',
+        pivotIds: [pivotId],
+        anchor: { row: 10, column: 8, offsetX: 0, offsetY: 0, width: 320, height: 140 },
+        level: 'months',
+        style: 'TimeSlicerStyleLight1',
+        showHeader: true,
+        showSelectionLabel: true,
+        showTimeLevel: true,
+        showScrollbar: true,
+        startDate: '2026-01-01',
+        endDate: '2026-02-28',
+        groupId,
+      }],
+      drawings: [{
+        id: makeId(),
+        kind: 'shape',
+        name: 'Shape 1',
+        preset: 'rect',
+        placement: {
+          sheetId,
+          row: 10,
+          column: 12,
+          offsetX: 0,
+          offsetY: 0,
+          width: 120,
+          height: 80,
+          mode: 'moveAndSize',
+        },
+        groupId,
+      }],
+    };
+
+    const { blob } = await writeXlsx(withObjects);
+    const parts = await partsOf(blob);
+
+    // 1. Base Date cacheField stays un-grouped with 4 raw dates (matching Excel's SalesDashboard.xlsx);
+    //    grouped months move to virtual cacheField "Months (Date)" (index 3, base="1").
+    const cacheXml = parts.get('xl/pivotCache/pivotCacheDefinition1.xml')!;
+    expect(cacheXml).toContain('<cacheField name="Date" numFmtId="164"><sharedItems containsSemiMixedTypes="0" containsNonDate="0" containsDate="1" containsString="0"');
+    expect(cacheXml).toContain('count="4"><d v=');
+    expect(cacheXml).toContain('<cacheField name="Months (Date)" numFmtId="0" databaseField="0"><fieldGroup base="1"><rangePr groupBy="months"');
+    expect(cacheXml).toContain('refreshOnLoad="1"');
+    expect(cacheXml).toContain('<x15:timelinePivotCacheDefinition/>');
+
+    // 2. slicerCache1.xml binds to un-grouped raw Date items (count="4"), with valid mc:Ignorable="x".
+    const slicerCacheXml = parts.get('xl/slicerCaches/slicerCache1.xml')!;
+    expect(slicerCacheXml).toContain('<items count="4">');
+    expect(slicerCacheXml).toContain('mc:Ignorable="x"');
+
+    // 3. No <mc:AlternateContent> inside <xdr:grpSp>.
+    const drawingXml = parts.get('xl/drawings/drawing1.xml')!;
+    const grpMatch = drawingXml.match(/<xdr:grpSp>[\s\S]*?<\/xdr:grpSp>/u)?.[0] ?? '';
+    expect(grpMatch.length).toBeGreaterThan(0);
+    expect(grpMatch).not.toContain('<mc:AlternateContent');
+
+    // 4. Slicer and Timeline names are deduplicated across the sheet.
+    const slicerXml = parts.get('xl/slicers/slicer1.xml')!;
+    const timelineXml = parts.get('xl/timelines/timeline1.xml')!;
+    expect(slicerXml).toContain('name="Date"');
+    expect(timelineXml).toContain('name="Date 1"');
+    expect(grpMatch).toContain('<sle:slicer xmlns:sle="http://schemas.microsoft.com/office/drawing/2010/slicer" name="Date"/>');
+    expect(grpMatch).toContain('<tsle:timeslicer xmlns:tsle="http://schemas.microsoft.com/office/drawing/2012/timeslicer" name="Date 1"/>');
+
+    // 5. colFields references virtual "Months (Date)" (x="3"), and colItems reflects the Jan-Feb timeline filter.
+    const ptXml = parts.get('xl/pivotTables/pivotTable1.xml')!;
+    expect(ptXml).toContain('<colFields count="2"><field x="0"/><field x="3"/></colFields>');
+    const colItemsXml = ptXml.match(/<colItems[^>]*>[\s\S]*?<\/colItems>/u)?.[0] ?? '';
+    expect(colItemsXml).toContain('<colItems count="3">');
+
+    // 6. timelineCacheDefinition1.xml matches Excel's <state> (no filterId/filterTabId/filterPivotName) and inclusive endDate.
+    const timelineCacheXml = parts.get('xl/timelineCaches/timelineCacheDefinition1.xml')!;
+    expect(timelineCacheXml).not.toContain('filterId=');
+    expect(timelineCacheXml).not.toContain('filterTabId=');
+    expect(timelineCacheXml).not.toContain('filterPivotName=');
+    expect(timelineCacheXml).toContain('endDate="2026-02-28T00:00:00"');
+
+    // 7. workbook.xml declares internal #N/A definedNames for Slicer & Timeline caches (required by Excel),
+    //    and re-import skips them so Name Manager stays clean.
+    const wbXml = parts.get('xl/workbook.xml')!;
+    expect(wbXml).toContain('<definedName name="NativeTimeline_Date">#N/A</definedName>');
+    expect(wbXml).toContain('<definedName name="Slicer_Date">#N/A</definedName>');
+
+    const reimported = await importXlsx(blob);
+    expect(reimported.report.has('pivots')).toBe(false);
+    expect(reimported.document.names.some(n => n.name === 'NativeTimeline_Date' || n.name === 'Slicer_Date')).toBe(false);
   });
 });

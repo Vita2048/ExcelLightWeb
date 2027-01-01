@@ -20,7 +20,7 @@ function nameOf(date: Date, locale: string, part: 'month' | 'weekday' | 'era', w
 }
 
 export function temporalDisplay(serial: number, tokens: readonly FormatToken[], locale: string,
-  literal: (token: FormatToken) => string): string | undefined {
+  literal: (token: FormatToken) => string, dateSystem: '1900' | '1904' = '1900'): string | undefined {
   // Ordinary Excel dates follow the COM convention for negative serial fractions.
   const elapsed = tokens.some(token => token.kind === 'elapsed');
   const magnitude = Math.abs(serial);
@@ -31,9 +31,16 @@ export function temporalDisplay(serial: number, tokens: readonly FormatToken[], 
   const minutes = Math.floor(milliseconds / 60_000) % 60;
   const seconds = Math.floor(milliseconds / 1000) % 60;
   if (!elapsed && (whole >= maxSerial || whole < -693593)) return;
-  const [year, month, day] = elapsed ? [1900, 1, 1] : whole === 0 ? [1900, 1, 0] : excelDateParts(whole < 0 ? whole + 1 : whole);
+  const is1904 = dateSystem === '1904';
+  const [year, month, day] = elapsed
+    ? [1900, 1, 1]
+    : is1904
+      ? excelDateParts(whole, 1904)
+      : whole === 0
+        ? [1900, 1, 0]
+        : excelDateParts(whole < 0 ? whole + 1 : whole);
   const date = new Date(0);
-  date.setUTCFullYear(year, month - 1, whole === 60 ? 28 : day || 1);
+  date.setUTCFullYear(year, month - 1, !is1904 && whole === 60 ? 28 : day || 1);
   const twelveHour = tokens.some(token => token.kind === 'period');
   const totalSeconds = whole * 86_400 + Math.floor(milliseconds / 1000);
   if (!Number.isFinite(totalSeconds)) return;
@@ -83,16 +90,16 @@ export function temporalDisplay(serial: number, tokens: readonly FormatToken[], 
   return prefix;
 }
 
-function entryDate(serial: number, pattern: string) {
-  const [year, month, day] = excelDateParts(serial);
+function entryDate(serial: number, pattern: string, dateSystem: '1900' | '1904' = '1900') {
+  const [year, month, day] = excelDateParts(serial, dateSystem === '1904' ? 1904 : 1900);
   return pattern.replace(/"([^"]*)"|yyyy|MM|dd|M|d/gu, (part, literal: string | undefined) => {
     if (literal !== undefined) return literal;
     if (part === 'yyyy') return pad(year, 4);
-    return pad(part[0] === 'M' ? month : day, serial === 60 ? 2 : part.length);
+    return pad(part[0] === 'M' ? month : day, dateSystem === '1900' && serial === 60 ? 2 : part.length);
   });
 }
 
-export function temporalEntry(serial: number, code?: string, locale?: string): string | undefined {
+export function temporalEntry(serial: number, code?: string, locale?: string, dateSystem: '1900' | '1904' = '1900'): string | undefined {
   const parts = temporalParts(code);
   if ((!parts.date && !parts.time) || serial < 0 || serial >= maxSerial || !Number.isFinite(serial)) return;
   const days = Math.floor(serial);
@@ -107,9 +114,9 @@ export function temporalEntry(serial: number, code?: string, locale?: string): s
   const seconds = Math.floor(ticks / tickSecond);
   const clock = Math.floor(seconds / 3600) + ':' + pad(Math.floor(seconds / 60) % 60) + ':' + pad(seconds % 60) +
     (ticks % tickSecond ? '.' + pad(ticks % tickSecond, 7).replace(/0+$/u, '') : '');
-  if (days === 0) return parts.time ? clock : undefined;
+  if (days === 0 && dateSystem !== '1904') return parts.time ? clock : undefined;
   const culture = explicitFormatLocale(code) ?? formatLocale(locale);
-  return entryDate(days, culture.shortDate) + (parts.time || ticks ? ' ' + clock : '');
+  return entryDate(days, culture.shortDate, dateSystem) + (parts.time || ticks ? ' ' + clock : '');
 }
 
 function parseClockWithFormat(text: string): { readonly serial: number; readonly format: string } | undefined {
@@ -293,6 +300,7 @@ export function parseTemporalWithFormat(
   code?: string,
   locale?: string,
   now?: Date,
+  dateSystem: '1900' | '1904' = '1900',
 ): { readonly serial: number; readonly inferredFormat: string } | undefined {
   const trimmed = input.trim();
   if (!trimmed) return undefined;
@@ -309,7 +317,7 @@ export function parseTemporalWithFormat(
   if (match[2] !== undefined && timeResult === undefined) return undefined;
   const time = timeResult?.serial ?? 0;
   const dateText = match[1]!.replace(/\p{Cf}/gu, '').trim();
-  if (/^(?:29[./-]0?2[./-]1900|0?2\/29\/1900)$/u.test(dateText)) {
+  if (dateSystem !== '1904' && /^(?:29[./-]0?2[./-]1900|0?2\/29\/1900)$/u.test(dateText)) {
     return {
       serial: 60 + time,
       inferredFormat: timeResult ? `${datePatternFormat(culture.shortDate)} ${timeResult.format}` : datePatternFormat(culture.shortDate),
@@ -320,15 +328,18 @@ export function parseTemporalWithFormat(
     : parseDateWithFormat(dateText, culture.shortDate, culture.tag, now);
   if (!dateResult) return undefined;
   const [year, month, day] = dateResult.parts;
-  if (year < 1900 || year > 9999 || month < 1 || month > 12 || day < 1 || day > 31) return undefined;
+  const minYear = dateSystem === '1904' ? 1904 : 1900;
+  if (year < minYear || year > 9999 || month < 1 || month > 12 || day < 1 || day > 31) return undefined;
   const inferredFormat = timeResult ? `${dateResult.format} ${timeResult.format}` : dateResult.format;
-  if (year === 1900 && month === 2 && day === 29) return { serial: 60 + time, inferredFormat };
+  if (dateSystem !== '1904' && year === 1900 && month === 2 && day === 29) return { serial: 60 + time, inferredFormat };
   const stamp = Date.UTC(year, month - 1, day);
   if (new Date(stamp).getUTCMonth() !== month - 1) return undefined;
-  const serial = (stamp - Date.UTC(1899, 11, 31)) / dayMs + (stamp >= Date.UTC(1900, 2, 1) ? 1 : 0) + time;
+  const serial = dateSystem === '1904'
+    ? (stamp - Date.UTC(1904, 0, 1)) / dayMs + time
+    : (stamp - Date.UTC(1899, 11, 31)) / dayMs + (stamp >= Date.UTC(1900, 2, 1) ? 1 : 0) + time;
   return { serial, inferredFormat };
 }
 
-export function parseTemporalEntry(input: string, code?: string, locale?: string): number | undefined {
-  return parseTemporalWithFormat(input, code, locale)?.serial;
+export function parseTemporalEntry(input: string, code?: string, locale?: string, dateSystem: '1900' | '1904' = '1900'): number | undefined {
+  return parseTemporalWithFormat(input, code, locale, undefined, dateSystem)?.serial;
 }

@@ -93,6 +93,36 @@ export function fitGeneralNumberText(
   return '#'.repeat(Math.max(1, Math.floor(maxWidth / hashWidth)));
 }
 
+/**
+ * Matches Excel's `###` overflow behavior:
+ * - General-formatted numbers round decimals, fall back to scientific notation, then `###`.
+ * - Formatted numbers (dates, times, currency, percentages, etc.), booleans, and errors display
+ *   repeated `#` filling `maxWidth` whenever the formatted string does not fit.
+ * - Plain text and blank values never turn into `###`.
+ */
+export function fitCellOverflowText(
+  text: string,
+  valueKind: string,
+  style: CellStyle | undefined,
+  maxWidth: number,
+  measureWidth: (value: string) => number,
+): string {
+  if (maxWidth <= 0 || !text) return text;
+  if (valueKind === 'number') {
+    const isGeneral = !style?.numberFormat || /^general$/iu.test(style.numberFormat.trim());
+    if (isGeneral) return fitGeneralNumberText(text, maxWidth, measureWidth);
+    if (measureWidth(text) <= maxWidth) return text;
+    const hashWidth = Math.max(1, measureWidth('#'));
+    return '#'.repeat(Math.max(1, Math.floor(maxWidth / hashWidth)));
+  }
+  if (valueKind === 'boolean' || valueKind === 'error') {
+    if (measureWidth(text) <= maxWidth) return text;
+    const hashWidth = Math.max(1, measureWidth('#'));
+    return '#'.repeat(Math.max(1, Math.floor(maxWidth / hashWidth)));
+  }
+  return text;
+}
+
 export function drawAlignedText(ctx: CanvasRenderingContext2D, text: string, style: CellStyle | undefined,
   fallback: string, scale: number, box: TextBox, valueKind: string,
   inheritedFont?: string, inheritedDirection?: CanvasDirection, richText?: RichTextDrawOptions,
@@ -130,8 +160,7 @@ export function drawAlignedText(ctx: CanvasRenderingContext2D, text: string, sty
   if (!stacked && !angle && !wrap && !style?.shrinkToFit && !style?.underline && !style?.strikethrough &&
       align !== 'fill' && align !== 'distributed' && align !== 'justify' &&
       vertical !== 'distributed' && vertical !== 'justify' && !text.includes('\n') && !text.includes('\r')) {
-    const isGeneralNum = valueKind === 'number' && (!style?.numberFormat || style.numberFormat.trim().toLowerCase() === 'general');
-    const displayText = isGeneralNum ? fitGeneralNumberText(text, width, value => ctx.measureText(value).width) : text;
+    const displayText = fitCellOverflowText(text, valueKind, style, width, value => ctx.measureText(value).width);
     ctx.textAlign = horizontal;
     if (vertical === 'bottom') {
       const baselineY = box.y + box.height - Math.round(normal.size * 0.27) - 1 * scale + normal.shift;
@@ -223,7 +252,10 @@ export function drawAlignedText(ctx: CanvasRenderingContext2D, text: string, sty
     }
     if ((align === 'distributed' || align === 'justify' && (style?.justifyLastLine || index < lines.length - 1)) &&
         drawSpaced(line, width, left, baseline, align === 'distributed')) return;
-    drawCellText(ctx, line, style, fallback, fontScale, x, baseline, horizontal, underlineBottom, defaultFont);
+    const lineToDraw = !wrap && !needsShrink && align !== 'fill' && lines.length === 1
+      ? fitCellOverflowText(line, valueKind, style, width, measure)
+      : line;
+    drawCellText(ctx, lineToDraw, style, fallback, fontScale, x, baseline, horizontal, underlineBottom, defaultFont);
   });
 
   function drawSpaced(line: string, area: number, start: number, baseline: number, distribute: boolean) {

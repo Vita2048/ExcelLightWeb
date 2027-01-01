@@ -1460,4 +1460,110 @@ describe('pivot engine', () => {
     const disabled = computePivotOverlays({ ...doc, pivots: [{ ...pivot, showTooltips: false }] }, pivot.target.sheetId)[0]!;
     expect(disabled.tooltips).toBeUndefined();
   });
+
+  it('materializes single numeric and date Report Filter values as numbers with source numberFormat', () => {
+    let next = 0;
+    const base = newWorkbook(() => `rf-${++next}`);
+    const sheet = base.sheets[0]!;
+    const rows: (readonly [string, number, number, number])[] = [
+      ['Month', 100, 5.19, 42858],
+      ['May', 20, 4.10, 42481],
+    ];
+    const cells = [
+      { id: 'h1', row: 1, column: 1, content: { kind: 'text' as const, value: 'Month' } },
+      { id: 'h2', row: 1, column: 2, content: { kind: 'text' as const, value: 'Orders' } },
+      { id: 'h3', row: 1, column: 3, content: { kind: 'text' as const, value: 'Quality' } },
+      { id: 'h4', row: 1, column: 4, content: { kind: 'text' as const, value: 'BakeDate' } },
+      ...rows.flatMap((r, idx) => [
+        { id: `r${idx}-1`, row: idx + 2, column: 1, content: { kind: 'text' as const, value: r[0] } },
+        { id: `r${idx}-2`, row: idx + 2, column: 2, content: { kind: 'number' as const, value: r[1] } },
+        { id: `r${idx}-3`, row: idx + 2, column: 3, content: { kind: 'number' as const, value: r[2] } },
+        { id: `r${idx}-4`, row: idx + 2, column: 4, content: { kind: 'number' as const, value: r[3] }, style: { numberFormat: 'm/d/yyyy' } },
+      ]),
+    ];
+    const doc = { ...base, sheets: [{ ...sheet, cells }] };
+    const area = { sheetId: sheet.id, row: 1, column: 1, rows: 3, columns: 4 };
+
+    // Filter using canonical raw keys
+    const byRaw = evaluatePivotTable(doc, makePivot(doc, {
+      source: { kind: 'range', area },
+      filters: [
+        { fieldName: 'Quality', hiddenItems: ['4.1'] },
+        { fieldName: 'BakeDate', hiddenItems: ['42481'] },
+      ],
+      rows: [{ fieldName: 'Month' }],
+      values: [{ id: 'v1', fieldName: 'Orders', aggregation: 'sum' }],
+    }));
+    const qualityVal = byRaw.cells.find(c => c.role === 'filter' && c.formatKey === 'filter:Quality:val');
+    const bakeDateVal = byRaw.cells.find(c => c.role === 'filter' && c.formatKey === 'filter:BakeDate:val');
+    expect(qualityVal?.content).toEqual({ kind: 'number', value: 5.19 });
+    expect(bakeDateVal?.content).toEqual({ kind: 'number', value: 42858 });
+    expect(bakeDateVal?.style?.numberFormat).toBe('m/d/yyyy');
+
+    // Filter using formatted date string also matches
+    const byFormatted = evaluatePivotTable(doc, makePivot(doc, {
+      source: { kind: 'range', area },
+      filters: [
+        { fieldName: 'BakeDate', hiddenItems: ['4/21/2016'] },
+      ],
+      rows: [{ fieldName: 'Month' }],
+      values: [{ id: 'v1', fieldName: 'Orders', aggregation: 'sum' }],
+    }));
+    const bakeDateFmtVal = byFormatted.cells.find(c => c.role === 'filter' && c.formatKey === 'filter:BakeDate:val');
+    expect(bakeDateFmtVal?.content).toEqual({ kind: 'number', value: 42858 });
+    expect(bakeDateFmtVal?.style?.numberFormat).toBe('m/d/yyyy');
+  });
+
+  it('keeps Timeline date detection, bounds, and filtering working when the date field is grouped in-place by month', async () => {
+    const { detectPivotDateFields, extractTimelineDateBounds } = await import('../../src/calculation/pivot-engine');
+    let next = 0;
+    const base = newWorkbook(() => `tl-${++next}`);
+    const sheet = base.sheets[0]!;
+    const cells = [
+      { id: 'h1', row: 1, column: 1, content: { kind: 'text' as const, value: 'Date' } },
+      { id: 'h2', row: 1, column: 2, content: { kind: 'text' as const, value: 'Revenue' } },
+      { id: 'r1-1', row: 2, column: 1, content: { kind: 'number' as const, value: 45658 }, style: { numberFormat: 'yyyy-mm-dd' } }, // 2025-01-01
+      { id: 'r1-2', row: 2, column: 2, content: { kind: 'number' as const, value: 100 } },
+      { id: 'r2-1', row: 3, column: 1, content: { kind: 'number' as const, value: 45717 }, style: { numberFormat: 'yyyy-mm-dd' } }, // 2025-03-01
+      { id: 'r2-2', row: 3, column: 2, content: { kind: 'number' as const, value: 250 } },
+    ];
+    const pivot = makePivot(base, {
+      id: 'pvt-tl',
+      source: { kind: 'range', area: { sheetId: sheet.id, row: 1, column: 1, rows: 3, columns: 2 } },
+      columns: [{ fieldName: 'Date' }],
+      fieldGroups: [{ name: 'Date', baseField: 'Date', groupBy: 'months' }],
+      values: [{ id: 'v1', fieldName: 'Revenue', aggregation: 'sum' }],
+    });
+    const doc = {
+      ...base,
+      sheets: [{ ...sheet, cells }],
+      pivots: [pivot],
+      timelines: [{
+        id: 'tl-1',
+        name: 'Timeline 1',
+        sheetId: sheet.id,
+        caption: 'Date',
+        fieldName: 'Date',
+        pivotIds: ['pvt-tl'],
+        anchor: { sheetId: sheet.id, row: 1, column: 5, width: 320, height: 140 },
+        level: 'months' as const,
+        style: 'TimeSlicerStyleLight1' as const,
+        showHeader: true,
+        showSelectionLabel: true,
+        showTimeLevel: true,
+        showScrollbar: true,
+        startDate: '2025-01-01',
+        endDate: '2025-01-31',
+      }],
+    };
+
+    expect(detectPivotDateFields(doc, pivot)).toEqual(['Date']);
+    const bounds = extractTimelineDateBounds(doc, ['pvt-tl'], 'Date');
+    expect(bounds?.minDate).toBe('2025-01-01');
+    expect(bounds?.maxDate).toBe('2025-03-01');
+
+    const res = evaluatePivotTable(doc, pivot);
+    const grandTotal = res.cells.find(c => c.role === 'grandTotal' && c.content.kind === 'number');
+    expect(grandTotal?.content).toEqual({ kind: 'number', value: 100 });
+  });
 });

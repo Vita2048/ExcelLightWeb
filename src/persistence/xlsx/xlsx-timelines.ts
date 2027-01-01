@@ -67,6 +67,7 @@ export interface WorkbookTimelinesExport {
 export function buildWorkbookTimelinesExport(
   document: WorkbookDocument,
   pivotCacheIdByPivotId?: ReadonlyMap<DocumentId, number>,
+  nameOverrides?: ReadonlyMap<DocumentId, string>,
 ): WorkbookTimelinesExport {
   const allTimelines: ExportedTimelinePart[] = [];
   const bySheetId = new Map<DocumentId, ExportedTimelinePart[]>();
@@ -100,8 +101,9 @@ export function buildWorkbookTimelinesExport(
     const maxDate = dataBounds?.maxDate ?? timeline.endDate;
     const scrollPosDate = timeline.startDate ?? minDate;
 
+    const exportName = nameOverrides?.get(timeline.id) ?? timeline.name;
     const timelineAttrs: string[] = [
-      `name="${escapeXml(timeline.name)}"`,
+      `name="${escapeXml(exportName)}"`,
       `cache="${escapeXml(cacheName)}"`,
       `caption="${escapeXml(timeline.caption)}"`,
     ];
@@ -161,7 +163,9 @@ export function buildTimelineGraphicFrameInnerXml(
   timeline: TimelineDocument,
   frameId: number,
   boundsEmu?: { readonly x: number; readonly y: number; readonly cx: number; readonly cy: number },
+  exportName?: string,
 ): string {
+  const name = exportName ?? timeline.name;
   const emuPerPx = 9525;
   const cx = boundsEmu?.cx ?? Math.max(emuPerPx, Math.round(timeline.anchor.width * emuPerPx));
   const cy = boundsEmu?.cy ?? Math.max(emuPerPx, Math.round(timeline.anchor.height * emuPerPx));
@@ -169,18 +173,21 @@ export function buildTimelineGraphicFrameInnerXml(
     ? `<xdr:xfrm><a:off x="${boundsEmu.x}" y="${boundsEmu.y}"/><a:ext cx="${boundsEmu.cx}" cy="${boundsEmu.cy}"/></xdr:xfrm>`
     : `<xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm>`;
   const fallbackOff = boundsEmu ? `<a:off x="${boundsEmu.x}" y="${boundsEmu.y}"/>` : `<a:off x="0" y="0"/>`;
+  const frameXml =
+    `<xdr:graphicFrame macro="">` +
+    `<xdr:nvGraphicFramePr><xdr:cNvPr id="${frameId}" name="${escapeXml(name)}"/>` +
+    `<xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>` +
+    xfrmXml +
+    `<a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/drawing/2012/timeslicer">` +
+    `<tsle:timeslicer xmlns:tsle="http://schemas.microsoft.com/office/drawing/2012/timeslicer" name="${escapeXml(name)}"/>` +
+    `</a:graphicData></a:graphic>` +
+    `</xdr:graphicFrame>`;
+  if (boundsEmu) return frameXml;
 
   return (
     `<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">` +
     `<mc:Choice xmlns:tsle="http://schemas.microsoft.com/office/drawing/2012/timeslicer" Requires="tsle">` +
-    `<xdr:graphicFrame macro="">` +
-    `<xdr:nvGraphicFramePr><xdr:cNvPr id="${frameId}" name="${escapeXml(timeline.name)}"/>` +
-    `<xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>` +
-    xfrmXml +
-    `<a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/drawing/2012/timeslicer">` +
-    `<tsle:timeslicer xmlns:tsle="http://schemas.microsoft.com/office/drawing/2012/timeslicer" name="${escapeXml(timeline.name)}"/>` +
-    `</a:graphicData></a:graphic>` +
-    `</xdr:graphicFrame>` +
+    frameXml +
     `</mc:Choice>` +
     `<mc:Fallback>` +
     `<xdr:sp macro="" textlink="">` +

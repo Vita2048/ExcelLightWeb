@@ -12,8 +12,17 @@ import {
   type ChartSource,
   type ChartType,
 } from '../core/chart';
-import type { Coordinate, DocumentId, IdFactory, WorkbookDocument } from '../core/workbook';
-import { assertSheetPermission } from '../core/protection';
+import {
+  documentLimits,
+  emptyChartSheet,
+  isChartSheet,
+  type Coordinate,
+  type DocumentId,
+  type IdFactory,
+  type SheetDocument,
+  type WorkbookDocument,
+} from '../core/workbook';
+import { assertSheetPermission, assertWorkbookStructureUnlocked } from '../core/protection';
 import { ordinalNameKey, requireDocument } from '../core/workbook-validation';
 import { nextSheetFloatingZIndex, reorderSheetFloating } from './drawing-commands';
 import type { WorkbookSnapshot } from './workbook-protocol';
@@ -233,6 +242,114 @@ export function reorderChart(
   };
 }
 
+export function nextChartSheetName(sheets: readonly SheetDocument[]): string {
+  const used = new Set(sheets.map(sheet => ordinalNameKey(sheet.name)));
+  for (let i = 1; i <= 10_000; i += 1) {
+    const candidate = `Chart${i}`;
+    if (!used.has(ordinalNameKey(candidate))) return candidate;
+  }
+  return `Chart${sheets.length + 1}`;
+}
+
+function validateNewChartSheetName(
+  rawName: string,
+  sheets: readonly SheetDocument[],
+  excludeSheetId?: DocumentId,
+): string {
+  const trimmed = rawName.trim();
+  requireDocument(trimmed.length > 0, 'Sheet name cannot be empty.');
+  requireDocument(trimmed.length <= documentLimits.sheetNameLength,
+    `Sheet name cannot exceed ${documentLimits.sheetNameLength} characters.`);
+  requireDocument(!/^'|'$|[\u0000-\u001f:\\/?*\[\]]/u.test(trimmed),
+    'Sheet name contains invalid characters.');
+  const key = ordinalNameKey(trimmed);
+  requireDocument(
+    !sheets.some(sheet => sheet.id !== excludeSheetId && ordinalNameKey(sheet.name) === key),
+    `A sheet named "${trimmed}" already exists.`,
+  );
+  return trimmed;
+}
+
+export function moveChartToNewChartSheet(
+  basis: WorkbookSnapshot,
+  chartId: DocumentId,
+  sheetName: string,
+  makeId: IdFactory,
+): { readonly command: StructureCommand; readonly sheetId: DocumentId } {
+  const existing = basis.document.charts ?? [];
+  const current = existing.find(item => item.id === chartId);
+  requireDocument(current, 'Chart no longer exists.');
+  const sourceSheet = basis.document.sheets.find(sheet => sheet.id === current.placement.sheetId);
+  if (sourceSheet) assertSheetPermission(sourceSheet, 'objects');
+  const sourceIsChartSheet = sourceSheet ? isChartSheet(sourceSheet) : false;
+  const sourceChartsCount = sourceSheet
+    ? existing.filter(item => item.placement.sheetId === sourceSheet.id).length
+    : 0;
+
+  if (sourceSheet && sourceIsChartSheet && sourceChartsCount === 1) {
+    const validated = validateNewChartSheetName(sheetName, basis.document.sheets, sourceSheet.id);
+    if (validated !== sourceSheet.name) {
+      assertWorkbookStructureUnlocked(basis.document);
+      const nextSheets = basis.document.sheets.map(sheet =>
+        sheet.id === sourceSheet.id ? { ...sheet, name: validated } : sheet);
+      return {
+        command: {
+          kind: 'structure',
+          label: 'Move Chart',
+          document: { ...basis.document, sheets: nextSheets },
+        },
+        sheetId: sourceSheet.id,
+      };
+    }
+    return {
+      command: {
+        kind: 'structure',
+        label: 'Move Chart',
+        document: basis.document,
+      },
+      sheetId: sourceSheet.id,
+    };
+  }
+
+  assertWorkbookStructureUnlocked(basis.document);
+  requireDocument(basis.document.sheets.length < documentLimits.sheets,
+    `The workbook cannot have more than ${documentLimits.sheets} sheets.`);
+  const validated = validateNewChartSheetName(sheetName, basis.document.sheets);
+  const newSheetId = makeId();
+  const newSheet = emptyChartSheet(newSheetId, validated);
+  const sourceIndex = sourceSheet ? basis.document.sheets.findIndex(s => s.id === sourceSheet.id) : 0;
+  const insertAt = sourceIndex >= 0 ? sourceIndex : 0;
+  const nextSheets = [
+    ...basis.document.sheets.slice(0, insertAt),
+    newSheet,
+    ...basis.document.sheets.slice(insertAt),
+  ];
+  const updated: ChartDocument = {
+    ...current,
+    placement: {
+      ...current.placement,
+      sheetId: newSheetId,
+      row: 1,
+      column: 1,
+      offsetX: 0,
+      offsetY: 0,
+      mode: 'freeFloating',
+      zIndex: 1,
+    },
+  };
+  return {
+    command: {
+      kind: 'structure',
+      label: 'Move Chart',
+      document: replaceCharts(
+        { ...basis.document, sheets: nextSheets },
+        existing.map(item => (item.id === chartId ? updated : item)),
+      ),
+    },
+    sheetId: newSheetId,
+  };
+}
+
 export function moveChartToSheet(
   basis: WorkbookSnapshot,
   chartId: DocumentId,
@@ -246,9 +363,24 @@ export function moveChartToSheet(
   if (sourceSheet) assertSheetPermission(sourceSheet, 'objects');
   const targetSheet = basis.document.sheets.find(sheet => sheet.id === targetSheetId);
   requireDocument(targetSheet, 'Destination worksheet no longer exists.');
+  requireDocument(!isChartSheet(targetSheet), 'Destination must be a worksheet.');
   assertSheetPermission(targetSheet, 'objects');
+
+  const removeSourceChartSheet =
+    !!sourceSheet &&
+    isChartSheet(sourceSheet) &&
+    sourceSheet.id !== targetSheetId &&
+    existing.every(item => item.id === chartId || item.placement.sheetId !== sourceSheet.id);
+  if (removeSourceChartSheet) {
+    assertWorkbookStructureUnlocked(basis.document);
+  }
+  const nextSheets = removeSourceChartSheet
+    ? basis.document.sheets.filter(sheet => sheet.id !== sourceSheet!.id)
+    : basis.document.sheets;
+
   const docWithoutChart: WorkbookDocument = {
     ...basis.document,
+    sheets: nextSheets,
     charts: existing.filter(item => item.id !== chartId),
   };
   const zIndex = nextSheetFloatingZIndex(docWithoutChart, targetSheetId);
@@ -267,7 +399,10 @@ export function moveChartToSheet(
   return {
     kind: 'structure',
     label: 'Move Chart',
-    document: replaceCharts(basis.document, existing.map(item => (item.id === chartId ? updated : item))),
+    document: replaceCharts(
+      { ...basis.document, sheets: nextSheets },
+      existing.map(item => (item.id === chartId ? updated : item)),
+    ),
   };
 }
 

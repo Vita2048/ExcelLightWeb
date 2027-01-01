@@ -1119,6 +1119,7 @@ function validateSheets(
     recordId(sheet.id);
     requireDocument(validText(sheet.name, limits.sheetNameLength) && sheet.name.trim() &&
       !/^'|'$|[\u0000-\u001f:\\/?*\[\]]/u.test(sheet.name), 'Invalid sheet name.');
+    requireDocument(sheet.kind === undefined || sheet.kind === 'worksheet' || sheet.kind === 'chartsheet', 'Invalid sheet kind.');
     requireDocument(sheet.hidden === undefined || typeof sheet.hidden === 'boolean', 'Invalid sheet visibility.');
     const normalizedName = ordinalNameKey(sheet.name);
     requireDocument(!sheetNames.has(normalizedName), 'Duplicate sheet name.');
@@ -1158,6 +1159,17 @@ function validateSheets(
         (sheet.outline.summaryRight === undefined || typeof sheet.outline.summaryRight === 'boolean'), 'Invalid outline settings.');
     }
     requireDocument(Array.isArray(sheet.cells) && Array.isArray(sheet.merges), 'Sheet cells or merges are missing.');
+    if (sheet.kind === 'chartsheet') {
+      requireDocument(
+        sheet.cells.length === 0 &&
+        sheet.merges.length === 0 &&
+        sheet.rows.length === 0 &&
+        sheet.columns.length === 0 &&
+        sheet.frozenPanes.rows === 0 &&
+        sheet.frozenPanes.columns === 0,
+        'Chart sheets cannot contain cells, merges, row/column dimensions, or frozen panes.',
+      );
+    }
     cells += sheet.cells.length;
     requireDocument(cells <= limits.cells, 'A workbook may contain at most 200,000 populated cells.');
 
@@ -1667,6 +1679,9 @@ function validateChartSeries(series: ChartSeries, seenIds: Set<DocumentId>): voi
       requireDocument(typeof optionalRef === 'string' && optionalRef.length > 0 && validText(optionalRef, limits.formulaLength),
         'Invalid chart series reference.');
     }
+  }
+  if (series.colorIndex !== undefined) {
+    requireDocument(Number.isInteger(series.colorIndex) && series.colorIndex >= 0 && series.colorIndex <= 1024, 'Invalid chart series color index.');
   }
   if (series.chartType !== undefined) {
     requireDocument(isValidChartType(series.chartType), 'Invalid chart series type.');
@@ -2382,7 +2397,7 @@ function validateTimelines(document: WorkbookDocument, addId: (id: DocumentId) =
 const validatedSheetsArrayCache = new WeakMap<readonly SheetDocument[], ReadonlySet<DocumentId>>();
 
 export function validateWorkbook(document: WorkbookDocument): void {
-  requireDocument(document?.formatVersion === 1 && document.dateSystem === '1900', 'Unsupported document version or date system.');
+  requireDocument(document?.formatVersion === 1 && (document.dateSystem === '1900' || document.dateSystem === '1904'), 'Unsupported document version or date system.');
   requireDocument(Array.isArray(document.sheets) && inRange(document.sheets.length, 1, limits.sheets),
     `A workbook requires 1 to ${limits.sheets} sheets.`);
   const cachedSheetIds = Object.isFrozen(document.sheets) ? validatedSheetsArrayCache.get(document.sheets) : undefined;

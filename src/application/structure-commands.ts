@@ -27,7 +27,7 @@ import { isDimensionEmpty } from '../core/outline';
 import { CSE_PARTIAL_EDIT_MESSAGE, cseExtentOf, extentsOverlap, isMultiCellCseAnchor } from '../core/cse-arrays';
 import { assertSheetPermission, assertSheetUnlockedForEdit, assertWorkbookStructureUnlocked } from '../core/protection';
 import type { SheetViewMode } from '../core/page-setup';
-import { documentLimits, emptySheet, type AxisDimension, type CellDocument, type CellExtent,
+import { documentLimits, emptySheet, isChartSheet, type AxisDimension, type CellDocument, type CellExtent,
   type DocumentId, type IdFactory, type SheetDocument, type WorkbookName } from '../core/workbook';
 import { ordinalNameKey, requireDocument } from '../core/workbook-validation';
 import { lastColumn, lastRow, ownsTableFilter, tableDesign, tablesOnSheet } from '../core/workbook-names';
@@ -369,6 +369,7 @@ export function editAxis(basis: WorkbookSnapshot, id: string, edit: AxisEdit): S
   validateAxisEdit(edit);
   const target = basis.document.sheets.find(sheet => sheet.id === id);
   requireDocument(target, 'The worksheet no longer exists.');
+  requireDocument(!isChartSheet(target), 'Cannot edit rows or columns on a chart sheet.');
   if (edit.axis === 'row') {
     assertSheetPermission(target, edit.delete ? 'deleteRows' : 'insertRows');
   } else {
@@ -565,6 +566,7 @@ export function changeDimensions(basis: WorkbookSnapshot, id: string, axis: Axis
   changes: readonly AxisDimension[]): StructureCommand {
   const target = basis.document.sheets.find(sheet => sheet.id === id);
   requireDocument(target, 'The worksheet no longer exists.');
+  requireDocument(!isChartSheet(target), 'Cannot resize rows or columns on a chart sheet.');
   assertSheetPermission(target, axis === 'row' ? 'formatRows' : 'formatColumns');
   const key = axis === 'row' ? 'rows' : 'columns';
   const dimensions = new Map(target[key].map(dimension => [dimension.index, dimension]));
@@ -582,6 +584,7 @@ export function changeDimensions(basis: WorkbookSnapshot, id: string, axis: Axis
 export function setDefaultColumnWidth(basis: WorkbookSnapshot, id: string, size: number): StructureCommand {
   const target = basis.document.sheets.find(sheet => sheet.id === id);
   requireDocument(target, 'The worksheet no longer exists.');
+  requireDocument(!isChartSheet(target), 'Cannot change column width on a chart sheet.');
   assertSheetPermission(target, 'formatColumns');
   requireDocument(Number.isFinite(size) && size >= 4 && size <= 4096, 'Default column width must be between 4 and 4096 pixels.');
   const sheets = basis.document.sheets.map(sheet => sheet.id === id

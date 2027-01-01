@@ -14,6 +14,7 @@ import {
   getSheetRowMerges,
   isOverflowBlocker,
 } from '../../src/grid/cell-overflow';
+import { fitCellOverflowText } from '../../src/grid/cell-appearance';
 
 function textCell(row: number, column: number, value: string): CellDocument {
   return { id: `c_${row}_${column}`, row, column, content: { kind: 'text', value } };
@@ -243,5 +244,32 @@ describe('cell horizontal overflow helpers', () => {
 
     // Visible cols 5..8, pane cols 4..9 -> neither C1 nor J1 is inside pane.
     expect(findOffscreenOverflowCandidates(row1, 5, 8, 4, 9)).toEqual([]);
+  });
+});
+
+describe('fitCellOverflowText (Excel ### rules)', () => {
+  const measure = (value: string) => value.length * 8;
+
+  it('fills formatted numbers, dates, booleans, and errors with # when too narrow', () => {
+    // 50px fits 6 '#' glyphs (6 * 8 = 48 <= 50)
+    expect(fitCellOverflowText('05-03-17', 'number', { numberFormat: 'mm-dd-yy' }, 50, measure)).toBe('######');
+    expect(fitCellOverflowText('$1,234.56', 'number', { numberFormat: '$#,##0.00' }, 50, measure)).toBe('######');
+    expect(fitCellOverflowText('TRUE', 'boolean', undefined, 25, measure)).toBe('###');
+    expect(fitCellOverflowText('#DIV/0!', 'error', undefined, 40, measure)).toBe('#####');
+  });
+
+  it('keeps formatted values intact when they fit inside maxWidth', () => {
+    expect(fitCellOverflowText('5.19', 'number', { numberFormat: '0.00' }, 50, measure)).toBe('5.19');
+    expect(fitCellOverflowText('05-03-17', 'number', { numberFormat: 'mm-dd-yy' }, 80, measure)).toBe('05-03-17');
+  });
+
+  it('rounds General numbers before falling back to scientific notation or ###', () => {
+    expect(fitCellOverflowText('123.4567', 'number', undefined, 50, measure)).toBe('123.46');
+    expect(fitCellOverflowText('123456789', 'number', undefined, 20, measure)).toBe('##');
+  });
+
+  it('never turns plain text into ###', () => {
+    expect(fitCellOverflowText('(Multiple Items)', 'text', undefined, 30, measure)).toBe('(Multiple Items)');
+    expect(fitCellOverflowText('Long text value', 'text', { numberFormat: '0.00' }, 20, measure)).toBe('Long text value');
   });
 });

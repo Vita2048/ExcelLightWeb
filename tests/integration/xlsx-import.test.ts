@@ -92,17 +92,18 @@ it('imports the desktop extended style fixture with gradients, borders, rotation
   expect(report.has('merged-cells')).toBe(false);
 });
 
-it('converts 1904 date-formatted numbers and caches by 1462 while keeping clocks, elapsed time and plain numbers', async () => {
+it('preserves native 1904 date system without shifting serials or emitting a warning', async () => {
   const { document, report } = await importXlsx(await fixture('../fixtures/formats/Desktop1904.xlsx'));
   const sheet = document.sheets[0]!;
+  expect(document.dateSystem).toBe('1904');
   expect([1, 2, 3, 4, 5].map(row => cell(sheet, row, 1)?.content)).toEqual([
-    { kind: 'number', value: 1463.5 },
     { kind: 'number', value: 1.5 },
     { kind: 'number', value: 1.5 },
     { kind: 'number', value: 1.5 },
-    { kind: 'number', value: 1463.5 },
+    { kind: 'number', value: 1.5 },
+    { kind: 'number', value: 1.5 },
   ]);
-  expect(report.has('date-system')).toBe(true);
+  expect(report.has('date-system')).toBe(false);
 
   const styles = '<?xml version="1.0" encoding="UTF-8"?>' +
     '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
@@ -120,8 +121,9 @@ it('converts 1904 date-formatted numbers and caches by 1462 while keeping clocks
     'xl/styles.xml': styles,
     'xl/worksheets/sheet1.xml': sheetXml,
   }));
+  expect(synthetic.dateSystem).toBe('1904');
   expect(cell(synthetic.sheets[0]!, 1, 1)?.content).toEqual({ kind: 'formula', source: '=DATE(2020,1,1)' });
-  expect(cell(synthetic.sheets[0]!, 1, 1)?.cache).toEqual({ kind: 'number', value: 1463.5 });
+  expect(cell(synthetic.sheets[0]!, 1, 1)?.cache).toEqual({ kind: 'number', value: 1.5 });
 });
 
 it('imports scalar types, explicit empty text, constant errors and typed formula caches', async () => {

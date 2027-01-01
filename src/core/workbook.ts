@@ -276,9 +276,11 @@ export interface CellDocument extends Coordinate {
   readonly spillKind?: SpillKind;
   readonly spillExtent?: SpillDimensions;
 }
+export type SheetKind = 'worksheet' | 'chartsheet';
 export interface SheetDocument {
   readonly id: DocumentId;
   readonly name: string;
+  readonly kind?: SheetKind;
   readonly cells: readonly CellDocument[];
   readonly rows: readonly AxisDimension[];
   readonly columns: readonly AxisDimension[];
@@ -301,10 +303,11 @@ export interface SheetDocument {
   readonly tabColor?: string;
   readonly hidden?: boolean;
 }
+export type DateSystem = '1900' | '1904';
 export interface WorkbookDocument {
   readonly id: DocumentId;
   readonly formatVersion: 1;
-  readonly dateSystem: '1900';
+  readonly dateSystem: DateSystem;
   readonly sheets: readonly SheetDocument[];
   readonly names: readonly WorkbookName[];
   readonly pivots?: readonly PivotTableDocument[];
@@ -350,6 +353,24 @@ export function emptySheet(id: DocumentId, name: string, viewMode?: SheetViewMod
     merges: [],
     frozenPanes: { rows: 0, columns: 0 },
     ...(viewMode && viewMode !== 'normal' ? { pageSetup: { viewMode } } : {}),
+  };
+}
+
+export function isChartSheet(sheet: Pick<SheetDocument, 'kind'>): boolean {
+  return sheet.kind === 'chartsheet';
+}
+
+export function emptyChartSheet(id: DocumentId, name: string): SheetDocument {
+  return {
+    id,
+    name,
+    kind: 'chartsheet',
+    cells: [],
+    rows: [],
+    columns: [],
+    merges: [],
+    frozenPanes: { rows: 0, columns: 0 },
+    pageSetup: { orientation: 'landscape' },
   };
 }
 
@@ -442,7 +463,7 @@ export function findCell(sheet: SheetDocument, point: Coordinate): CellDocument 
 
 export function findReferencedCell(document: WorkbookDocument, target: CellReference): CellDocument | undefined {
   const sheet = !target.invalid && document.sheets.find(sheet => sheet.id === target.sheetId);
-  return sheet ? findCell(sheet, target) : undefined;
+  return sheet && !isChartSheet(sheet) ? findCell(sheet, target) : undefined;
 }
 
 // Only DTOs owned here may be structurally shared. Shallow freezing caller objects

@@ -67,6 +67,7 @@ interface GridFrame {
   readonly sparklines?: SheetSparklineResult | undefined;
   readonly invalidValidationCells?: ReadonlySet<number> | undefined;
   readonly errorIndicatorCells?: ReadonlySet<number> | undefined;
+  readonly filterButtonCells?: ReadonlySet<number> | undefined;
   readonly errorIndicatorColor?: string | undefined;
   readonly auditArrows?: readonly AuditArrow[] | undefined;
   readonly frozenRows: number;
@@ -704,9 +705,12 @@ export function drawWorksheet(canvas: HTMLCanvasElement, frame: GridFrame): void
         displayLabel = fitGeneralNumberToWidth(value.value, label, target, availW);
       }
       if (!hideValue) {
-        const textBox = cf?.icon && iconSize >= 4
+        const rawTextBox = cf?.icon && iconSize >= 4
           ? { x: cellX + iconSize + 4 * scale, y: cellY, width: Math.max(0, width - iconSize - 4 * scale), height }
           : { x: cellX, y: cellY, width, height };
+        const textBox = frame.filterButtonCells?.has(cellKey(cell)) && value?.kind !== 'text'
+          ? { ...rawTextBox, width: Math.max(0, rawTextBox.width - Math.round(18 * scale)) }
+          : rawTextBox;
         const overflowsLightPaper = Boolean(
           direction && !forced && usesLightPaper(renderStyle) &&
           (clipX < cellX || clipX + clipWidth > cellX + width),

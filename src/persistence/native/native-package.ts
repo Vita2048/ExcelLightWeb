@@ -359,7 +359,7 @@ function readDocument(
 
   const workbookId = requireGuid(requireProperty(manifestRoot, 'workbookId'), 'workbookId');
   const dateSystem = requireString(requireProperty(manifestRoot, 'dateSystem'), 'dateSystem');
-  if (dateSystem !== '1900') {
+  if (dateSystem !== '1900' && dateSystem !== '1904') {
     throw new PackageException(`Date system '${dateSystem}' is not supported. This prototype does not convert other epochs.`);
   }
 
@@ -702,7 +702,7 @@ function readDocument(
   const doc: WorkbookDocument = {
     id: workbookId,
     formatVersion: 1,
-    dateSystem: '1900',
+    dateSystem: dateSystem as '1900' | '1904',
     sheets,
     names,
     ...(pivots && pivots.length > 0 ? { pivots } : {}),
@@ -1326,7 +1326,7 @@ function readChartSeries(raw: unknown): ChartSeries {
   rejectUnknown(
     obj,
     'id', 'name', 'nameRef', 'categoriesRef', 'valuesRef', 'xValuesRef', 'bubbleSizesRef',
-    'chartType', 'secondaryAxis', 'hidden', 'fillRgb', 'borderRgb', 'lineWidth',
+    'chartType', 'secondaryAxis', 'hidden', 'colorIndex', 'fillRgb', 'borderRgb', 'lineWidth',
     'smooth', 'markers', 'gapWidth', 'overlap', 'explosion', 'holeSize', 'firstSliceAngle',
     'binMode', 'binWidth', 'binCount', 'overflowBin', 'underflowBin', 'quartileMethod',
     'showInnerPoints', 'showOutlierPoints', 'showMeanMarkers', 'showMeanLine',
@@ -1353,6 +1353,7 @@ function readChartSeries(raw: unknown): ChartSeries {
     ...(Object.hasOwn(obj, 'chartType') ? { chartType: requireString(obj.chartType, 'series.chartType') as ChartType } : {}),
     ...(Object.hasOwn(obj, 'secondaryAxis') ? { secondaryAxis: requireBool(obj.secondaryAxis, 'series.secondaryAxis') } : {}),
     ...(Object.hasOwn(obj, 'hidden') ? { hidden: requireBool(obj.hidden, 'series.hidden') } : {}),
+    ...(Object.hasOwn(obj, 'colorIndex') ? { colorIndex: requireInt(obj.colorIndex, 'series.colorIndex') } : {}),
     ...(Object.hasOwn(obj, 'fillRgb') ? { fillRgb: requireString(obj.fillRgb, 'series.fillRgb') } : {}),
     ...(Object.hasOwn(obj, 'borderRgb') ? { borderRgb: requireString(obj.borderRgb, 'series.borderRgb') } : {}),
     ...(Object.hasOwn(obj, 'lineWidth') ? { lineWidth: requireFinite(obj.lineWidth, 'series.lineWidth') } : {}),
@@ -1889,7 +1890,7 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
   const rootObj = requireObject(parseStrictJson(readEntryText(bytes)), expectedId);
   rejectUnknown(
     rootObj,
-    'sheetId', 'name', 'cells', 'rows', 'columns', 'outline', 'filter', 'sortState', 'freeze', 'merges',
+    'sheetId', 'name', 'kind', 'cells', 'rows', 'columns', 'outline', 'filter', 'sortState', 'freeze', 'merges',
     'conditionalFormats', 'sparklineGroups', 'dataValidations', 'comments', 'hyperlinks', 'inkStrokes',
     'pageSetup', 'protection', 'protectedRanges', 'defaultRowHeight', 'defaultColumnWidth', 'tabColor', 'hidden',
   );
@@ -1930,6 +1931,14 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
   const defaultColumnWidth = Object.hasOwn(rootObj, 'defaultColumnWidth') ? requireFinite(rootObj.defaultColumnWidth, 'defaultColumnWidth') : undefined;
   const tabColor = Object.hasOwn(rootObj, 'tabColor') && rootObj.tabColor !== null ? requireString(rootObj.tabColor, 'tabColor') : undefined;
   const hidden = Object.hasOwn(rootObj, 'hidden') ? requireBool(rootObj.hidden, 'hidden') : false;
+  let kind: SheetDocument['kind'];
+  if (Object.hasOwn(rootObj, 'kind') && rootObj.kind !== null) {
+    const rawKind = requireString(rootObj.kind, 'kind');
+    if (rawKind !== 'worksheet' && rawKind !== 'chartsheet') {
+      throw new PackageException(`Invalid sheet kind '${rawKind}'.`);
+    }
+    kind = rawKind;
+  }
   let outline: SheetDocument['outline'];
   if (Object.hasOwn(rootObj, 'outline') && rootObj.outline !== null) {
     const oObj = requireObject(rootObj.outline, 'outline');
@@ -1947,6 +1956,7 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
   return {
     id,
     name,
+    ...(kind === 'chartsheet' ? { kind } : {}),
     cells,
     rows,
     columns,
@@ -3046,6 +3056,7 @@ function serializeCache(cache: CellCache): { Kind: string; Text: string } {
 function normalizeAxisDimensionsForComparison(doc: WorkbookDocument): WorkbookDocument {
   return {
     ...doc,
+    names: doc.names.map(n => ({ ...n, isTable: Boolean(n.isTable) })),
     sheets: doc.sheets.map(sheet => ({
       ...sheet,
       rows: sheet.rows.map(r => ({ ...r, hidden: r.hidden ?? false })),
@@ -3338,6 +3349,9 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
       }
       if (sheet.tabColor !== undefined) {
         sheetObj.tabColor = sheet.tabColor;
+      }
+      if (sheet.kind === 'chartsheet') {
+        sheetObj.kind = 'chartsheet';
       }
 
       await writer.add(`sheets/${sheet.id}.json`, new TextReader(JSON.stringify(sheetObj, null, 2)));

@@ -34,6 +34,7 @@ export interface ChartFormatRibbonProps {
   readonly onReorderChart: (action: ChartReorderAction) => void;
   readonly onOpenFormatPane: (element?: ChartSelectedElement) => void;
   readonly onResetToStyle: () => void;
+  readonly isChartSheet?: boolean;
 }
 
 const outlineDashes: readonly { readonly id: ChartLineDash; readonly label: string }[] = [
@@ -57,6 +58,7 @@ export function ChartFormatRibbon({
   onReorderChart,
   onOpenFormatPane,
   onResetToStyle,
+  isChartSheet = false,
 }: ChartFormatRibbonProps) {
   const choices = listChartElements(chart, data);
   const selectedKey = serializeSelectedElementKey(selectedElement);
@@ -594,7 +596,7 @@ export function ChartFormatRibbon({
         </div>
       </fieldset>
 
-      <fieldset>
+      <fieldset disabled={isChartSheet}>
         <legend>Arrange</legend>
         <RibbonLargeSplitButton
           primaryLabel="Bring Forward"
@@ -622,7 +624,7 @@ export function ChartFormatRibbon({
         />
       </fieldset>
 
-      <fieldset>
+      <fieldset disabled={isChartSheet}>
         <legend>Size</legend>
         <div className="ribbon-stack chart-format-size">
           <label>

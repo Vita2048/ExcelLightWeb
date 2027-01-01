@@ -9,6 +9,7 @@ export interface ReviewInkRibbonProps {
   readonly onToggleHideInk: () => void;
   readonly onDeleteSheetInk: () => void;
   readonly onDeleteWorkbookInk: () => void;
+  readonly disabled?: boolean;
 }
 
 export function ReviewInkRibbon({
@@ -20,9 +21,10 @@ export function ReviewInkRibbon({
   onToggleHideInk,
   onDeleteSheetInk,
   onDeleteWorkbookInk,
+  disabled = false,
 }: ReviewInkRibbonProps) {
   return (
-    <RibbonGroup title="Ink" className="review-ink-ribbon">
+    <RibbonGroup title="Ink" className="review-ink-ribbon" disabled={disabled}>
       <RibbonLargeSplitButton
         primaryLabel="Hide Ink"
         icon="Hide Ink"

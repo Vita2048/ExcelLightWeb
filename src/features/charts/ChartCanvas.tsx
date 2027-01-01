@@ -675,6 +675,16 @@ export const ChartCanvas = memo(function ChartCanvas({
               y2={layout.xAxis.line.y2}
               className="chart-axis-line"
             />
+            {layout.xAxis.groupDividers?.map((d, i) => (
+              <line
+                key={`div-${i}`}
+                x1={d.x1}
+                y1={d.y1}
+                x2={d.x2}
+                y2={d.y2}
+                className="chart-axis-line"
+              />
+            ))}
             {layout.xAxis.ticks.map((t, i) => (
               <text key={i} x={t.x} y={t.y} textAnchor={t.anchor} className="chart-axis-label">
                 {t.label}
@@ -869,7 +879,7 @@ export const ChartCanvas = memo(function ChartCanvas({
               {dataTableRows.map((ser, sIdx) => {
                 const ry = tableY + 18 + sIdx * 16;
                 const origIdx = data.series.findIndex(s => s.id === ser.id);
-                const color = getSeriesColor(chart.paletteId, Math.max(0, origIdx), ser.sourceSeries.fillRgb, theme);
+                const color = getSeriesColor(chart.paletteId, ser.sourceSeries.colorIndex ?? Math.max(0, origIdx), ser.sourceSeries.fillRgb, theme);
                 return (
                   <g key={`dt-r-${ser.id}`}>
                     <line

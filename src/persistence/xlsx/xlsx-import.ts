@@ -33,7 +33,7 @@ import type {
 } from '../../core/workbook';
 import { parseCellReferenceOrRange, splitLocationSheetAndRef } from '../../core/hyperlink';
 import { normalizeCellTextRuns, richTextLimits, type CellTextRun } from '../../core/rich-text';
-import { cellKey, documentLimits, DocumentError, formulaErrors } from '../../core/workbook';
+import { cellKey, documentLimits, DocumentError, emptyChartSheet, formulaErrors, type SheetKind } from '../../core/workbook';
 import { isValidWorkbookIdentifier, newTableDesign, normalizeAnchorArrayFormula } from '../../core/workbook-names';
 import { ordinalNameKey, overlaps, validateExtent, validateWorkbook } from '../../core/workbook-validation';
 import { materializePivotDocument } from '../../application/pivot-commands';
@@ -69,6 +69,9 @@ import { normalizeStructuredReferencesForImport, stripXlfnPrefixes } from './xls
 
 const cfbSignature = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 const worksheetPart = /^xl\/worksheets\/[^/]+\.xml$/iu;
+const chartsheetPart = /^xl\/chartsheets\/[^/]+\.xml$/iu;
+const chartsheetRelType = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/chartsheet';
+const worksheetRelType = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet';
 const tablePart = /^xl\/tables\/[^/]+\.xml$/iu;
 const pivotTablePart = /^(?:xl\/)?pivottables\/[^/]+\.xml$/iu;
 const pivotRelsPart = /^(?:xl\/)?pivottables\/_rels\/[^/]+\.rels$/iu;
@@ -104,12 +107,13 @@ function isWantedPart(name: string): boolean {
   return lower === '[content_types].xml' || lower === 'xl/workbook.xml' ||
     lower === 'xl/_rels/workbook.xml.rels' || lower === 'xl/sharedstrings.xml' ||
     lower === 'xl/styles.xml' || themePart.test(name) || themeRelsPart.test(name) || metadataPart.test(name) || worksheetPart.test(name) ||
+    chartsheetPart.test(name) ||
     tablePart.test(name) || pivotTablePart.test(name) || pivotRelsPart.test(name) || pivotCacheDefPart.test(name) ||
     slicerPart.test(name) || slicerCachePart.test(name) ||
     timelinePart.test(name) || timelineCachePart.test(name) ||
     drawingPart.test(name) || vmlDrawingPart.test(name) || commentsPart.test(name) || drawingRelsPart.test(name) || inkPart.test(name) || chartPart.test(name) ||
     lower.startsWith('xl/media/') ||
-    lower.endsWith('.rels') && lower.startsWith('xl/worksheets/_rels/');
+    lower.endsWith('.rels') && (lower.startsWith('xl/worksheets/_rels/') || lower.startsWith('xl/chartsheets/_rels/'));
 }
 
 /** Bounded sequential package read. Only the OOXML parts this adapter maps are retained. */
@@ -183,9 +187,7 @@ function scanEntries(entries: readonly string[], report: XlsxReport): void {
     if (lower === 'xl/vbaproject.bin') {
       throw new PackageException('Macro-enabled Excel files are unsupported, including renamed .xlsm files.');
     }
-    if (lower.startsWith('xl/chartsheets/')) {
-      report.add(exchangeCodes.charts, 'Charts were not imported.');
-    } else if (lower.startsWith('xl/threadedcomments')) {
+    if (lower.startsWith('xl/threadedcomments')) {
       report.add(exchangeCodes.comments, 'Threaded comments were not imported.');
     } else if (lower.startsWith('xl/externallinks/')) {
       report.add(exchangeCodes.externalLinks, 'External links were not imported.');
@@ -474,8 +476,7 @@ function readCellCacheValue(
 ): CellCache | undefined {
   const numeric = record.type === undefined || record.type === 'n' ? record.value : undefined;
   if (numeric !== undefined && numeric.trim().length > 0) {
-    let value = parseInvariantNumber(numeric, 'XLSX contains an invalid numeric value/cache.');
-    if (use1904 && dateFormatted) value += 1462;
+    const value = parseInvariantNumber(numeric, 'XLSX contains an invalid numeric value/cache.');
     return { kind: 'number', value };
   }
   if (record.type === 'b' && record.value !== undefined && record.value.trim().length > 0) {
@@ -779,8 +780,7 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
           content = { kind: 'blank' };
         }
       } else if (record.value !== undefined && record.value.trim().length > 0) {
-        let value = parseInvariantNumber(record.value, 'XLSX contains an invalid numeric value/cache.');
-        if (use1904 && dateFormatted) value += 1462;
+        const value = parseInvariantNumber(record.value, 'XLSX contains an invalid numeric value/cache.');
         content = { kind: 'number', value };
       } else {
         content = { kind: 'blank' };
@@ -1198,6 +1198,8 @@ function mapOoxmlPivotStyle(
 interface ParsedSheetMeta {
   readonly id: DocumentId;
   readonly name: string;
+  readonly kind: SheetKind;
+  readonly hidden?: boolean;
   readonly targetPath: string;
   readonly root: Element;
   readonly merges: readonly CellExtent[];
@@ -1429,6 +1431,17 @@ function importPivotTables(
         const locArea = locRef ? parseArea(locRef) : undefined;
         if (!locArea || locArea.row + locArea.rows - 1 > documentLimits.rows ||
           locArea.column + locArea.columns - 1 > documentLimits.columns) continue;
+        const rowPageCount = Math.max(0, Number.parseInt(attr(locationEl, 'rowPageCount') ?? '0', 10) || 0);
+        const colPageCount = Math.max(0, Number.parseInt(attr(locationEl, 'colPageCount') ?? '0', 10) || 0);
+        const targetRow = rowPageCount > 0 ? Math.max(1, locArea.row - rowPageCount - 1) : locArea.row;
+        const stripArea = rowPageCount > 0
+          ? {
+              row: targetRow,
+              column: locArea.column,
+              rows: (locArea.row + locArea.rows) - targetRow,
+              columns: Math.max(locArea.columns, Math.max(2, colPageCount * 3 - 1)),
+            }
+          : locArea;
 
         const pivotRels = readRelationships(parts, rel.target);
         const cacheRel = pivotRels.find(r => r.type.toLowerCase().endsWith('/pivotcachedefinition'));
@@ -1898,7 +1911,7 @@ function importPivotTables(
           id: makeId(),
           name: pivotName,
           source,
-          target: { sheetId: sheetMeta.id, row: locArea.row, column: locArea.column },
+          target: { sheetId: sheetMeta.id, row: targetRow, column: locArea.column },
           filters,
           columns,
           rows,
@@ -1955,8 +1968,8 @@ function importPivotTables(
         if (targetSheet) {
           for (const cell of targetSheet.cells) {
             if (
-              cell.row < locArea.row || cell.row >= locArea.row + locArea.rows ||
-              cell.column < locArea.column || cell.column >= locArea.column + locArea.columns
+              cell.row < stripArea.row || cell.row >= stripArea.row + stripArea.rows ||
+              cell.column < stripArea.column || cell.column >= stripArea.column + stripArea.columns
             ) {
               continue;
             }
@@ -1987,7 +2000,7 @@ function importPivotTables(
             for (const item of previewEval.cells) {
               if (!item.formatKey) continue;
               const fo = staticFontOverrides.get(cellKey({
-                row: locArea.row + item.rowOffset,
+                row: targetRow + item.rowOffset,
                 column: locArea.column + item.colOffset,
               }));
               if (fo) map[item.formatKey] = fo;
@@ -2001,7 +2014,7 @@ function importPivotTables(
           ? { ...pivotDoc, formatOverrides: importedFormatOverrides }
           : pivotDoc;
 
-        // Strip static materialized cells inside the XLSX PivotTable location so live materialization adopts clean cells.
+        // Strip static materialized cells and merges inside the XLSX PivotTable location so live materialization adopts clean cells.
         const strippedDoc: WorkbookDocument = {
           ...document,
           sheets: document.sheets.map(sheet => {
@@ -2009,9 +2022,10 @@ function importPivotTables(
             return {
               ...sheet,
               cells: sheet.cells.filter(cell =>
-                cell.row < locArea.row || cell.row >= locArea.row + locArea.rows ||
-                cell.column < locArea.column || cell.column >= locArea.column + locArea.columns,
+                cell.row < stripArea.row || cell.row >= stripArea.row + stripArea.rows ||
+                cell.column < stripArea.column || cell.column >= stripArea.column + stripArea.columns,
               ),
+              merges: sheet.merges.filter(merge => !overlaps(merge, stripArea)),
             };
           }),
         };
@@ -2339,12 +2353,28 @@ function importPivotTables(
   return { document, importedPivotParts };
 }
 
+function collectInternalCacheDefinedNames(parts: ReadonlyMap<string, Uint8Array>): ReadonlySet<string> {
+  const names = new Set<string>();
+  for (const [partKey, bytes] of parts) {
+    if (!slicerCachePart.test(partKey) && !timelineCachePart.test(partKey)) continue;
+    try {
+      const root = parseXmlPart(bytes, `Cache ${partKey}`).root;
+      const cacheName = attr(root, 'name')?.trim();
+      if (cacheName) names.add(cacheName.toUpperCase());
+    } catch {
+      // Ignore malformed cache XML while collecting internal defined names.
+    }
+  }
+  return names;
+}
+
 function importDefinedNames(
   workbookRoot: Element,
   sheetMetas: readonly ParsedSheetMeta[],
   tables: readonly WorkbookName[],
   makeId: IdFactory,
   report: XlsxReport,
+  internalCacheNames: ReadonlySet<string> = new Set(),
 ): {
   readonly names: readonly WorkbookName[];
   readonly printBySheetId: ReadonlyMap<DocumentId, SheetDefinedPrint>;
@@ -2390,6 +2420,10 @@ function importDefinedNames(
     }
 
     if (upperName === '_XLNM._FILTERDATABASE') {
+      continue;
+    }
+
+    if (rawLocalId === undefined && rawFormula === '#N/A' && internalCacheNames.has(upperName)) {
       continue;
     }
 
@@ -2539,6 +2573,7 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
   const workbook = parseXmlPart(workbookBytes, 'The XLSX workbook part');
   const relationships = parseXmlPart(relationshipBytes, 'The XLSX relationships part');
   const targets = new Map<string, string>();
+  const targetTypes = new Map<string, string>();
   let sheetMetadataTarget: string | undefined;
   let themeTarget: string | undefined;
   for (const relationship of childElements(relationships.root, 'Relationship')) {
@@ -2547,19 +2582,17 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
     if (!id || !target) continue;
     if (attr(relationship, 'TargetMode') === 'External') continue;
     const resolved = resolveTarget(target);
+    const relType = attr(relationship, 'Type') ?? '';
     targets.set(id, resolved);
-    if (attr(relationship, 'Type') === sheetMetadataRelType) {
+    targetTypes.set(id, relType);
+    if (relType === sheetMetadataRelType) {
       sheetMetadataTarget = resolved;
-    } else if (attr(relationship, 'Type') === themeRelType) {
+    } else if (relType === themeRelType) {
       themeTarget = resolved;
     }
   }
 
   const use1904 = isTruthyAttribute(firstChild(workbook.root, 'workbookPr') ?? workbook.root, 'date1904');
-  if (use1904) {
-    report.add(exchangeCodes.dateSystem,
-      '1904 date-formatted numeric cells/caches are converted to 1900 serials (+1462 days). Numeric constants in formula source are retained; review date arithmetic before recalculating. Time-only values are unchanged.');
-  }
 
   const sheetElements = childElements(firstChild(workbook.root, 'sheets'), 'sheet');
   if (sheetElements.length === 0) {
@@ -2582,24 +2615,38 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
     if (!name) throw new PackageException('XLSX sheet name is missing. No document was adopted.');
     const target = id ? targets.get(id) : undefined;
     if (!target) throw new PackageException(`XLSX worksheet relationship for ${name} is missing. No document was adopted.`);
+    const relType = id ? targetTypes.get(id) ?? '' : '';
+    const isChart = relType === chartsheetRelType || target.toLowerCase().startsWith('xl/chartsheets/');
+    const isWorksheet = !relType || relType === worksheetRelType || target.toLowerCase().startsWith('xl/worksheets/');
+    if (!isChart && !isWorksheet) {
+      report.add(exchangeCodes.charts, `Sheet ${name} uses an unsupported sheet type and was skipped.`);
+      continue;
+    }
     const bytes = parts.get(target.toLowerCase());
-    if (!bytes) throw new PackageException(`Worksheet part ${target} is missing. No document was adopted.`);
-    if (attr(sheet, 'state') === 'hidden' || attr(sheet, 'state') === 'veryHidden') {
+    if (!bytes) throw new PackageException(`${isChart ? 'Chart sheet' : 'Worksheet'} part ${target} is missing. No document was adopted.`);
+    const isHidden = attr(sheet, 'state') === 'hidden' || attr(sheet, 'state') === 'veryHidden';
+    if (isHidden) {
       report.add(exchangeCodes.hiddenSheet, `${name} is hidden. The import keeps its cells and does not store visibility.`);
     }
-    const parsed = parseXmlPart(bytes, `Worksheet ${name}`);
+    const parsed = parseXmlPart(bytes, `${isChart ? 'Chart sheet' : 'Worksheet'} ${name}`);
     sheetMetas.push({
       id: makeId(),
       name,
+      kind: isChart ? 'chartsheet' : 'worksheet',
+      ...(isHidden ? { hidden: true } : {}),
       targetPath: target,
       root: parsed.root,
-      merges: readMerges(parsed.root),
+      merges: isChart ? [] : readMerges(parsed.root),
       rels: readRelationships(parts, target),
     });
   }
+  if (sheetMetas.length === 0) {
+    throw new PackageException('XLSX has no supported worksheets or chart sheets. No document was adopted.');
+  }
 
   const { tables, filterBySheetId, importedTableParts, tableDxfOverrides } = importTables(sheetMetas, parts, styles, report, makeId);
-  const { names: definedNames, printBySheetId } = importDefinedNames(workbook.root, sheetMetas, tables, makeId, report);
+  const internalCacheNames = collectInternalCacheDefinedNames(parts);
+  const { names: definedNames, printBySheetId } = importDefinedNames(workbook.root, sheetMetas, tables, makeId, report, internalCacheNames);
   const allNames = [...tables, ...definedNames];
 
   const dynamicArrayCm = readDynamicArrayMetadata(parts.get((sheetMetadataTarget ?? 'xl/metadata.xml').toLowerCase()));
@@ -2615,6 +2662,21 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
     return out as CellStyle;
   };
   const sheets: SheetDocument[] = sheetMetas.map(meta => {
+    if (meta.kind === 'chartsheet') {
+      const sheetPr = firstChild(meta.root, 'sheetPr');
+      const tabColorEl = firstChild(sheetPr, 'tabColor');
+      const resolvedTabColor = resolveOoxmlColor(tabColorEl, themeColors);
+      const tabColor = resolvedTabColor !== 'default' && resolvedTabColor !== 'loss' ? resolvedTabColor.rgb : undefined;
+      const protection = readSheetProtection(meta.root, report);
+      const pageSetup = readSheetPageSetup(meta.root, report, printBySheetId.get(meta.id));
+      return {
+        ...emptyChartSheet(meta.id, meta.name),
+        ...(meta.hidden ? { hidden: true } : {}),
+        ...(tabColor !== undefined ? { tabColor } : {}),
+        ...(protection !== undefined ? { protection } : {}),
+        ...(pageSetup !== undefined ? { pageSetup } : {}),
+      };
+    }
     const externalRels = readExternalHyperlinkRelationships(parts, meta.targetPath);
     const rawSheet = readWorksheet(meta.root, meta.id, meta.name, meta.merges, allNames, filterBySheetId.get(meta.id),
       dynamicArrayCm, shared, styles, themeColors, use1904, report, makeId, counters, externalRels,
@@ -2648,7 +2710,7 @@ export async function importXlsx(file: Blob, options?: { readonly makeId?: IdFac
   const baseDocument: WorkbookDocument = {
     id: makeId(),
     formatVersion: 1,
-    dateSystem: '1900',
+    dateSystem: use1904 ? '1904' : '1900',
     sheets,
     names: allNames,
     ...(workbookTheme ? { theme: workbookTheme } : {}),

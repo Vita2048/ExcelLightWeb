@@ -413,6 +413,7 @@ export function readSheetPageSetup(
   }
 
   let orientation: PageOrientation | undefined;
+  const isChartSheetRoot = raw.localName === 'chartsheet';
   let paperSize: PaperSizeCode | undefined;
   let scaleMode: PageScaleMode | undefined;
   let printQualityDpi: number | undefined;
@@ -520,6 +521,9 @@ export function readSheetPageSetup(
   } else if (fitToPage) {
     scaleMode = { kind: 'fitTo', width: 1, height: 1 };
   }
+  if (isChartSheetRoot && orientation === undefined) {
+    orientation = 'landscape';
+  }
 
   let headerFooter: PageHeaderFooter | undefined;
   if (headerFooterEl) {
@@ -584,8 +588,9 @@ export function readSheetPageSetup(
       : undefined;
   const rawZoomAttr = attr(sheetViewEl, 'zoomScale');
   const parsedZoom = rawZoomAttr !== undefined ? Number(rawZoomAttr) : Number.NaN;
+  const chartSheetFitsToWindow = isChartSheetRoot && attr(sheetViewEl, 'zoomToFit') !== '0';
   const zoomScale =
-    Number.isFinite(parsedZoom) && parsedZoom >= 10 && parsedZoom <= 400 && Math.round(parsedZoom) !== 100
+    !chartSheetFitsToWindow && Number.isFinite(parsedZoom) && parsedZoom >= 10 && parsedZoom <= 400 && Math.round(parsedZoom) !== 100
       ? Math.round(parsedZoom)
       : undefined;
   const rawShowHeaders = attr(sheetViewEl, 'showRowColHeaders');

@@ -245,6 +245,7 @@ export interface ChartSeries {
   readonly chartType?: ChartType;
   readonly secondaryAxis?: boolean;
   readonly hidden?: boolean;
+  readonly colorIndex?: number;
   readonly fillRgb?: string;
   readonly fillTransparency?: number;
   readonly borderRgb?: string;

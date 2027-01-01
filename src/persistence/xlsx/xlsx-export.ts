@@ -1,6 +1,6 @@
 import { BlobWriter, TextReader, Uint8ArrayReader, ZipWriter } from '@zip.js/zip.js';
 import type { CellRunStyle, CellTextRun } from '../../core/rich-text';
-import type { CellCache, CellDocument, CellStyle, SheetDocument, WorkbookDocument, WorkbookName } from '../../core/workbook';
+import { isChartSheet, type CellCache, type CellDocument, type CellStyle, type SheetDocument, type WorkbookDocument, type WorkbookName } from '../../core/workbook';
 import { maxOutlineLevel } from '../../core/outline';
 import { columnLetters } from '../../core/formula-references';
 import { validateWorkbook } from '../../core/workbook-validation';
@@ -85,6 +85,8 @@ const relationshipNamespace = 'http://schemas.openxmlformats.org/officeDocument/
 const packageRelationshipNamespace = 'http://schemas.openxmlformats.org/package/2006/relationships';
 const workbookContentType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml';
 const worksheetContentType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml';
+const chartsheetContentType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.chartsheet+xml';
+const chartsheetRelType = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/chartsheet';
 const stylesContentType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml';
 const sharedStringsContentType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml';
 const exportMimeType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -571,8 +573,66 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
   return { xml, hyperlinkRels, tableRels, pivotRels, timelineRels, ...(slicerRel && { slicerRel }), ...(drawingRId && { drawingRId }) };
 }
 
+interface ExportSheetPartRef {
+  readonly sheet: SheetDocument;
+  readonly isChart: boolean;
+  readonly partNum: number;
+  readonly partPath: string;
+  readonly relTarget: string;
+  readonly relsPath: string;
+}
+
+function buildSheetPartRefs(sheets: readonly SheetDocument[]): readonly ExportSheetPartRef[] {
+  let wsNum = 0;
+  let csNum = 0;
+  return sheets.map(sheet => {
+    const isChart = isChartSheet(sheet);
+    if (isChart) {
+      csNum += 1;
+      return {
+        sheet,
+        isChart: true,
+        partNum: csNum,
+        partPath: `xl/chartsheets/sheet${csNum}.xml`,
+        relTarget: `chartsheets/sheet${csNum}.xml`,
+        relsPath: `xl/chartsheets/_rels/sheet${csNum}.xml.rels`,
+      };
+    }
+    wsNum += 1;
+    return {
+      sheet,
+      isChart: false,
+      partNum: wsNum,
+      partPath: `xl/worksheets/sheet${wsNum}.xml`,
+      relTarget: `worksheets/sheet${wsNum}.xml`,
+      relsPath: `xl/worksheets/_rels/sheet${wsNum}.xml.rels`,
+    };
+  });
+}
+
+function chartsheetXml(sheet: SheetDocument, hasDrawing: boolean): string {
+  const sheetPr = sheet.tabColor
+    ? `<sheetPr><tabColor rgb="FF${sheet.tabColor}"/></sheetPr>`
+    : '<sheetPr/>';
+  const m = sheet.pageSetup?.margins;
+  const pageMargins = `<pageMargins left="${m?.left ?? 0.7}" right="${m?.right ?? 0.7}" top="${m?.top ?? 0.75}" bottom="${m?.bottom ?? 0.75}" header="${m?.header ?? 0.3}" footer="${m?.footer ?? 0.3}"/>`;
+  const orientation = sheet.pageSetup?.orientation;
+  const pageSetupXml = orientation === 'portrait' || orientation === 'landscape'
+    ? `<pageSetup orientation="${orientation}"/>`
+    : '';
+  const drawingXml = hasDrawing ? '<drawing r:id="rId1"/>' : '';
+  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    `<chartsheet xmlns="${spreadsheetNamespace}" xmlns:r="${relationshipNamespace}">` +
+    sheetPr +
+    '<sheetViews><sheetView zoomScale="100" workbookViewId="0" zoomToFit="1"/></sheetViews>' +
+    pageMargins +
+    pageSetupXml +
+    drawingXml +
+    '</chartsheet>';
+}
+
 function contentTypesXml(
-  sheetCount: number,
+  sheetRefs: readonly ExportSheetPartRef[],
   hasSharedStrings: boolean,
   hasDynamicArrays: boolean,
   commentSheetIndexes: readonly number[],
@@ -597,8 +657,8 @@ function contentTypesXml(
     `<Override PartName="/xl/theme/theme1.xml" ContentType="${themeContentType}"/>` +
     (hasSharedStrings ? `<Override PartName="/xl/sharedStrings.xml" ContentType="${sharedStringsContentType}"/>` : '') +
     (hasDynamicArrays ? `<Override PartName="/xl/metadata.xml" ContentType="${sheetMetadataContentType}"/>` : '') +
-    Array.from({ length: sheetCount }, (_, index) =>
-      `<Override PartName="/xl/worksheets/sheet${index + 1}.xml" ContentType="${worksheetContentType}"/>`).join('') +
+    sheetRefs.map(ref =>
+      `<Override PartName="/${ref.partPath}" ContentType="${ref.isChart ? chartsheetContentType : worksheetContentType}"/>`).join('') +
     commentSheetIndexes.map(sheetNum =>
       `<Override PartName="/xl/comments${sheetNum}.xml" ContentType="${commentsContentType}"/>`).join('') +
     tablesExport.allTables.map(table =>
@@ -630,6 +690,7 @@ function workbookXml(
   pivotCacheRels: readonly { readonly cacheId: number; readonly rId: string }[],
   slicerCacheRIds: readonly string[],
   timelineCacheRIds: readonly string[],
+  extraCacheNames: readonly string[],
 ): string {
   const pivotCachesXml = pivotCacheRels.length > 0
     ? `<pivotCaches>${pivotCacheRels.map(p => `<pivotCache cacheId="${p.cacheId}" r:id="${p.rId}"/>`).join('')}</pivotCaches>`
@@ -647,13 +708,13 @@ function workbookXml(
   const extLstXml = slicerExtXml || timelineExtXml ? `<extLst>${slicerExtXml}${timelineExtXml}</extLst>` : '';
   return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     `<workbook xmlns="${spreadsheetNamespace}" xmlns:r="${relationshipNamespace}">` +
-    '<workbookPr date1904="0"/>' +
+    `<workbookPr date1904="${document.dateSystem === '1904' ? '1' : '0'}"/>` +
     writeWorkbookProtectionXml(document.protection) +
     '<bookViews><workbookView activeTab="0"/></bookViews><sheets>' +
     document.sheets.map((sheet, index) =>
-      `<sheet name="${escapeAttribute(sheet.name)}" sheetId="${index + 1}" r:id="rId${index + 1}"/>`).join('') +
+      `<sheet name="${escapeAttribute(sheet.name)}" sheetId="${index + 1}"${sheet.hidden ? ' state="hidden"' : ''} r:id="rId${index + 1}"/>`).join('') +
     '</sheets>' +
-    writeWorkbookDefinedNamesXml(document) +
+    writeWorkbookDefinedNamesXml(document, extraCacheNames) +
     '<calcPr calcId="0" fullCalcOnLoad="1"/>' +
     pivotCachesXml +
     extLstXml +
@@ -661,7 +722,7 @@ function workbookXml(
 }
 
 function relationships(
-  count: number,
+  sheetRefs: readonly ExportSheetPartRef[],
   hasSharedStrings: boolean,
   hasDynamicArrays: boolean,
   pivotsExport: WorkbookPivotsExport,
@@ -673,7 +734,7 @@ function relationships(
   readonly slicerCacheRIds: readonly string[];
   readonly timelineCacheRIds: readonly string[];
 } {
-  let id = count + 1;
+  let id = sheetRefs.length + 1;
   const extra: string[] = [
     `<Relationship Id="rId${id++}" Type="${relationshipNamespace}/styles" Target="styles.xml"/>`,
     `<Relationship Id="rId${id++}" Type="${themeRelType}" Target="theme/theme1.xml"/>`,
@@ -704,8 +765,8 @@ function relationships(
   }
   const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     `<Relationships xmlns="${packageRelationshipNamespace}">` +
-    Array.from({ length: count }, (_, index) =>
-      `<Relationship Id="rId${index + 1}" Type="${relationshipNamespace}/worksheet" Target="worksheets/sheet${index + 1}.xml"/>`).join('') +
+    sheetRefs.map((ref, index) =>
+      `<Relationship Id="rId${index + 1}" Type="${ref.isChart ? chartsheetRelType : `${relationshipNamespace}/worksheet`}" Target="${ref.relTarget}"/>`).join('') +
     extra.join('') + '</Relationships>';
   return { xml, pivotCacheRels, slicerCacheRIds, timelineCacheRIds };
 }
@@ -730,41 +791,79 @@ export async function writeXlsx(document: WorkbookDocument): Promise<XlsxExport>
   const pivotSlicerInfoByPivotId = new Map<string, PivotExportSlicerInfo>(
     pivotsExport.allPivots.map(p => [p.pivotId, { cacheId: p.cacheId, sharedItemsByField: p.sharedItemsByField }]),
   );
-  const slicersExport = buildWorkbookSlicersExport(document, pivotSlicerInfoByPivotId);
-  const timelinesExport = buildWorkbookTimelinesExport(document, pivotCacheIdByPivotId);
-  const drawingsExport = buildWorkbookDrawingsExport(document);
+  // Deduplicate slicer and timeline names per sheet so Excel never sees colliding graphicFrame/slicer/timeline names.
+  const slicerNameOverrides = new Map<string, string>();
+  const timelineNameOverrides = new Map<string, string>();
+  const usedNamesBySheet = new Map<string, Set<string>>();
+  const reserveFilterName = (sheetId: string, rawName: string): string => {
+    let used = usedNamesBySheet.get(sheetId);
+    if (!used) {
+      used = new Set<string>();
+      usedNamesBySheet.set(sheetId, used);
+    }
+    let candidate = rawName;
+    let suffix = 1;
+    while (used.has(candidate.toLowerCase())) {
+      candidate = `${rawName} ${suffix++}`;
+    }
+    used.add(candidate.toLowerCase());
+    return candidate;
+  };
+  for (const s of document.slicers ?? []) {
+    const unique = reserveFilterName(s.sheetId, s.name);
+    if (unique !== s.name) slicerNameOverrides.set(s.id, unique);
+  }
+  for (const tl of document.timelines ?? []) {
+    const unique = reserveFilterName(tl.sheetId, tl.name);
+    if (unique !== tl.name) timelineNameOverrides.set(tl.id, unique);
+  }
+  const slicersExport = buildWorkbookSlicersExport(document, pivotSlicerInfoByPivotId, slicerNameOverrides);
+  const timelinesExport = buildWorkbookTimelinesExport(document, pivotCacheIdByPivotId, timelineNameOverrides);
+  const drawingsExport = buildWorkbookDrawingsExport(document, slicerNameOverrides, timelineNameOverrides);
   const drawingBySheetIndex = new Map(drawingsExport.sheetDrawings.map(d => [d.sheetIndex, d]));
+  const sheetRefs = buildSheetPartRefs(document.sheets);
   const sheets = document.sheets.map((sheet, index) =>
-    worksheetXml(
-      sheet,
-      style => styles.indexOf(style),
-      dxf => styles.dxfIndexOf(dxf),
-      strings,
-      report,
-      exportState,
-      drawingBySheetIndex.has(index),
-      tablesExport.tablesBySheetIndex.get(index) ?? [],
-      pivotsExport.pivotsBySheetIndex.get(index) ?? [],
-      timelinesExport.bySheetId.get(sheet.id) ?? [],
-      slicersExport.bySheetId.get(sheet.id),
-      allTables,
-    ));
+    isChartSheet(sheet)
+      ? null
+      : worksheetXml(
+          sheet,
+          style => styles.indexOf(style),
+          dxf => styles.dxfIndexOf(dxf),
+          strings,
+          report,
+          exportState,
+          drawingBySheetIndex.has(index),
+          tablesExport.tablesBySheetIndex.get(index) ?? [],
+          pivotsExport.pivotsBySheetIndex.get(index) ?? [],
+          timelinesExport.bySheetId.get(sheet.id) ?? [],
+          slicersExport.bySheetId.get(sheet.id),
+          allTables,
+        ));
   const hasSharedStrings = strings.items.length > 0;
-  const wbRels = relationships(document.sheets.length, hasSharedStrings, exportState.hasDynamicArrays, pivotsExport, slicersExport, timelinesExport);
-  const commentSheetIndexes = document.sheets
-    .map((sheet, index) => (sheet.comments?.length ? index + 1 : 0))
-    .filter(n => n > 0);
+  const wbRels = relationships(sheetRefs, hasSharedStrings, exportState.hasDynamicArrays, pivotsExport, slicersExport, timelinesExport);
+  const commentSheetIndexes = sheetRefs
+    .filter(ref => !ref.isChart && ref.sheet.comments?.length)
+    .map(ref => ref.partNum);
   const extraDrawingPaths: readonly string[] = [];
 
   const writer = new ZipWriter(new BlobWriter(exportMimeType), { useWebWorkers: false, zip64: false });
   try {
     await writer.add('[Content_Types].xml', new TextReader(
-      contentTypesXml(document.sheets.length, hasSharedStrings, exportState.hasDynamicArrays, commentSheetIndexes, drawingsExport, tablesExport, pivotsExport, timelinesExport, slicersExport, extraDrawingPaths)));
+      contentTypesXml(sheetRefs, hasSharedStrings, exportState.hasDynamicArrays, commentSheetIndexes, drawingsExport, tablesExport, pivotsExport, timelinesExport, slicersExport, extraDrawingPaths)));
     await writer.add('_rels/.rels', new TextReader('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
       `<Relationships xmlns="${packageRelationshipNamespace}">` +
       `<Relationship Id="rId1" Type="${relationshipNamespace}/officeDocument" Target="xl/workbook.xml"/>` +
       '</Relationships>'));
-    await writer.add('xl/workbook.xml', new TextReader(workbookXml(document, wbRels.pivotCacheRels, wbRels.slicerCacheRIds, wbRels.timelineCacheRIds)));
+    await writer.add('xl/workbook.xml', new TextReader(workbookXml(
+      document,
+      wbRels.pivotCacheRels,
+      wbRels.slicerCacheRIds,
+      wbRels.timelineCacheRIds,
+      [
+        ...timelinesExport.allTimelines.map(t => t.cacheName),
+        ...slicersExport.caches.map(c => c.cacheName),
+      ],
+    )));
     await writer.add('xl/_rels/workbook.xml.rels', new TextReader(wbRels.xml));
     await writer.add('xl/styles.xml', new TextReader(styles.toXml()));
     await writer.add('xl/theme/theme1.xml', new TextReader(writeWorkbookThemeXml(document.theme, document.defaultShapeStyle)));
@@ -805,15 +904,31 @@ export async function writeXlsx(document: WorkbookDocument): Promise<XlsxExport>
         await writer.add(drawingPart.relsPath, new TextReader(drawingPart.relsXml));
       }
     }
-    for (const [index, sheetEntry] of sheets.entries()) {
-      const sheetNum = index + 1;
-      await writer.add(`xl/worksheets/sheet${sheetNum}.xml`, new TextReader(sheetEntry.xml));
-      const sheetComments = document.sheets[index]!.comments;
+    for (const [index, ref] of sheetRefs.entries()) {
       const sheetDrawing = drawingBySheetIndex.get(index);
+      if (ref.isChart) {
+        await writer.add(ref.partPath, new TextReader(chartsheetXml(ref.sheet, Boolean(sheetDrawing))));
+        if (sheetDrawing) {
+          await writer.add(
+            ref.relsPath,
+            new TextReader(
+              '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+              `<Relationships xmlns="${packageRelationshipNamespace}">` +
+              `<Relationship Id="rId1" Type="${drawingRelType}" Target="../drawings/drawing${sheetDrawing.drawingNumber}.xml"/>` +
+              '</Relationships>',
+            ),
+          );
+        }
+        continue;
+      }
+      const sheetEntry = sheets[index]!;
+      const sheetNum = ref.partNum;
+      await writer.add(ref.partPath, new TextReader(sheetEntry.xml));
+      const sheetComments = ref.sheet.comments;
       const relEntries: string[] = [];
       if (sheetComments?.length) {
         await writer.add(`xl/comments${sheetNum}.xml`, new TextReader(buildCommentsXml(sheetComments)));
-        await writer.add(`xl/drawings/vmlDrawing${sheetNum}.vml`, new TextReader(buildCommentsVmlXml(sheetComments, document.sheets[index])));
+        await writer.add(`xl/drawings/vmlDrawing${sheetNum}.vml`, new TextReader(buildCommentsVmlXml(sheetComments, ref.sheet)));
         relEntries.push(
           `<Relationship Id="rId1" Type="${vmlDrawingRelType}" Target="../drawings/vmlDrawing${sheetNum}.vml"/>`,
           `<Relationship Id="rId2" Type="${commentsRelType}" Target="../comments${sheetNum}.xml"/>`,
@@ -851,7 +966,7 @@ export async function writeXlsx(document: WorkbookDocument): Promise<XlsxExport>
       }
       if (relEntries.length > 0) {
         await writer.add(
-          `xl/worksheets/_rels/sheet${sheetNum}.xml.rels`,
+          ref.relsPath,
           new TextReader(
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
             `<Relationships xmlns="${packageRelationshipNamespace}">` +

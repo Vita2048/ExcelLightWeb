@@ -1,3 +1,5 @@
+import { formatNumber } from '../core/formats/cell-format';
+import { isDateNumberFormat } from '../core/timeline';
 import { collectFieldCollapsibleKeys, evaluatePivotTable, extractPivotCellDrillDown, type PivotEvaluationResult } from '../calculation/pivot-engine';
 import { assertSheetPermission, assertSheetUnlockedForEdit } from '../core/protection';
 import {
@@ -283,13 +285,17 @@ export function materializePivotDocument(
     let charEstimate = 0;
     if (item.content.kind === 'text') charEstimate = item.content.value.length;
     else if (item.content.kind === 'number') {
-      const digits = Math.max(1, String(Math.round(Math.abs(item.content.value))).length);
-      charEstimate = item.style?.numberFormat ? digits + Math.floor(digits / 3) + 5 : digits + 2;
+      if (item.style?.numberFormat && isDateNumberFormat(item.style.numberFormat)) {
+        charEstimate = formatNumber(item.content.value, item.style.numberFormat, undefined, document.dateSystem).text.length;
+      } else {
+        const digits = Math.max(1, String(Math.round(Math.abs(item.content.value))).length);
+        charEstimate = item.style?.numberFormat ? digits + Math.floor(digits / 3) + 5 : digits + 2;
+      }
     } else if (item.cache?.kind === 'error') {
       charEstimate = item.cache.value.length;
     }
     const indentAllowance = (item.style?.indent ?? 0) * 20;
-    const controlAllowance = (item.role === 'header' || (item.role === 'filter' && item.colOffset === 1)) ? 24 : 0;
+    const controlAllowance = (item.role === 'header' || (item.role === 'filter' && item.formatKey?.endsWith(':val'))) ? 24 : 0;
     const needed = Math.min(300, Math.max(96, Math.ceil(charEstimate * 7.8 + indentAllowance + controlAllowance + 18)));
     const prev = desiredWidths.get(column) ?? 96;
     if (needed > prev) desiredWidths.set(column, needed);

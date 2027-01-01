@@ -418,9 +418,16 @@ function mapPlotType(plotEl: Element): ChartType {
   if (tag === 'ofPieChart') return valAttr(plotEl, 'ofPieType') === 'bar' ? 'barOfPie' : 'pieOfPie';
   if (tag === 'scatterChart') {
     const style = valAttr(plotEl, 'scatterStyle');
-    if (style === 'smoothMarker') return 'scatterSmoothLinesMarkers';
+    if (style === 'smoothMarker' || style === 'lineMarker') {
+      const sers = childElements(plotEl, 'ser');
+      const allLinesHidden = sers.length > 0 && sers.every(ser => {
+        const ln = firstChild(firstChild(ser, 'spPr'), 'ln');
+        return ln !== undefined && firstChild(ln, 'noFill') !== undefined;
+      });
+      if (allLinesHidden) return 'scatter';
+      return style === 'smoothMarker' ? 'scatterSmoothLinesMarkers' : 'scatterStraightLinesMarkers';
+    }
     if (style === 'smooth') return 'scatterSmoothLines';
-    if (style === 'lineMarker') return 'scatterStraightLinesMarkers';
     if (style === 'line') return 'scatterStraightLines';
     return 'scatter';
   }
@@ -537,6 +544,7 @@ function parseChartXml(
   const secondaryValAxEl = valAxEls.length > 1 ? valAxEls[1] : undefined;
 
   const series: ChartSeries[] = [];
+  const seriesPtCounts: { val?: number; cat?: number }[] = [];
   let plotDataLabels: ChartDataLabelsConfig | undefined;
 
   for (const plot of plots) {
@@ -553,7 +561,8 @@ function parseChartXml(
     for (const ser of childElements(plot, 'ser')) {
       const tx = firstChild(ser, 'tx');
       const nameRef = normalizeOoxmlFormula(textOf(firstChild(firstChild(tx, 'strRef'), 'f')));
-      const nameLit = textOf(firstChild(tx, 'v'))?.trim();
+      const nameCache = textOf(firstChild(firstChild(firstChild(firstChild(tx, 'strRef'), 'strCache'), 'pt'), 'v'))?.trim();
+      const nameLit = textOf(firstChild(tx, 'v'))?.trim() || nameCache;
 
       const catEl = firstChild(ser, 'cat');
       const categoriesRef = normalizeOoxmlFormula(
@@ -574,21 +583,44 @@ function parseChartXml(
 
       const bubbleSizeEl = firstChild(ser, 'bubbleSize');
       const bubbleSizesRef = normalizeOoxmlFormula(textOf(firstChild(firstChild(bubbleSizeEl, 'numRef'), 'f')));
+      const rawIdx = valAttr(ser, 'idx');
+      const parsedIdx = rawIdx !== undefined ? Number(rawIdx) : Number.NaN;
+      const colorIndex = Number.isInteger(parsedIdx) && parsedIdx >= 0 && parsedIdx <= 1024 && parsedIdx !== series.length
+        ? parsedIdx
+        : undefined;
       const fillRgb = readFillHex(firstChild(ser, 'spPr'));
       const serLabels = readDataLabels(firstChild(ser, 'dLbls'));
       const trendlines = readTrendlines(ser, makeId);
       const errorBars = readErrorBars(ser);
       const smooth = valAttr(firstChild(ser, 'smooth'), 'val') === '1';
 
+      const catRefContainer = firstChild(catEl, 'multiLvlStrRef') ?? firstChild(catEl, 'strRef') ?? firstChild(catEl, 'numRef');
+      const catCacheEl = firstChild(catRefContainer, 'multiLvlStrCache') ?? firstChild(catRefContainer, 'strCache') ?? firstChild(catRefContainer, 'numCache');
+      const rawCatCount = valAttr(catCacheEl, 'ptCount');
+      const catPtCount = rawCatCount !== undefined && Number.isInteger(Number(rawCatCount)) && Number(rawCatCount) > 0
+        ? Number(rawCatCount)
+        : undefined;
+      const valNumRef = firstChild(valContainer, 'numRef');
+      const rawValCount = valAttr(firstChild(valNumRef, 'numCache'), 'ptCount');
+      const valPtCount = rawValCount !== undefined && Number.isInteger(Number(rawValCount)) && Number(rawValCount) > 0
+        ? Number(rawValCount)
+        : undefined;
+      seriesPtCounts.push({
+        ...(valPtCount !== undefined ? { val: valPtCount } : {}),
+        ...(catPtCount !== undefined ? { cat: catPtCount } : {}),
+      });
+
       series.push({
         id: makeId(),
-        ...(nameRef ? { nameRef } : nameLit ? { name: nameLit } : {}),
+        ...(nameRef ? { nameRef } : {}),
+        ...(nameLit ? { name: nameLit } : {}),
         ...(categoriesRef && { categoriesRef }),
         valuesRef,
         ...(xValuesRef && { xValuesRef }),
         ...(bubbleSizesRef && { bubbleSizesRef }),
         ...(isCombo && { chartType: plotType }),
         ...(usesSecondaryValAx && { secondaryAxis: true }),
+        ...(colorIndex !== undefined && { colorIndex }),
         ...(fillRgb && { fillRgb }),
         ...(smooth && { smooth: true }),
         ...(serLabels && { dataLabels: serLabels }),
@@ -646,14 +678,53 @@ function parseChartXml(
     ? resolvePivotSourceId(document, placement.sheetId, pivotSourceName)
     : undefined;
 
+  const clampPivotRef = (ref: string | undefined, maxCount: number | undefined): string | undefined => {
+    if (!ref || !maxCount || maxCount <= 0) return ref;
+    const area = resolveFormulaExtent(document, placement.sheetId, ref);
+    if (!area) return ref;
+    const srcSheet = document.sheets.find(s => s.id === area.sheetId);
+    if (!srcSheet) return ref;
+    if (seriesBy === 'rows' && area.columns > maxCount) {
+      return formatAbsoluteAreaRef(srcSheet.name, area.row, area.column, area.rows, maxCount);
+    }
+    if (seriesBy === 'columns' && area.rows > maxCount) {
+      return formatAbsoluteAreaRef(srcSheet.name, area.row, area.column, maxCount, area.columns);
+    }
+    return ref;
+  };
+  const resolvedSeries: readonly ChartSeries[] = matchedPivotId
+    ? series.map((s, idx) => {
+      const counts = seriesPtCounts[idx];
+      const nextVal = clampPivotRef(s.valuesRef, counts?.val) ?? s.valuesRef;
+      const nextCat = clampPivotRef(s.categoriesRef, counts?.cat ?? counts?.val);
+      return {
+        ...s,
+        valuesRef: nextVal,
+        ...(nextCat !== undefined ? { categoriesRef: nextCat } : {}),
+      };
+    })
+    : series;
+
   const baseElements = defaultChartElements(chartType);
   const autoTitleDeleted = valAttr(chartEl, 'autoTitleDeleted') === '1';
-  const parsedTitle = readTitleConfig(firstChild(chartEl, 'title'), autoTitleDeleted);
-  const effectiveTitle = parsedTitle ?? (
-    (matchedPivotId || series.length > 1)
-      ? { show: false }
-      : undefined
-  );
+  const titleEl = firstChild(chartEl, 'title');
+  const parsedTitle = readTitleConfig(titleEl, autoTitleDeleted);
+  const singleSeries = series.length === 1 ? series[0]! : undefined;
+  const parsedTitleHasContent = Boolean(parsedTitle?.text || parsedTitle?.formulaRef);
+  const effectiveTitle: ChartTitleConfig | undefined =
+    parsedTitleHasContent
+      ? parsedTitle
+      : !autoTitleDeleted && titleEl && singleSeries && (singleSeries.nameRef || singleSeries.name)
+        ? {
+          show: true,
+          ...(singleSeries.name !== undefined ? { text: singleSeries.name } : {}),
+          ...(singleSeries.nameRef ? { formulaRef: singleSeries.nameRef } : {}),
+        }
+        : parsedTitle ?? (
+          (matchedPivotId || series.length > 1)
+            ? { show: false }
+            : undefined
+        );
 
   const legendEl = firstChild(chartEl, 'legend');
   const legendPosRaw = valAttr(legendEl, 'legendPos');
@@ -705,7 +776,10 @@ function parseChartXml(
       : { kind: 'range', formula: sourceFormula },
     ...(matchedPivotId && { showFieldButtons: true }),
     seriesBy,
-    series: matchedPivotId ? [] : series,
+    series: matchedPivotId && !resolvedSeries.some(s =>
+      s.fillRgb !== undefined || s.colorIndex !== undefined || s.nameRef !== undefined || s.name !== undefined)
+      ? []
+      : resolvedSeries,
     elements: {
       ...baseElements,
       ...(effectiveTitle && { title: effectiveTitle }),
@@ -1277,7 +1351,7 @@ export function buildChartXml(document: WorkbookDocument, chart: ChartDocument):
         ? `<c:smooth val="${item.smooth ? '1' : '0'}"/>`
         : '';
 
-      return `<c:ser><c:idx val="${idx}"/><c:order val="${idx}"/>` +
+      return `<c:ser><c:idx val="${item.colorIndex ?? idx}"/><c:order val="${idx}"/>` +
         `${txXml}${spPrXml}${markerXml}${dLblsXml}${trendlinesXml}${errBarsXml}` +
         `${catOrXXml}${valXml}${bubbleXml}${smoothXml}</c:ser>`;
     }).join('');
@@ -1378,7 +1452,7 @@ export function buildChartXml(document: WorkbookDocument, chart: ChartDocument):
 
   return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     `<c:chartSpace xmlns:c="${chartNamespace}" xmlns:a="${drawingMainNamespace}" xmlns:r="${relationshipNamespace}">` +
-    '<c:date1904 val="0"/><c:roundedCorners val="0"/>' +
+    `<c:date1904 val="${document.dateSystem === '1904' ? '1' : '0'}"/><c:roundedCorners val="0"/>` +
     '<c:chart>' +
     titleXml +
     autoTitleDeletedXml +

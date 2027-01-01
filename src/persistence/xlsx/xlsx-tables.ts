@@ -288,10 +288,14 @@ export function hasUnexportableDefinedNames(document: WorkbookDocument): boolean
   return false;
 }
 
-export function writeWorkbookDefinedNamesXml(document: WorkbookDocument): string {
+export function writeWorkbookDefinedNamesXml(
+  document: WorkbookDocument,
+  extraCacheNames?: readonly string[],
+): string {
   const sheetIndexById = new Map(document.sheets.map((sheet, index) => [sheet.id, index]));
   const sheetById = new Map(document.sheets.map(sheet => [sheet.id, sheet]));
   const entries: string[] = [...writeWorkbookPrintDefinedNameEntries(document)];
+  const seenGlobalNames = new Set<string>();
 
   for (const entry of document.names) {
     if (entry.isTable) continue;
@@ -320,9 +324,16 @@ export function writeWorkbookDefinedNamesXml(document: WorkbookDocument): string
 
     const localAttr = localSheetId !== undefined ? ` localSheetId="${localSheetId}"` : '';
     const commentAttr = entry.comment !== undefined ? ` comment="${escapeAttribute(entry.comment)}"` : '';
+    if (localSheetId === undefined) seenGlobalNames.add(entry.name.toUpperCase());
     entries.push(
       `<definedName name="${escapeAttribute(entry.name)}"${localAttr}${commentAttr}>${escapeText(body)}</definedName>`,
     );
+  }
+
+  for (const cacheName of extraCacheNames ?? []) {
+    if (!cacheName || seenGlobalNames.has(cacheName.toUpperCase())) continue;
+    seenGlobalNames.add(cacheName.toUpperCase());
+    entries.push(`<definedName name="${escapeAttribute(cacheName)}">#N/A</definedName>`);
   }
 
   return entries.length > 0 ? `<definedNames>${entries.join('')}</definedNames>` : '';

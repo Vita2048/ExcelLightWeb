@@ -5,6 +5,7 @@ import {
   computeSheetPagination,
   expandHeaderFooterText,
   pageSetupLimits,
+  paperSizes,
   resolvePageSetup,
   type AxisSpan,
   type HeaderFooterSection,
@@ -22,6 +23,7 @@ import {
   findCell,
   findColumnStyle,
   findRowStyle,
+  isChartSheet,
   type CellDocument,
   type CellExtent,
   type CellStyle,
@@ -196,6 +198,37 @@ export function buildPrintJobPages(
     const mergedSetup = options?.setupOverride
       ? { ...entry.sheet.pageSetup, ...options.setupOverride }
       : entry.sheet.pageSetup;
+    if (isChartSheet(entry.sheet)) {
+      const ppi = options?.pixelsPerInch ?? pageSetupLimits.pixelsPerInch;
+      const resolvedSetup = resolvePageSetup({ orientation: 'landscape', ...mergedSetup });
+      const paper = paperSizes.find(p => p.code === resolvedSetup.paperSize) ?? paperSizes[0]!;
+      const wIn = resolvedSetup.orientation === 'landscape' ? paper.heightInches : paper.widthInches;
+      const hIn = resolvedSetup.orientation === 'landscape' ? paper.widthInches : paper.heightInches;
+      const paperWidthPx = Math.max(1, Math.round(wIn * ppi));
+      const paperHeightPx = Math.max(1, Math.round(hIn * ppi));
+      const contentWidthPx = Math.max(1, paperWidthPx - (resolvedSetup.margins.left + resolvedSetup.margins.right) * ppi);
+      const contentHeightPx = Math.max(1, paperHeightPx - (resolvedSetup.margins.top + resolvedSetup.margins.bottom) * ppi);
+      const pagination: SheetPagination = {
+        printableArea: { row: 1, column: 1, rows: 1, columns: 1 },
+        isEmpty: false,
+        paperWidthPx,
+        paperHeightPx,
+        contentWidthPx,
+        contentHeightPx,
+        scale: 1,
+        pages: [{
+          pageNumber: 1,
+          rowPageIndex: 0,
+          colPageIndex: 0,
+          extent: { row: 1, column: 1, rows: 1, columns: 1 },
+        }],
+        rowPageCount: 1,
+        colPageCount: 1,
+        autoRowBreaks: [],
+        autoColBreaks: [],
+      };
+      return { ...entry, pagination, resolvedSetup };
+    }
     const pagination = computeSheetPagination(entry.sheet, {
       ...(mergedSetup ? { setupOverride: mergedSetup } : {}),
       ...(entry.rangeOverride ? { rangeOverride: entry.rangeOverride } : {}),
@@ -1265,6 +1298,45 @@ export function renderPrintPageToCanvas(
     ctx.stroke();
     ctx.restore();
   };
+
+  if (isChartSheet(sheet)) {
+    const chart = (renderContext.workbook.charts ?? []).find(c => c.placement.sheetId === sheet.id);
+    if (chart) {
+      const img = renderContext.chartImages?.get(chart.id);
+      if (img && img.complete && img.naturalWidth > 0) {
+        const aspect = img.naturalWidth / Math.max(1, img.naturalHeight);
+        let drawW = contentBoxW;
+        let drawH = drawW / aspect;
+        if (drawH > contentBoxH) {
+          drawH = contentBoxH;
+          drawW = drawH * aspect;
+        }
+        const drawX = marginLeft + (contentBoxW - drawW) / 2;
+        const drawY = marginTop + (contentBoxH - drawH) / 2;
+        if (blackAndWhite) {
+          ctx.save();
+          ctx.filter = 'grayscale(100%)';
+          ctx.drawImage(img, drawX, drawY, drawW, drawH);
+          ctx.restore();
+        } else {
+          ctx.drawImage(img, drawX, drawY, drawW, drawH);
+        }
+      } else {
+        ctx.save();
+        ctx.strokeStyle = '#999999';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(marginLeft, marginTop, contentBoxW, contentBoxH);
+        ctx.fillStyle = '#000000';
+        ctx.font = `14px ${fontFamily}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(chart.elements.title?.text || chart.name, marginLeft + contentBoxW / 2, marginTop + contentBoxH / 2);
+        ctx.restore();
+      }
+    }
+    drawMarginGuides();
+    return;
+  }
 
   if (page.commentsPage) {
     ctx.save();

@@ -770,7 +770,7 @@ export function readOoxmlRichText(
     themeColors,
     ...(indexedPalette ? { indexedPalette } : {}),
   };
-  if (childElements(element, 'rPh').length > 0 || firstChild(element, 'phoneticPr')) {
+  if (childElements(element, 'rPh').length > 0) {
     report.add(exchangeCodes.richText, 'Phonetic rich-text (rPh) was omitted.');
   }
   const runElements = childElements(element, 'r');

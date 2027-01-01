@@ -12,6 +12,7 @@ export interface ReviewCommentsRibbonProps {
   readonly onToggleCommentVisible: () => void;
   readonly onToggleShowAllComments: () => void;
   readonly editDisabled?: boolean;
+  readonly disabled?: boolean;
 }
 
 export function ReviewCommentsRibbon({
@@ -26,9 +27,10 @@ export function ReviewCommentsRibbon({
   onToggleCommentVisible,
   onToggleShowAllComments,
   editDisabled = false,
+  disabled = false,
 }: ReviewCommentsRibbonProps) {
   return (
-    <fieldset className="comments-ribbon">
+    <fieldset className="comments-ribbon" disabled={disabled}>
       <legend>Comments</legend>
       <button
         type="button"

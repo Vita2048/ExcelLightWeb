@@ -3,6 +3,7 @@ import { RibbonGlyph } from '../shell/RibbonFlyout';
 export interface ReviewProtectRibbonProps {
   readonly sheetProtected: boolean;
   readonly workbookProtected: boolean;
+  readonly allowEditRangesDisabled?: boolean;
   readonly onProtectSheet: () => void;
   readonly onProtectWorkbook: () => void;
   readonly onAllowEditRanges: () => void;
@@ -11,6 +12,7 @@ export interface ReviewProtectRibbonProps {
 export function ReviewProtectRibbon({
   sheetProtected,
   workbookProtected,
+  allowEditRangesDisabled = false,
   onProtectSheet,
   onProtectWorkbook,
   onAllowEditRanges,
@@ -41,7 +43,7 @@ export function ReviewProtectRibbon({
       <button
         type="button"
         className="ribbon-command ribbon-large"
-        disabled={sheetProtected}
+        disabled={sheetProtected || allowEditRangesDisabled}
         title="Allow Edit Ranges"
         onClick={onAllowEditRanges}
       >

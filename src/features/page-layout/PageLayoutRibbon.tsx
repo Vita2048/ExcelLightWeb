@@ -41,6 +41,7 @@ export interface PageLayoutRibbonProps {
   readonly onOpenPageSetup: (tab: PageSetupDialogTab) => void;
   readonly onFocusGrid?: (() => void) | undefined;
   readonly themes?: ThemesRibbonGroupProps | undefined;
+  readonly isChartSheet?: boolean;
 }
 
 const fitPageOptions = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
@@ -176,6 +177,7 @@ export function PageLayoutRibbon({
   onOpenPageSetup,
   onFocusGrid,
   themes,
+  isChartSheet = false,
 }: PageLayoutRibbonProps) {
   const resolved = resolvePageSetup(pageSetup);
   const unit = resolveMeasurementUnit(rulerUnits, locale);
@@ -299,6 +301,7 @@ export function PageLayoutRibbon({
           captionLines={['Print', 'Area']}
           icon="Print Area"
           large
+          disabled={isChartSheet}
           items={[
             {
               label: 'Set Print Area',
@@ -324,6 +327,7 @@ export function PageLayoutRibbon({
           caption={<span>Breaks</span>}
           icon="Breaks"
           large
+          disabled={isChartSheet}
           items={[
             {
               label: 'Insert Page Break',
@@ -357,6 +361,7 @@ export function PageLayoutRibbon({
         <button
           type="button"
           className="ribbon-command ribbon-large"
+          disabled={isChartSheet}
           onClick={() => onOpenPageSetup('Sheet')}
         >
           <RibbonGlyph name="Print Titles" size={30} />
@@ -373,7 +378,7 @@ export function PageLayoutRibbon({
         </button>
       </fieldset>
 
-      <fieldset className="scale-to-fit-ribbon">
+      <fieldset className="scale-to-fit-ribbon" disabled={isChartSheet}>
         <legend>Scale to Fit</legend>
         <div className="scale-to-fit-rows">
           <div className="scale-to-fit-row">
@@ -457,7 +462,7 @@ export function PageLayoutRibbon({
         </button>
       </fieldset>
 
-      <fieldset className="sheet-options-ribbon">
+      <fieldset className="sheet-options-ribbon" disabled={isChartSheet}>
         <legend>Sheet Options</legend>
         <div className="sheet-options-grid">
           <div className="sheet-options-col">

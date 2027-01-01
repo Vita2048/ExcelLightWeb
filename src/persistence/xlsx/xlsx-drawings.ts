@@ -2622,7 +2622,11 @@ function buildTxBodyXml(shape: ShapeObject): string {
   return `<xdr:txBody>${bodyPr}<a:lstStyle/>${pXml}</xdr:txBody>`;
 }
 
-export function buildWorkbookDrawingsExport(document: WorkbookDocument): WorkbookDrawingsExport {
+export function buildWorkbookDrawingsExport(
+  document: WorkbookDocument,
+  slicerNameOverrides?: ReadonlyMap<string, string>,
+  timelineNameOverrides?: ReadonlyMap<string, string>,
+): WorkbookDrawingsExport {
   const drawings = document.drawings ?? [];
   const slicers = document.slicers ?? [];
   const timelines = document.timelines ?? [];
@@ -3020,8 +3024,8 @@ export function buildWorkbookDrawingsExport(document: WorkbookDocument): Workboo
           }
         : undefined;
       const xml = entry.kind === 'slicer'
-        ? buildSlicerGraphicFrameInnerXml(entry.obj, frameId, boundsEmu)
-        : buildTimelineGraphicFrameInnerXml(entry.obj, frameId, boundsEmu);
+        ? buildSlicerGraphicFrameInnerXml(entry.obj, frameId, boundsEmu, slicerNameOverrides?.get(entry.obj.id))
+        : buildTimelineGraphicFrameInnerXml(entry.obj, frameId, boundsEmu, timelineNameOverrides?.get(entry.obj.id));
       return { xml, bounds: entry.rect };
     };
 
@@ -3096,10 +3100,11 @@ export function buildWorkbookDrawingsExport(document: WorkbookDocument): Workboo
       rels.push(
         `<Relationship Id="${rId}" Type="${chartRelType}" Target="../charts/chart${chartNum}.xml"/>`,
       );
+      const isOnChartSheet = sheet.kind === 'chartsheet';
       const rect = placementToPixelRect(chart.placement, axis);
       const frameXml =
         `<xdr:graphicFrame macro="">` +
-        `<xdr:nvGraphicFramePr><xdr:cNvPr id="${shapeId}" name="${escapeAttribute(chart.name)}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>` +
+        `<xdr:nvGraphicFramePr><xdr:cNvPr id="${shapeId}" name="${escapeAttribute(chart.name)}"/><xdr:cNvGraphicFramePr${isOnChartSheet ? '><a:graphicFrameLocks noGrp="1"/></xdr:cNvGraphicFramePr>' : '/>'}</xdr:nvGraphicFramePr>` +
         `<xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm>` +
         `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">` +
         `<c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="${relationshipNamespace}" r:id="${rId}"/>` +
@@ -3107,7 +3112,9 @@ export function buildWorkbookDrawingsExport(document: WorkbookDocument): Workboo
       anchorEntries.push({
         zIndex: chart.placement.zIndex ?? 0,
         order: nextOrder++,
-        xml: wrapAnchor(frameXml, rect, chart.placement.mode ?? 'moveAndSize', chart.placement),
+        xml: isOnChartSheet
+          ? `<xdr:absoluteAnchor><xdr:pos x="0" y="0"/><xdr:ext cx="8568151" cy="5828082"/>${frameXml}<xdr:clientData/></xdr:absoluteAnchor>`
+          : wrapAnchor(frameXml, rect, chart.placement.mode ?? 'moveAndSize', chart.placement),
       });
     }
 

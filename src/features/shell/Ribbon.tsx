@@ -113,6 +113,7 @@ interface RibbonProps {
   readonly onNumberFormat: (change: NumberFormatChange) => void;
   readonly onStructure: (action: StructureAction) => void;
   readonly disabledStructureActions?: ReadonlySet<StructureAction>;
+  readonly isChartSheet?: boolean;
   readonly selectionLocked?: boolean;
   readonly onToggleLockCell?: () => void;
   readonly activeTabColor?: string;
@@ -454,7 +455,7 @@ function AutoSum({ onEdit }: { onEdit: RibbonProps['onEdit'] }) {
   </div>;
 }
 
-export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBackstage, onFocusGrid, onAlign, onMerge, merged, view, onView, onZoomToSelection, onZoomDialog, frozen, onFreeze, onEdit, hasRichClipboard = false, isExternalClipboard = false, canPaste = true, onPasteSpecial, onStructure, calculationMode,
+export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBackstage, onFocusGrid, isChartSheet = false, onAlign, onMerge, merged, view, onView, onZoomToSelection, onZoomDialog, frozen, onFreeze, onEdit, hasRichClipboard = false, isExternalClipboard = false, canPaste = true, onPasteSpecial, onStructure, calculationMode,
   onCalculationMode, onCalculate, pythonOpen, onPython, recentFunctions, onInsertFunction, onOpenInsertFunctionDialog, cell, getCell, style = cell?.style, fontMixed, defaultFontFamily, defaultFontSize, onNumberFormat, onAppearance, onStepFontSize, onAppearanceError, onFormatDialog, painter, onPainter, borders, conditionalFormatting,
   selectionLocked, onToggleLockCell, activeTabColor, onTabColor, onOpenTabColorPicker, hasHiddenSheets,
   activeTable, onTableRename, onTableResize, onTableChangeDesign, customTableStyles, customPivotStyles, customCellStyles, defaultTableStyle, defaultPivotStyle, onApplyAndClearStyle, onOpenNewTableStyle, onOpenNewPivotStyle, onOpenNewCellStyle, onModifyCustomStyle, onModifyCustomPivotStyle, onDuplicateTableStyle, onDuplicatePivotStyle, onDeleteCustomStyle, onDeleteCustomPivotStyle, onSetDefaultTableStyle, onSetDefaultPivotStyle, onFormatAsTable, onApplyCellStyle, onModifyCellStyle, onDuplicateCellStyle, onDeleteCustomCellStyle, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onInsertPictureFile, onSelectShapeTool, activeShapeToolId, onRecommendedCharts, onAllCharts, onInsertSparkline, onInsertHyperlink, sparklineRibbon, headerFooterRibbon, chartRibbon, pictureRibbon, shapeRibbon, drawRibbon, pageLayout, onExitDrawTab, selectionPaneOpen, onToggleSelectionPane, selectObjectsMode, onToggleSelectObjects, pivotRibbon, slicerRibbon, timelineRibbon,
@@ -489,22 +490,22 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
   const onAlignmentDialog = useCallback(() => onFormatDialog('Alignment'), [onFormatDialog]);
   const borderRibbonNode = useMemo(() => <BorderRibbon {...borders} />, [borders]);
   const isSheetProtected = Boolean(sheetProtection?.enabled);
-  const canFormatCells = !isSheetProtected || Boolean(sheetProtection?.formatCells);
-  const canFormatColumns = !isSheetProtected || Boolean(sheetProtection?.formatColumns);
-  const canFormatRows = !isSheetProtected || Boolean(sheetProtection?.formatRows);
-  const canInsertColumns = !isSheetProtected || Boolean(sheetProtection?.insertColumns);
-  const canInsertRows = !isSheetProtected || Boolean(sheetProtection?.insertRows);
-  const canDeleteColumns = !isSheetProtected || Boolean(sheetProtection?.deleteColumns);
-  const canDeleteRows = !isSheetProtected || Boolean(sheetProtection?.deleteRows);
-  const canInsertHyperlinks = !isSheetProtected || Boolean(sheetProtection?.insertHyperlinks);
-  const canSort = !isSheetProtected || Boolean(sheetProtection?.sort);
-  const canAutoFilter = !isSheetProtected || Boolean(sheetProtection?.autoFilter);
-  const canPivot = !isSheetProtected || Boolean(sheetProtection?.pivotTables);
-  const canObjects = !isSheetProtected || Boolean(sheetProtection?.objects);
+  const canFormatCells = !isChartSheet && (!isSheetProtected || Boolean(sheetProtection?.formatCells));
+  const canFormatColumns = !isChartSheet && (!isSheetProtected || Boolean(sheetProtection?.formatColumns));
+  const canFormatRows = !isChartSheet && (!isSheetProtected || Boolean(sheetProtection?.formatRows));
+  const canInsertColumns = !isChartSheet && (!isSheetProtected || Boolean(sheetProtection?.insertColumns));
+  const canInsertRows = !isChartSheet && (!isSheetProtected || Boolean(sheetProtection?.insertRows));
+  const canDeleteColumns = !isChartSheet && (!isSheetProtected || Boolean(sheetProtection?.deleteColumns));
+  const canDeleteRows = !isChartSheet && (!isSheetProtected || Boolean(sheetProtection?.deleteRows));
+  const canInsertHyperlinks = !isChartSheet && (!isSheetProtected || Boolean(sheetProtection?.insertHyperlinks));
+  const canSort = !isChartSheet && (!isSheetProtected || Boolean(sheetProtection?.sort));
+  const canAutoFilter = !isChartSheet && (!isSheetProtected || Boolean(sheetProtection?.autoFilter));
+  const canPivot = !isChartSheet && (!isSheetProtected || Boolean(sheetProtection?.pivotTables));
+  const canObjects = !isChartSheet && (!isSheetProtected || Boolean(sheetProtection?.objects));
   const workbookProtected = Boolean(protection?.workbookProtected);
   const disabledStructureActions = useMemo(() => {
     const set = new Set<StructureAction>();
-    if (isSheetProtected) {
+    if (isSheetProtected || isChartSheet) {
       set.add('insert-cells');
       set.add('delete-cells');
     }
@@ -534,7 +535,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
       set.add('unhide-sheet');
     }
     return set;
-  }, [isSheetProtected, canInsertRows, canInsertColumns, canDeleteRows, canDeleteColumns, canFormatRows, canFormatColumns, canFormatCells, workbookProtected]);
+  }, [isChartSheet, isSheetProtected, canInsertRows, canInsertColumns, canDeleteRows, canDeleteColumns, canFormatRows, canFormatColumns, canFormatCells, workbookProtected]);
   const sortedDefinedNames = useMemo(() => {
     const byKey = new Map<string, WorkbookName>();
     for (const entry of definedNames ?? []) {
@@ -948,6 +949,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
               onReorderChart={chartRibbon.onReorderChart}
               onOpenFormatPane={chartRibbon.onOpenFormatPane}
               onResetToStyle={chartRibbon.onResetToStyle}
+              isChartSheet={isChartSheet}
             />
           ) : name === 'Picture Format' && pictureRibbon ? (
             <PictureFormatRibbon {...pictureRibbon} />
@@ -974,7 +976,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
                   disabled={!canPivot}
                   items={[{ label: 'From Table/Range', icon: 'Table', select: onPivotTableClick ?? (() => {}) }]}
                 />
-                <button type="button" className="ribbon-command ribbon-large" disabled={isSheetProtected} onClick={onTableClick}>
+                <button type="button" className="ribbon-command ribbon-large" disabled={isSheetProtected || isChartSheet} onClick={onTableClick}>
                   <RibbonGlyph name="Table" size={32} />Table
                 </button>
               </fieldset>
@@ -1028,7 +1030,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
               </fieldset>
             </>
           ) : name === 'View' ? <>
-            <fieldset className="workbook-views-ribbon">
+            <fieldset className="workbook-views-ribbon" disabled={isChartSheet}>
               <legend>Workbook Views</legend>
               <button
                 type="button"
@@ -1062,11 +1064,11 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
               <legend>Show</legend><div className="ribbon-stack view-checks">
               <label><input type="checkbox" checked={view.formulaBar}
                 onChange={event => onView({ formulaBar: event.currentTarget.checked })} /> Formula Bar</label>
-              <label><input type="checkbox" checked={view.gridlines}
+              <label><input type="checkbox" checked={view.gridlines} disabled={isChartSheet}
                 onChange={event => onView({ gridlines: event.currentTarget.checked })} /> Gridlines</label>
-              <label><input type="checkbox" checked={view.headings}
+              <label><input type="checkbox" checked={view.headings} disabled={isChartSheet}
                 onChange={event => onView({ headings: event.currentTarget.checked })} /> Headings</label>
-              <label><input type="checkbox" checked={view.showFormulas}
+              <label><input type="checkbox" checked={view.showFormulas} disabled={isChartSheet}
                 onChange={event => onView({ showFormulas: event.currentTarget.checked })} /> Show Formulas</label>
               </div>
             </fieldset>
@@ -1074,9 +1076,9 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
               <legend>Zoom</legend>
               <button type="button" className="ribbon-command ribbon-large" onClick={onZoomDialog}><RibbonGlyph name="Zoom" size={30} />Zoom...</button>
               <button type="button" className="ribbon-command ribbon-large" onClick={() => onView({ zoom: 100 })}><RibbonGlyph name="100%" size={30} />100%</button>
-              <button type="button" className="ribbon-command ribbon-large" onClick={onZoomToSelection}><RibbonGlyph name="Zoom to Selection" size={30} />Zoom to Selection</button>
+              <button type="button" className="ribbon-command ribbon-large" disabled={isChartSheet} onClick={onZoomToSelection}><RibbonGlyph name="Zoom to Selection" size={30} />Zoom to Selection</button>
             </fieldset>
-            <fieldset>
+            <fieldset disabled={isChartSheet}>
               <legend>Window</legend>
               <RibbonFlyout label="Freeze Panes" captionLines={['Freeze', 'Panes']} icon="Freeze Panes" large items={[
                 frozen ? { label: 'Unfreeze Panes', icon: 'Freeze Panes', select: () => onFreeze('none') } :
@@ -1089,14 +1091,14 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
             <fieldset className="clipboard-ribbon">
               <legend>Clipboard</legend>
               <div className="ribbon-stack">
-                <button type="button" className="ribbon-command ribbon-large" disabled={!canPaste} onClick={() => onEdit({ kind: 'paste', mode: 'all' })}>
+                <button type="button" className="ribbon-command ribbon-large" disabled={!canPaste || isChartSheet} onClick={() => onEdit({ kind: 'paste', mode: 'all' })}>
                   <RibbonGlyph name="paste" size={28} />Paste
                 </button>
-                <PasteGalleryMenu hasRichClipboard={hasRichClipboard} isExternalClipboard={isExternalClipboard} canPaste={canPaste} onEdit={onEdit} onPasteSpecial={onPasteSpecial} />
+                <PasteGalleryMenu hasRichClipboard={hasRichClipboard} isExternalClipboard={isExternalClipboard} canPaste={canPaste && !isChartSheet} onEdit={onEdit} onPasteSpecial={onPasteSpecial} />
               </div>
               <div className="ribbon-stack">
-                <button type="button" className="ribbon-command" onClick={() => onEdit({ kind: 'cut' })}><RibbonGlyph name="cut" />Cut</button>
-                <button type="button" className="ribbon-command" onClick={() => onEdit({ kind: 'copy' })}><RibbonGlyph name="copy" />Copy</button>
+                <button type="button" className="ribbon-command" disabled={isChartSheet} onClick={() => onEdit({ kind: 'cut' })}><RibbonGlyph name="cut" />Cut</button>
+                <button type="button" className="ribbon-command" disabled={isChartSheet && !chartRibbon} onClick={() => onEdit({ kind: 'copy' })}><RibbonGlyph name="copy" />Copy</button>
                 <div className="ribbon-split">
                   <button type="button" className="ribbon-command" title="Double-click to keep painting" aria-pressed={painter !== undefined}
                     disabled={!canFormatCells}
@@ -1149,7 +1151,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
               onOpenTabColorPicker={onOpenTabColorPicker}
               hasHiddenSheets={hasHiddenSheets ?? false}
             />
-            <fieldset>
+            <fieldset disabled={isChartSheet}>
               <legend>Editing</legend><div className="ribbon-stack">
               <AutoSum onEdit={onEdit} />
               <RibbonFlyout label="Fill" caption="Fill" icon="Fill" items={[
@@ -1185,9 +1187,9 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
               ]} />
             </fieldset>
           </> : name === 'Page Layout' && pageLayout ? <>
-            <PageLayoutRibbon {...pageLayout} />
+            <PageLayoutRibbon {...pageLayout} isChartSheet={isChartSheet} />
           </> : name === 'Formulas' ? <>
-            <fieldset>
+            <fieldset disabled={isChartSheet}>
               <legend>Function Library</legend>
               <button type="button" className="ribbon-command ribbon-large" onClick={() => onOpenInsertFunctionDialog('Most Recently Used')}>
                 <RibbonGlyph name="Insert Function" size={30} />
@@ -1244,6 +1246,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
                 <RibbonFlyout
                   label="Define Name"
                   icon="Define Name"
+                  disabled={isChartSheet}
                   items={[
                     { label: 'Define Name...', icon: 'Define Name', select: onDefineNameClick ?? (() => {}) },
                     { label: 'Apply Names...', disabled: sortedDefinedNames.length === 0, select: onApplyNamesClick ?? (() => {}) },
@@ -1252,7 +1255,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
                 <RibbonFlyout
                   label="Use in Formula"
                   icon="Use in Formula"
-                  disabled={sortedDefinedNames.length === 0}
+                  disabled={isChartSheet || sortedDefinedNames.length === 0}
                   preserveFocus
                   items={[
                     ...sortedDefinedNames.map(entry => ({
@@ -1265,6 +1268,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
                 <button
                   type="button"
                   className="ribbon-command"
+                  disabled={isChartSheet}
                   title="Create from Selection (Ctrl+Shift+F3)"
                   onClick={onCreateFromSelectionClick}
                 >
@@ -1272,7 +1276,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
                 </button>
               </div>
             </fieldset>
-            <fieldset>
+            <fieldset disabled={isChartSheet}>
               <legend>Formula Auditing</legend>
               <div className="ribbon-stack formula-auditing-stack">
                 <button type="button" className="ribbon-command" onClick={auditing?.onTracePrecedents}>
@@ -1357,10 +1361,10 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
               }))} />
               <div className="ribbon-stack">
                 <button type="button" className="ribbon-command" onClick={() => onCalculate('workbook')}><RibbonGlyph name="Calculate Now" />Calculate Now</button>
-                <button type="button" className="ribbon-command" onClick={() => onCalculate('sheet')}><RibbonGlyph name="Calculate Sheet" />Calculate Sheet</button>
+                <button type="button" className="ribbon-command" disabled={isChartSheet} onClick={() => onCalculate('sheet')}><RibbonGlyph name="Calculate Sheet" />Calculate Sheet</button>
               </div>
             </fieldset>
-            <fieldset>
+            <fieldset disabled={isChartSheet}>
               <legend>Python</legend>
               <button type="button" className="ribbon-command ribbon-large" aria-label="Show or hide Python workspace"
                 aria-pressed={pythonOpen} onClick={onPython}><RibbonGlyph name="Python" size={32} />Python</button>
@@ -1368,8 +1372,8 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
           </> : name === 'Data' ? <>
             <DataSortFilterRibbon filter={filter} onSort={onSort} onToggleFilter={onToggleFilter}
               onClearFilter={onClearFilter} onReapplyFilter={onReapplyFilter}
-              sortDisabled={!canSort} filterToggleDisabled={isSheetProtected} filterUseDisabled={!canAutoFilter} />
-            <fieldset disabled={isSheetProtected}>
+              sortDisabled={!canSort} filterToggleDisabled={isSheetProtected || isChartSheet} filterUseDisabled={!canAutoFilter} />
+            <fieldset disabled={isSheetProtected || isChartSheet}>
               <legend>Data Tools</legend>
               <button type="button" className="ribbon-command ribbon-large" onClick={onTextToColumns}>
                 <RibbonGlyph name="Text to Columns" size={32} />Text to<br />Columns
@@ -1394,11 +1398,11 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
                 ]}
               />
             </fieldset>
-            {outline && <OutlineRibbon {...outline} onFocusGrid={onFocusGrid} disabled={isSheetProtected} />}
+            {outline && <OutlineRibbon {...outline} onFocusGrid={onFocusGrid} disabled={isSheetProtected || isChartSheet} />}
           </> : name === 'Review' ? <>
-            {comments && <ReviewCommentsRibbon {...comments} />}
-            {protection && <ReviewProtectRibbon {...protection} />}
-            {reviewInk && <ReviewInkRibbon {...reviewInk} />}
+            {comments && <ReviewCommentsRibbon {...comments} disabled={isChartSheet} />}
+            {protection && <ReviewProtectRibbon {...protection} allowEditRangesDisabled={isChartSheet} />}
+            {reviewInk && <ReviewInkRibbon {...reviewInk} disabled={isChartSheet} />}
           </> : null}
           </div>
         );

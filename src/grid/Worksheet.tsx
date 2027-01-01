@@ -1867,7 +1867,7 @@ export function Worksheet(props: WorksheetProps) {
       if (cell.content.kind === 'formula' && cell.cache?.kind === 'error') {
         if (props.ignoredErrors?.get(key) === cell.content.source) continue;
         set.add(cellKey(cell));
-      } else if (cell.content.kind === 'text' && parseNumberStoredAsText(cell.content.value, props.numberSeparators) !== undefined) {
+      } else if (cell.content.kind === 'text' && cell.spillKind !== 'pivot' && parseNumberStoredAsText(cell.content.value, props.numberSeparators) !== undefined) {
         if (props.ignoredErrors?.get(key) === 'text:' + cell.content.value) continue;
         set.add(cellKey(cell));
       }
@@ -1936,11 +1936,25 @@ export function Worksheet(props: WorksheetProps) {
     return contentX >= mid ? track.index + 1 : track.index;
   }
 
+  const filterButtonCells = useMemo(() => {
+    const overlays = props.pivotOverlays;
+    if (!overlays?.length) return undefined;
+    const set = new Set<number>();
+    for (const overlay of overlays) {
+      for (const flt of overlay.filters) {
+        if (flt.kind === 'reportFilter') {
+          set.add(cellKey({ row: flt.row, column: flt.column }));
+        }
+      }
+    }
+    return set.size ? set : undefined;
+  }, [props.pivotOverlays]);
+
   const paintSceneArgs = useMemo<PaintSceneArgs>(() => ({
     sheet, rowAxis: rows, columnAxis: columns, scale, headings, gridlines, gridlineColor,
     showFormulas, numberSeparatorsKey: props.numberSeparatorsKey, staleCells, calculatingCells, separator, referenceArea: props.referenceArea, copyArea: props.copyArea, marqueeAreas: props.marqueeAreas,
     formulaHighlights: props.formulaHighlights, tables: props.tables, conditionalFormats, sparklines, invalidValidationCells,
-    errorIndicatorCells, errorIndicatorColor: props.errorIndicatorColor,
+    errorIndicatorCells, filterButtonCells, errorIndicatorColor: props.errorIndicatorColor,
     auditArrows: props.auditArrows,
     pageBreakPreview: pageBreakPreviewState,
     borderPreview: props.borderTool && borderPreview && ('area' in borderPreview ? {
@@ -1951,7 +1965,7 @@ export function Worksheet(props: WorksheetProps) {
     resizePreview, fillPreview: fillDragState?.target, rowHeaderWidth: rowHeader, themeVersion: palette, workbookTheme: props.workbookTheme, customTableStyles: props.customTableStyles, defaultFont: props.defaultFont,
   }), [sheet, rows, columns, scale, headings, gridlines, gridlineColor, showFormulas, props.numberSeparatorsKey, staleCells, calculatingCells,
     separator, props.referenceArea, props.copyArea, props.marqueeAreas, props.formulaHighlights, props.tables, props.workbookTheme, props.customTableStyles, props.defaultFont, conditionalFormats, sparklines, invalidValidationCells,
-    errorIndicatorCells, props.errorIndicatorColor, props.auditArrows, pageBreakPreviewState, props.borderTool, props.borderPen, borderPreview, resizePreview, fillDragState?.target, rowHeader, palette]);
+    errorIndicatorCells, filterButtonCells, props.errorIndicatorColor, props.auditArrows, pageBreakPreviewState, props.borderTool, props.borderPen, borderPreview, resizePreview, fillDragState?.target, rowHeader, palette]);
   paintSceneRef.current = paintSceneArgs;
   hasScrollTrackedOverlaysRef.current = Boolean(
     props.editor ||
@@ -4560,7 +4574,7 @@ export function Worksheet(props: WorksheetProps) {
             />
           );
         }
-        if (activeCellDoc.content.kind === 'text') {
+        if (activeCellDoc.content.kind === 'text' && activeCellDoc.spillKind !== 'pivot') {
           const parsed = parseNumberStoredAsText(activeCellDoc.content.value, props.numberSeparators);
           if (parsed === undefined) return null;
           const sig = 'text:' + activeCellDoc.content.value;
