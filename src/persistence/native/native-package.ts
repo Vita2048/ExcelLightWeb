@@ -364,7 +364,7 @@ function readDocument(
   }
 
   const workbookRoot = requireObject(workbook, 'workbook.json');
-  rejectUnknown(workbookRoot, 'workbookId', 'sheets', 'names', 'pivots', 'slicers', 'timelines', 'charts', 'media', 'drawings', 'protection', 'theme', 'customTableStyles', 'customPivotStyles', 'customCellStyles', 'customSlicerStyles', 'customTimelineStyles', 'defaultTableStyle', 'defaultPivotStyle', 'defaultSlicerStyle', 'defaultTimelineStyle', 'defaultShapeStyle', 'defaultFontFamily', 'defaultFontSize');
+  rejectUnknown(workbookRoot, 'workbookId', 'sheets', 'names', 'pivots', 'slicers', 'timelines', 'charts', 'media', 'drawings', 'protection', 'theme', 'customTableStyles', 'customPivotStyles', 'customCellStyles', 'customSlicerStyles', 'customTimelineStyles', 'defaultTableStyle', 'defaultPivotStyle', 'defaultSlicerStyle', 'defaultTimelineStyle', 'defaultShapeStyle', 'defaultFontFamily', 'defaultFontSize', 'calculationMode');
 
   if (requireGuid(requireProperty(workbookRoot, 'workbookId'), 'workbookId') !== workbookId) {
     throw new PackageException('Workbook id does not match the manifest.');
@@ -698,6 +698,14 @@ function readDocument(
     workbookRoot.defaultFontSize <= 72
     ? workbookRoot.defaultFontSize
     : undefined;
+  let calculationMode: WorkbookDocument['calculationMode'];
+  if (Object.hasOwn(workbookRoot, 'calculationMode') && workbookRoot.calculationMode !== null && workbookRoot.calculationMode !== undefined) {
+    const rawMode = requireString(workbookRoot.calculationMode, 'calculationMode');
+    if (rawMode !== 'automatic' && rawMode !== 'automaticNoTable' && rawMode !== 'manual') {
+      throw new PackageException(`Invalid calculationMode '${rawMode}'.`);
+    }
+    calculationMode = rawMode;
+  }
 
   const doc: WorkbookDocument = {
     id: workbookId,
@@ -725,6 +733,7 @@ function readDocument(
     ...(defaultShapeStyle !== undefined ? { defaultShapeStyle } : {}),
     ...(defaultFontFamily !== undefined ? { defaultFontFamily } : {}),
     ...(defaultFontSize !== undefined ? { defaultFontSize } : {}),
+    ...(calculationMode !== undefined ? { calculationMode } : {}),
   };
 
   return migrateDetachedHeaders(doc);
@@ -3210,6 +3219,9 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
     }
     if (owned.defaultFontSize !== undefined) {
       workbookObj.defaultFontSize = owned.defaultFontSize;
+    }
+    if (owned.calculationMode !== undefined) {
+      workbookObj.calculationMode = owned.calculationMode;
     }
     workbookObj.sheets = owned.sheets.map(sheet => ({
       id: sheet.id,

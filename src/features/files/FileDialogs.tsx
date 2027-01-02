@@ -31,7 +31,7 @@ export interface OptionsSheetEntry {
 
 export interface OptionsApplyPayload {
   readonly nativeCalculation: CalculationMode;
-  readonly pythonCalculation: CalculationMode;
+  readonly pythonCalculation: 'automatic' | 'manual';
   readonly backgroundErrorChecking: boolean;
   readonly errorIndicatorColor: string;
   readonly defaultFontFamily: string;
@@ -155,7 +155,7 @@ export function OptionsDialog({
 }) {
   const [category, setCategory] = useState<OptionsCategory>(initialCategory);
   const [mode, setMode] = useState<CalculationMode>(preferences.nativeCalculation);
-  const [pythonMode, setPythonMode] = useState<CalculationMode>(preferences.pythonCalculation);
+  const [pythonMode, setPythonMode] = useState<'automatic' | 'manual'>(preferences.pythonCalculation);
   const [bgErrorChecking, setBgErrorChecking] = useState<boolean>(preferences.backgroundErrorChecking ?? true);
   const [errorColor, setErrorColor] = useState<string>(preferences.errorIndicatorColor ?? '00B050');
   const [defaultFontFamily, setDefaultFontFamily] = useState<string>(preferences.defaultFontFamily ?? defaultWorkbookFontFamily);
@@ -445,6 +445,8 @@ export function OptionsDialog({
                     <legend>Workbook Calculation</legend>
                     <label><input type="radio" name="native-calculation" value="automatic"
                       checked={mode === 'automatic'} onChange={() => setMode('automatic')} /> Automatic</label>
+                    <label><input type="radio" name="native-calculation" value="automaticNoTable"
+                      checked={mode === 'automaticNoTable'} onChange={() => setMode('automaticNoTable')} /> Automatic except for data tables</label>
                     <label><input type="radio" name="native-calculation" value="manual"
                       checked={mode === 'manual'} onChange={() => setMode('manual')} /> Manual</label>
                   </fieldset>

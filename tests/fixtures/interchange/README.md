@@ -6,5 +6,8 @@ A .NET harness generated these files with the local desktop Release build of Exc
 | --- | --- |
 | DesktopStyles.exlt | `bf2b9228de17d81a07eb4dda8138f4e03400a1cfcd9d3689fbf697b1be200081` |
 | DesktopStyles.xlsx | `42299db62332e9e334899c4b57173d38b052c392af5f43b727e469328294b4bc` |
+| lo_sc_qa_unit_data_xlsx_data-table_multi-table.xlsx | `74ff28776fa200e2ee40a4b84f88398dd2ac0a699bd71d524b967c587d137fa2` |
 
 The desktop persistence DLL used at capture had SHA-256 `8a84af5fb3705c28b46bd339169cf2cce088dea2615f2848d28d64af877276c0`. The files exercise legacy top-row freeze, serial 60, signed and stacked rotation, two gradient geometries and border colors and patterns.
+
+`lo_sc_qa_unit_data_xlsx_data-table_multi-table.xlsx` is a LibreOffice Calc QA fixture containing a single 2-variable What-If Data Table (`B4:M15`, corner formula `A3 = D1*E1`, `dt2D="1" dtr="1" r1="D1" r2="E1"`).

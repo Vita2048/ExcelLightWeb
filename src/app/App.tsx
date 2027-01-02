@@ -58,6 +58,11 @@ import {
   RemoveDuplicatesDialog, RemoveDuplicatesResultDialog, RemoveDuplicatesWarningDialog,
 } from '../features/data/RemoveDuplicatesDialog';
 import { TextToColumnsDialog } from '../features/data/TextToColumnsDialog';
+import { DataTableDialog } from '../features/data/DataTableDialog';
+import { GoalSeekDialog } from '../features/data/GoalSeekDialog';
+import { GoalSeekStatusDialog } from '../features/data/GoalSeekStatusDialog';
+import { applyGoalSeek, createDataTable, validateGoalSeekInputs } from '../application/what-if-commands';
+import { createGoalSeekSession, stepGoalSeek, type GoalSeekSession } from '../calculation/goal-seek';
 import { PageSetupDialog } from '../features/page-layout/PageSetupDialog';
 import {
   PageLayoutView,
@@ -1079,6 +1084,30 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     source: TextToColumnsSource;
     destinationText: string;
   }>();
+  const [dataTableDialog, setDataTableDialog] = useState<{
+    basis: WorkbookSnapshot;
+    range: EditRange;
+    rowInputText: string;
+    columnInputText: string;
+    error: string;
+  }>();
+  const [goalSeekDialog, setGoalSeekDialog] = useState<{
+    basis: WorkbookSnapshot;
+    sheetId: string;
+    setCellText: string;
+    toValueText: string;
+    changingCellText: string;
+    error: string;
+  }>();
+  const [goalSeekStatus, setGoalSeekStatus] = useState<{
+    basis: WorkbookSnapshot;
+    setCellAddress: string;
+    setCellNumberFormat?: string;
+    changingCell: CellReference;
+    session: GoalSeekSession;
+    paused: boolean;
+  }>();
+  const calculationModeRef = useRef<CalculationMode>('automatic');
   const [groupAxisDialog, setGroupAxisDialog] = useState<'group' | 'ungroup'>();
   const [outlineSettingsDialog, setOutlineSettingsDialog] = useState(false);
   const [backstageInitialPage, setBackstageInitialPage] = useState<'home' | 'print'>('home');
@@ -1118,12 +1147,15 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       ...('gridlineColor' in patch ? { gridlineColor: patch.gridlineColor ?? null } : {}),
     });
   }
+  calculationModeRef.current = preferences.nativeCalculation;
   function documentWithViewOverrides(doc: WorkbookDocument): WorkbookDocument {
+    const activeCalcMode = calculationModeRef.current;
+    const withCalcMode: WorkbookDocument = { ...doc, calculationMode: activeCalcMode };
     if (sheetZoomScalesRef.current.size === 0 && sheetWorkbookViewsRef.current.size === 0 && sheetDisplayRef.current.size === 0) {
-      return doc;
+      return withCalcMode;
     }
     return {
-      ...doc,
+      ...withCalcMode,
       sheets: doc.sheets.map(s => {
         const overrideMode = sheetWorkbookViewsRef.current.get(s.id);
         const overrideZoom = sheetZoomScalesRef.current.get(s.id);
@@ -1904,6 +1936,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
 
   function applyOptionsPayload(options: OptionsApplyPayload) {
     scheduler.current?.setMode(options.nativeCalculation);
+    calculationModeRef.current = options.nativeCalculation;
     pythonExecution.setAutomatic(options.pythonCalculation === 'automatic');
     const prevRecentLimit = preferences.recentWorkbooksLimit ?? defaultRecentWorkbooksLimit;
     const {
@@ -2271,6 +2304,10 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       throw new LocalWorkspaceError('Workbook changed while opening. Your current workbook was kept; try Open again.');
     }
     pythonExecution.adopted();
+    const adoptedCalcMode: CalculationMode = document.calculationMode ?? 'automatic';
+    calculationModeRef.current = adoptedCalcMode;
+    scheduler.current?.setMode(adoptedCalcMode);
+    setPreferences(current => (current.nativeCalculation === adoptedCalcMode ? current : { ...current, nativeCalculation: adoptedCalcMode }));
     const active: ActiveFileContext = {
       name: record.name, source: saved ? (record.source === 'xlsx' ? 'xlsx' : record.source === 'csv' ? 'csv' : 'native') : 'recovery',
       ...(record.source === 'xlsx' && saved ? { importedXlsx: true, needsSaveName: true } : {}),
@@ -2443,6 +2480,10 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       throw new LocalWorkspaceError('Workbook changed while creating a new workbook. Try New again.');
     }
     pythonExecution.adopted();
+    const adoptedCalcMode: CalculationMode = document.calculationMode ?? 'automatic';
+    calculationModeRef.current = adoptedCalcMode;
+    scheduler.current?.setMode(adoptedCalcMode);
+    setPreferences(current => (current.nativeCalculation === adoptedCalcMode ? current : { ...current, nativeCalculation: adoptedCalcMode }));
     setActiveFile({ name: 'Book1', source: 'untitled' });
     resetWorkbookUi(document);
     if (keepBackstage) setBackstageOpen(true); else setBackstageOpen(false);
@@ -2464,6 +2505,10 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       throw new LocalWorkspaceError('Workbook changed while creating this template copy. Your current workbook was kept; try again.');
     }
     pythonExecution.adopted();
+    const adoptedCalcMode: CalculationMode = document.calculationMode ?? 'automatic';
+    calculationModeRef.current = adoptedCalcMode;
+    scheduler.current?.setMode(adoptedCalcMode);
+    setPreferences(current => (current.nativeCalculation === adoptedCalcMode ? current : { ...current, nativeCalculation: adoptedCalcMode }));
     setActiveFile({ name: 'Book1', source: 'untitled' });
     resetWorkbookUi(document);
     setBackstageOpen(false);
@@ -2638,6 +2683,10 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
       const basis = session.capture();
       if (!session.tryAdopt(basis, document, false)) throw new LocalWorkspaceError('The current workbook changed during recovery.');
       pythonExecution.adopted();
+    const adoptedCalcMode: CalculationMode = document.calculationMode ?? 'automatic';
+    calculationModeRef.current = adoptedCalcMode;
+    scheduler.current?.setMode(adoptedCalcMode);
+    setPreferences(current => (current.nativeCalculation === adoptedCalcMode ? current : { ...current, nativeCalculation: adoptedCalcMode }));
       setActiveFile({ name: recovery.name, source: 'recovery' });
       resetWorkbookUi(document);
       setFileStatus('Recovered ' + recovery.name + '. Save the workbook to keep these changes.');
@@ -2785,6 +2834,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
 
   function setCalculationMode(mode: CalculationMode) {
     if (!editing.commit()) return;
+    calculationModeRef.current = mode;
     scheduler.current?.setMode(mode);
     setPreferences(current => ({ ...current, nativeCalculation: mode }));
   }
@@ -6406,6 +6456,169 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     });
   }
 
+  function requestDataTable() {
+    if (!editing.commit()) return;
+    let selectedRange: EditRange;
+    try {
+      const chosen = ranges();
+      requireDocument(chosen.length === 1, 'Select a single bounded range for a data table.');
+      selectedRange = chosen[0]!;
+      requireDocument(
+        selectedRange.rows >= 2 && selectedRange.columns >= 2,
+        'Select at least 2 rows and 2 columns for a data table.',
+      );
+    } catch (error) { editing.reject(error); return; }
+    setDataTableDialog({
+      basis: session.capture(),
+      range: selectedRange,
+      rowInputText: '',
+      columnInputText: '',
+      error: '',
+    });
+  }
+
+  function handlePickDataTableInput(axis: 'row' | 'column') {
+    if (!dataTableDialog) return;
+    const raw = axis === 'row' ? dataTableDialog.rowInputText : dataTableDialog.columnInputText;
+    const trimmed = raw.trim();
+    const initial = trimmed ? (trimmed.startsWith('=') ? trimmed : `=${trimmed}`) : '';
+    setRangePicker({
+      initial,
+      onDone: picked => {
+        setRangePicker(undefined);
+        if (!picked) return;
+        const cleaned = picked.startsWith('=') ? picked.slice(1) : picked;
+        setDataTableDialog(current => (current ? {
+          ...current,
+          ...(axis === 'row' ? { rowInputText: cleaned } : { columnInputText: cleaned }),
+          error: '',
+        } : undefined));
+      },
+    });
+  }
+
+  function submitDataTable(rowInput: string, columnInput: string) {
+    const open = dataTableDialog;
+    if (!open) return;
+    try {
+      requireDocument(session.isCurrentAuthored(open.basis), 'The workbook changed. Open Data Table again.');
+      const cmd = createDataTable(open.basis, open.range, rowInput, columnInput);
+      const outcome = session.execute(cmd);
+      setDataTableDialog(undefined);
+      if (outcome.changed) {
+        editing.selectionChanged();
+        editing.clearCut();
+        workbookChanged(true);
+        if (calculationModeRef.current === 'automaticNoTable') {
+          scheduler.current?.calculate({ sheetId: open.range.sheetId });
+        }
+      }
+      scheduleFocusGrid();
+    } catch (error) {
+      setDataTableDialog(current => (current ? {
+        ...current,
+        error: error instanceof Error ? error.message : String(error),
+      } : undefined));
+    }
+  }
+
+  function requestGoalSeek() {
+    if (!editing.commit()) return;
+    const basis = session.capture();
+    const activeAddress = `${columnLetters(selection.anchor.column)}${selection.anchor.row}`;
+    setGoalSeekDialog({
+      basis,
+      sheetId: sheet.id,
+      setCellText: activeAddress,
+      toValueText: '',
+      changingCellText: '',
+      error: '',
+    });
+  }
+
+  function handlePickGoalSeekCell(field: 'set' | 'changing') {
+    if (!goalSeekDialog) return;
+    const raw = field === 'set' ? goalSeekDialog.setCellText : goalSeekDialog.changingCellText;
+    const trimmed = raw.trim();
+    const initial = trimmed ? (trimmed.startsWith('=') ? trimmed : `=${trimmed}`) : '';
+    setRangePicker({
+      initial,
+      onDone: picked => {
+        setRangePicker(undefined);
+        if (!picked) return;
+        const cleaned = picked.startsWith('=') ? picked.slice(1) : picked;
+        setGoalSeekDialog(current => (current ? {
+          ...current,
+          ...(field === 'set' ? { setCellText: cleaned } : { changingCellText: cleaned }),
+          error: '',
+        } : undefined));
+      },
+    });
+  }
+
+  function submitGoalSeek(setCellText: string, toValueText: string, changingCellText: string) {
+    const open = goalSeekDialog;
+    if (!open) return;
+    try {
+      requireDocument(session.isCurrentAuthored(open.basis), 'The workbook changed. Open Goal Seek again.');
+      const validated = validateGoalSeekInputs(open.basis, open.sheetId, setCellText, toValueText, changingCellText);
+      const seekSession = createGoalSeekSession(open.basis.document, {
+        setCell: validated.setCell,
+        targetValue: validated.targetValue,
+        changingCell: validated.changingCell,
+      }, { locale });
+      const setSheet = open.basis.document.sheets.find(s => s.id === validated.setCell.sheetId);
+      const setCellDoc = setSheet ? findCell(setSheet, validated.setCell) : undefined;
+      const setCellNumberFormat = setSheet
+        ? resolvedCellStyle(setSheet, validated.setCell, setCellDoc)?.numberFormat
+        : undefined;
+      setGoalSeekDialog(undefined);
+      setGoalSeekStatus({
+        basis: open.basis,
+        setCellAddress: validated.setCellAddress,
+        ...(setCellNumberFormat ? { setCellNumberFormat } : {}),
+        changingCell: validated.changingCell,
+        session: seekSession,
+        paused: false,
+      });
+    } catch (error) {
+      setGoalSeekDialog(current => (current ? {
+        ...current,
+        error: error instanceof Error ? error.message : String(error),
+      } : undefined));
+    }
+  }
+
+  useEffect(() => {
+    if (!goalSeekStatus || goalSeekStatus.paused || goalSeekStatus.session.state.status !== 'running') return;
+    const timer = window.setTimeout(() => {
+      setGoalSeekStatus(current => {
+        if (!current || current.paused || current.session.state.status !== 'running') return current;
+        return { ...current, session: stepGoalSeek(current.session) };
+      });
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [goalSeekStatus]);
+
+  function applyGoalSeekStatus() {
+    const current = goalSeekStatus;
+    if (!current || current.session.state.status === 'running') return;
+    setGoalSeekStatus(undefined);
+    try {
+      requireDocument(session.isCurrentAuthored(current.basis), 'The workbook changed. Run Goal Seek again.');
+      const cmd = applyGoalSeek(current.basis, current.changingCell, current.session.state.currentX);
+      const outcome = session.execute(cmd);
+      if (outcome.changed) {
+        editing.selectionChanged();
+        editing.clearCut();
+        workbookChanged(true);
+      }
+      scheduleFocusGrid();
+    } catch (error) {
+      editing.reject(error);
+    }
+  }
+
   function submitTextToColumns(destination: TextToColumnsDestination, options: TextToColumnsOptions) {
     const open = textToColumnsDialog;
     if (!open) return;
@@ -8470,6 +8683,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onFlashFill: () => runFlashFill(),
     onRemoveDuplicates: () => requestRemoveDuplicates(),
     onTextToColumns: () => requestTextToColumns(),
+    onDataTable: () => requestDataTable(),
+    onGoalSeek: () => requestGoalSeek(),
     onOutlineGroup: () => requestOutlineGroup('group'),
     onAutoOutline: () => handleAutoOutline(),
     onOutlineUngroup: () => requestOutlineGroup('ungroup'),
@@ -8564,6 +8779,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onFlashFill: () => runFlashFill(),
     onRemoveDuplicates: () => requestRemoveDuplicates(),
     onTextToColumns: () => requestTextToColumns(),
+    onDataTable: () => requestDataTable(),
+    onGoalSeek: () => requestGoalSeek(),
     onOutlineGroup: () => requestOutlineGroup('group'),
     onAutoOutline: () => handleAutoOutline(),
     onOutlineUngroup: () => requestOutlineGroup('ungroup'),
@@ -8630,6 +8847,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onFlashFill: () => ribbonLatest.current.onFlashFill(),
     onRemoveDuplicates: () => ribbonLatest.current.onRemoveDuplicates(),
     onTextToColumns: () => ribbonLatest.current.onTextToColumns(),
+    onDataTable: () => ribbonLatest.current.onDataTable(),
+    onGoalSeek: () => ribbonLatest.current.onGoalSeek(),
     onOutlineGroup: () => ribbonLatest.current.onOutlineGroup(),
     onAutoOutline: () => ribbonLatest.current.onAutoOutline(),
     onOutlineUngroup: () => ribbonLatest.current.onOutlineUngroup(),
@@ -10511,6 +10730,8 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         onFlashFill={ribbonHandlers.onFlashFill}
         onRemoveDuplicates={ribbonHandlers.onRemoveDuplicates}
         onTextToColumns={ribbonHandlers.onTextToColumns}
+        onDataTable={ribbonHandlers.onDataTable}
+        onGoalSeek={ribbonHandlers.onGoalSeek}
         outline={outlineRibbonProps}
         conditionalFormatting={conditionalFormattingRibbon}
         dataValidation={dataValidationRibbonProps}
@@ -13224,6 +13445,48 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         rangePicking={!!rangePicker}
         onSubmit={submitTextToColumns}
         onCancel={() => { setTextToColumnsDialog(undefined); scheduleFocusGrid(); }}
+      />}
+      {dataTableDialog && <DataTableDialog
+        rowInputText={dataTableDialog.rowInputText}
+        columnInputText={dataTableDialog.columnInputText}
+        onRowInputChange={text => setDataTableDialog(current => (current ? { ...current, rowInputText: text, error: '' } : undefined))}
+        onColumnInputChange={text => setDataTableDialog(current => (current ? { ...current, columnInputText: text, error: '' } : undefined))}
+        onPickRowInput={() => handlePickDataTableInput('row')}
+        onPickColumnInput={() => handlePickDataTableInput('column')}
+        rangePicking={!!rangePicker}
+        error={dataTableDialog.error}
+        onSubmit={submitDataTable}
+        onCancel={() => { setDataTableDialog(undefined); scheduleFocusGrid(); }}
+      />}
+      {goalSeekDialog && <GoalSeekDialog
+        setCellText={goalSeekDialog.setCellText}
+        toValueText={goalSeekDialog.toValueText}
+        changingCellText={goalSeekDialog.changingCellText}
+        onSetCellChange={text => setGoalSeekDialog(current => (current ? { ...current, setCellText: text, error: '' } : undefined))}
+        onToValueChange={text => setGoalSeekDialog(current => (current ? { ...current, toValueText: text, error: '' } : undefined))}
+        onChangingCellChange={text => setGoalSeekDialog(current => (current ? { ...current, changingCellText: text, error: '' } : undefined))}
+        onPickSetCell={() => handlePickGoalSeekCell('set')}
+        onPickChangingCell={() => handlePickGoalSeekCell('changing')}
+        rangePicking={!!rangePicker}
+        error={goalSeekDialog.error}
+        onSubmit={submitGoalSeek}
+        onCancel={() => { setGoalSeekDialog(undefined); scheduleFocusGrid(); }}
+      />}
+      {goalSeekStatus && <GoalSeekStatusDialog
+        cellAddress={goalSeekStatus.setCellAddress}
+        state={goalSeekStatus.session.state}
+        paused={goalSeekStatus.paused}
+        numberFormat={goalSeekStatus.setCellNumberFormat}
+        onStep={() => setGoalSeekStatus(current => (
+          current && current.session.state.status === 'running'
+            ? { ...current, paused: true, session: stepGoalSeek(current.session) }
+            : current
+        ))}
+        onTogglePause={() => setGoalSeekStatus(current => (
+          current ? { ...current, paused: !current.paused } : current
+        ))}
+        onApply={applyGoalSeekStatus}
+        onCancel={() => { setGoalSeekStatus(undefined); scheduleFocusGrid(); }}
       />}
       {groupAxisDialog && <GroupAxisDialog
         mode={groupAxisDialog}

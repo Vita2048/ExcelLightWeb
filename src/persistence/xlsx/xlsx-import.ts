@@ -66,6 +66,8 @@ import { exchangeCodes, XlsxReport } from './xlsx-report';
 import { importCharts } from './xlsx-charts';
 import { importDrawings } from './xlsx-drawings';
 import { normalizeStructuredReferencesForImport, stripXlfnPrefixes } from './xlsx-formulas';
+import { dataTableSource, parseInputCell } from '../../core/what-if';
+import { columnIndex } from '../../core/formula-references';
 
 const cfbSignature = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 const worksheetPart = /^xl\/worksheets\/[^/]+\.xml$/iu;
@@ -390,7 +392,18 @@ interface RawCell {
   readonly value?: string;
   readonly inline?: string;
   readonly inlineRuns?: readonly CellTextRun[];
-  readonly formula?: { readonly text?: string; readonly kind?: string; readonly si?: string; readonly ref?: string };
+  readonly formula?: {
+    readonly text?: string;
+    readonly kind?: string;
+    readonly si?: string;
+    readonly ref?: string;
+    readonly dt2D?: boolean;
+    readonly dtr?: boolean;
+    readonly r1?: string;
+    readonly r2?: string;
+    readonly del1?: boolean;
+    readonly del2?: boolean;
+  };
 }
 
 function parseArea(reference: string): CellExtent | undefined {
@@ -552,6 +565,12 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
           ...(attr(formula, 't') ? { kind: attr(formula, 't')! } : {}),
           ...(attr(formula, 'si') ? { si: attr(formula, 'si')! } : {}),
           ...(attr(formula, 'ref') ? { ref: attr(formula, 'ref')! } : {}),
+          ...(isTruthyAttribute(formula, 'dt2D') ? { dt2D: true } : {}),
+          ...(isTruthyAttribute(formula, 'dtr') ? { dtr: true } : {}),
+          ...(attr(formula, 'r1') ? { r1: attr(formula, 'r1')! } : {}),
+          ...(attr(formula, 'r2') ? { r2: attr(formula, 'r2')! } : {}),
+          ...(isTruthyAttribute(formula, 'del1') ? { del1: true } : {}),
+          ...(isTruthyAttribute(formula, 'del2') ? { del2: true } : {}),
         };
       }
       const styleIndex = attr(cell, 's') === undefined ? undefined : Number(attr(cell, 's'));
@@ -596,6 +615,8 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
   }
   const anchorSpills = new Map<number, { readonly id: DocumentId; readonly extent: SpillDimensions }>();
   const cseArrayAnchors = new Map<number, { readonly id: DocumentId; readonly extent: SpillDimensions }>();
+  const dataTableAnchors = new Map<number, { readonly id: DocumentId; readonly extent: SpillDimensions; readonly source: string }>();
+  const invalidDataTableCoords = new Set<number>();
   const spillOwnerByCoord = new Map<number, { readonly ownerId: DocumentId; readonly row: number; readonly column: number }>();
   for (const record of rawCells) {
     if (record.formula?.kind !== 'array') continue;
@@ -680,6 +701,88 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
     }
   }
 
+  for (const record of rawCells) {
+    if (record.formula?.kind !== 'dataTable') continue;
+    const anchorKey = cellKey(record);
+    const area = record.formula.ref
+      ? parseArea(record.formula.ref)
+      : { row: record.row, column: record.column, rows: 1, columns: 1 };
+    const reportInvalid = (reason: string) => {
+      invalidDataTableCoords.add(anchorKey);
+      report.add(exchangeCodes.unsupportedFormulas,
+        `${sheetName}!${record.address} data table could not be represented as a live formula (${reason}); cached values were kept as static constants.`);
+    };
+    if (record.formula.del1 || record.formula.del2) {
+      reportInvalid('deleted input reference');
+      continue;
+    }
+    const rawR1 = record.formula.r1?.trim();
+    const rawR2 = record.formula.r2?.trim();
+    const rowInputRaw = record.formula.dt2D ? rawR1 : (record.formula.dtr ? rawR1 : undefined);
+    const colInputRaw = record.formula.dt2D ? rawR2 : (!record.formula.dtr ? rawR1 : undefined);
+    const rowCoord = rowInputRaw ? parseInputCell(rowInputRaw, columnIndex, documentLimits) : undefined;
+    const colCoord = colInputRaw ? parseInputCell(colInputRaw, columnIndex, documentLimits) : undefined;
+    if ((rowInputRaw && !rowCoord) || (colInputRaw && !colCoord) || (!rowCoord && !colCoord)) {
+      reportInvalid('unsupported or invalid input cell reference');
+      continue;
+    }
+    if (record.formula.dt2D && (!rowCoord || !colCoord)) {
+      reportInvalid('2-D data table missing row or column input');
+      continue;
+    }
+    const validArea = area !== undefined &&
+      area.row === record.row &&
+      area.column === record.column &&
+      area.row >= 2 &&
+      area.column >= 2 &&
+      area.rows >= 1 && area.columns >= 1 &&
+      area.rows * area.columns <= 100_000 &&
+      area.row + area.rows - 1 <= documentLimits.rows &&
+      area.column + area.columns - 1 <= documentLimits.columns;
+    if (!validArea) {
+      reportInvalid('invalid data table bounds');
+      continue;
+    }
+    const conflictsWithStructure =
+      merges.some(merge => overlaps(merge, area)) ||
+      tables.some(table => table.isTable && !table.area.invalid && table.area.sheetId === sheetId && overlaps(table.area, area));
+    let canClaim = !conflictsWithStructure;
+    for (let r = area.row; r < area.row + area.rows && canClaim; r++) {
+      for (let c = area.column; c < area.column + area.columns; c++) {
+        const key = cellKey({ row: r, column: c });
+        if (r === record.row && c === record.column) {
+          if (spillOwnerByCoord.has(key) || anchorSpills.has(key) || cseArrayAnchors.has(key) || dataTableAnchors.has(key)) {
+            canClaim = false;
+            break;
+          }
+          continue;
+        }
+        if (spillOwnerByCoord.has(key) || anchorSpills.has(key) || cseArrayAnchors.has(key) || dataTableAnchors.has(key) || rawByCoord.get(key)?.formula !== undefined) {
+          canClaim = false;
+          break;
+        }
+      }
+    }
+    if (!canClaim) {
+      reportInvalid('overlapping range or structure');
+      continue;
+    }
+    const rowInput = rowInputRaw ? rowInputRaw.replaceAll('$', '').toUpperCase() : undefined;
+    const columnInput = colInputRaw ? colInputRaw.replaceAll('$', '').toUpperCase() : undefined;
+    const source = dataTableSource({
+      ...(rowInput ? { rowInput } : {}),
+      ...(columnInput ? { columnInput } : {}),
+    });
+    const anchorId = makeId();
+    dataTableAnchors.set(anchorKey, { id: anchorId, extent: { rows: area.rows, columns: area.columns }, source });
+    for (let r = area.row; r < area.row + area.rows; r++) {
+      for (let c = area.column; c < area.column + area.columns; c++) {
+        if (r === record.row && c === record.column) continue;
+        spillOwnerByCoord.set(cellKey({ row: r, column: c }), { ownerId: anchorId, row: r, column: c });
+      }
+    }
+  }
+
   const cells: CellDocument[] = [];
   const emittedCoords = new Set<number>();
   for (const record of rawCells) {
@@ -692,13 +795,25 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
     const spillOwner = spillOwnerByCoord.get(coord)?.ownerId;
     const anchorSpill = anchorSpills.get(coord);
     const cseAnchor = cseArrayAnchors.get(coord);
+    const dataTableAnchor = dataTableAnchors.get(coord);
+    const isInvalidDataTable = invalidDataTableCoords.has(coord);
     let cache: CellCache | undefined;
     let content: CellDocument['content'];
     let requiresExternal = false;
     let isMalformed = false;
     let importedRuns: readonly CellTextRun[] | undefined;
 
-    if (record.formula) {
+    if (dataTableAnchor) {
+      content = { kind: 'formula', source: dataTableAnchor.source, arrayExtent: dataTableAnchor.extent };
+      cache = readCellCacheValue(record, shared, use1904, dateFormatted, report);
+    } else if (isInvalidDataTable) {
+      const cached = readCellCacheValue(record, shared, use1904, dateFormatted, report, true);
+      content = cached && cached.kind !== 'error'
+        ? (cached.kind === 'number' ? { kind: 'number', value: cached.value }
+          : cached.kind === 'boolean' ? { kind: 'boolean', value: cached.value }
+            : { kind: 'text', value: cached.value })
+        : (cached?.kind === 'error' ? { kind: 'text', value: cached.value } : { kind: 'blank' });
+    } else if (record.formula) {
       let text = record.formula.text;
       if (text === undefined && record.formula.kind === 'shared' && record.formula.si) {
         const master = masters.get(record.formula.si);
@@ -806,10 +921,11 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
     }
     emittedCoords.add(coord);
     const multiCellCse = cseAnchor && cseAnchor.extent.rows * cseAnchor.extent.columns > 1 ? cseAnchor : undefined;
+    const multiCellDataTable = dataTableAnchor && dataTableAnchor.extent.rows * dataTableAnchor.extent.columns > 1 ? dataTableAnchor : undefined;
     const canOwnSpill = !requiresExternal && !isMalformed;
-    const ownedSpill = canOwnSpill && anchorSpill ? anchorSpill : multiCellCse;
+    const ownedSpill = canOwnSpill && anchorSpill ? anchorSpill : (multiCellDataTable ?? multiCellCse);
     cells.push({
-      id: cseAnchor ? cseAnchor.id : (canOwnSpill && anchorSpill ? anchorSpill.id : makeId()),
+      id: dataTableAnchor ? dataTableAnchor.id : (cseAnchor ? cseAnchor.id : (canOwnSpill && anchorSpill ? anchorSpill.id : makeId())),
       row: record.row, column: record.column, content,
       ...(style ? { style } : {}),
       ...(richText ? { richText } : {}),
@@ -2611,6 +2727,13 @@ export async function importXlsx(
   }
 
   const use1904 = isTruthyAttribute(firstChild(workbook.root, 'workbookPr') ?? workbook.root, 'date1904');
+  const calcPrEl = firstChild(workbook.root, 'calcPr');
+  const rawCalcMode = calcPrEl ? attr(calcPrEl, 'calcMode')?.toLowerCase() : undefined;
+  const calculationMode: WorkbookDocument['calculationMode'] =
+    rawCalcMode === 'autonotable' ? 'automaticNoTable'
+      : rawCalcMode === 'manual' ? 'manual'
+        : calcPrEl ? 'automatic'
+          : undefined;
 
   const sheetElements = childElements(firstChild(workbook.root, 'sheets'), 'sheet');
   if (sheetElements.length === 0) {
@@ -2747,6 +2870,7 @@ export async function importXlsx(
     ...(styles.customTableStyles?.length ? { customTableStyles: styles.customTableStyles } : {}),
     ...(styles.customPivotStyles?.length ? { customPivotStyles: styles.customPivotStyles } : {}),
     ...(workbookProtection ? { protection: workbookProtection } : {}),
+    ...(calculationMode !== undefined ? { calculationMode } : {}),
   };
 
   onProgress?.('Importing PivotTables…', 76);

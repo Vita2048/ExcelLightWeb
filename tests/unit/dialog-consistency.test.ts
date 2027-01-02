@@ -124,6 +124,9 @@ describe('Dialog design system consistency', () => {
       'src/features/data/SortDialog.tsx',
       'src/features/data/RemoveDuplicatesDialog.tsx',
       'src/features/data/TextToColumnsDialog.tsx',
+      'src/features/data/DataTableDialog.tsx',
+      'src/features/data/GoalSeekDialog.tsx',
+      'src/features/data/GoalSeekStatusDialog.tsx',
       'src/features/data/FilterDropdown.tsx',
       // Sprint 1.2–1.4
       'src/features/formatting/ColorControl.tsx',

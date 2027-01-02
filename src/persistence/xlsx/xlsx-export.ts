@@ -79,6 +79,7 @@ import { escapeAttribute, escapeText } from './xlsx-xml';
 import { exchangeCodes, XlsxReport } from './xlsx-report';
 import { addXlfnPrefixes, isDynamicArrayFormula, serializeStructuredReferencesForExport } from './xlsx-formulas';
 import { sheetMetadataContentType, sheetMetadataRelType, writeDynamicArrayMetadataXml } from './xlsx-metadata';
+import { isDataTableAnchor, parseDataTableSource } from '../../core/what-if';
 
 const spreadsheetNamespace = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 const relationshipNamespace = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -262,7 +263,19 @@ function cellXml(cell: CellDocument, styleIndex: number, strings: SharedStrings,
       (cell.spillExtent !== undefined || isDynamicArrayFormula(content.source));
     let formula: string;
     let cmAttr = '';
-    if (cseExtent !== undefined) {
+    if (cseExtent !== undefined && isDataTableAnchor(cell)) {
+      const inputs = parseDataTableSource(content.source)!;
+      const ref = cseExtent.rows * cseExtent.columns > 1
+        ? `${reference}:${address(cell.row + cseExtent.rows - 1, cell.column + cseExtent.columns - 1)}`
+        : reference;
+      if (inputs.rowInput && inputs.columnInput) {
+        formula = `<f t="dataTable" ref="${ref}" dt2D="1" dtr="1" r1="${inputs.rowInput}" r2="${inputs.columnInput}"/>`;
+      } else if (inputs.rowInput) {
+        formula = `<f t="dataTable" ref="${ref}" dtr="1" r1="${inputs.rowInput}"/>`;
+      } else {
+        formula = `<f t="dataTable" ref="${ref}" r1="${inputs.columnInput}"/>`;
+      }
+    } else if (cseExtent !== undefined) {
       const ref = cseExtent.rows * cseExtent.columns > 1
         ? `${reference}:${address(cell.row + cseExtent.rows - 1, cell.column + cseExtent.columns - 1)}`
         : reference;
@@ -715,7 +728,11 @@ function workbookXml(
       `<sheet name="${escapeAttribute(sheet.name)}" sheetId="${index + 1}"${sheet.hidden ? ' state="hidden"' : ''} r:id="rId${index + 1}"/>`).join('') +
     '</sheets>' +
     writeWorkbookDefinedNamesXml(document, extraCacheNames) +
-    '<calcPr calcId="0" fullCalcOnLoad="1"/>' +
+    (document.calculationMode === 'automaticNoTable'
+      ? '<calcPr calcId="0" calcMode="autoNoTable" fullCalcOnLoad="1"/>'
+      : document.calculationMode === 'manual'
+        ? '<calcPr calcId="0" calcMode="manual"/>'
+        : '<calcPr calcId="0" fullCalcOnLoad="1"/>') +
     pivotCachesXml +
     extLstXml +
     '</workbook>';

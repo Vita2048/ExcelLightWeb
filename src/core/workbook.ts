@@ -304,6 +304,7 @@ export interface SheetDocument {
   readonly hidden?: boolean;
 }
 export type DateSystem = '1900' | '1904';
+export type WorkbookCalculationMode = 'automatic' | 'automaticNoTable' | 'manual';
 export interface WorkbookDocument {
   readonly id: DocumentId;
   readonly formatVersion: 1;
@@ -330,6 +331,8 @@ export interface WorkbookDocument {
   readonly defaultShapeStyle?: DefaultShapeStyle;
   readonly defaultFontFamily?: string;
   readonly defaultFontSize?: number;
+  /** Saved native calculation mode (persisted in `.exlt` v1 and XLSX `<calcPr calcMode="..."/>`). */
+  readonly calculationMode?: WorkbookCalculationMode;
 }
 
 export const defaultWorkbookFontFamily = 'Segoe UI';

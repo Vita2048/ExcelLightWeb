@@ -26,7 +26,7 @@ export interface PersistedView {
 export interface LocalWorkspacePreferences {
   readonly schemaVersion: 2;
   readonly id: typeof preferencesKey;
-  readonly nativeCalculation: 'automatic' | 'manual';
+  readonly nativeCalculation: 'automatic' | 'automaticNoTable' | 'manual';
   readonly pythonCalculation: 'automatic' | 'manual';
   readonly view: PersistedView;
   readonly searchHistory: { readonly find: readonly string[]; readonly replace: readonly string[] };
@@ -156,7 +156,7 @@ export function migrateLegacyPreferences(value: unknown): LocalWorkspacePreferen
 
   const nativeCalculation = value.nativeCalculation ?? (value.manual === true ? 'manual' :
     value.manual === false || value.manual === undefined ? 'automatic' : undefined);
-  if (nativeCalculation !== 'automatic' && nativeCalculation !== 'manual') {
+  if (nativeCalculation !== 'automatic' && nativeCalculation !== 'automaticNoTable' && nativeCalculation !== 'manual') {
     throw new LocalWorkspaceError('Local calculation preference is invalid; existing workspace data was kept.');
   }
   // Older records stored an explicit consent bit, not a calculation mode. A false consent bit
@@ -225,7 +225,7 @@ function validErrorIndicatorColor(value: unknown): value is string | undefined {
 
 function validatePreferences(value: unknown): LocalWorkspacePreferences {
   if (!isRecord(value) || value.schemaVersion !== 2 || value.id !== preferencesKey ||
-      (value.nativeCalculation !== 'automatic' && value.nativeCalculation !== 'manual') ||
+      (value.nativeCalculation !== 'automatic' && value.nativeCalculation !== 'automaticNoTable' && value.nativeCalculation !== 'manual') ||
       (value.pythonCalculation !== 'automatic' && value.pythonCalculation !== 'manual') ||
       (value.searchLook !== 'values' && value.searchLook !== 'formulas') || !isRecord(value.view) ||
       !Number.isInteger(value.view.zoom) || (value.view.zoom as number) < 10 || (value.view.zoom as number) > 400 ||

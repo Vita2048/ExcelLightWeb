@@ -2584,6 +2584,14 @@ export function validateWorkbook(document: WorkbookDocument): void {
     requireDocument(typeof document.defaultFontSize === 'number' && Number.isFinite(document.defaultFontSize) &&
       document.defaultFontSize >= 6 && document.defaultFontSize <= 72, 'Invalid default font size.');
   }
+  if (document.calculationMode !== undefined) {
+    requireDocument(
+      document.calculationMode === 'automatic' ||
+      document.calculationMode === 'automaticNoTable' ||
+      document.calculationMode === 'manual',
+      'Invalid calculation mode.',
+    );
+  }
   if (document.customCellStyles !== undefined) {
     requireDocument(Array.isArray(document.customCellStyles), 'Custom cell styles must be an array.');
     const seenIds = new Set<string>();

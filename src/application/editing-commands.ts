@@ -7,6 +7,7 @@ import {
   extentsOverlap,
   isMultiCellCseAnchor,
 } from '../core/cse-arrays';
+import { isDataTableAnchor, isDataTableSource } from '../core/what-if';
 import { assertSheetPermission, assertSheetUnlockedForEdit } from '../core/protection';
 import {
   extentContainsCoord,
@@ -340,7 +341,10 @@ export function parseEntry(text: string, style?: CellStyle, locale?: string,
     requireDocument(options?.makeId, 'Python entry needs a workbook identity factory.');
     return pythonContent(options.makeId);
   }
-  if (text.startsWith('=')) return { kind: 'formula', source: text };
+  if (text.startsWith('=')) {
+    requireDocument(!isDataTableSource(text), "Function isn't valid. Use Data → What-If Analysis → Data Table to create a data table.");
+    return { kind: 'formula', source: text };
+  }
   const trimmed = text.trim();
   const autoPlaces = options?.autoDecimalPlaces;
   if (
@@ -792,6 +796,7 @@ function pasteContentForCell(
   operation: PasteOperation,
   transfer: Transfer,
   spillAnchorCaptured: boolean,
+  pasteDataTableAsValue = false,
 ): {
   readonly content: CellContent;
   readonly style?: CellStyle;
@@ -818,9 +823,11 @@ function pasteContentForCell(
   }
   const valuesOnly = mode === 'values' || mode === 'valuesAndNumberFormats' || mode === 'valuesAndSourceFormatting';
   const spillChild = original?.spillKind === 'formula' && Boolean(original.spillOwner);
-  let content: CellContent = spillChild
-    ? (valuesOnly || !spillAnchorCaptured ? valueOf(original) : blank)
-    : (valuesOnly ? valueOf(original) : original?.content ?? blank);
+  let content: CellContent = pasteDataTableAsValue
+    ? valueOf(original)
+    : spillChild
+      ? (valuesOnly || !spillAnchorCaptured ? valueOf(original) : blank)
+      : (valuesOnly ? valueOf(original) : original?.content ?? blank);
   if (content.kind === 'formula') content = { kind: 'formula', source: transfer.rewrite(content.source) };
   if (content.kind === 'python') {
     const block = transfer.rewritePython(content.block ?? { id: content.blockId, source: content.source, bindings: [] });
@@ -991,6 +998,10 @@ export function pasteBlock(basis: WorkbookSnapshot, target: EditRange, block: Cl
         const sourceStyle = block.styles ? (block.styles[index] ?? undefined) : original?.style;
         const destInherited = findRowStyle(sheet, destRow) ?? findColumnStyle(sheet, destCol);
         const spillAnchorCaptured = Boolean(original?.spillKind === 'formula' && original.spillOwner && capturedIds.has(original.spillOwner));
+        const spillOwnerCell = original?.spillKind === 'formula' && original.spillOwner
+          ? sourceSheet.cells.find(item => item.id === original.spillOwner)
+          : undefined;
+        const pasteDataTableAsValue = !transfer.cut && (isDataTableAnchor(original ?? undefined) || isDataTableAnchor(spillOwnerCell));
         const prepared = mode === 'link'
           ? {
               content: {
@@ -1001,7 +1012,7 @@ export function pasteBlock(basis: WorkbookSnapshot, target: EditRange, block: Cl
               preserveStyle: true,
               resetCache: true,
             }
-          : pasteContentForCell(original, sourceStyle, existing, destInherited, mode, operation, transfer, spillAnchorCaptured);
+          : pasteContentForCell(original, sourceStyle, existing, destInherited, mode, operation, transfer, spillAnchorCaptured, pasteDataTableAsValue);
         if (!prepared) return;
         add({
           target: at,
@@ -2165,6 +2176,7 @@ export function commitCseArrayFormula(
 
   const trimmed = rawSource.trim();
   requireDocument(trimmed.startsWith('=') && trimmed.length >= 2, 'Enter a formula starting with =.');
+  requireDocument(!isDataTableSource(trimmed), "Function isn't valid. Use Data → What-If Analysis → Data Table to create a data table.");
   const source = trimmed;
 
   if (range.rows * range.columns > 1) {

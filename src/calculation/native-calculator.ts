@@ -772,10 +772,16 @@ export function evaluateNative(inputs: ReturnType<typeof indexNativeInputs>, gra
       for (const item of substitutions) {
         const original = entry.cells.get(cellKey(item));
         if (original) blocked.add(original.id);
-        cells.set(cellKey(item), {
-          id: original?.id ?? `what-if:${item.row}:${item.column}`, row: item.row, column: item.column,
-          content: scalarContent(item.value), ...(original?.style && { style: original.style }),
-        });
+        cells.set(cellKey(item), isError(item.value)
+          ? {
+              id: original?.id ?? `what-if:${item.row}:${item.column}`, row: item.row, column: item.column,
+              content: { kind: 'blank' }, spillKind: 'formula', cache: item.value,
+              ...(original?.style && { style: original.style }),
+            }
+          : {
+              id: original?.id ?? `what-if:${item.row}:${item.column}`, row: item.row, column: item.column,
+              content: scalarContent(item.value), ...(original?.style && { style: original.style }),
+            });
       }
       let closure = closures.get(formulaNode.id);
       if (!closure) {

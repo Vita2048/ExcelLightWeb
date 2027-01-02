@@ -53,6 +53,7 @@ export function sameAuthoredWorkbook(left: WorkbookDocument, right: WorkbookDocu
       !equalDto(left.defaultShapeStyle, right.defaultShapeStyle) ||
       left.defaultFontFamily !== right.defaultFontFamily ||
       left.defaultFontSize !== right.defaultFontSize ||
+      left.calculationMode !== right.calculationMode ||
       left.sheets.length !== right.sheets.length) return false;
   return left.sheets.every((sheet, index) => {
     const other = right.sheets[index]!;
@@ -115,12 +116,12 @@ export interface SheetPatch {
 type WorkbookMetaKey =
   | 'names' | 'pivots' | 'slicers' | 'timelines' | 'charts' | 'media' | 'drawings'
   | 'protection' | 'theme' | 'customTableStyles' | 'customCellStyles' | 'customSlicerStyles' | 'customTimelineStyles'
-  | 'defaultTableStyle' | 'defaultSlicerStyle' | 'defaultTimelineStyle' | 'defaultShapeStyle' | 'defaultFontFamily' | 'defaultFontSize';
+  | 'defaultTableStyle' | 'defaultSlicerStyle' | 'defaultTimelineStyle' | 'defaultShapeStyle' | 'defaultFontFamily' | 'defaultFontSize' | 'calculationMode';
 
 const workbookMetaKeys: readonly WorkbookMetaKey[] = [
   'names', 'pivots', 'slicers', 'timelines', 'charts', 'media', 'drawings',
   'protection', 'theme', 'customTableStyles', 'customCellStyles', 'customSlicerStyles', 'customTimelineStyles',
-  'defaultTableStyle', 'defaultSlicerStyle', 'defaultTimelineStyle', 'defaultShapeStyle', 'defaultFontFamily', 'defaultFontSize',
+  'defaultTableStyle', 'defaultSlicerStyle', 'defaultTimelineStyle', 'defaultShapeStyle', 'defaultFontFamily', 'defaultFontSize', 'calculationMode',
 ];
 
 export interface WorkbookMetaChange {
@@ -433,6 +434,7 @@ export function diffWorkbook(before: WorkbookDocument, after: WorkbookDocument):
       !equalDto(before.defaultShapeStyle, after.defaultShapeStyle) ||
       before.defaultFontFamily !== after.defaultFontFamily ||
       before.defaultFontSize !== after.defaultFontSize ||
+      before.calculationMode !== after.calculationMode ||
       before.sheets.length !== after.sheets.length ||
       before.sheets.some((sheet, i) => sheet !== after.sheets[i] &&
         !equalDto(exactSheetState(sheet), exactSheetState(after.sheets[i]!)))) {
@@ -455,6 +457,7 @@ export function diffWorkbook(before: WorkbookDocument, after: WorkbookDocument):
         equalDto(before.defaultShapeStyle, after.defaultShapeStyle) &&
         before.defaultFontFamily === after.defaultFontFamily &&
         before.defaultFontSize === after.defaultFontSize &&
+        before.calculationMode === after.calculationMode &&
         before.sheets.length === after.sheets.length) {
       const compact = diffSheetStates(before, after);
       if (compact) return compact;

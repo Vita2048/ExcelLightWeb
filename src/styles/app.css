@@ -10029,3 +10029,88 @@ button.cell-style-tile {
     background: Highlight;
   }
 }
+
+.data-table-fields {
+  display: grid;
+  grid-template-columns: auto minmax(140px, 1fr);
+  gap: 10px 12px;
+  align-items: center;
+}
+.data-table-label {
+  color: var(--text);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.data-table-input-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.data-table-input-row input {
+  flex: 1;
+  min-width: 0;
+  background: var(--top-field);
+  color: var(--text);
+  border: 1px solid var(--dialog-divider);
+  padding: 4px 6px;
+}
+
+.goal-seek-fields {
+  display: grid;
+  grid-template-columns: auto minmax(140px, 1fr);
+  gap: 10px 12px;
+  align-items: center;
+}
+.goal-seek-label {
+  color: var(--text);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.goal-seek-input-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.goal-seek-input-row input {
+  flex: 1;
+  min-width: 0;
+  background: var(--top-field);
+  color: var(--text);
+  border: 1px solid var(--dialog-divider);
+  padding: 4px 6px;
+}
+.goal-seek-status-body {
+  display: grid;
+  gap: 12px;
+}
+.goal-seek-status-message {
+  margin: 0;
+  color: var(--text);
+  font-size: 13px;
+}
+.goal-seek-status-values {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 16px;
+  font-size: 13px;
+}
+.goal-seek-status-label {
+  color: var(--muted);
+}
+.goal-seek-status-num {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.goal-seek-status-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+}
+.goal-seek-status-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 80px;
+}

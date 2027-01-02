@@ -1,0 +1,252 @@
+{
+    "excelVersion":  "16.0",
+    "excelBuild":  "17932",
+    "capturedAt":  "2027-01-02",
+    "dataTables":  [
+                       {
+                           "id":  "two-var-transitive",
+                           "tableRange":  "A3:D5",
+                           "resultRange":  "B4:D5",
+                           "rowInput":  "D1",
+                           "colInput":  "E1",
+                           "formulaXml":  "\u003cf t=\"dataTable\" ref=\"B4:D5\" dt2D=\"1\" dtr=\"1\" r1=\"D1\" r2=\"E1\"/\u003e",
+                           "results":  [
+                                           [
+                                               {
+                                                   "kind":  "number",
+                                                   "value":  14
+                                               },
+                                               {
+                                                   "kind":  "number",
+                                                   "value":  24
+                                               },
+                                               {
+                                                   "kind":  "number",
+                                                   "value":  34
+                                               }
+                                           ],
+                                           [
+                                               {
+                                                   "kind":  "number",
+                                                   "value":  15
+                                               },
+                                               {
+                                                   "kind":  "number",
+                                                   "value":  25
+                                               },
+                                               {
+                                                   "kind":  "number",
+                                                   "value":  35
+                                               }
+                                           ]
+                                       ]
+                       },
+                       {
+                           "id":  "one-var-row-multi",
+                           "tableRange":  "A3:D5",
+                           "resultRange":  "B4:D5",
+                           "rowInput":  "A1",
+                           "colInput":  null,
+                           "formulaXml":  "\u003cf t=\"dataTable\" ref=\"B4:D5\" dt2D=\"0\" dtr=\"1\" r1=\"A1\"/\u003e",
+                           "results":  [
+                                           [
+                                               {
+                                                   "kind":  "number",
+                                                   "value":  4
+                                               },
+                                               {
+                                                   "kind":  "number",
+                                                   "value":  6
+                                               },
+                                               {
+                                                   "kind":  "number",
+                                                   "value":  8
+                                               }
+                                           ],
+                                           [
+                                               {
+                                                   "kind":  "number",
+                                                   "value":  4
+                                               },
+                                               {
+                                                   "kind":  "number",
+                                                   "value":  9
+                                               },
+                                               {
+                                                   "kind":  "number",
+                                                   "value":  16
+                                               }
+                                           ]
+                                       ]
+                       },
+                       {
+                           "id":  "one-var-col-multi",
+                           "tableRange":  "A3:C6",
+                           "resultRange":  "B4:C6",
+                           "rowInput":  null,
+                           "colInput":  "A1",
+                           "formulaXml":  "\u003cf t=\"dataTable\" ref=\"B4:C6\" dt2D=\"0\" dtr=\"0\" r1=\"A1\"/\u003e",
+                           "results":  [
+                                           [
+                                               {
+                                                   "kind":  "number",
+                                                   "value":  11
+                                               },
+                                               {
+                                                   "kind":  "number",
+                                                   "value":  3
+                                               }
+                                           ],
+                                           [
+                                               {
+                                                   "kind":  "number",
+                                                   "value":  12
+                                               },
+                                               {
+                                                   "kind":  "number",
+                                                   "value":  6
+                                               }
+                                           ],
+                                           [
+                                               {
+                                                   "kind":  "number",
+                                                   "value":  13
+                                               },
+                                               {
+                                                   "kind":  "number",
+                                                   "value":  9
+                                               }
+                                           ]
+                                       ]
+                       },
+                       {
+                           "id":  "one-var-col-error-axis",
+                           "tableRange":  "A3:B5",
+                           "resultRange":  "B4:B5",
+                           "rowInput":  null,
+                           "colInput":  "A1",
+                           "formulaXml":  "\u003cf t=\"dataTable\" ref=\"B4:B5\" dt2D=\"0\" dtr=\"0\" r1=\"A1\"/\u003e",
+                           "results":  [
+                                           [
+                                               {
+                                                   "kind":  "error",
+                                                   "value":  "#DIV/0!"
+                                               }
+                                           ],
+                                           [
+                                               {
+                                                   "kind":  "number",
+                                                   "value":  6
+                                               }
+                                           ]
+                                       ]
+                       }
+                   ],
+    "goalSeek":  [
+                     {
+                         "id":  "linear",
+                         "setCell":  "B1",
+                         "goal":  11,
+                         "changingCell":  "A1",
+                         "found":  true,
+                         "solvedX":  {
+                                         "kind":  "number",
+                                         "value":  4
+                                     },
+                         "resultValue":  {
+                                             "kind":  "number",
+                                             "value":  11
+                                         }
+                     },
+                     {
+                         "id":  "quadratic",
+                         "setCell":  "B1",
+                         "goal":  25,
+                         "changingCell":  "A1",
+                         "found":  true,
+                         "solvedX":  {
+                                         "kind":  "number",
+                                         "value":  5.00000324366892
+                                     },
+                         "resultValue":  {
+                                             "kind":  "number",
+                                             "value":  25.000032436699723
+                                         }
+                     },
+                     {
+                         "id":  "cubic",
+                         "setCell":  "B1",
+                         "goal":  0,
+                         "changingCell":  "A1",
+                         "found":  true,
+                         "solvedX":  {
+                                         "kind":  "number",
+                                         "value":  2.0945485922994971
+                                     },
+                         "resultValue":  {
+                                             "kind":  "number",
+                                             "value":  -3.2248051464733862E-05
+                                         }
+                     },
+                     {
+                         "id":  "pmt",
+                         "setCell":  "B1",
+                         "goal":  500,
+                         "changingCell":  "A1",
+                         "found":  true,
+                         "solvedX":  {
+                                         "kind":  "number",
+                                         "value":  26495.353161963652
+                                     },
+                         "resultValue":  {
+                                             "kind":  "number",
+                                             "value":  500
+                                         }
+                     },
+                     {
+                         "id":  "no-solution",
+                         "setCell":  "B1",
+                         "goal":  0,
+                         "changingCell":  "A1",
+                         "found":  false,
+                         "solvedX":  {
+                                         "kind":  "number",
+                                         "value":  -56294995342131.43
+                                     },
+                         "resultValue":  {
+                                             "kind":  "number",
+                                             "value":  3.1691265005705994E+27
+                                         }
+                     },
+                     {
+                         "id":  "independent",
+                         "setCell":  "B1",
+                         "goal":  20,
+                         "changingCell":  "A1",
+                         "found":  false,
+                         "solvedX":  {
+                                         "kind":  "number",
+                                         "value":  -335543.32
+                                     },
+                         "resultValue":  {
+                                             "kind":  "number",
+                                             "value":  10
+                                         }
+                     },
+                     {
+                         "id":  "data-table-dependent",
+                         "setCell":  "B5",
+                         "goal":  25,
+                         "changingCell":  "A2",
+                         "found":  true,
+                         "solvedX":  {
+                                         "kind":  "number",
+                                         "value":  2
+                                     },
+                         "resultValue":  {
+                                             "kind":  "number",
+                                             "value":  25
+                                         }
+                     }
+                 ]
+}
