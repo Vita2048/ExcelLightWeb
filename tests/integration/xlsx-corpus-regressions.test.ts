@@ -6,6 +6,12 @@ import { emptySheet, ownDto, type CellDocument, type WorkbookDocument } from '..
 import { importXlsx } from '../../src/persistence/xlsx/xlsx-import';
 import { writeXlsx } from '../../src/persistence/xlsx/xlsx-export';
 import { applyLegacyImplicitIntersection } from '../../src/persistence/xlsx/xlsx-formulas';
+import { readProbeParts } from '../../src/persistence/bounded-zip';
+
+async function partsOf(blob: Blob): Promise<ReadonlyMap<string, string>> {
+  const raw = await readProbeParts(blob);
+  return new Map([...raw].map(([name, bytes]) => [name, new TextDecoder().decode(bytes)]));
+}
 
 function workbook(cells: readonly CellDocument[], extra: Partial<WorkbookDocument['sheets'][0]> = {}): WorkbookDocument {
   return ownDto({
@@ -171,5 +177,133 @@ describe('Tier A Excel COM corpus regressions', () => {
     expect(cacheAt(1)).toEqual({ kind: 'number', value: 6 });
     expect(cacheAt(2)).toEqual({ kind: 'text', value: 'one' });
     expect(cacheAt(3)).toEqual({ kind: 'text', value: 'two' });
+  });
+
+  it('omits empty tableStyleInfo name and preserves/encodes multiline table header names on export', async () => {
+    const doc: WorkbookDocument = ownDto({
+      id: 'table-export-ooxml',
+      formatVersion: 1,
+      dateSystem: '1900',
+      sheets: [
+        {
+          ...emptySheet('s1', 'Sheet1'),
+          cells: [
+            { id: 'h1', row: 1, column: 1, content: { kind: 'text', value: 'A\nAgriculture' } },
+            { id: 'h2', row: 1, column: 2, content: { kind: 'text', value: 'Total GVA ' } },
+            { id: 'd1', row: 2, column: 1, content: { kind: 'number', value: 10 } },
+            { id: 'd2', row: 2, column: 2, content: { kind: 'number', value: 20 } },
+          ],
+        },
+      ],
+      names: [
+        {
+          id: 't1',
+          name: 'OnsTable',
+          area: { sheetId: 's1', row: 1, column: 1, rows: 2, columns: 2 },
+          isTable: true,
+          design: {
+            style: 'None',
+            headerRow: true,
+            totalRow: false,
+            bandedRows: true,
+            bandedColumns: false,
+            firstColumn: false,
+            lastColumn: false,
+            filterButton: false,
+          },
+        },
+      ],
+    });
+
+    const exported = await writeXlsx(doc);
+    const entries = await partsOf(exported.blob);
+    const tableXml = entries.get('xl/tables/table1.xml')!;
+
+    expect(tableXml).not.toContain('name=""');
+    expect(tableXml).toContain('<tableStyleInfo showFirstColumn="0" showLastColumn="0" showRowStripes="1" showColumnStripes="0"/>');
+    expect(tableXml).toContain('name="A_x000a_Agriculture"');
+    expect(tableXml).toContain('name="Total GVA "');
+  });
+
+  it('emits dataOnRows and expands axis items for multi-value PivotTable fields on export', async () => {
+    const baseSheet: WorkbookDocument['sheets'][0] = {
+      ...emptySheet('s1', 'Sheet1'),
+      cells: [
+        { id: 'h1', row: 1, column: 1, content: { kind: 'text', value: 'Year' } },
+        { id: 'h2', row: 1, column: 2, content: { kind: 'text', value: 'Cost' } },
+        { id: 'h3', row: 1, column: 3, content: { kind: 'text', value: 'Revenue' } },
+        { id: 'r1c1', row: 2, column: 1, content: { kind: 'number', value: 2005 } },
+        { id: 'r1c2', row: 2, column: 2, content: { kind: 'number', value: 10 } },
+        { id: 'r1c3', row: 2, column: 3, content: { kind: 'number', value: 20 } },
+        { id: 'r2c1', row: 3, column: 1, content: { kind: 'number', value: 2006 } },
+        { id: 'r2c2', row: 3, column: 2, content: { kind: 'number', value: 30 } },
+        { id: 'r2c3', row: 3, column: 3, content: { kind: 'number', value: 40 } },
+      ],
+    };
+
+    const doc: WorkbookDocument = ownDto({
+      id: 'pivot-multivalue-export',
+      formatVersion: 1,
+      dateSystem: '1900',
+      sheets: [baseSheet, emptySheet('s2', 'ColPivot'), emptySheet('s3', 'RowPivot')],
+      names: [],
+      pivots: [
+        {
+          id: 'p1',
+          name: 'PivotCol',
+          source: { kind: 'range', area: { sheetId: 's1', row: 1, column: 1, rows: 3, columns: 3 } },
+          target: { sheetId: 's2', row: 3, column: 1 },
+          rows: [],
+          columns: [{ fieldName: 'Year' }],
+          filters: [],
+          values: [
+            { id: 'v1', fieldName: 'Cost', aggregation: 'sum' },
+            { id: 'v2', fieldName: 'Revenue', aggregation: 'sum' },
+          ],
+          valuesInRows: false,
+          subtotals: 'top',
+          grandTotals: { rows: false, columns: false },
+          reportLayout: 'tabular',
+          repeatLabels: false,
+          blankRows: false,
+          style: 'PivotStyleLight16',
+          styleOptions: { rowHeaders: true, columnHeaders: true, bandedRows: false, bandedColumns: false },
+        },
+        {
+          id: 'p2',
+          name: 'PivotRow',
+          source: { kind: 'range', area: { sheetId: 's1', row: 1, column: 1, rows: 3, columns: 3 } },
+          target: { sheetId: 's3', row: 3, column: 1 },
+          rows: [{ fieldName: 'Year' }],
+          columns: [],
+          filters: [],
+          values: [
+            { id: 'v3', fieldName: 'Cost', aggregation: 'sum' },
+            { id: 'v4', fieldName: 'Revenue', aggregation: 'sum' },
+          ],
+          valuesInRows: true,
+          subtotals: 'bottom',
+          grandTotals: { rows: true, columns: true },
+          reportLayout: 'tabular',
+          repeatLabels: false,
+          blankRows: false,
+          style: 'PivotStyleMedium16',
+          styleOptions: { rowHeaders: true, columnHeaders: true, bandedRows: false, bandedColumns: false },
+        },
+      ],
+    });
+
+    const exported = await writeXlsx(doc);
+    const entries = await partsOf(exported.blob);
+    const pt1 = entries.get('xl/pivotTables/pivotTable1.xml')!;
+    const pt2 = entries.get('xl/pivotTables/pivotTable2.xml')!;
+
+    expect(pt1).not.toContain('dataOnRows="1"');
+    expect(pt1).toContain('<colFields count="2"><field x="0"/><field x="-2"/></colFields>');
+    expect(pt1).toContain('<colItems count="4"><i><x/><x/></i><i r="1" i="1"><x v="1"/></i><i><x v="1"/><x/></i><i r="1" i="1"><x v="1"/></i></colItems>');
+
+    expect(pt2).toContain('dataOnRows="1"');
+    expect(pt2).toContain('<rowFields count="2"><field x="0"/><field x="-2"/></rowFields>');
+    expect(pt2).toContain('<rowItems count="6"><i><x/><x/></i><i r="1" i="1"><x v="1"/></i><i><x v="1"/><x/></i><i r="1" i="1"><x v="1"/></i><i t="grand"><x/></i><i t="grand" i="1"><x/></i></rowItems>');
   });
 });

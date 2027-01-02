@@ -52,15 +52,16 @@ test('inserts 3-D Clustered Column chart, adjusts 3-D Rotation in Format Pane, u
 
   const rotXInput = pane.getByLabel('3-D X Rotation', { exact: true });
   const rotYInput = pane.getByLabel('3-D Y Rotation', { exact: true });
-  const initialD = await polyPaths.first().getAttribute('d');
+  const readPaths = () => polyPaths.evaluateAll(nodes => nodes.map(n => n.getAttribute('d') ?? '').join('|'));
+  const initialD = await readPaths();
 
   await rotXInput.fill('35');
   await rotYInput.fill('45');
-  await expect.poll(async () => polyPaths.first().getAttribute('d')).not.toBe(initialD);
+  await expect.poll(readPaths).not.toBe(initialD);
 
   // Reset 3-D Rotation restores default projection
   await pane.getByRole('button', { name: 'Reset 3-D Rotation', exact: true }).click();
-  await expect.poll(async () => polyPaths.first().getAttribute('d')).toBe(initialD);
+  await expect.poll(readPaths).toBe(initialD);
 
   // Switch to 3-D Pie via Chart Design -> Change Chart Type
   await page.getByRole('tab', { name: 'Chart Design', exact: true }).click();

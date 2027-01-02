@@ -52,6 +52,71 @@ export const chartRelType = 'http://schemas.openxmlformats.org/officeDocument/20
 export const chartContentType = 'application/vnd.openxmlformats-officedocument.drawingml.chart+xml';
 export const chartExRelType = 'http://schemas.microsoft.com/office/2014/relationships/chartEx';
 export const chartExContentType = 'application/vnd.ms-office.chartex+xml';
+export const chartStyleRelType = 'http://schemas.microsoft.com/office/2011/relationships/chartStyle';
+export const chartStyleContentType = 'application/vnd.ms-office.chartstyle+xml';
+export const chartColorStyleRelType = 'http://schemas.microsoft.com/office/2011/relationships/chartColorStyle';
+export const chartColorStyleContentType = 'application/vnd.ms-office.chartcolorstyle+xml';
+
+export function buildChartColorStyleXml(): string {
+  return (
+    '<cs:colorStyle xmlns:cs="http://schemas.microsoft.com/office/drawing/2012/chartStyle" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" meth="cycle" id="10">' +
+    '<a:schemeClr val="accent1"/><a:schemeClr val="accent2"/><a:schemeClr val="accent3"/>' +
+    '<a:schemeClr val="accent4"/><a:schemeClr val="accent5"/><a:schemeClr val="accent6"/>' +
+    '<cs:variation/><cs:variation><a:lumMod val="60000"/></cs:variation>' +
+    '<cs:variation><a:lumMod val="80000"/><a:lumOff val="20000"/></cs:variation>' +
+    '<cs:variation><a:lumMod val="80000"/></cs:variation>' +
+    '<cs:variation><a:lumMod val="60000"/><a:lumOff val="40000"/></cs:variation>' +
+    '<cs:variation><a:lumMod val="50000"/></cs:variation>' +
+    '<cs:variation><a:lumMod val="70000"/><a:lumOff val="30000"/></cs:variation>' +
+    '<cs:variation><a:lumMod val="70000"/></cs:variation>' +
+    '<cs:variation><a:lumMod val="50000"/><a:lumOff val="50000"/></cs:variation>' +
+    '</cs:colorStyle>'
+  );
+}
+
+export function buildChartStyleXml(): string {
+  const entry = (tag: string, extra = '') =>
+    `<cs:${tag}><cs:lnRef idx="0"/><cs:fillRef idx="0"/><cs:effectRef idx="0"/>` +
+    `<cs:fontRef idx="minor"><a:schemeClr val="tx1"><a:lumMod val="65000"/><a:lumOff val="35000"/></a:schemeClr></cs:fontRef>${extra}</cs:${tag}>`;
+  return (
+    '<cs:chartStyle xmlns:cs="http://schemas.microsoft.com/office/drawing/2012/chartStyle" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" id="381">' +
+    entry('axisTitle', '<cs:defRPr sz="900"/>') +
+    entry('categoryAxis') +
+    '<cs:chartArea mods="allowNoFillOverride allowNoLineOverride"><cs:lnRef idx="0"/><cs:fillRef idx="0"/><cs:effectRef idx="0"/>' +
+    '<cs:fontRef idx="minor"><a:schemeClr val="tx1"/></cs:fontRef>' +
+    '<cs:spPr><a:solidFill><a:schemeClr val="bg1"/></a:solidFill><a:ln w="9525" cap="flat" cmpd="sng" algn="ctr"><a:solidFill><a:schemeClr val="tx1"><a:lumMod val="15000"/><a:lumOff val="85000"/></a:schemeClr></a:solidFill></a:ln></cs:spPr></cs:chartArea>' +
+    '<cs:dataLabel><cs:lnRef idx="0"/><cs:fillRef idx="0"/><cs:effectRef idx="0"/><cs:fontRef idx="minor"><a:schemeClr val="lt1"/></cs:fontRef><cs:defRPr sz="900"/></cs:dataLabel>' +
+    entry('dataLabelCallout', '<cs:defRPr sz="900"/>') +
+    '<cs:dataPoint><cs:lnRef idx="0"/><cs:fillRef idx="0"><cs:styleClr val="auto"/></cs:fillRef><cs:effectRef idx="0"/>' +
+    '<cs:fontRef idx="minor"><a:schemeClr val="tx1"/></cs:fontRef>' +
+    '<cs:spPr><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:ln w="19050"><a:solidFill><a:schemeClr val="lt1"/></a:solidFill></a:ln></cs:spPr></cs:dataPoint>' +
+    entry('dataPoint3D') +
+    entry('dataPointLine') +
+    entry('dataPointMarker') +
+    entry('dataPointWireframe') +
+    entry('dataTable') +
+    entry('downBar') +
+    entry('dropLine') +
+    entry('errorBar') +
+    entry('floor') +
+    entry('gridlineMajor') +
+    entry('gridlineMinor') +
+    entry('hiLoLine') +
+    entry('leaderLine') +
+    entry('legend', '<cs:defRPr sz="900"/>') +
+    entry('plotArea', '<cs:spPr><a:noFill/><a:ln><a:noFill/></a:ln></cs:spPr>') +
+    entry('plotArea3D') +
+    entry('seriesAxis') +
+    entry('seriesLine') +
+    entry('title', '<cs:defRPr sz="1400"/>') +
+    entry('trendline') +
+    entry('trendlineLabel') +
+    entry('upBar') +
+    entry('valueAxis') +
+    entry('wall') +
+    '</cs:chartStyle>'
+  );
+}
 const chartNamespace = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
 const chartExNamespace = 'http://schemas.microsoft.com/office/drawing/2014/chartex';
 const drawingMainNamespace = 'http://schemas.openxmlformats.org/drawingml/2006/main';
@@ -1185,18 +1250,31 @@ export function isExportableOoxmlChart(chart: ChartDocument): boolean {
 }
 
 export function buildChartExXml(_document: WorkbookDocument, chart: ChartDocument): string {
+  const isHierarchy = chart.chartType === 'sunburst' || chart.chartType === 'treemap';
+  const numDimType = isHierarchy ? 'size' : 'val';
   const dataXml = chart.series.map((s, idx) => {
     const catXml = s.categoriesRef
       ? `<cx:strDim type="cat"><cx:f>${escapeText(stripLeadingEquals(s.categoriesRef))}</cx:f></cx:strDim>`
       : '';
-    const valXml = `<cx:numDim type="val"><cx:f>${escapeText(stripLeadingEquals(s.valuesRef))}</cx:f></cx:numDim>`;
+    const valXml = `<cx:numDim type="${numDimType}"><cx:f>${escapeText(stripLeadingEquals(s.valuesRef))}</cx:f></cx:numDim>`;
     return `<cx:data id="${idx}">${catXml}${valXml}</cx:data>`;
   }).join('');
+
+  const dataLabelsCfg = chart.elements.dataLabels;
+  const hierarchyLabelsXml = isHierarchy && dataLabelsCfg?.show
+    ? `<cx:dataLabels pos="ctr"><cx:visibility seriesName="${dataLabelsCfg.showSeriesName ? '1' : '0'}" categoryName="${dataLabelsCfg.showCategoryName ? '1' : '0'}" value="${dataLabelsCfg.showValue ? '1' : '0'}"/></cx:dataLabels>`
+    : '';
 
   const seriesXml = chart.series.map((s, idx) => {
     const txXml = s.name
       ? `<cx:tx><cx:txData><cx:v>${escapeText(s.name)}</cx:v></cx:txData></cx:tx>`
       : '';
+    if (isHierarchy) {
+      return (
+        `<cx:series layoutId="${chart.chartType}">${txXml}${hierarchyLabelsXml}` +
+        `<cx:dataId val="${idx}"/><cx:layoutPr><cx:parentLabelLayout val="overlapping"/></cx:layoutPr></cx:series>`
+      );
+    }
     if (chart.chartType === 'pareto' || chart.chartType === 'histogram') {
       const colSeries =
         `<cx:series layoutId="clusteredColumn">${txXml}<cx:dataId val="${idx}"/>` +
@@ -1218,12 +1296,14 @@ export function buildChartExXml(_document: WorkbookDocument, chart: ChartDocumen
   const legendXml = chart.elements.legend?.show
     ? `<cx:legend pos="${chart.elements.legend.position === 'top' ? 't' : chart.elements.legend.position === 'left' ? 'l' : chart.elements.legend.position === 'right' ? 'r' : 'b'}"/>`
     : '';
-  const axesXml = chart.chartType === 'pareto'
-    ? `<cx:axis id="0"><cx:catScaling gapWidth="0"/><cx:tickLabels/></cx:axis>` +
-      `<cx:axis id="1"><cx:valScaling/><cx:majorGridlines/><cx:tickLabels/></cx:axis>` +
-      `<cx:axis id="2"><cx:valScaling max="1" min="0"/><cx:units unit="percentage"/><cx:tickLabels/></cx:axis>`
-    : `<cx:axis id="0"><cx:catScaling/><cx:tickLabels/></cx:axis>` +
-      `<cx:axis id="1"><cx:valScaling/><cx:majorGridlines/><cx:tickLabels/></cx:axis>`;
+  const axesXml = isHierarchy
+    ? ''
+    : chart.chartType === 'pareto'
+      ? `<cx:axis id="0"><cx:catScaling gapWidth="0"/><cx:tickLabels/></cx:axis>` +
+        `<cx:axis id="1"><cx:valScaling/><cx:majorGridlines/><cx:tickLabels/></cx:axis>` +
+        `<cx:axis id="2"><cx:valScaling max="1" min="0"/><cx:units unit="percentage"/><cx:tickLabels/></cx:axis>`
+      : `<cx:axis id="0"><cx:catScaling/><cx:tickLabels/></cx:axis>` +
+        `<cx:axis id="1"><cx:valScaling/><cx:majorGridlines/><cx:tickLabels/></cx:axis>`;
 
   return (
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +

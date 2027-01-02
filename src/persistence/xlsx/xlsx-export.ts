@@ -27,7 +27,17 @@ import {
   writeSheetPageSetUpPrXml,
   writeSheetPageSetupXml,
 } from './xlsx-page-setup';
-import { chartContentType, chartExContentType, isExportableOoxmlChart } from './xlsx-charts';
+import {
+  buildChartColorStyleXml,
+  buildChartStyleXml,
+  chartColorStyleContentType,
+  chartColorStyleRelType,
+  chartContentType,
+  chartExContentType,
+  chartStyleContentType,
+  chartStyleRelType,
+  isExportableOoxmlChart,
+} from './xlsx-charts';
 import {
   buildWorkbookTablesExport,
   hasUnexportableDefinedNames,
@@ -694,8 +704,16 @@ function contentTypesXml(
       `<Override PartName="/${escapeAttribute(d.drawingPath)}" ContentType="${drawingContentType}"/>`).join('') +
     extraDrawingPaths.map(p =>
       `<Override PartName="/${escapeAttribute(p)}" ContentType="${drawingContentType}"/>`).join('') +
-    drawingsExport.chartParts.map(chart =>
-      `<Override PartName="/${escapeAttribute(chart.path)}" ContentType="${chart.isChartEx ? chartExContentType : chartContentType}"/>`).join('') +
+    drawingsExport.chartParts.map(chart => {
+      const base = `<Override PartName="/${escapeAttribute(chart.path)}" ContentType="${chart.isChartEx ? chartExContentType : chartContentType}"/>`;
+      if (!chart.isChartEx) return base;
+      const num = /(\d+)\.xml$/i.exec(chart.path)?.[1] ?? '1';
+      return (
+        base +
+        `<Override PartName="/xl/charts/style${num}.xml" ContentType="${chartStyleContentType}"/>` +
+        `<Override PartName="/xl/charts/colors${num}.xml" ContentType="${chartColorStyleContentType}"/>`
+      );
+    }).join('') +
     drawingsExport.inkParts.map(ink =>
       `<Override PartName="/${escapeAttribute(ink.path)}" ContentType="${inkContentType}"/>`).join('') +
     '</Types>';
@@ -911,6 +929,20 @@ export async function writeXlsx(document: WorkbookDocument): Promise<XlsxExport>
     }
     for (const chartPart of drawingsExport.chartParts) {
       await writer.add(chartPart.path, new TextReader(chartPart.xml));
+      if (chartPart.isChartEx) {
+        const match = /([^/]+)\.xml$/i.exec(chartPart.path);
+        const fileName = match?.[1] ?? 'chartEx1';
+        const num = /(\d+)$/.exec(fileName)?.[1] ?? '1';
+        await writer.add(`xl/charts/style${num}.xml`, new TextReader(buildChartStyleXml()));
+        await writer.add(`xl/charts/colors${num}.xml`, new TextReader(buildChartColorStyleXml()));
+        const chartExRels =
+          '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+          `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+          `<Relationship Id="rId1" Type="${chartStyleRelType}" Target="style${num}.xml"/>` +
+          `<Relationship Id="rId2" Type="${chartColorStyleRelType}" Target="colors${num}.xml"/>` +
+          `</Relationships>`;
+        await writer.add(`xl/charts/_rels/${fileName}.xml.rels`, new TextReader(chartExRels));
+      }
     }
     for (const mediaPart of drawingsExport.mediaParts) {
       await writer.add(mediaPart.path, new Uint8ArrayReader(mediaPart.bytes));

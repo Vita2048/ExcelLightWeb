@@ -349,9 +349,15 @@
         "Clustered Column",
         "Stacked Column",
         "100% Stacked Column",
+        "3-D Clustered Column",
+        "3-D Stacked Column",
+        "3-D 100% Stacked Column",
         "Clustered Bar",
         "Stacked Bar",
         "100% Stacked Bar",
+        "3-D Clustered Bar",
+        "3-D Stacked Bar",
+        "3-D 100% Stacked Bar",
         "More Column Charts..."
       ]
     },
@@ -390,9 +396,13 @@
         "Line with Markers",
         "Stacked Line with Markers",
         "100% Stacked Line with Markers",
+        "3-D Line",
         "Area",
         "Stacked Area",
         "100% Stacked Area",
+        "3-D Area",
+        "3-D Stacked Area",
+        "3-D 100% Stacked Area",
         "More Line Charts..."
       ]
     },
@@ -423,6 +433,7 @@
         "Pie",
         "Pie of Pie",
         "Bar of Pie",
+        "3-D Pie",
         "Doughnut",
         "More Pie Charts..."
       ]

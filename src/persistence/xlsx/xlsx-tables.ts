@@ -59,12 +59,16 @@ function cellHeaderText(
   const value = displayCellValue(cell, false);
   if (!value) return undefined;
   switch (value.kind) {
-    case 'text': return value.value.trim() || undefined;
+    case 'text': return value.value.trim().length > 0 ? value.value : undefined;
     case 'number': return String(value.value);
     case 'boolean': return value.value ? 'TRUE' : 'FALSE';
     case 'error': return value.value;
     case 'blank': return undefined;
   }
+}
+
+function encodeOoxmlTableColumnName(value: string): string {
+  return value.replace(/\r/g, '_x000d_').replace(/\n/g, '_x000a_');
 }
 
 /** Converts spill-range `#` references outside string literals/quoted sheet names to `_xlfn.ANCHORARRAY(...)`. */
@@ -190,7 +194,7 @@ export function buildWorkbookTablesExport(
             ?? entry.headerLabels?.[i]
             ?? `Column${i + 1}`)
         : (entry.headerLabels?.[i] ?? `Column${i + 1}`);
-      let colName = rawName.trim() || `Column${i + 1}`;
+      let colName = rawName.trim().length > 0 ? rawName : `Column${i + 1}`;
       if (usedColKeys.has(ordinalNameKey(colName))) {
         let suffix = 2;
         while (usedColKeys.has(ordinalNameKey(`${colName}${suffix}`))) suffix++;
@@ -217,10 +221,11 @@ export function buildWorkbookTablesExport(
         }
       }
 
+      const encodedColName = encodeOoxmlTableColumnName(colName);
       if (totalsChild) {
-        columnEls.push(`<tableColumn id="${i + 1}" name="${escapeAttribute(colName)}"${totalsAttr}>${totalsChild}</tableColumn>`);
+        columnEls.push(`<tableColumn id="${i + 1}" name="${escapeAttribute(encodedColName)}"${totalsAttr}>${totalsChild}</tableColumn>`);
       } else {
-        columnEls.push(`<tableColumn id="${i + 1}" name="${escapeAttribute(colName)}"${totalsAttr}/>`);
+        columnEls.push(`<tableColumn id="${i + 1}" name="${escapeAttribute(encodedColName)}"${totalsAttr}/>`);
       }
     }
     const tableColumnsXml = `<tableColumns count="${area.columns}">${columnEls.join('')}</tableColumns>`;
@@ -254,7 +259,8 @@ export function buildWorkbookTablesExport(
 
     const ooxmlStyle = mapTableStyleToOoxml(design.style, document.customTableStyles);
     const tableStyleInfoXml =
-      `<tableStyleInfo name="${escapeAttribute(ooxmlStyle)}"` +
+      '<tableStyleInfo' +
+      (ooxmlStyle ? ` name="${escapeAttribute(ooxmlStyle)}"` : '') +
       ` showFirstColumn="${design.firstColumn ? '1' : '0'}"` +
       ` showLastColumn="${design.lastColumn ? '1' : '0'}"` +
       ` showRowStripes="${design.bandedRows ? '1' : '0'}"` +

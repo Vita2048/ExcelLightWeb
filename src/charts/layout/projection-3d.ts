@@ -77,8 +77,16 @@ export function createProjector3D(
   const rotYRad = (Math.max(5, Math.min(60, Math.abs(view.rotY % 90 || 20))) * Math.PI) / 180;
   const rotXRad = (Math.max(5, Math.min(60, Math.abs(view.rotX || 15))) * Math.PI) / 180;
   const depthScale = Math.max(0.18, Math.min(2.2, view.depthPercent / 100));
-  const dxMax = Math.min(plotArea.width * maxDepthRatio, plotArea.width * 0.12 + plotArea.width * 0.16 * Math.sin(rotYRad) * depthScale);
-  const dyMax = Math.min(plotArea.height * maxDepthRatio, plotArea.height * 0.10 + plotArea.height * 0.16 * Math.sin(rotXRad) * depthScale);
+  const defaultRotYScale = Math.sin((20 * Math.PI) / 180);
+  const defaultRotXScale = Math.sin((15 * Math.PI) / 180);
+  const dxMax = Math.min(
+    plotArea.width * 0.35,
+    plotArea.width * maxDepthRatio * (Math.sin(rotYRad) / defaultRotYScale) * depthScale,
+  );
+  const dyMax = Math.min(
+    plotArea.height * 0.35,
+    plotArea.height * maxDepthRatio * (Math.sin(rotXRad) / defaultRotXScale) * depthScale,
+  );
 
   const frontW = Math.max(40, plotArea.width - dxMax);
   const frontH = Math.max(40, plotArea.height - dyMax);

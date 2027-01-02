@@ -837,6 +837,7 @@ export function buildWorkbookPivotsExport(
       includeGrand: boolean,
       subtotalsMode: PivotTableDocument['subtotals'],
       trailingValueCount: number,
+      valuesPosition?: number,
     ): string => {
       const itemsOut: string[] = [];
       const emitX = (itemIdx: number) => (itemIdx === 0 ? '<x/>' : `<x v="${itemIdx}"/>`);
@@ -976,10 +977,29 @@ export function buildWorkbookPivotsExport(
           }
 
           if (isLeaf) {
-            const rAttr = sharedPrefixLen > 0 ? ` r="${sharedPrefixLen}"` : '';
-            const xs = tuples[gStart]!.slice(sharedPrefixLen).map(emitX).join('');
-            itemsOut.push(`<i${rAttr}>${xs}</i>`);
-            prevPrefix.splice(0, prevPrefix.length, ...tuples[gStart]!);
+            if (trailingValueCount > 1) {
+              const insertAt = Math.max(0, Math.min(fieldIndices.length, valuesPosition ?? fieldIndices.length));
+              for (let vi = 0; vi < trailingValueCount; vi++) {
+                const full = [...tuples[gStart]!];
+                full.splice(insertAt, 0, vi);
+                let leafShared = 0;
+                if (prevPrefix.length > 0) {
+                  while (leafShared < full.length - 1 && prevPrefix[leafShared] === full[leafShared]) {
+                    leafShared++;
+                  }
+                }
+                const rAttr = leafShared > 0 ? ` r="${leafShared}"` : '';
+                const iAttr = vi > 0 ? ` i="${vi}"` : '';
+                const xs = full.slice(leafShared).map(emitX).join('');
+                itemsOut.push(`<i${rAttr}${iAttr}>${xs}</i>`);
+                prevPrefix.splice(0, prevPrefix.length, ...full);
+              }
+            } else {
+              const rAttr = sharedPrefixLen > 0 ? ` r="${sharedPrefixLen}"` : '';
+              const xs = tuples[gStart]!.slice(sharedPrefixLen).map(emitX).join('');
+              itemsOut.push(`<i${rAttr}>${xs}</i>`);
+              prevPrefix.splice(0, prevPrefix.length, ...tuples[gStart]!);
+            }
           } else {
             const fieldAllowsSubtotal = fieldIndices[depth]!.subtotal !== 'none';
             if (showTopSubtotals && fieldAllowsSubtotal) {
@@ -1003,7 +1023,14 @@ export function buildWorkbookPivotsExport(
       emitGroup(0, visibleTuples, prevPrefix);
 
       if (includeGrand) {
-        itemsOut.push('<i t="grand"><x/></i>');
+        if (trailingValueCount > 1) {
+          for (let vi = 0; vi < trailingValueCount; vi++) {
+            const iAttr = vi > 0 ? ` i="${vi}"` : '';
+            itemsOut.push(`<i t="grand"${iAttr}><x/></i>`);
+          }
+        } else {
+          itemsOut.push('<i t="grand"><x/></i>');
+        }
       }
       if (itemsOut.length === 0) itemsOut.push('<i/>');
       return `<${tag} count="${itemsOut.length}">${itemsOut.join('')}</${tag}>`;
@@ -1117,6 +1144,9 @@ export function buildWorkbookPivotsExport(
       'createdVersion="6"',
       'minRefreshableVersion="3"',
     ];
+    if (pivot.valuesInRows) {
+      defAttrs.push('dataOnRows="1"');
+    }
     if (pivot.emptyCellText) {
       defAttrs.push(`emptyCellText="${escapeAttribute(pivot.emptyCellText)}"`);
       defAttrs.push(`missingCaption="${escapeAttribute(pivot.emptyCellText)}"`);
@@ -1200,6 +1230,7 @@ export function buildWorkbookPivotsExport(
       pivot.grandTotals.rows,
       pivot.subtotals,
       pivot.valuesInRows ? pivot.values.length : 0,
+      pivot.valuesPosition,
     );
     const colItemsXml = buildAxisItemsXml(
       'colItems',
@@ -1207,6 +1238,7 @@ export function buildWorkbookPivotsExport(
       pivot.grandTotals.columns,
       'off',
       !pivot.valuesInRows ? pivot.values.length : 0,
+      pivot.valuesPosition,
     );
 
     const labelOpToOoxml: Readonly<Record<string, string>> = {

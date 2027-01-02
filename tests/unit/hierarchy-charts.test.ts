@@ -179,4 +179,25 @@ describe('hierarchical sunburst and treemap charts', () => {
       showValue: false,
     });
   });
+
+  it('exports Excel-valid chartEx hierarchy parts with size dim, no axes, and style/color parts', async () => {
+    const { doc } = sampleHierarchyWorkbook('sunburst');
+    const exported = await writeXlsx(doc);
+    const parts = await readProbeParts(exported.blob);
+    const chartExKey = [...parts.keys()].find(k => /chartex\d*\.xml$/i.test(k));
+    expect(chartExKey).toBeDefined();
+    const chartExXml = new TextDecoder().decode(parts.get(chartExKey!)!);
+    expect(chartExXml).toContain('<cx:numDim type="size">');
+    expect(chartExXml).toContain('<cx:parentLabelLayout val="overlapping"/>');
+    expect(chartExXml).not.toContain('<cx:axis');
+    expect(chartExXml).not.toContain('<cx:axisId');
+
+    const num = /(\d+)\.xml$/i.exec(chartExKey!)?.[1] ?? '1';
+    expect(parts.has(`xl/charts/style${num}.xml`)).toBe(true);
+    expect(parts.has(`xl/charts/colors${num}.xml`)).toBe(true);
+    expect(parts.has(`xl/charts/_rels/chartEx${num}.xml.rels`)).toBe(true);
+    const styleXml = new TextDecoder().decode(parts.get(`xl/charts/style${num}.xml`)!);
+    expect(styleXml).toContain('<a:schemeClr val="phClr"/>');
+    expect(styleXml).toContain('<a:schemeClr val="lt1"/>');
+  });
 });
