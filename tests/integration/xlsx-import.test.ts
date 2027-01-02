@@ -356,7 +356,9 @@ it('reports every omitted workbook object family it can detect', async () => {
   expect(document.sheets.map(entry => entry.name)).toEqual(['Sheet1', 'Hidden']);
   expect(document.names).toEqual([]);
   expect(cell(document.sheets[1]!, 1, 1)?.content).toEqual({ kind: 'number', value: 5 });
-  for (const code of ['defined-names', 'hidden-sheet', 'filter-freeze', 'validations',
+  expect(document.sheets[1]!.hidden).toBe(true);
+  expect(report.has('hidden-sheet')).toBe(false);
+  for (const code of ['defined-names', 'filter-freeze', 'validations',
     'conditional-formats', 'hyperlinks', 'protection', 'tables', 'charts', 'comments',
     'drawings', 'pivots', 'external-links', 'freeze-panes']) {
     expect(report.has(code), code).toBe(true);

@@ -6,7 +6,7 @@ export interface FunctionContext {
   readonly evaluate: (expression: FormulaExpression, includeRanges?: boolean) => FormulaValue;
   readonly scalar: (value: FormulaValue) => Scalar;
   readonly read: (range: Range, row: number, column: number) => Scalar;
-  readonly values: (range: Range, subtotal?: { skipHidden: boolean }) => Iterable<Scalar>;
+  readonly values: (range: Range, subtotal?: { skipHidden: boolean; skipSubtotals?: boolean }) => Iterable<Scalar>;
   readonly entries: (range: Range) => Iterable<{ row: number; column: number; value: Scalar }>;
   readonly number: (value: Scalar) => number;
   readonly text: (value: Exclude<Scalar, FormulaErrorLike>) => string;

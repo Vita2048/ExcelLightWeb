@@ -440,26 +440,49 @@ export const ChartCanvas = memo(function ChartCanvas({
           <g
             key={`tm-${i}`}
             className="chart-series-bar"
-            onPointerMove={interactive ? () => setTooltip({
+            onPointerMove={interactive && !rect.isGroupHeader ? () => setTooltip({
               x: rect.x + rect.width / 2,
               y: rect.y + rect.height / 2,
               title: rect.label,
               detail: rect.formatted,
             }) : undefined}
           >
-            <rect
-              x={rect.x}
-              y={rect.y}
-              width={rect.width}
-              height={rect.height}
-              fill={rect.fill}
-              stroke={rect.stroke}
-              strokeWidth={1.5}
-            />
-            {rect.width > 42 && rect.height > 20 && (
-              <text x={rect.x + 5} y={rect.y + 15} className="chart-treemap-label">
-                {rect.label.length > Math.floor(rect.width / 7) ? rect.label.slice(0, Math.max(2, Math.floor(rect.width / 7) - 1)) + '…' : rect.label}
-              </text>
+            {rect.fill !== 'none' && (
+              <rect
+                x={rect.x}
+                y={rect.y}
+                width={rect.width}
+                height={rect.height}
+                fill={rect.fill}
+                stroke={rect.stroke}
+                strokeWidth={1.5}
+              />
+            )}
+            {rect.isGroupHeader ? (
+              rect.width > 24 && (
+                <text
+                  x={rect.x + 5}
+                  y={rect.y + 14}
+                  className="chart-treemap-label"
+                  fontWeight={600}
+                >
+                  {rect.label.length > Math.floor((rect.width - 6) / 6.5)
+                    ? rect.label.slice(0, Math.max(1, Math.floor((rect.width - 6) / 6.5) - 1)) + '…'
+                    : rect.label}
+                </text>
+              )
+            ) : (
+              rect.width > 18 && rect.height > 14 && (
+                <text
+                  x={rect.x + 5}
+                  y={rect.y + rect.height - 6}
+                  className="chart-treemap-label"
+                >
+                  {rect.label.length > Math.floor((rect.width - 6) / 6.5)
+                    ? rect.label.slice(0, Math.max(1, Math.floor((rect.width - 6) / 6.5) - 1)) + '…'
+                    : rect.label}
+                </text>
+              )
             )}
           </g>
         ))}
@@ -619,21 +642,46 @@ export const ChartCanvas = memo(function ChartCanvas({
                   detail: `${slice.formatted} (${Math.round(slice.percent * 100)}%)`,
                 }) : undefined}
               />
-              {dlCfg && slice.percent > 0.03 && (
-                <text
-                  x={slice.labelX}
-                  y={slice.labelY + 4}
-                  textAnchor="middle"
-                  className="chart-data-label chart-data-label-pie"
-                  onClick={event => pickElement(event, { kind: 'dataLabels', ...(ser && { seriesId: ser.id }) })}
-                >
-                  {formatDataLabel(dlCfg, {
-                    seriesName: slice.seriesName,
-                    category: slice.category,
-                    formatted: slice.formatted,
-                    percent: slice.percent,
-                  })}
-                </text>
+              {chart.chartType === 'sunburst' ? (
+                slice.showSliceLabel && (dlCfg || chart.elements.dataLabels?.show !== false) && (
+                  <text
+                    x={slice.labelX}
+                    y={slice.labelY}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    transform={slice.labelRotation
+                      ? `rotate(${slice.labelRotation.toFixed(1)}, ${slice.labelX.toFixed(1)}, ${slice.labelY.toFixed(1)})`
+                      : undefined}
+                    className="chart-data-label chart-data-label-pie"
+                    onClick={event => pickElement(event, { kind: 'dataLabels', ...(ser && { seriesId: ser.id }) })}
+                  >
+                    {dlCfg
+                      ? formatDataLabel(dlCfg, {
+                          seriesName: slice.seriesName,
+                          category: slice.category,
+                          formatted: slice.formatted,
+                          percent: slice.percent,
+                        })
+                      : slice.category}
+                  </text>
+                )
+              ) : (
+                dlCfg && slice.percent > 0.03 && (
+                  <text
+                    x={slice.labelX}
+                    y={slice.labelY + 4}
+                    textAnchor="middle"
+                    className="chart-data-label chart-data-label-pie"
+                    onClick={event => pickElement(event, { kind: 'dataLabels', ...(ser && { seriesId: ser.id }) })}
+                  >
+                    {formatDataLabel(dlCfg, {
+                      seriesName: slice.seriesName,
+                      category: slice.category,
+                      formatted: slice.formatted,
+                      percent: slice.percent,
+                    })}
+                  </text>
+                )
               )}
             </g>
           );

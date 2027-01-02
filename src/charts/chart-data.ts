@@ -934,8 +934,12 @@ export function resolveChartData(document: WorkbookDocument, chart: ChartDocumen
             if (vis && (vis.hiddenRows.has(row) || vis.filterMask.has(row))) continue;
             let text = readCellFormattedText(catSheet, { row, column: col }).trim();
             if (r < singleCat.rows - 1) {
-              if (text) lastByRow[r] = text;
-              else text = lastByRow[r]!;
+              if (text) {
+                lastByRow[r] = text;
+                for (let k = r + 1; k < lastByRow.length; k++) lastByRow[k] = '';
+              } else {
+                text = lastByRow[r]!;
+              }
             }
             levelValues[levelCount - 1 - r] = text;
             if (text) parts.push(text);
@@ -957,8 +961,12 @@ export function resolveChartData(document: WorkbookDocument, chart: ChartDocumen
             if (vis && vis.hiddenCols.has(col)) continue;
             let text = readCellFormattedText(catSheet, { row, column: col }).trim();
             if (c < singleCat.columns - 1) {
-              if (text) lastByCol[c] = text;
-              else text = lastByCol[c]!;
+              if (text) {
+                lastByCol[c] = text;
+                for (let k = c + 1; k < lastByCol.length; k++) lastByCol[k] = '';
+              } else {
+                text = lastByCol[c]!;
+              }
             }
             levelValues[levelCount - 1 - c] = text;
             if (text) parts.push(text);

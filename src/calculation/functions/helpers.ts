@@ -310,15 +310,21 @@ export function medianOf(nums: readonly number[]): Scalar {
 
 export function modeOf(nums: readonly number[]): Scalar {
   const counts = new Map<number, number>();
+  const firstIndex = new Map<number, number>();
+  for (let i = 0; i < nums.length; i++) {
+    const n = nums[i]!;
+    const key = n === 0 ? 0 : n;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+    if (!firstIndex.has(key)) firstIndex.set(key, i);
+  }
   let bestVal = 0;
   let bestCount = 1;
-  for (const n of nums) {
-    const key = n === 0 ? 0 : n;
-    const next = (counts.get(key) ?? 0) + 1;
-    counts.set(key, next);
-    if (next > bestCount) {
-      bestCount = next;
+  let bestIdx = Infinity;
+  for (const [key, count] of counts) {
+    if (count > bestCount || (count === bestCount && count > 1 && firstIndex.get(key)! < bestIdx)) {
+      bestCount = count;
       bestVal = key;
+      bestIdx = firstIndex.get(key)!;
     }
   }
   return bestCount > 1 ? bestVal : error('#N/A');

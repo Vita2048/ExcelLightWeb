@@ -477,7 +477,7 @@ export interface CreateNameCandidate {
 
 const r1c1ReservedPattern = /^(?:r[0-9]*c[0-9]*|r|c)$/iu;
 const a1CandidatePattern = /^([A-Za-z]{1,3})([1-9][0-9]*)$/u;
-const validDefinedNamePattern = /^[A-Za-z_][A-Za-z_0-9]{0,254}$/u;
+const validDefinedNamePattern = /^[A-Za-z_\\][A-Za-z_0-9.\\]{0,254}$/u;
 
 export function isReservedWorkbookName(name: string): boolean {
   if (r1c1ReservedPattern.test(name)) return true;

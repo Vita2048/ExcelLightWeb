@@ -210,6 +210,64 @@ export function normalizeStructuredReferencesForImport(
 }
 
 /**
+ * Matches Excel 365's open-time upgrade of legacy pre-dynamic-array `<f>` formulas by
+ * inserting `@` implicit intersection on scalar-position table column references and
+ * multi-cell range references.
+ */
+export function applyLegacyImplicitIntersection(source: string): string {
+  if (!source.includes('[') && !source.includes(':')) return source;
+  let parsed: ReturnType<typeof parseFormula>;
+  try {
+    parsed = parseFormula(source);
+  } catch {
+    return source;
+  }
+
+  const edits: { readonly start: number; readonly end: number; readonly text: string }[] = [];
+  const visit = (node: FormulaExpression): void => {
+    switch (node.kind) {
+      case 'unary':
+        if (node.operator === '@') return;
+        visit(node.value);
+        return;
+      case 'binary':
+        if (node.operator === ':' || node.operator === ' ') return;
+        visit(node.left);
+        visit(node.right);
+        return;
+      case 'structured': {
+        const ref = node.reference;
+        if (ref.specifiers.length === 0 && ref.startColumn !== undefined && ref.endColumn === undefined) {
+          const escaped = escapeStructuredColumn(ref.startColumn);
+          const tablePrefix = ref.table ?? '';
+          const replacement = simpleStructuredColumnPattern.test(ref.startColumn)
+            ? `${tablePrefix}[@${escaped}]`
+            : `${tablePrefix}[@[${escaped}]]`;
+          edits.push({ start: ref.start, end: ref.end, text: replacement });
+        }
+        return;
+      }
+      case 'reference':
+        if (node.reference.range) {
+          edits.push({ start: node.reference.start, end: node.reference.start, text: '@' });
+        }
+        return;
+      default:
+        return;
+    }
+  };
+  visit(parsed.expression);
+  if (edits.length === 0) return source;
+
+  edits.sort((a, b) => b.start - a.start);
+  let out = source;
+  for (const edit of edits) {
+    out = out.slice(0, edit.start) + edit.text + out.slice(edit.end);
+  }
+  return out;
+}
+
+/**
  * Serializes shorthand structured references (`[@Col]`, `[@[Unit Price]]`, bare `[Col]`)
  * into OOXML-valid `Table[[#This Row],[Col]]` syntax for XLSX export.
  */

@@ -86,7 +86,7 @@ function binarySearchX(
     let cand: Scalar = null;
     while (probe >= lo) {
       const val = readAt(probe);
-      if (val !== null && !isError(val) && (key === null || typeof val === typeof key)) {
+      if (val !== null && !isError(val)) {
         cand = val;
         break;
       }

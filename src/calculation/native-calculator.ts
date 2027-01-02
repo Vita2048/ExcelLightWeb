@@ -351,7 +351,7 @@ export function prepareNativeGraph(document: WorkbookDocument) {
                 unsupported = true;
               }
             }
-            if (expression.name === 'SUBTOTAL') containsSubtotal = true;
+            if (expression.name === 'SUBTOTAL' || expression.name === 'AGGREGATE') containsSubtotal = true;
             if (expression.name === 'GETPIVOTDATA') usesGetPivotData = true;
             if (isVolatileFunction(expression.name)) volatile = true;
           }
@@ -588,8 +588,9 @@ export function evaluateNative(inputs: ReturnType<typeof indexNativeInputs>, gra
     return arrayFromMatrix(1, 1, [value]);
   }
 
-  function* values(range: Range, subtotal?: { skipHidden: boolean }): Iterable<Scalar> {
+  function* values(range: Range, subtotal?: { skipHidden: boolean; skipSubtotals?: boolean }): Iterable<Scalar> {
     let excluded: RowMask | undefined, hidden: ReadonlySet<number> | undefined;
+    const skipSubtotals = subtotal?.skipSubtotals ?? Boolean(subtotal);
     if (subtotal) {
       const { sheet } = inputs.get(range.sheetId)!;
       if (!filtered.has(sheet)) filtered.set(sheet, filterVisibility(sheet, options.filterText ?? defaultFilterText));
@@ -603,14 +604,14 @@ export function evaluateNative(inputs: ReturnType<typeof indexNativeInputs>, gra
     const clearedSet = clearedSheetSpills.get(range.sheetId);
     if (!liveMap?.size && !clearedSet?.size) {
       for (const cell of rangeCells(range)) {
-        if (subtotal && (excluded?.has(cell.row) || hidden?.has(cell.row) || nodes.get(cell.id)?.containsSubtotal)) continue;
+        if (subtotal && (excluded?.has(cell.row) || hidden?.has(cell.row) || (skipSubtotals && nodes.get(cell.id)?.containsSubtotal))) continue;
         yield computedValue(cell);
       }
       return;
     }
     for (const entry of entries(range)) {
       const existing = inputs.get(range.sheetId)!.cells.get(cellKey({ row: entry.row, column: entry.column }));
-      if (subtotal && (excluded?.has(entry.row) || hidden?.has(entry.row) || (existing && nodes.get(existing.id)?.containsSubtotal))) continue;
+      if (subtotal && (excluded?.has(entry.row) || hidden?.has(entry.row) || (skipSubtotals && existing && nodes.get(existing.id)?.containsSubtotal))) continue;
       yield entry.value;
     }
   }

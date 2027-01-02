@@ -67,8 +67,8 @@ const threeDSheetPrefix = `(?:(${sheet})\\s*:\\s*(${sheet})|'((?:[^':]|'')+):((?
 const threeDReferences = new RegExp(`${threeDSheetPrefix}(${range})(?![\\p{L}\\p{N}_.\\$]|\\s*\\()`, 'uy');
 const references = new RegExp(`(?:(${sheet})!)?(${range})(?![\\p{L}\\p{N}_.\\$]|\\s*\\()`, 'uy');
 const unsupportedReference = new RegExp(`(?:\\[[^\\]]+\\]${sheet}!?)`, 'uy');
-const identifierPattern = /[\p{L}_][\p{L}\p{N}_.]*/uy;
-const other = /\s+|"(?:[^"]|"")*"|#(?:NULL!|DIV\/0!|VALUE!|REF!|NAME\?|NUM!|N\/A|SPILL!|CALC!)|(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?|[\p{L}_][\p{L}\p{N}_.]*|<=|>=|<>|[(){};+*/%^&=<>:#@,-]/iuy;
+const identifierPattern = /[\p{L}_\\][\p{L}\p{N}_.\\]*/uy;
+const other = /\s+|"(?:[^"]|"")*"|#(?:NULL!|DIV\/0!|VALUE!|REF!|NAME\?|NUM!|N\/A|SPILL!|CALC!)|(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?|[\p{L}_\\][\p{L}\p{N}_.\\]*|<=|>=|<>|[(){};+*/%^&=<>:#@,-]/iuy;
 const precedence: Readonly<Record<string, number>> = {
   '=': 1, '<>': 1, '<': 1, '>': 1, '<=': 1, '>=': 1,
   '&': 2,

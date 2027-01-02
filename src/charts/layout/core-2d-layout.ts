@@ -75,6 +75,8 @@ export interface ChartPieSlice {
   readonly centerY: number;
   readonly labelX: number;
   readonly labelY: number;
+  readonly labelRotation?: number;
+  readonly showSliceLabel?: boolean;
 }
 
 export interface ChartBubblePoint {
@@ -145,6 +147,7 @@ export interface ChartTreemapRect {
   readonly label: string;
   readonly value: number;
   readonly formatted: string;
+  readonly isGroupHeader?: boolean;
 }
 
 export interface ChartStockGeom {

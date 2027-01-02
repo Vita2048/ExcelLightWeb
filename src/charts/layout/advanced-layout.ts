@@ -8,7 +8,7 @@ import {
   computeParetoBins,
   computeTrendline,
 } from '../analytics';
-import type { ResolvedChartData, ResolvedChartSeries } from '../chart-data';
+import type { ResolvedChartData, ResolvedChartPoint, ResolvedChartSeries } from '../chart-data';
 import { getSeriesColor } from '../palettes';
 import {
   axisTitlePadding,
@@ -56,6 +56,198 @@ function emptyLayout(
     bubbles: [],
     isEmpty: true,
   };
+}
+
+interface HierarchyNode {
+  readonly label: string;
+  readonly depth: number;
+  readonly branchIndex: number;
+  value: number;
+  formatted: string;
+  readonly children: HierarchyNode[];
+  readonly childMap: Map<string, HierarchyNode>;
+}
+
+function buildHierarchyTree(
+  data: ResolvedChartData,
+  points: readonly ResolvedChartPoint[],
+): { readonly roots: readonly HierarchyNode[]; readonly maxDepth: number; readonly total: number } {
+  const roots: HierarchyNode[] = [];
+  const rootMap = new Map<string, HierarchyNode>();
+  let maxDepth = 0;
+  let total = 0;
+
+  const levelsTopDown = data.categoryLevels && data.categoryLevels.length >= 2
+    ? [...data.categoryLevels].reverse()
+    : undefined;
+
+  for (let idx = 0; idx < points.length; idx++) {
+    const pt = points[idx]!;
+    const v = Math.max(0, pt.value ?? 0);
+    if (v <= 0) continue;
+
+    let rawPath: string[];
+    if (levelsTopDown) {
+      rawPath = levelsTopDown.map(lvl => (lvl[idx] ?? '').trim());
+      while (rawPath.length > 1 && rawPath[rawPath.length - 1] === '') rawPath.pop();
+      if (rawPath.every(seg => seg === '')) rawPath = [data.categories[idx] || String(idx + 1)];
+    } else {
+      rawPath = [data.categories[idx] || String(idx + 1)];
+    }
+
+    const formatted = pt.formatted || String(v);
+    total += v;
+    maxDepth = Math.max(maxDepth, rawPath.length - 1);
+
+    let siblingList = roots;
+    let siblingMap = rootMap;
+    let branchIndex = 0;
+    for (let d = 0; d < rawPath.length; d++) {
+      const seg = rawPath[d] || '';
+      let node = siblingMap.get(seg);
+      if (!node) {
+        if (d === 0) branchIndex = roots.length;
+        node = {
+          label: seg,
+          depth: d,
+          branchIndex,
+          value: 0,
+          formatted,
+          children: [],
+          childMap: new Map(),
+        };
+        siblingMap.set(seg, node);
+        siblingList.push(node);
+      } else if (d === 0) {
+        branchIndex = node.branchIndex;
+      }
+      node.value += v;
+      node.formatted = d === rawPath.length - 1 ? formatted : formatNumber(node.value, undefined).text;
+      siblingList = node.children;
+      siblingMap = node.childMap;
+    }
+  }
+
+  return { roots, maxDepth, total };
+}
+
+function squarifyNodes(
+  nodes: readonly HierarchyNode[],
+  rect: ChartRect,
+): readonly { readonly node: HierarchyNode; readonly rect: ChartRect }[] {
+  const positive = nodes.filter(n => n.value > 0).sort((a, b) => b.value - a.value);
+  const total = positive.reduce((s, n) => s + n.value, 0);
+  if (total <= 0 || positive.length === 0) return [];
+
+  const result: { node: HierarchyNode; rect: ChartRect }[] = [];
+  let rx = rect.x;
+  let ry = rect.y;
+  let rw = rect.width;
+  let rh = rect.height;
+  let remainingTotal = total;
+
+  let i = 0;
+  while (i < positive.length && rw > 1 && rh > 1) {
+    const horizontal = rw >= rh;
+    let stripSum = 0;
+    const strip: HierarchyNode[] = [];
+    const targetShare = remainingTotal * 0.42;
+    while (i < positive.length) {
+      const next = positive[i]!;
+      strip.push(next);
+      stripSum += next.value;
+      i++;
+      if (stripSum >= targetShare || strip.length >= 3) break;
+    }
+
+    const frac = stripSum / Math.max(1e-9, remainingTotal);
+    if (horizontal) {
+      const stripW = rw * frac;
+      let curY = ry;
+      for (const node of strip) {
+        const h = rh * (node.value / Math.max(1e-9, stripSum));
+        result.push({ node, rect: { x: rx, y: curY, width: Math.max(1, stripW), height: Math.max(1, h) } });
+        curY += h;
+      }
+      rx += stripW;
+      rw -= stripW;
+    } else {
+      const stripH = rh * frac;
+      let curX = rx;
+      for (const node of strip) {
+        const w = rw * (node.value / Math.max(1e-9, stripSum));
+        result.push({ node, rect: { x: curX, y: ry, width: Math.max(1, w), height: Math.max(1, stripH) } });
+        curX += w;
+      }
+      ry += stripH;
+      rh -= stripH;
+    }
+    remainingTotal -= stripSum;
+  }
+
+  return result;
+}
+
+function layoutHierarchicalTreemap(
+  roots: readonly HierarchyNode[],
+  plotArea: ChartRect,
+  paletteId: string,
+  theme?: WorkbookTheme,
+): readonly ChartTreemapRect[] {
+  const out: ChartTreemapRect[] = [];
+  const emitChildren = (nodes: readonly HierarchyNode[], area: ChartRect, fill: string): void => {
+    for (const { node, rect } of squarifyNodes(nodes, area)) {
+      if (node.children.length === 0) {
+        out.push({
+          x: rect.x,
+          y: rect.y,
+          width: rect.width,
+          height: rect.height,
+          fill,
+          stroke: '#181b20',
+          label: node.label,
+          value: node.value,
+          formatted: node.formatted,
+        });
+      } else {
+        emitChildren(node.children, rect, fill);
+      }
+    }
+  };
+
+  for (const { node, rect } of squarifyNodes(roots, plotArea)) {
+    const fill = getSeriesColor(paletteId, node.branchIndex, undefined, theme);
+    if (node.children.length === 0) {
+      out.push({
+        x: rect.x,
+        y: rect.y,
+        width: rect.width,
+        height: rect.height,
+        fill,
+        stroke: '#181b20',
+        label: node.label,
+        value: node.value,
+        formatted: node.formatted,
+      });
+    } else {
+      emitChildren(node.children, rect, fill);
+      if (rect.width >= 36 && rect.height >= 28) {
+        out.push({
+          x: rect.x,
+          y: rect.y,
+          width: rect.width,
+          height: 18,
+          fill: 'none',
+          stroke: 'none',
+          label: node.label,
+          value: node.value,
+          formatted: node.formatted,
+          isGroupHeader: true,
+        });
+      }
+    }
+  }
+  return out;
 }
 
 function squarifyTreemap(
@@ -934,9 +1126,20 @@ export function computeChartLayout(
       formatted: p.formatted || String(p.value ?? 0),
       index: idx,
     }));
+    const tree = buildHierarchyTree(data, primary?.series.points ?? []);
+    const legendEntries = tree.maxDepth > 0
+      ? tree.roots.map(r => ({
+          label: r.label,
+          color: getSeriesColor(chart.paletteId, r.branchIndex, undefined, theme),
+          seriesIndex: r.branchIndex,
+        }))
+      : items.map(it => ({
+          label: it.label,
+          color: getSeriesColor(chart.paletteId, it.index, undefined, theme),
+          seriesIndex: it.index,
+        }));
     const { title, titleOffset, showLegend, legendLayout } = buildHeaderAndLegend(
-      data, chart, safeW, safeH,
-      items.map(it => ({ label: it.label, color: getSeriesColor(chart.paletteId, it.index, undefined, theme), seriesIndex: it.index })),
+      data, chart, safeW, safeH, legendEntries,
     );
     const plotArea: ChartRect = {
       x: 16 + legendLayout.padLeft,
@@ -944,60 +1147,111 @@ export function computeChartLayout(
       width: Math.max(48, safeW - 32 - legendLayout.padLeft - legendLayout.padRight),
       height: Math.max(48, safeH - titleOffset - legendLayout.padTop - legendLayout.padBottom - 12),
     };
-    const total = items.reduce((s, it) => s + it.value, 0);
+    const total = tree.total;
     if (!primary || total <= 0) {
       return emptyLayout(safeW, safeH, title, showLegend ? legendLayout.items : undefined, plotArea);
     }
 
     if (chart.chartType === 'treemap') {
+      const treemapRects = tree.maxDepth > 0
+        ? layoutHierarchicalTreemap(tree.roots, plotArea, chart.paletteId, theme)
+        : squarifyTreemap(items, plotArea, chart.paletteId, theme);
       return {
         width: safeW, height: safeH, plotArea, ...(title && { title }),
         ...(showLegend && { legend: legendLayout.items }),
         gridlines: [],
         bars: [], areas: [], lines: [], slices: [], calloutConnectors: [], bubbles: [],
-        treemapRects: squarifyTreemap(items, plotArea, chart.paletteId, theme),
+        treemapRects,
         isEmpty: false,
       };
     }
 
-    // Sunburst concentric rings (outer series rings + inner category ring)
+    // Sunburst concentric rings: hierarchy depth rings when multi-level or single series
     const cx = plotArea.x + plotArea.width / 2;
     const cy = plotArea.y + plotArea.height / 2;
     const maxR = Math.max(24, Math.min(plotArea.width, plotArea.height) * 0.46);
     const slices: ChartPieSlice[] = [];
-    const rings = Math.max(1, Math.min(3, activeSeries.length));
-    for (let rIdx = 0; rIdx < rings; rIdx++) {
-      const sEntry = activeSeries[rIdx]!;
-      const rInner = maxR * (0.24 + (rIdx / rings) * 0.72);
-      const rOuter = maxR * (0.24 + ((rIdx + 1) / rings) * 0.72);
-      const ringTotal = sEntry.series.points.reduce((sum, p) => sum + Math.max(0, p.value ?? 0), 0);
-      if (ringTotal <= 0) continue;
-      let angle = -Math.PI / 2;
-      for (let i = 0; i < sEntry.series.points.length; i++) {
-        const pt = sEntry.series.points[i]!;
-        const v = Math.max(0, pt.value ?? 0);
-        if (v <= 0) continue;
-        const sweep = (v / ringTotal) * Math.PI * 2;
-        const end = angle + sweep;
-        const mid = (angle + end) / 2;
-        const midR = (rInner + rOuter) / 2;
-        slices.push({
-          path: arcSectorPath(cx, cy, rOuter, rInner, angle, end),
-          fill: getSeriesColor(chart.paletteId, i, undefined, theme),
-          stroke: '#181b20',
-          seriesIndex: sEntry.index,
-          categoryIndex: i,
-          seriesName: sEntry.series.name,
-          category: data.categories[i] ?? String(i + 1),
-          value: v,
-          formatted: pt.formatted || String(v),
-          percent: v / ringTotal,
-          centerX: cx,
-          centerY: cy,
-          labelX: cx + midR * Math.cos(mid),
-          labelY: cy + midR * Math.sin(mid),
-        });
-        angle = end;
+    if (tree.maxDepth > 0 || activeSeries.length <= 1) {
+      const ringCount = tree.maxDepth + 1;
+      const holeR = maxR * 0.22;
+      const ringW = (maxR - holeR) / ringCount;
+      const seriesIdx = primary.index;
+      const seriesName = primary.series.name;
+      const emitSunburst = (nodes: readonly HierarchyNode[], startAngle: number): void => {
+        let curAngle = startAngle;
+        const ordered = [...nodes].sort((a, b) => b.value - a.value);
+        for (const node of ordered) {
+          if (node.value <= 0) continue;
+          const sweep = (node.value / total) * Math.PI * 2;
+          const endAngle = curAngle + sweep;
+          const mid = curAngle + sweep / 2;
+          const rInner = holeR + node.depth * ringW;
+          const rOuter = holeR + (node.depth + 1) * ringW;
+          const midR = (rInner + rOuter) / 2;
+          let rot = (mid * 180) / Math.PI + 90;
+          while (rot > 90) rot -= 180;
+          while (rot < -90) rot += 180;
+          const arcLen = sweep * midR;
+          slices.push({
+            path: arcSectorPath(cx, cy, rOuter, rInner, curAngle, endAngle),
+            fill: getSeriesColor(chart.paletteId, node.branchIndex, undefined, theme),
+            stroke: '#181b20',
+            seriesIndex: seriesIdx,
+            categoryIndex: node.branchIndex,
+            seriesName,
+            category: node.label,
+            value: node.value,
+            formatted: node.formatted,
+            percent: node.value / total,
+            centerX: cx,
+            centerY: cy,
+            labelX: cx + midR * Math.cos(mid),
+            labelY: cy + midR * Math.sin(mid),
+            labelRotation: rot,
+            showSliceLabel: arcLen >= 16 && ringW >= 14,
+          });
+          if (node.children.length > 0) {
+            emitSunburst(node.children, curAngle);
+          }
+          curAngle = endAngle;
+        }
+      };
+      emitSunburst(tree.roots, -Math.PI / 2);
+    } else {
+      const rings = Math.max(1, Math.min(3, activeSeries.length));
+      for (let rIdx = 0; rIdx < rings; rIdx++) {
+        const sEntry = activeSeries[rIdx]!;
+        const rInner = maxR * (0.24 + (rIdx / rings) * 0.72);
+        const rOuter = maxR * (0.24 + ((rIdx + 1) / rings) * 0.72);
+        const ringTotal = sEntry.series.points.reduce((sum, p) => sum + Math.max(0, p.value ?? 0), 0);
+        if (ringTotal <= 0) continue;
+        let angle = -Math.PI / 2;
+        for (let i = 0; i < sEntry.series.points.length; i++) {
+          const pt = sEntry.series.points[i]!;
+          const v = Math.max(0, pt.value ?? 0);
+          if (v <= 0) continue;
+          const sweep = (v / ringTotal) * Math.PI * 2;
+          const end = angle + sweep;
+          const mid = (angle + end) / 2;
+          const midR = (rInner + rOuter) / 2;
+          slices.push({
+            path: arcSectorPath(cx, cy, rOuter, rInner, angle, end),
+            fill: getSeriesColor(chart.paletteId, i, undefined, theme),
+            stroke: '#181b20',
+            seriesIndex: sEntry.index,
+            categoryIndex: i,
+            seriesName: sEntry.series.name,
+            category: data.categories[i] ?? String(i + 1),
+            value: v,
+            formatted: pt.formatted || String(v),
+            percent: v / ringTotal,
+            centerX: cx,
+            centerY: cy,
+            labelX: cx + midR * Math.cos(mid),
+            labelY: cy + midR * Math.sin(mid),
+          });
+          angle = end;
+        }
       }
     }
     return {

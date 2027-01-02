@@ -558,7 +558,7 @@ function parseChartExXml(
         const resolved = resolveChartExFormula(fEl ? textOf(fEl) : undefined, chartDefinedNames);
         if (!resolved) continue;
         if (dimType === 'cat' && !catFormula) catFormula = resolved;
-        else if (dimType === 'val' && !valFormula) valFormula = resolved;
+        else if ((dimType === 'val' || dimType === 'size') && !valFormula) valFormula = resolved;
       }
       dataById.set(id, {
         ...(catFormula && { catFormula }),
@@ -587,6 +587,7 @@ function parseChartExXml(
   if (!chartType) return undefined;
 
   const resolvedSeries: ChartSeries[] = [];
+  let parsedDataLabels: ChartDataLabelsConfig | undefined;
   for (const sEl of seriesEls) {
     const layoutId = (attr(sEl, 'layoutId') ?? '').toLowerCase();
     if (chartType === 'pareto' && layoutId === 'paretoline') continue;
@@ -598,6 +599,24 @@ function parseChartExXml(
     const vEl = txEl ? descendantElements(txEl, 'v')[0] : undefined;
     const tEl = txEl ? descendantElements(txEl, 't')[0] : undefined;
     const name = (vEl ? textOf(vEl)?.trim() : undefined) || (tEl ? textOf(tEl)?.trim() : undefined);
+    if (!parsedDataLabels) {
+      const dlEl = firstChild(sEl, 'dataLabels');
+      const visEl = dlEl ? firstChild(dlEl, 'visibility') : undefined;
+      if (visEl) {
+        const visSeries = attr(visEl, 'seriesName') === '1' || attr(visEl, 'seriesName') === 'true';
+        const visCategory = attr(visEl, 'categoryName') === '1' || attr(visEl, 'categoryName') === 'true';
+        const visValue = attr(visEl, 'value') === '1' || attr(visEl, 'value') === 'true';
+        if (visSeries || visCategory || visValue) {
+          parsedDataLabels = {
+            show: true,
+            position: 'center',
+            showSeriesName: visSeries,
+            showCategoryName: visCategory,
+            showValue: visValue,
+          };
+        }
+      }
+    }
     resolvedSeries.push({
       id: makeId(),
       ...(name && { name }),
@@ -614,7 +633,8 @@ function parseChartExXml(
     const vEl = txEl ? descendantElements(txEl, 'v')[0] : undefined;
     const tEls = txEl ? descendantElements(txEl, 't') : [];
     const richText = tEls.map(el => textOf(el) ?? '').join('').trim();
-    titleText = (vEl ? textOf(vEl)?.trim() : undefined) || richText || undefined;
+    const fallbackText = descendantElements(titleEl, 't').map(el => textOf(el) ?? '').join('').trim();
+    titleText = (vEl ? textOf(vEl)?.trim() : undefined) || richText || fallbackText || undefined;
   }
 
   const legendEl = firstChild(chartEl, 'legend');
@@ -642,6 +662,7 @@ function parseChartExXml(
       ...baseElements,
       ...(titleText && { title: { show: true, text: titleText } }),
       legend: legendEl ? { show: true, position: legendPosition } : { show: false, position: 'bottom' },
+      ...(parsedDataLabels && { dataLabels: parsedDataLabels }),
     },
     hiddenEmptyMode: 'gaps',
     showHiddenCells: false,

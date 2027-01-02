@@ -158,7 +158,7 @@ function evaluateAggregate(args: readonly FormulaExpression[], ctx: FunctionCont
     };
     if (isRange(srcVal)) {
       for (const r of srcVal) {
-        const iter = ignoreNested ? ctx.values(r, { skipHidden }) : ctx.values(r);
+        const iter = (ignoreNested || skipHidden) ? ctx.values(r, { skipHidden, skipSubtotals: ignoreNested }) : ctx.values(r);
         for (const item of iter) {
           const err = pushItem(item);
           if (err) return err;
@@ -197,7 +197,7 @@ function evaluateAggregate(args: readonly FormulaExpression[], ctx: FunctionCont
     }
     if (isRange(val)) {
       for (const r of val) {
-        const iter = ignoreNested ? ctx.values(r, { skipHidden }) : ctx.values(r);
+        const iter = (ignoreNested || skipHidden) ? ctx.values(r, { skipHidden, skipSubtotals: ignoreNested }) : ctx.values(r);
         for (const item of iter) {
           if (ignoreErrors && isError(item)) continue;
           collected.push(item);
@@ -1121,7 +1121,7 @@ function squareMatrix(args: readonly FormulaExpression[], ctx: FunctionContext):
   const arr = ctx.arrayOf(val);
   if (!arr || arr.rows !== arr.columns || arr.rows < 1) return error('#VALUE!');
   if (arr.rows * arr.columns > 100_000) return error('#NUM!');
-  const values = matrixBlankZero(arr);
+  const values = numericMatrix(arr);
   if (isError(values)) return values;
   return { n: arr.rows, values };
 }

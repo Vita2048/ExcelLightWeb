@@ -66,7 +66,7 @@ import {
 import { exchangeCodes, XlsxReport } from './xlsx-report';
 import { importCharts } from './xlsx-charts';
 import { importDrawings } from './xlsx-drawings';
-import { normalizeStructuredReferencesForImport, stripXlfnPrefixes } from './xlsx-formulas';
+import { applyLegacyImplicitIntersection, normalizeStructuredReferencesForImport, stripXlfnPrefixes } from './xlsx-formulas';
 import { dataTableSource, parseInputCell } from '../../core/what-if';
 import { columnIndex } from '../../core/formula-references';
 
@@ -835,14 +835,17 @@ function readWorksheet(raw: Element, sheetId: DocumentId, sheetName: string, mer
         throw new PackageException(`Formula text at ${sheetName}!${record.address} was empty. It was not replaced with zero.`);
       }
       const normalized = stripXlfnPrefixes(text.startsWith('=') ? text.slice(1) : text);
-      const source = normalizeStructuredReferencesForImport('=' + normalized, tables, sheetId, record.row, record.column);
+      const isDynamicArray = record.formula.kind === 'array' && record.cm !== undefined && dynamicArrayCm.has(record.cm);
+      const isLegacyScalarFormula = record.formula.kind !== 'array' && !cseAnchor &&
+        (record.cm === undefined || !dynamicArrayCm.has(record.cm));
+      const rawSource = normalizeStructuredReferencesForImport('=' + normalized, tables, sheetId, record.row, record.column);
+      const source = isLegacyScalarFormula ? applyLegacyImplicitIntersection(rawSource) : rawSource;
       if (source.length > documentLimits.formulaLength) {
         throw new PackageException(`Formula at ${sheetName}!${record.address} exceeds ${documentLimits.formulaLength} characters. No document was adopted.`);
       }
       content = cseAnchor
         ? { kind: 'formula', source, arrayExtent: cseAnchor.extent }
         : { kind: 'formula', source };
-      const isDynamicArray = record.formula.kind === 'array' && record.cm !== undefined && dynamicArrayCm.has(record.cm);
       const isSupportedCse = record.formula.kind === 'array' && cseAnchor !== undefined;
       const formulaStatus = classifyImportedFormula(source, tables, sheetId, record.row, record.column);
       requiresExternal = requiresExternal || (record.formula.kind === 'array' && !isDynamicArray && !isSupportedCse) ||
@@ -2773,9 +2776,6 @@ export async function importXlsx(
     const bytes = parts.get(target.toLowerCase());
     if (!bytes) throw new PackageException(`${isChart ? 'Chart sheet' : 'Worksheet'} part ${target} is missing. No document was adopted.`);
     const isHidden = attr(sheet, 'state') === 'hidden' || attr(sheet, 'state') === 'veryHidden';
-    if (isHidden) {
-      report.add(exchangeCodes.hiddenSheet, `${name} is hidden. The import keeps its cells and does not store visibility.`);
-    }
     const parsed = parseXmlPart(bytes, `${isChart ? 'Chart sheet' : 'Worksheet'} ${name}`);
     sheetMetas.push({
       id: makeId(),
@@ -2838,9 +2838,10 @@ export async function importXlsx(
     const rawSheet = readWorksheet(meta.root, meta.id, meta.name, meta.merges, allNames, filterBySheetId.get(meta.id),
       dynamicArrayCm, shared, styles, themeColors, use1904, report, makeId, counters, externalRels,
       printBySheetId.get(meta.id));
+    const sheetWithVisibility = meta.hidden ? { ...rawSheet, hidden: true } : rawSheet;
     const sheetTableDxfs = tableDxfOverrides.filter(o => o.sheetId === meta.id);
-    const baseSheet = sheetTableDxfs.length === 0 ? rawSheet : {
-      ...rawSheet,
+    const baseSheet = sheetTableDxfs.length === 0 ? sheetWithVisibility : {
+      ...sheetWithVisibility,
       cells: rawSheet.cells.map(cell => {
         for (const ov of sheetTableDxfs) {
           const { row, column, rows, columns } = ov.area;
