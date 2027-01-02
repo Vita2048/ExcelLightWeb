@@ -1,4 +1,4 @@
-import { chartCategoryOf, type ChartDocument, type ChartType } from '../../core/chart';
+import { chartCategoryOf, is3DChartType, isDepthSeries3D, type ChartDocument, type ChartType } from '../../core/chart';
 import { formatNumber } from '../../core/formats/cell-format';
 import type { WorkbookTheme } from '../../core/theme';
 import {
@@ -32,6 +32,7 @@ import {
   type ChartTreemapRect,
   type ChartTrendlineGeom,
 } from './core-2d-layout';
+import { layoutCartesian3D, layoutPie3D } from './projection-3d';
 import { computeNiceAxisScale, formatAxisTick } from './scales';
 
 function emptyLayout(
@@ -710,6 +711,62 @@ export function computeChartLayout(
   const safeW = Math.max(120, width);
   const safeH = Math.max(90, height);
   const cat = chartCategoryOf(chart.chartType);
+
+  if (is3DChartType(chart.chartType)) {
+    const activeSeries = visibleSeriesList(data);
+    const legendEntries = chart.chartType === 'pie3D'
+      ? (activeSeries[0]?.series.points ?? []).map((p, idx) => ({
+          label: data.categories[idx] ?? String(idx + 1),
+          color: getSeriesColor(chart.paletteId, idx, undefined, theme),
+          seriesIndex: idx,
+        }))
+      : activeSeries.map(e => ({
+          label: e.series.name,
+          color: getSeriesColor(chart.paletteId, e.index, undefined, theme),
+          seriesIndex: e.index,
+        }));
+    const { title, titleOffset, showLegend, legendLayout } = buildHeaderAndLegend(
+      data, chart, safeW, safeH, legendEntries,
+    );
+    const isPie3D = chart.chartType === 'pie3D';
+    const showZ = isDepthSeries3D(chart.chartType) && chart.elements.axes?.series?.show !== false;
+    const leftPad = (isPie3D ? 16 : 52) + legendLayout.padLeft;
+    const rightPad = (showZ ? 64 : 20) + legendLayout.padRight;
+    const topPad = titleOffset + legendLayout.padTop + 8;
+    const bottomPad = (isPie3D ? 12 : 28) + legendLayout.padBottom;
+    const plotArea: ChartRect = {
+      x: leftPad,
+      y: topPad,
+      width: Math.max(48, safeW - leftPad - rightPad),
+      height: Math.max(40, safeH - topPad - bottomPad),
+    };
+    if (isPie3D) {
+      const res = layoutPie3D(data, chart, activeSeries, plotArea, theme);
+      return {
+        width: safeW, height: safeH, plotArea,
+        ...(title && { title }),
+        ...(showLegend && { legend: legendLayout.items }),
+        gridlines: [], bars: [], areas: [], lines: [], slices: [],
+        calloutConnectors: res.calloutConnectors,
+        bubbles: [],
+        polygons3D: res.polygons3D,
+        isEmpty: res.isEmpty,
+      };
+    }
+    const res = layoutCartesian3D(data, chart, activeSeries, plotArea, theme);
+    return {
+      width: safeW, height: safeH, plotArea,
+      ...(title && { title }),
+      ...(showLegend && { legend: legendLayout.items }),
+      gridlines: res.gridlines,
+      ...(res.xAxis && { xAxis: res.xAxis }),
+      ...(res.yAxis && { yAxis: res.yAxis }),
+      ...(res.zAxis && { zAxis: res.zAxis }),
+      bars: [], areas: [], lines: [], slices: [], calloutConnectors: [], bubbles: [],
+      polygons3D: res.polygons3D,
+      isEmpty: res.isEmpty,
+    };
+  }
 
   if (
     cat === 'column' || cat === 'bar' || cat === 'line' ||

@@ -86,7 +86,7 @@ function normalizeRanges(ranges: readonly AxisRange[], maxIndex: number): readon
     }
   }
   const total = merged.reduce((sum, r) => sum + (r.end - r.start + 1), 0);
-  requireDocument(total <= documentLimits.cells, 'Outline selection exceeds the 200,000-track limit.');
+  requireDocument(total <= documentLimits.cells, `Outline selection exceeds the ${documentLimits.cells.toLocaleString('en-US')}-track limit.`);
   return merged;
 }
 

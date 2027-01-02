@@ -45,9 +45,15 @@ export const allChartFlyoutFamilies: readonly ChartFlyoutFamily[] = [
       { type: 'clusteredColumn', label: 'Clustered Column', group: '2-D Column' },
       { type: 'stackedColumn', label: 'Stacked Column', group: '2-D Column' },
       { type: 'stackedColumn100', label: '100% Stacked Column', group: '2-D Column' },
+      { type: 'column3D', label: '3-D Clustered Column', group: '3-D Column' },
+      { type: 'stackedColumn3D', label: '3-D Stacked Column', group: '3-D Column' },
+      { type: 'stackedColumn100_3D', label: '3-D 100% Stacked Column', group: '3-D Column' },
       { type: 'clusteredBar', label: 'Clustered Bar', group: '2-D Bar' },
       { type: 'stackedBar', label: 'Stacked Bar', group: '2-D Bar' },
       { type: 'stackedBar100', label: '100% Stacked Bar', group: '2-D Bar' },
+      { type: 'bar3D', label: '3-D Clustered Bar', group: '3-D Bar' },
+      { type: 'stackedBar3D', label: '3-D Stacked Bar', group: '3-D Bar' },
+      { type: 'stackedBar100_3D', label: '3-D 100% Stacked Bar', group: '3-D Bar' },
     ],
   },
   {
@@ -87,9 +93,13 @@ export const allChartFlyoutFamilies: readonly ChartFlyoutFamily[] = [
       { type: 'lineMarkers', label: 'Line with Markers', group: '2-D Line' },
       { type: 'stackedLineMarkers', label: 'Stacked Line with Markers', group: '2-D Line' },
       { type: 'stackedLine100Markers', label: '100% Stacked Line with Markers', group: '2-D Line' },
+      { type: 'line3D', label: '3-D Line', group: '3-D Line' },
       { type: 'area', label: 'Area', group: '2-D Area' },
       { type: 'stackedArea', label: 'Stacked Area', group: '2-D Area' },
       { type: 'stackedArea100', label: '100% Stacked Area', group: '2-D Area' },
+      { type: 'area3D', label: '3-D Area', group: '3-D Area' },
+      { type: 'stackedArea3D', label: '3-D Stacked Area', group: '3-D Area' },
+      { type: 'stackedArea100_3D', label: '3-D 100% Stacked Area', group: '3-D Area' },
     ],
   },
   {
@@ -121,6 +131,7 @@ export const allChartFlyoutFamilies: readonly ChartFlyoutFamily[] = [
       { type: 'pie', label: 'Pie', group: '2-D Pie' },
       { type: 'pieOfPie', label: 'Pie of Pie', group: '2-D Pie' },
       { type: 'barOfPie', label: 'Bar of Pie', group: '2-D Pie' },
+      { type: 'pie3D', label: '3-D Pie', group: '3-D Pie' },
       { type: 'doughnut', label: 'Doughnut', group: 'Doughnut' },
     ],
   },
@@ -142,11 +153,11 @@ export const allChartFlyoutFamilies: readonly ChartFlyoutFamily[] = [
 export const coreChartFlyoutFamilies = allChartFlyoutFamilies;
 
 export const coreDialogCategories: Readonly<Record<ChartDialogCategory, readonly ChartSubtypeOption[]>> = {
-  Column: allChartFlyoutFamilies[0]!.items.filter(i => i.group === '2-D Column'),
-  Line: allChartFlyoutFamilies[3]!.items.filter(i => i.group === '2-D Line'),
+  Column: allChartFlyoutFamilies[0]!.items.filter(i => i.group === '2-D Column' || i.group === '3-D Column'),
+  Line: allChartFlyoutFamilies[3]!.items.filter(i => i.group === '2-D Line' || i.group === '3-D Line'),
   Pie: allChartFlyoutFamilies[6]!.items,
-  Bar: allChartFlyoutFamilies[0]!.items.filter(i => i.group === '2-D Bar'),
-  Area: allChartFlyoutFamilies[3]!.items.filter(i => i.group === '2-D Area'),
+  Bar: allChartFlyoutFamilies[0]!.items.filter(i => i.group === '2-D Bar' || i.group === '3-D Bar'),
+  Area: allChartFlyoutFamilies[3]!.items.filter(i => i.group === '2-D Area' || i.group === '3-D Area'),
   'X Y (Scatter)': allChartFlyoutFamilies[7]!.items,
   Stock: allChartFlyoutFamilies[2]!.items.filter(i => i.group === 'Stock'),
   Radar: allChartFlyoutFamilies[2]!.items.filter(i => i.group === 'Radar'),
@@ -442,6 +453,57 @@ export function ChartTypeGlyph({
       <svg width={s} height={s} viewBox="0 0 40 36" aria-hidden="true">
         <circle cx="20" cy="18" r="12.5" fill={light} stroke={grayDark} strokeWidth="1.2" />
         <path d="M20 18 L20 5.5 A12.5 12.5 0 0 1 29.5 26 Z" fill={blue} stroke={blueDark} strokeWidth="1.2" />
+      </svg>
+    );
+  }
+  if (type === 'pie3D') {
+    return (
+      <svg width={s} height={s} viewBox="0 0 40 36" aria-hidden="true">
+        <path d="M7 18 V24 A13 7 0 0 0 33 24 V18 Z" fill={grayDark} stroke={grayDark} strokeWidth="0.8" />
+        <ellipse cx="20" cy="18" rx="13" ry="7" fill={light} stroke={grayDark} strokeWidth="1.1" />
+        <path d="M20 18 L20 11 A13 7 0 0 1 32.5 20.2 Z" fill={blue} stroke={blueDark} strokeWidth="1" />
+      </svg>
+    );
+  }
+  if (type === 'column3D' || type === 'stackedColumn3D' || type === 'stackedColumn100_3D') {
+    return (
+      <svg width={s} height={s} viewBox="0 0 40 36" aria-hidden="true">
+        <path d="M4 31 H34 M6 7 V31 L11 26 V4" stroke={axis} strokeWidth="1" fill="none" />
+        <rect x="10" y="18" width="6" height="12" fill={blue} stroke={blueDark} strokeWidth="0.8" />
+        <polygon points="10,18 13,15 19,15 16,18" fill={light} stroke={blueDark} strokeWidth="0.6" />
+        <polygon points="16,18 19,15 19,27 16,30" fill={blueDark} stroke={blueDark} strokeWidth="0.6" />
+        <rect x="22" y="11" width="6" height="19" fill={gray} stroke={grayDark} strokeWidth="0.8" />
+        <polygon points="22,11 25,8 31,8 28,11" fill={light} stroke={grayDark} strokeWidth="0.6" />
+        <polygon points="28,11 31,8 31,27 28,30" fill={grayDark} stroke={grayDark} strokeWidth="0.6" />
+      </svg>
+    );
+  }
+  if (type === 'bar3D' || type === 'stackedBar3D' || type === 'stackedBar100_3D') {
+    return (
+      <svg width={s} height={s} viewBox="0 0 40 36" aria-hidden="true">
+        <path d="M6 5 V31 H36" stroke={axis} strokeWidth="1.1" fill="none" />
+        <rect x="7" y="9" width="21" height="6" fill={blue} stroke={blueDark} strokeWidth="0.8" />
+        <polygon points="7,9 10,6 31,6 28,9" fill={light} stroke={blueDark} strokeWidth="0.6" />
+        <rect x="7" y="20" width="14" height="6" fill={gray} stroke={grayDark} strokeWidth="0.8" />
+        <polygon points="7,20 10,17 24,17 21,20" fill={light} stroke={grayDark} strokeWidth="0.6" />
+      </svg>
+    );
+  }
+  if (type === 'line3D') {
+    return (
+      <svg width={s} height={s} viewBox="0 0 40 36" aria-hidden="true">
+        <path d="M4 31 H35 M6 6 V31" stroke={axis} strokeWidth="1.1" fill="none" />
+        <polygon points="8,24 18,14 31,19 34,16 21,11 11,21" fill={blue} stroke={blueDark} strokeWidth="0.8" />
+        <polygon points="8,28 18,22 31,12 34,9 21,19 11,25" fill={gray} stroke={grayDark} strokeWidth="0.8" />
+      </svg>
+    );
+  }
+  if (type === 'area3D' || type === 'stackedArea3D' || type === 'stackedArea100_3D') {
+    return (
+      <svg width={s} height={s} viewBox="0 0 40 36" aria-hidden="true">
+        <path d="M4 31 H35 M6 6 V31" stroke={axis} strokeWidth="1.1" fill="none" />
+        <polygon points="9,27 9,15 20,9 33,14 33,26" fill={gray} fillOpacity="0.85" stroke={grayDark} strokeWidth="0.8" />
+        <polygon points="7,30 7,21 18,16 31,20 31,30" fill={blue} fillOpacity="0.92" stroke={blueDark} strokeWidth="0.9" />
       </svg>
     );
   }

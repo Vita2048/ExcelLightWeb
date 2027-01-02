@@ -2,6 +2,7 @@ import { inferChartSeriesFromSource } from '../charts/chart-data';
 import {
   defaultChartElements,
   nextChartName,
+  type Chart3DView,
   type ChartDocument,
   type ChartElements,
   type ChartHiddenEmptyMode,
@@ -56,8 +57,9 @@ export interface CreateChartInput {
 }
 
 export type ChartReorderAction = 'bringForward' | 'bringToFront' | 'sendBackward' | 'sendToBack';
-export type ChartUpdatePatch = Partial<Omit<ChartDocument, 'id' | 'hiddenCategories' | 'chartAreaStyle' | 'plotAreaStyle' | 'altText' | 'decorative'>> & {
+export type ChartUpdatePatch = Partial<Omit<ChartDocument, 'id' | 'hiddenCategories' | 'chartAreaStyle' | 'plotAreaStyle' | 'altText' | 'decorative' | 'view3D'>> & {
   readonly hiddenCategories?: readonly number[] | undefined;
+  readonly view3D?: Chart3DView | undefined;
   readonly chartAreaStyle?: ChartShapeStyle | undefined;
   readonly plotAreaStyle?: ChartShapeStyle | undefined;
   readonly altText?: string | null | undefined;

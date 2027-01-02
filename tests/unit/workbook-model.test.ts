@@ -32,13 +32,13 @@ describe('sparse workbook model', () => {
   it('enforces workbook-wide populated-cell and native formula budgets at the exact boundaries', () => {
     const cells = Array.from({ length: documentLimits.cells + 1 }, (_, index) => cell(index));
     expect(() => validateWorkbook(withCells(cells.slice(0, -1)))).not.toThrow();
-    expect(() => validateWorkbook(withCells(cells))).toThrow(/200,000/);
+    expect(() => validateWorkbook(withCells(cells))).toThrow(/1,000,000/);
     const formulas = cells.slice(0, documentLimits.formulas + 1).map(entry => ({
       ...entry, content: { kind: 'formula', source: '=1' } as const,
     }));
     expect(() => validateWorkbook(withCells(formulas.slice(0, -1)))).not.toThrow();
     expect(() => validateWorkbook(withCells(formulas))).toThrow(/10,000/);
-  });
+  }, 30_000);
 
   it('validates identities across cells, sheets, and names and retains distinct Python anchors', () => {
     const python = { ...cell(0), content: { kind: 'python', source: '1 + 2', blockId: 'block-a' } as const };

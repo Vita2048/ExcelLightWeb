@@ -41,6 +41,21 @@ export const chartTypes = [
   'radar',
   'radarMarkers',
   'filledRadar',
+  'pie3D',
+  'column3D',
+  'column3DStandard',
+  'stackedColumn3D',
+  'stackedColumn100_3D',
+  'bar3D',
+  'bar3DStandard',
+  'stackedBar3D',
+  'stackedBar100_3D',
+  'line3D',
+  'area3D',
+  'stackedArea3D',
+  'stackedArea100_3D',
+  'surface3D',
+  'wireframeSurface3D',
 ] as const;
 
 export type ChartType = (typeof chartTypes)[number];
@@ -203,9 +218,19 @@ export interface ChartAxisConfig {
   readonly sourceLinked?: boolean;
 }
 
+export interface Chart3DView {
+  readonly rotX?: number;
+  readonly rotY?: number;
+  readonly perspective?: number;
+  readonly depthPercent?: number;
+  readonly hPercent?: number;
+  readonly rAngAx?: boolean;
+}
+
 export interface ChartAxesConfig {
   readonly category?: ChartAxisConfig;
   readonly value?: ChartAxisConfig;
+  readonly series?: ChartAxisConfig;
   readonly secondaryCategory?: ChartAxisConfig;
   readonly secondaryValue?: ChartAxisConfig;
 }
@@ -291,6 +316,7 @@ export interface ChartDocument {
   readonly showFieldButtons?: boolean;
   readonly styleId: number;
   readonly paletteId: string;
+  readonly view3D?: Chart3DView;
   readonly chartAreaStyle?: ChartShapeStyle;
   readonly plotAreaStyle?: ChartShapeStyle;
   readonly altText?: string;
@@ -304,15 +330,65 @@ export function isValidChartType(value: unknown): value is ChartType {
   return typeof value === 'string' && chartTypeSet.has(value);
 }
 
+const chart3DTypeSet: ReadonlySet<ChartType> = new Set<ChartType>([
+  'pie3D',
+  'column3D',
+  'column3DStandard',
+  'stackedColumn3D',
+  'stackedColumn100_3D',
+  'bar3D',
+  'bar3DStandard',
+  'stackedBar3D',
+  'stackedBar100_3D',
+  'line3D',
+  'area3D',
+  'stackedArea3D',
+  'stackedArea100_3D',
+  'surface3D',
+  'wireframeSurface3D',
+]);
+
+const depthSeries3DTypeSet: ReadonlySet<ChartType> = new Set<ChartType>([
+  'column3DStandard',
+  'bar3DStandard',
+  'line3D',
+  'area3D',
+  'stackedArea3D',
+  'stackedArea100_3D',
+  'surface3D',
+  'wireframeSurface3D',
+]);
+
+export function is3DChartType(type: ChartType): boolean {
+  return chart3DTypeSet.has(type);
+}
+
+export function isDepthSeries3D(type: ChartType): boolean {
+  return depthSeries3DTypeSet.has(type);
+}
+
 export function chartCategoryOf(type: ChartType): ChartCategory {
-  if (type === 'clusteredColumn' || type === 'stackedColumn' || type === 'stackedColumn100') return 'column';
-  if (type === 'clusteredBar' || type === 'stackedBar' || type === 'stackedBar100') return 'bar';
+  if (
+    type === 'clusteredColumn' || type === 'stackedColumn' || type === 'stackedColumn100' ||
+    type === 'column3D' || type === 'column3DStandard' || type === 'stackedColumn3D' || type === 'stackedColumn100_3D'
+  ) return 'column';
+  if (
+    type === 'clusteredBar' || type === 'stackedBar' || type === 'stackedBar100' ||
+    type === 'bar3D' || type === 'bar3DStandard' || type === 'stackedBar3D' || type === 'stackedBar100_3D'
+  ) return 'bar';
   if (
     type === 'line' || type === 'stackedLine' || type === 'stackedLine100' ||
-    type === 'lineMarkers' || type === 'stackedLineMarkers' || type === 'stackedLine100Markers'
+    type === 'lineMarkers' || type === 'stackedLineMarkers' || type === 'stackedLine100Markers' ||
+    type === 'line3D'
   ) return 'line';
-  if (type === 'area' || type === 'stackedArea' || type === 'stackedArea100') return 'area';
-  if (type === 'pie' || type === 'doughnut' || type === 'pieOfPie' || type === 'barOfPie') return 'pie';
+  if (
+    type === 'area' || type === 'stackedArea' || type === 'stackedArea100' ||
+    type === 'area3D' || type === 'stackedArea3D' || type === 'stackedArea100_3D' ||
+    type === 'surface3D' || type === 'wireframeSurface3D'
+  ) return 'area';
+  if (
+    type === 'pie' || type === 'pie3D' || type === 'doughnut' || type === 'pieOfPie' || type === 'barOfPie'
+  ) return 'pie';
   if (
     type === 'scatter' || type === 'scatterSmoothLines' || type === 'scatterSmoothLinesMarkers' ||
     type === 'scatterStraightLines' || type === 'scatterStraightLinesMarkers' || type === 'bubble'
@@ -338,6 +414,7 @@ export function nextChartName(document: WorkbookDocument): string {
 export function defaultChartElements(chartType: ChartType): ChartElements {
   const category = chartCategoryOf(chartType);
   const hasAxes = category !== 'pie' && category !== 'hierarchy';
+  const hasSeriesAxis = isDepthSeries3D(chartType);
   const hasGridlines = hasAxes && category !== 'radar' && category !== 'funnel';
   return {
     title: { show: true, text: 'Chart Title' },
@@ -346,6 +423,7 @@ export function defaultChartElements(chartType: ChartType): ChartElements {
       axes: {
         category: { show: true, sourceLinked: true },
         value: { show: true, sourceLinked: true },
+        ...(hasSeriesAxis ? { series: { show: true, sourceLinked: true } } : {}),
       },
     } : {}),
     ...(hasGridlines ? {

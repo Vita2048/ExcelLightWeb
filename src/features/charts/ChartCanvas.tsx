@@ -302,6 +302,51 @@ export const ChartCanvas = memo(function ChartCanvas({
           );
         })}
 
+        {layout.polygons3D?.map((poly, i) => {
+          const ser = poly.seriesIndex !== undefined ? seriesAtIndex(poly.seriesIndex) : undefined;
+          const isPrintWall = printLight && poly.depth >= 1000;
+          const fill = isPrintWall ? '#f3f5f8' : poly.fill;
+          const stroke = isPrintWall ? '#c2c8d2' : poly.stroke;
+          return (
+            <g key={`p3d-${i}`}>
+              <path
+                d={poly.path}
+                fill={fill}
+                stroke={stroke}
+                strokeWidth={poly.strokeWidth ?? 0.8}
+                fillOpacity={isPrintWall ? 0.75 : poly.opacity}
+                onClick={ser ? event => pickElement(event, { kind: 'series', seriesId: ser.id }) : undefined}
+                onPointerMove={interactive && poly.tooltipTitle ? event => {
+                  const rect = event.currentTarget.ownerSVGElement?.getBoundingClientRect();
+                  setTooltip({
+                    x: rect ? event.clientX - rect.left : 0,
+                    y: rect ? event.clientY - rect.top : 0,
+                    title: poly.tooltipTitle!,
+                    detail: poly.tooltipDetail ?? '',
+                  });
+                } : undefined}
+              />
+              {poly.label && (
+                <text
+                  x={poly.label.x}
+                  y={poly.label.y}
+                  textAnchor={poly.label.anchor ?? 'middle'}
+                  dominantBaseline="central"
+                  className="chart-data-label chart-data-label-pie"
+                >
+                  {poly.label.lines && poly.label.lines.length > 1
+                    ? poly.label.lines.map((line, lineIdx) => (
+                        <tspan key={lineIdx} x={poly.label!.x} dy={lineIdx === 0 ? 0 : 12}>
+                          {line}
+                        </tspan>
+                      ))
+                    : poly.label.text}
+                </text>
+              )}
+            </g>
+          );
+        })}
+
         {layout.bars.map((bar, i) => {
           const ser = seriesAtIndex(bar.seriesIndex);
           const srcSer = srcSeriesAtIndex(bar.seriesIndex);
@@ -766,6 +811,23 @@ export const ChartCanvas = memo(function ChartCanvas({
               className="chart-axis-line"
             />
             {layout.yAxis.ticks.map((t, i) => (
+              <text key={i} x={t.x} y={t.y} textAnchor={t.anchor} className="chart-axis-label">
+                {t.label}
+              </text>
+            ))}
+          </g>
+        )}
+
+        {layout.zAxis && (
+          <g className="chart-axis">
+            <line
+              x1={layout.zAxis.line.x1}
+              y1={layout.zAxis.line.y1}
+              x2={layout.zAxis.line.x2}
+              y2={layout.zAxis.line.y2}
+              className="chart-axis-line"
+            />
+            {layout.zAxis.ticks.map((t, i) => (
               <text key={i} x={t.x} y={t.y} textAnchor={t.anchor} className="chart-axis-label">
                 {t.label}
               </text>

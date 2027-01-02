@@ -1,4 +1,6 @@
 param(
+  [ValidateSet('A', 'B')]
+  [string]$Tier = 'A',
   [string]$CorpusDir = 'c:\Temp\Excel tests\Grok',
   [string]$ExtraDir = 'c:\Temp\Excel tests\WhatIf',
   [string]$OutFile = 'test-results\corpus-audit\excel-com-oracle.json'
@@ -29,12 +31,13 @@ $excludeLo = @(
 
 $files = New-Object System.Collections.Generic.List[object]
 
-function Add-CorpusFiles($dirPath, $sourceLabel, $excludeNames, [int64]$maxBytes = 0) {
+function Add-CorpusFiles($dirPath, $sourceLabel, $excludeNames, [int64]$maxBytes = 0, [int64]$minBytes = 0) {
   if (-not (Test-Path $dirPath)) { return }
   Get-ChildItem -Path $dirPath -Recurse -Filter '*.xlsx' -File | Sort-Object FullName | ForEach-Object {
     if ($_.Name.StartsWith('~$')) { return }
     if ($excludeNames -contains $_.Name) { return }
     if ($maxBytes -gt 0 -and $_.Length -gt $maxBytes) { return }
+    if ($minBytes -gt 0 -and $_.Length -le $minBytes) { return }
     $files.Add([PSCustomObject]@{
       FullName = $_.FullName
       Name = $_.Name
@@ -45,14 +48,18 @@ function Add-CorpusFiles($dirPath, $sourceLabel, $excludeNames, [int64]$maxBytes
   }
 }
 
-Add-CorpusFiles (Join-Path $CorpusDir 'fixtures_apache_poi') 'fixtures_apache_poi' $excludePoi 0
-Add-CorpusFiles (Join-Path $CorpusDir 'fixtures_libreoffice') 'fixtures_libreoffice' $excludeLo 0
-Add-CorpusFiles (Join-Path $CorpusDir 'real_world') 'real_world' @() (1572864) # 1.5 MiB
-if ($ExtraDir) {
-  Add-CorpusFiles $ExtraDir 'WhatIf' @() 0
+if ($Tier -eq 'A') {
+  Add-CorpusFiles (Join-Path $CorpusDir 'fixtures_apache_poi') 'fixtures_apache_poi' $excludePoi 0 0
+  Add-CorpusFiles (Join-Path $CorpusDir 'fixtures_libreoffice') 'fixtures_libreoffice' $excludeLo 0 0
+  Add-CorpusFiles (Join-Path $CorpusDir 'real_world') 'real_world' @() (1572864) 0 # <= 1.5 MiB
+  if ($ExtraDir) {
+    Add-CorpusFiles $ExtraDir 'WhatIf' @() 0 0
+  }
+} else {
+  Add-CorpusFiles (Join-Path $CorpusDir 'real_world') 'real_world' @() 0 (1572864) # > 1.5 MiB
 }
 
-Write-Output "Selected $($files.Count) Tier A .xlsx files for Excel COM validation."
+Write-Output "Selected $($files.Count) Tier $Tier .xlsx files for Excel COM validation."
 
 $cvErrMap = @{
   -2146826288 = '#NULL!'

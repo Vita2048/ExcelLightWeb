@@ -11,8 +11,8 @@ import { createServer } from 'vite';
 
 const root = process.cwd();
 const oraclePath = resolve(root, process.argv[2] ?? 'test-results/corpus-audit/excel-com-oracle.json');
-const reportPath = resolve(root, 'test-results/corpus-audit/audit-report.md');
-const jsonPath = resolve(root, 'test-results/corpus-audit/audit-results.json');
+const reportPath = resolve(root, process.argv[3] ?? 'test-results/corpus-audit/audit-report.md');
+const jsonPath = resolve(root, process.argv[4] ?? 'test-results/corpus-audit/audit-results.json');
 
 function valuesMatch(expectedKind, expectedValue, actualCache) {
   if (expectedKind === 'skipped') return { ok: true, reason: 'skipped' };
@@ -106,14 +106,19 @@ async function main() {
       });
 
       let imported;
+      let importMs = 0;
       try {
+        const t0 = performance.now();
         imported = await importXlsx(blob);
+        importMs = Math.round(performance.now() - t0);
       } catch (err) {
         importFailed++;
         fileReports.push({
           relativePath: entry.relativePath,
+          sizeMb: Number(((entry.sizeBytes ?? bytes.length) / 1048576).toFixed(2)),
           status: 'import-failed',
           error: err instanceof Error ? err.message : String(err),
+          rssMb: Math.round(process.memoryUsage().rss / 1048576),
         });
         continue;
       }
@@ -127,8 +132,11 @@ async function main() {
 
       let calcUpdates = [];
       let calcError = null;
+      let calcMs = 0;
       try {
+        const t1 = performance.now();
         const calc = calculateNative(doc, { locale: 'en-US' });
+        calcMs = Math.round(performance.now() - t1);
         calcUpdates = calc.updates;
       } catch (err) {
         calcError = err instanceof Error ? err.message : String(err);
@@ -209,8 +217,11 @@ async function main() {
 
       let exportError = null;
       let exportWarnings = [];
+      let exportMs = 0;
       try {
+        const t2 = performance.now();
         const exported = await writeXlsx(doc);
+        exportMs = Math.round(performance.now() - t2);
         exportWarnings = (exported.report?.items ?? exported.report?.issues ?? []).map(i =>
           [i.code, i.detail].filter(Boolean).join(': ') || i.message || String(i),
         );
@@ -218,6 +229,8 @@ async function main() {
         exportFailed++;
         exportError = err instanceof Error ? err.message : String(err);
       }
+      const rssMb = Math.round(process.memoryUsage().rss / 1048576);
+      const sizeMb = Number(((entry.sizeBytes ?? bytes.length) / 1048576).toFixed(2));
 
       if (formulaDiffs.length > 0) withFormulaDiffs++;
       if (structureDiffs.length > 0) withStructureDiffs++;
@@ -227,6 +240,7 @@ async function main() {
 
       fileReports.push({
         relativePath: entry.relativePath,
+        sizeMb,
         status: calcError ? 'calc-failed' : exportError ? 'export-failed' : (formulaDiffs.length > 0 || structureDiffs.length > 0) ? 'mismatch' : 'ok',
         checkedFormulas: checkedHere,
         matchedFormulas: matchedHere,
@@ -237,6 +251,10 @@ async function main() {
         exportWarnings: exportWarnings.slice(0, 10),
         calcError,
         exportError,
+        importMs,
+        calcMs,
+        exportMs,
+        rssMb,
       });
     }
 
@@ -259,7 +277,7 @@ async function main() {
     writeFileSync(jsonPath, JSON.stringify({ summary, files: fileReports }, null, 2), 'utf8');
 
     const lines = [
-      `# Tier A XLSX Corpus Audit Report`,
+      `# XLSX Corpus Audit Report`,
       ``,
       `- **Excel COM Oracle**: Excel ${oracle.excelVersion} build ${oracle.excelBuild}`,
       `- **Files scanned**: ${summary.totalFiles} (${excelRejected} rejected by Excel COM)`,
@@ -270,6 +288,14 @@ async function main() {
       `- **Files with import warnings**: ${withImportWarnings}`,
       `- **Completely clean (0 diffs, 0 warnings)**: ${clean}`,
       `- **Formulas checked**: ${totalFormulasMatched} / ${totalFormulasChecked} matched (${totalFormulasChecked ? ((100 * totalFormulasMatched) / totalFormulasChecked).toFixed(2) : '100.00'}%)`,
+      ``,
+      `## Stress Timings & Memory`,
+      ``,
+      `| File | Size (MB) | Status | Import (ms) | Calc (ms) | Export (ms) | RSS (MB) | Formulas |`,
+      `| --- | ---: | --- | ---: | ---: | ---: | ---: | --- |`,
+      ...fileReports.map(f =>
+        `| ${f.relativePath} | ${f.sizeMb ?? '—'} | ${f.status} | ${f.importMs ?? '—'} | ${f.calcMs ?? '—'} | ${f.exportMs ?? '—'} | ${f.rssMb ?? '—'} | ${f.checkedFormulas !== undefined ? `${f.matchedFormulas}/${f.checkedFormulas}` : '—'} |`,
+      ),
       ``,
     ];
 

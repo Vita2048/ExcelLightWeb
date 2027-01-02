@@ -6,7 +6,7 @@ import type {
   TableDesign, WorkbookDocument, WorkbookName,
 } from '../../core/workbook';
 import type {
-  ChartAxesConfig, ChartAxisConfig, ChartAxisDisplayUnits, ChartAxisLabelPosition,
+  Chart3DView, ChartAxesConfig, ChartAxisConfig, ChartAxisDisplayUnits, ChartAxisLabelPosition,
   ChartBinMode, ChartDataLabelPosition, ChartDataLabelsConfig, ChartDocument, ChartElements,
   ChartErrorBars, ChartHiddenEmptyMode, ChartLegendConfig, ChartPlacement, ChartPlacementMode,
   ChartPointOverride, ChartQuartileMethod, ChartSeries, ChartShapeStyle, ChartSource,
@@ -1236,10 +1236,11 @@ function readChartElements(raw: unknown): ChartElements {
   let axes: ChartAxesConfig | undefined;
   if (Object.hasOwn(obj, 'axes')) {
     const aObj = requireObject(obj.axes, 'elements.axes');
-    rejectUnknown(aObj, 'category', 'value', 'secondaryCategory', 'secondaryValue');
+    rejectUnknown(aObj, 'category', 'value', 'series', 'secondaryCategory', 'secondaryValue');
     axes = {
       ...(Object.hasOwn(aObj, 'category') ? { category: readChartAxis(aObj.category, 'elements.axes.category') } : {}),
       ...(Object.hasOwn(aObj, 'value') ? { value: readChartAxis(aObj.value, 'elements.axes.value') } : {}),
+      ...(Object.hasOwn(aObj, 'series') ? { series: readChartAxis(aObj.series, 'elements.axes.series') } : {}),
       ...(Object.hasOwn(aObj, 'secondaryCategory') ? { secondaryCategory: readChartAxis(aObj.secondaryCategory, 'elements.axes.secondaryCategory') } : {}),
       ...(Object.hasOwn(aObj, 'secondaryValue') ? { secondaryValue: readChartAxis(aObj.secondaryValue, 'elements.axes.secondaryValue') } : {}),
     };
@@ -1391,13 +1392,26 @@ function readChartSeries(raw: unknown): ChartSeries {
   };
 }
 
+function readChart3DView(raw: unknown, prop: string): Chart3DView {
+  const obj = requireObject(raw, prop);
+  rejectUnknown(obj, 'rotX', 'rotY', 'perspective', 'depthPercent', 'hPercent', 'rAngAx');
+  return {
+    ...(Object.hasOwn(obj, 'rotX') ? { rotX: requireFinite(obj.rotX, `${prop}.rotX`) } : {}),
+    ...(Object.hasOwn(obj, 'rotY') ? { rotY: requireFinite(obj.rotY, `${prop}.rotY`) } : {}),
+    ...(Object.hasOwn(obj, 'perspective') ? { perspective: requireFinite(obj.perspective, `${prop}.perspective`) } : {}),
+    ...(Object.hasOwn(obj, 'depthPercent') ? { depthPercent: requireFinite(obj.depthPercent, `${prop}.depthPercent`) } : {}),
+    ...(Object.hasOwn(obj, 'hPercent') ? { hPercent: requireFinite(obj.hPercent, `${prop}.hPercent`) } : {}),
+    ...(Object.hasOwn(obj, 'rAngAx') ? { rAngAx: requireBool(obj.rAngAx, `${prop}.rAngAx`) } : {}),
+  };
+}
+
 function readChartDocument(raw: unknown): ChartDocument {
   const obj = requireObject(raw, 'chart');
   rejectUnknown(
     obj,
     'id', 'name', 'chartType', 'placement', 'source', 'seriesBy', 'series',
     'elements', 'hiddenEmptyMode', 'showHiddenCells', 'hiddenCategories', 'showFieldButtons',
-    'styleId', 'paletteId', 'chartAreaStyle', 'plotAreaStyle', 'altText', 'decorative', 'groupId',
+    'styleId', 'paletteId', 'view3D', 'chartAreaStyle', 'plotAreaStyle', 'altText', 'decorative', 'groupId',
   );
   const pObj = requireObject(requireProperty(obj, 'placement'), 'placement');
   rejectUnknown(pObj, 'sheetId', 'row', 'column', 'offsetX', 'offsetY', 'width', 'height', 'mode', 'zIndex');
@@ -1457,6 +1471,7 @@ function readChartDocument(raw: unknown): ChartDocument {
     ...(Object.hasOwn(obj, 'showFieldButtons') ? { showFieldButtons: requireBool(obj.showFieldButtons, 'showFieldButtons') } : {}),
     styleId: requireInt(requireProperty(obj, 'styleId'), 'styleId'),
     paletteId: requireString(requireProperty(obj, 'paletteId'), 'paletteId'),
+    ...(Object.hasOwn(obj, 'view3D') ? { view3D: readChart3DView(obj.view3D, 'view3D') } : {}),
     ...(Object.hasOwn(obj, 'chartAreaStyle') ? { chartAreaStyle: readChartShapeStyle(obj.chartAreaStyle, 'chartAreaStyle') } : {}),
     ...(Object.hasOwn(obj, 'plotAreaStyle') ? { plotAreaStyle: readChartShapeStyle(obj.plotAreaStyle, 'plotAreaStyle') } : {}),
     ...(Object.hasOwn(obj, 'altText') ? { altText: requireString(obj.altText, 'altText') } : {}),

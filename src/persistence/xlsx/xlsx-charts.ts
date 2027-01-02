@@ -4,7 +4,9 @@ import { displayCellValue } from '../../core/formats/cell-format';
 import {
   chartCategoryOf,
   defaultChartElements,
+  is3DChartType,
   nextChartName,
+  type Chart3DView,
   type ChartAxesConfig,
   type ChartAxisConfig,
   type ChartDataLabelPosition,
@@ -95,20 +97,20 @@ const defaultRowHeightPx = 26;
 const emuPerPx = 9525;
 
 const unsupportedPlotTags = new Set([
-  'bar3DChart',
-  'line3DChart',
-  'area3DChart',
-  'pie3DChart',
   'surfaceChart',
-  'surface3DChart',
   'doughnut3DChart',
 ]);
 
 const supportedPlotTags = new Set([
   'barChart',
+  'bar3DChart',
   'lineChart',
+  'line3DChart',
   'areaChart',
+  'area3DChart',
   'pieChart',
+  'pie3DChart',
+  'surface3DChart',
   'doughnutChart',
   'ofPieChart',
   'scatterChart',
@@ -410,6 +412,24 @@ function readErrorBars(serEl: Element): ChartErrorBars | undefined {
 function mapPlotType(plotEl: Element): ChartType {
   const tag = plotEl.localName;
   const grouping = valAttr(plotEl, 'grouping');
+  if (tag === 'bar3DChart') {
+    const isBar = valAttr(plotEl, 'barDir') === 'bar';
+    if (grouping === 'stacked') return isBar ? 'stackedBar3D' : 'stackedColumn3D';
+    if (grouping === 'percentStacked') return isBar ? 'stackedBar100_3D' : 'stackedColumn100_3D';
+    if (grouping === 'standard') return isBar ? 'bar3DStandard' : 'column3DStandard';
+    return isBar ? 'bar3D' : 'column3D';
+  }
+  if (tag === 'surface3DChart') {
+    const wire = valAttr(plotEl, 'wireframe');
+    return wire === '1' || wire === 'true' ? 'wireframeSurface3D' : 'surface3D';
+  }
+  if (tag === 'line3DChart') return 'line3D';
+  if (tag === 'area3DChart') {
+    if (grouping === 'stacked') return 'stackedArea3D';
+    if (grouping === 'percentStacked') return 'stackedArea100_3D';
+    return 'area3D';
+  }
+  if (tag === 'pie3DChart') return 'pie3D';
   if (tag === 'barChart') {
     const isBar = valAttr(plotEl, 'barDir') === 'bar';
     if (grouping === 'stacked') return isBar ? 'stackedBar' : 'stackedColumn';
@@ -705,6 +725,7 @@ function parseChartXml(
   const valAxEls = childElements(plotArea, 'valAx');
   const primaryValAxId = valAxEls[0] ? valAttr(valAxEls[0], 'axId') : undefined;
   const catAxEl = firstChild(plotArea, 'catAx') ?? firstChild(plotArea, 'dateAx');
+  const serAxEl = firstChild(plotArea, 'serAx');
   const primaryValAxEl = valAxEls[0];
   const secondaryValAxEl = valAxEls.length > 1 ? valAxEls[1] : undefined;
 
@@ -885,11 +906,13 @@ function parseChartXml(
           ...(singleSeries.name !== undefined ? { text: singleSeries.name } : {}),
           ...(singleSeries.nameRef ? { formulaRef: singleSeries.nameRef } : {}),
         }
-        : parsedTitle ?? (
-          (matchedPivotId || series.length > 1)
-            ? { show: false }
-            : undefined
-        );
+        : !autoTitleDeleted && titleEl && !parsedTitleHasContent
+          ? { show: true, text: 'Chart Title' }
+          : parsedTitle ?? (
+            (matchedPivotId || series.length > 1)
+              ? { show: false }
+              : undefined
+          );
 
   const legendEl = firstChild(chartEl, 'legend');
   const legendPosRaw = valAttr(legendEl, 'legendPos');
@@ -903,14 +926,46 @@ function parseChartXml(
 
   const catAxCfg = readAxisConfig(catAxEl);
   const valAxCfg = readAxisConfig(primaryValAxEl);
+  const serAxCfg = readAxisConfig(serAxEl);
   const secValAxCfg = readAxisConfig(secondaryValAxEl);
-  const axes: ChartAxesConfig | undefined = catAxCfg || valAxCfg || secValAxCfg
+  const axes: ChartAxesConfig | undefined = catAxCfg || valAxCfg || serAxCfg || secValAxCfg
     ? {
       ...(catAxCfg ? { category: catAxCfg } : baseElements.axes?.category ? { category: baseElements.axes.category } : {}),
       ...(valAxCfg ? { value: valAxCfg } : baseElements.axes?.value ? { value: baseElements.axes.value } : {}),
+      ...(serAxCfg ? { series: serAxCfg } : baseElements.axes?.series ? { series: baseElements.axes.series } : {}),
       ...(secValAxCfg && { secondaryValue: secValAxCfg }),
     }
     : baseElements.axes;
+
+  const view3DEl = firstChild(chartEl, 'view3D');
+  let view3D: Chart3DView | undefined;
+  if (view3DEl) {
+    const rotX = numVal(view3DEl, 'rotX');
+    const rotY = numVal(view3DEl, 'rotY');
+    const perspective = numVal(view3DEl, 'perspective');
+    const depthPercent = numVal(view3DEl, 'depthPercent');
+    const hPercent = numVal(view3DEl, 'hPercent');
+    const rAngAxRaw = valAttr(view3DEl, 'rAngAx');
+    const rAngAx = rAngAxRaw !== undefined ? rAngAxRaw === '1' || rAngAxRaw === 'true' : undefined;
+    const clampedRotX = rotX !== undefined ? Math.max(-90, Math.min(90, rotX)) : undefined;
+    const clampedRotY = rotY !== undefined ? ((rotY % 360) + 360) % 360 : undefined;
+    const clampedPerspective = perspective !== undefined ? Math.max(0, Math.min(240, perspective)) : undefined;
+    const clampedDepth = depthPercent !== undefined ? Math.max(20, Math.min(2000, depthPercent)) : undefined;
+    const clampedH = hPercent !== undefined ? Math.max(5, Math.min(500, hPercent)) : undefined;
+    if (
+      clampedRotX !== undefined || clampedRotY !== undefined || clampedPerspective !== undefined ||
+      clampedDepth !== undefined || clampedH !== undefined || rAngAx !== undefined
+    ) {
+      view3D = {
+        ...(clampedRotX !== undefined && { rotX: clampedRotX }),
+        ...(clampedRotY !== undefined && { rotY: clampedRotY }),
+        ...(clampedPerspective !== undefined && { perspective: clampedPerspective }),
+        ...(clampedDepth !== undefined && { depthPercent: clampedDepth }),
+        ...(clampedH !== undefined && { hPercent: clampedH }),
+        ...(rAngAx !== undefined && { rAngAx }),
+      };
+    }
+  }
 
   const hasAxisGrid = Boolean(catAxEl || primaryValAxEl);
   const gridlines: ChartGridlinesConfig | undefined = hasAxisGrid
@@ -958,6 +1013,7 @@ function parseChartXml(
     showHiddenCells,
     styleId: 1,
     paletteId: 'colorful-1',
+    ...(view3D && { view3D }),
   };
 }
 
@@ -1102,6 +1158,21 @@ const exportableOoxmlChartTypes = new Set<ChartType>([
   'stockOhlc',
   'stockVhlc',
   'stockVohlc',
+  'pie3D',
+  'column3D',
+  'column3DStandard',
+  'stackedColumn3D',
+  'stackedColumn100_3D',
+  'bar3D',
+  'bar3DStandard',
+  'stackedBar3D',
+  'stackedBar100_3D',
+  'line3D',
+  'area3D',
+  'stackedArea3D',
+  'stackedArea100_3D',
+  'surface3D',
+  'wireframeSurface3D',
 ]);
 
 export function isExportableOoxmlChart(chart: ChartDocument): boolean {
@@ -1367,11 +1438,11 @@ function isLineWithMarkers(type: ChartType): boolean {
 }
 
 function isLineType(type: ChartType): boolean {
-  return type === 'line' || type === 'stackedLine' || type === 'stackedLine100' || isLineWithMarkers(type);
+  return type === 'line' || type === 'stackedLine' || type === 'stackedLine100' || type === 'line3D' || isLineWithMarkers(type);
 }
 
 function isPieLikeType(type: ChartType): boolean {
-  return type === 'pie' || type === 'doughnut' || type === 'pieOfPie' || type === 'barOfPie';
+  return type === 'pie' || type === 'pie3D' || type === 'doughnut' || type === 'pieOfPie' || type === 'barOfPie';
 }
 
 function isScatterOrBubbleType(type: ChartType): boolean {
@@ -1389,8 +1460,39 @@ function plotMetaForType(type: ChartType): {
   readonly hasAxes: boolean;
   readonly usesXY: boolean;
   readonly isBubble: boolean;
+  readonly hasSeriesAxis?: boolean;
 } {
   switch (type) {
+    case 'pie3D':
+      return { tag: 'pie3DChart', headerXml: '<c:varyColors val="1"/>', hasAxes: false, usesXY: false, isBubble: false };
+    case 'column3D':
+      return { tag: 'bar3DChart', headerXml: '<c:barDir val="col"/><c:grouping val="clustered"/>', hasAxes: true, usesXY: false, isBubble: false };
+    case 'column3DStandard':
+      return { tag: 'bar3DChart', headerXml: '<c:barDir val="col"/><c:grouping val="standard"/>', hasAxes: true, usesXY: false, isBubble: false, hasSeriesAxis: true };
+    case 'stackedColumn3D':
+      return { tag: 'bar3DChart', headerXml: '<c:barDir val="col"/><c:grouping val="stacked"/>', hasAxes: true, usesXY: false, isBubble: false };
+    case 'stackedColumn100_3D':
+      return { tag: 'bar3DChart', headerXml: '<c:barDir val="col"/><c:grouping val="percentStacked"/>', hasAxes: true, usesXY: false, isBubble: false };
+    case 'bar3D':
+      return { tag: 'bar3DChart', headerXml: '<c:barDir val="bar"/><c:grouping val="clustered"/>', hasAxes: true, usesXY: false, isBubble: false };
+    case 'bar3DStandard':
+      return { tag: 'bar3DChart', headerXml: '<c:barDir val="bar"/><c:grouping val="standard"/>', hasAxes: true, usesXY: false, isBubble: false, hasSeriesAxis: true };
+    case 'stackedBar3D':
+      return { tag: 'bar3DChart', headerXml: '<c:barDir val="bar"/><c:grouping val="stacked"/>', hasAxes: true, usesXY: false, isBubble: false };
+    case 'stackedBar100_3D':
+      return { tag: 'bar3DChart', headerXml: '<c:barDir val="bar"/><c:grouping val="percentStacked"/>', hasAxes: true, usesXY: false, isBubble: false };
+    case 'surface3D':
+      return { tag: 'surface3DChart', headerXml: '<c:wireframe val="0"/>', hasAxes: true, usesXY: false, isBubble: false, hasSeriesAxis: true };
+    case 'wireframeSurface3D':
+      return { tag: 'surface3DChart', headerXml: '<c:wireframe val="1"/>', hasAxes: true, usesXY: false, isBubble: false, hasSeriesAxis: true };
+    case 'line3D':
+      return { tag: 'line3DChart', headerXml: '<c:grouping val="standard"/>', hasAxes: true, usesXY: false, isBubble: false, hasSeriesAxis: true };
+    case 'area3D':
+      return { tag: 'area3DChart', headerXml: '<c:grouping val="standard"/>', hasAxes: true, usesXY: false, isBubble: false, hasSeriesAxis: true };
+    case 'stackedArea3D':
+      return { tag: 'area3DChart', headerXml: '<c:grouping val="stacked"/>', hasAxes: true, usesXY: false, isBubble: false, hasSeriesAxis: true };
+    case 'stackedArea100_3D':
+      return { tag: 'area3DChart', headerXml: '<c:grouping val="percentStacked"/>', hasAxes: true, usesXY: false, isBubble: false, hasSeriesAxis: true };
     case 'clusteredColumn':
       return { tag: 'barChart', headerXml: '<c:barDir val="col"/><c:grouping val="clustered"/>', hasAxes: true, usesXY: false, isBubble: false };
     case 'stackedColumn':
@@ -1455,7 +1557,7 @@ function plotMetaForType(type: ChartType): {
 }
 
 function buildAxisXml(
-  tag: 'catAx' | 'valAx',
+  tag: 'catAx' | 'valAx' | 'serAx',
   axId: number,
   crossAxId: number,
   pos: 'b' | 'l' | 'r' | 't',
@@ -1499,6 +1601,7 @@ export function buildChartXml(document: WorkbookDocument, chart: ChartDocument):
   const primaryCatAxId = 100001;
   const primaryValAxId = 100002;
   const secondaryValAxId = 100003;
+  const seriesAxId = 100004;
 
   interface PlotGroup {
     readonly type: ChartType;
@@ -1532,11 +1635,13 @@ export function buildChartXml(document: WorkbookDocument, chart: ChartDocument):
   const hasSecondaryValAxis = plotGroups.some(g => g.secondary);
   let usesAxes = false;
   let usesXYAxes = false;
+  let usesSeriesAxis = false;
 
   const plotsXml = plotGroups.map(group => {
     const meta = plotMetaForType(group.type);
     if (meta.hasAxes) usesAxes = true;
     if (meta.usesXY) usesXYAxes = true;
+    if (meta.hasSeriesAxis) usesSeriesAxis = true;
 
     const serXml = group.series.map(({ item, idx }) => {
       const txXml = item.nameRef
@@ -1577,7 +1682,7 @@ export function buildChartXml(document: WorkbookDocument, chart: ChartDocument):
     const plotSmoothXml = meta.tag === 'lineChart' ? '<c:smooth val="0"/>' : '';
     const valAxId = group.secondary ? secondaryValAxId : primaryValAxId;
     const axIdsXml = meta.hasAxes
-      ? `<c:axId val="${primaryCatAxId}"/><c:axId val="${valAxId}"/>`
+      ? `<c:axId val="${primaryCatAxId}"/><c:axId val="${valAxId}"/>${meta.hasSeriesAxis ? `<c:axId val="${seriesAxId}"/>` : ''}`
       : '';
     const extraTagXml = group.type === 'doughnut' ? '<c:holeSize val="50"/>' : '';
     return `<c:${meta.tag}>${meta.headerXml}${serXml}${plotLabelsXml}${plotSmoothXml}${extraTagXml}${axIdsXml}</c:${meta.tag}>`;
@@ -1633,6 +1738,9 @@ export function buildChartXml(document: WorkbookDocument, chart: ChartDocument):
           showMajorV, Boolean(grid?.primaryMinorVertical), catFmt)) +
       buildAxisXml('valAx', primaryValAxId, primaryCatAxId, 'l', valAxisCfg,
         showMajorH, Boolean(grid?.primaryMinorHorizontal), valFmt) +
+      (usesSeriesAxis
+        ? buildAxisXml('serAx', seriesAxId, primaryValAxId, 'b', chart.elements.axes?.series, false, false)
+        : '') +
       (hasSecondaryValAxis
         ? buildAxisXml('valAx', secondaryValAxId, primaryCatAxId, 'r', chart.elements.axes?.secondaryValue, false, false)
         : '')
@@ -1667,12 +1775,30 @@ export function buildChartXml(document: WorkbookDocument, chart: ChartDocument):
       ? 'span'
       : 'gap';
 
+  const view3DXml = (() => {
+    if (!is3DChartType(chart.chartType) && !chart.view3D) return '';
+    const v = chart.view3D;
+    const parts: string[] = [];
+    if (v?.rotX !== undefined) parts.push(`<c:rotX val="${Math.round(v.rotX)}"/>`);
+    if (v?.hPercent !== undefined) parts.push(`<c:hPercent val="${Math.round(v.hPercent)}"/>`);
+    if (v?.rotY !== undefined) parts.push(`<c:rotY val="${Math.round(v.rotY)}"/>`);
+    if (v?.depthPercent !== undefined) parts.push(`<c:depthPercent val="${Math.round(v.depthPercent)}"/>`);
+    if (v?.rAngAx !== undefined) parts.push(`<c:rAngAx val="${v.rAngAx ? '1' : '0'}"/>`);
+    if (v?.perspective !== undefined) parts.push(`<c:perspective val="${Math.round(v.perspective)}"/>`);
+    return parts.length > 0 ? `<c:view3D>${parts.join('')}</c:view3D>` : '';
+  })();
+  const wallsXml = is3DChartType(chart.chartType) && !isPieLikeType(chart.chartType)
+    ? '<c:floor/><c:sideWall/><c:backWall/>'
+    : '';
+
   return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     `<c:chartSpace xmlns:c="${chartNamespace}" xmlns:a="${drawingMainNamespace}" xmlns:r="${relationshipNamespace}">` +
     `<c:date1904 val="${document.dateSystem === '1904' ? '1' : '0'}"/><c:roundedCorners val="0"/>` +
     '<c:chart>' +
     titleXml +
     autoTitleDeletedXml +
+    view3DXml +
+    wallsXml +
     `<c:plotArea><c:layout/>${plotsXml}${axesXml}${dTableXml}</c:plotArea>` +
     legendXml +
     `<c:plotVisOnly val="${chart.showHiddenCells ? '0' : '1'}"/>` +

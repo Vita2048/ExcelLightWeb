@@ -199,6 +199,26 @@ export interface ChartErrorBarGeom {
   readonly color: string;
 }
 
+export interface Chart3DPolygon {
+  readonly path: string;
+  readonly fill: string;
+  readonly stroke: string;
+  readonly strokeWidth?: number;
+  readonly opacity?: number;
+  readonly depth: number;
+  readonly seriesIndex?: number;
+  readonly categoryIndex?: number;
+  readonly tooltipTitle?: string;
+  readonly tooltipDetail?: string;
+  readonly label?: {
+    readonly x: number;
+    readonly y: number;
+    readonly text: string;
+    readonly anchor?: 'start' | 'middle' | 'end';
+    readonly lines?: readonly string[];
+  };
+}
+
 export interface ChartLayoutResult {
   readonly width: number;
   readonly height: number;
@@ -208,6 +228,7 @@ export interface ChartLayoutResult {
   readonly gridlines: readonly { readonly x1: number; readonly y1: number; readonly x2: number; readonly y2: number }[];
   readonly xAxis?: ChartAxisLayout;
   readonly yAxis?: ChartAxisLayout;
+  readonly zAxis?: ChartAxisLayout;
   readonly secondaryYAxis?: ChartAxisLayout;
   readonly bars: readonly ChartBarRect[];
   readonly areas: readonly { readonly path: string; readonly fill: string; readonly opacity: number; readonly seriesIndex: number }[];
@@ -222,6 +243,7 @@ export interface ChartLayoutResult {
   readonly radarWeb?: ChartRadarWeb;
   readonly trendlines?: readonly ChartTrendlineGeom[];
   readonly errorBars?: readonly ChartErrorBarGeom[];
+  readonly polygons3D?: readonly Chart3DPolygon[];
   readonly isEmpty: boolean;
 }
 

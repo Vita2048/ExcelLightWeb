@@ -1099,7 +1099,7 @@ function validateSheets(
         requireDocument(!sheetNames.has(cached.normalizedName), 'Duplicate sheet name.');
         sheetNames.add(cached.normalizedName);
         cells += cached.cellCount;
-        requireDocument(cells <= limits.cells, 'A workbook may contain at most 200,000 populated cells.');
+        requireDocument(cells <= limits.cells, `A workbook may contain at most ${limits.cells.toLocaleString('en-US')} populated cells.`);
         formulas += cached.formulaCount;
         requireDocument(formulas <= limits.formulas, 'A workbook may contain at most 10,000 formulas.');
         for (const blockId of cached.blockIds) {
@@ -1210,7 +1210,7 @@ function validateSheets(
       );
     }
     cells += sheet.cells.length;
-    requireDocument(cells <= limits.cells, 'A workbook may contain at most 200,000 populated cells.');
+    requireDocument(cells <= limits.cells, `A workbook may contain at most ${limits.cells.toLocaleString('en-US')} populated cells.`);
 
     // Overlap is pairwise. Covered cells are found from populated records, not a grid bitmap.
     for (const merge of sheet.merges) {
@@ -1801,6 +1801,16 @@ function validateCharts(document: WorkbookDocument, addId: (id: DocumentId) => v
     requireDocument(inRange(chart.styleId, 1, 48), 'Invalid chart style id.');
     requireDocument(typeof chart.paletteId === 'string' && chart.paletteId.length > 0 && validText(chart.paletteId, 64),
       'Invalid chart palette id.');
+    if (chart.view3D !== undefined) {
+      const v = chart.view3D;
+      requireDocument(v && typeof v === 'object', 'Invalid chart view3D settings.');
+      if (v.rotX !== undefined) requireDocument(Number.isFinite(v.rotX) && v.rotX >= -90 && v.rotX <= 90, 'Invalid chart view3D rotX.');
+      if (v.rotY !== undefined) requireDocument(Number.isFinite(v.rotY) && v.rotY >= 0 && v.rotY <= 360, 'Invalid chart view3D rotY.');
+      if (v.perspective !== undefined) requireDocument(Number.isFinite(v.perspective) && v.perspective >= 0 && v.perspective <= 240, 'Invalid chart view3D perspective.');
+      if (v.depthPercent !== undefined) requireDocument(Number.isFinite(v.depthPercent) && v.depthPercent >= 20 && v.depthPercent <= 2000, 'Invalid chart view3D depthPercent.');
+      if (v.hPercent !== undefined) requireDocument(Number.isFinite(v.hPercent) && v.hPercent >= 5 && v.hPercent <= 500, 'Invalid chart view3D hPercent.');
+      if (v.rAngAx !== undefined) requireDocument(typeof v.rAngAx === 'boolean', 'Invalid chart view3D rAngAx.');
+    }
 
     const p = chart.placement;
     requireDocument(p && typeof p === 'object' && sheetIds.has(p.sheetId), 'Chart placement refers to a missing sheet.');

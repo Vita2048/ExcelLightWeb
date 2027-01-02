@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   chartCategoryOf,
+  is3DChartType,
+  type Chart3DView,
   type ChartAxisConfig,
   type ChartAxisDisplayUnits,
   type ChartBinMode,
@@ -16,6 +18,7 @@ import {
   type ChartTrendlineType,
 } from '../../core/chart';
 import type { ResolvedChartData } from '../../charts/chart-data';
+import { resolveView3D } from '../../charts/layout/projection-3d';
 import type { ChartUpdatePatch } from '../../application/chart-commands';
 import {
   dashArrayFor,
@@ -578,6 +581,101 @@ export function FormatChartPane({
                 </div>
               </div>
             </details>
+
+            {is3DChartType(chart.chartType) && (() => {
+              const v3 = resolveView3D(chart.chartType, chart.view3D);
+              const patchView3D = (partial: Partial<Chart3DView>) => {
+                onUpdateChart({
+                  view3D: {
+                    ...chart.view3D,
+                    ...partial,
+                  },
+                });
+              };
+              return (
+                <details open className="format-chart-section">
+                  <summary>3-D Rotation</summary>
+                  <div className="format-chart-group">
+                    <label className="format-chart-field-row">
+                      <span>X Rotation</span>
+                      <input
+                        type="number"
+                        min={-90}
+                        max={90}
+                        step={5}
+                        aria-label="3-D X Rotation"
+                        value={Math.round(v3.rotX)}
+                        onChange={event => {
+                          const val = event.currentTarget.valueAsNumber;
+                          if (Number.isFinite(val)) patchView3D({ rotX: Math.max(-90, Math.min(90, Math.round(val))) });
+                        }}
+                      />
+                    </label>
+                    <label className="format-chart-field-row">
+                      <span>Y Rotation</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={360}
+                        step={5}
+                        aria-label="3-D Y Rotation"
+                        value={Math.round(v3.rotY)}
+                        onChange={event => {
+                          const val = event.currentTarget.valueAsNumber;
+                          if (Number.isFinite(val)) patchView3D({ rotY: Math.max(0, Math.min(360, Math.round(val))) });
+                        }}
+                      />
+                    </label>
+                    <label className="format-chart-field-row">
+                      <span>Perspective</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={240}
+                        step={5}
+                        aria-label="3-D Perspective"
+                        value={Math.round(v3.perspective)}
+                        onChange={event => {
+                          const val = event.currentTarget.valueAsNumber;
+                          if (Number.isFinite(val)) patchView3D({ perspective: Math.max(0, Math.min(240, Math.round(val))) });
+                        }}
+                      />
+                    </label>
+                    <label className="format-chart-field-row">
+                      <span>Depth (%)</span>
+                      <input
+                        type="number"
+                        min={20}
+                        max={2000}
+                        step={10}
+                        aria-label="3-D Depth"
+                        value={Math.round(v3.depthPercent)}
+                        onChange={event => {
+                          const val = event.currentTarget.valueAsNumber;
+                          if (Number.isFinite(val)) patchView3D({ depthPercent: Math.max(20, Math.min(2000, Math.round(val))) });
+                        }}
+                      />
+                    </label>
+                    <label className="format-chart-radio">
+                      <input
+                        type="checkbox"
+                        aria-label="Right angle axes"
+                        checked={v3.rAngAx}
+                        onChange={event => patchView3D({ rAngAx: event.currentTarget.checked })}
+                      />
+                      Right angle axes
+                    </label>
+                    <button
+                      type="button"
+                      className="format-chart-btn"
+                      onClick={() => onUpdateChart({ view3D: undefined })}
+                    >
+                      Reset 3-D Rotation
+                    </button>
+                  </div>
+                </details>
+              );
+            })()}
           </>
         )}
 

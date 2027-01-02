@@ -95,8 +95,8 @@ test('inserts core 2D charts from Insert ribbon & dialog, updates live on cell e
   await dialog.getByRole('option', { name: 'Line', exact: true }).click();
   // Verify subtype SVG icons fit cleanly inside their buttons without horizontal/vertical clipping
   const subtypeButtons = dialog.locator('.insert-chart-subtype-btn');
-  await expect(subtypeButtons).toHaveCount(6);
-  for (let i = 0; i < 6; i++) {
+  await expect(subtypeButtons).toHaveCount(7);
+  for (let i = 0; i < 7; i++) {
     const btnBox = (await subtypeButtons.nth(i).boundingBox())!;
     const svgBox = (await subtypeButtons.nth(i).locator('svg').boundingBox())!;
     expect(svgBox.x).toBeGreaterThanOrEqual(btnBox.x);

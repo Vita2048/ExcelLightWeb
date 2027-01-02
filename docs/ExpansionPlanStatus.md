@@ -8,8 +8,8 @@ Live status tracker for [ExpansionPlan.md](ExpansionPlan.md). Update after every
 
 | Sprint | Scope | Status | Verification | Date |
 | --- | --- | --- | --- | --- |
-| **9.1** | 3D Chart Model, OOXML Import/Export (`pie3D`, `bar3D`/`column3D`, `line3D`, `area3D`, `<c:view3D>`, `<c:serAx>`) & SVG Projection Engine | Not started | Not run | — |
-| **9.2** | Insert Chart & Format Pane 3D Controls, Print/PDF Vector Parity & Tier 9 Completion Gate | Not started | Not run | — |
+| **9.1** | 3D Chart Model, OOXML Import/Export (`pie3D`, `bar3D`/`column3D`, `line3D`, `area3D`, `<c:view3D>`, `<c:serAx>`) & SVG Projection Engine | Done | `typecheck` exit 0; Vitest targeted `5/5` files (`74/74` passed: `charts-3d.test.ts` 10, `xlsx-charts-3d.test.ts` 9, `hierarchy-charts.test.ts` 4, `xlsx-export.test.ts` 14, `xlsx-import.test.ts` 37); Tier A COM audit `withStructureDiffs: 0`, `43` clean, `12,888/12,932` (`99.66%`); `build` exit 0 | 2027-01-02 |
+| **9.2** | Insert Chart & Format Pane 3D Controls, Print/PDF Vector Parity & Tier 9 Completion Gate | Done | `typecheck` exit 0; full Vitest `154/154` files (`3,328` passed, `2` pre-existing skipped, `timeline-commands.test.ts` 5s flake passed `11/11` isolated); `build` exit 0 (`48.23 MiB` / `34.69 MiB` gzip, `78` files); Playwright `charts-3d.spec.ts` `3/3` (Chromium/Firefox/WebKit), `charts.spec.ts` `7/7` (Chromium); Tier A COM audit `withStructureDiffs: 0`, `43` clean, `12,888/12,932` (`99.66%`) | 2027-01-02 |
 
 ### Tier 10 — Background Formula Error Checking
 
