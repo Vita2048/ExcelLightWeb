@@ -203,6 +203,7 @@ interface RibbonProps {
   readonly onDataTable?: () => void;
   readonly onGoalSeek?: () => void;
   readonly onScenarioManager?: () => void;
+  readonly onForecastSheet?: () => void;
   readonly outline?: OutlineRibbonProps;
   readonly onFind: () => void;
   readonly onReplace: () => void;
@@ -463,7 +464,7 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
   selectionLocked, onToggleLockCell, activeTabColor, onTabColor, onOpenTabColorPicker, hasHiddenSheets,
   activeTable, onTableRename, onTableResize, onTableChangeDesign, customTableStyles, customPivotStyles, customCellStyles, defaultTableStyle, defaultPivotStyle, onApplyAndClearStyle, onOpenNewTableStyle, onOpenNewPivotStyle, onOpenNewCellStyle, onModifyCustomStyle, onModifyCustomPivotStyle, onDuplicateTableStyle, onDuplicatePivotStyle, onDeleteCustomStyle, onDeleteCustomPivotStyle, onSetDefaultTableStyle, onSetDefaultPivotStyle, onFormatAsTable, onApplyCellStyle, onModifyCellStyle, onDuplicateCellStyle, onDeleteCustomCellStyle, onTableClick, onPivotTableClick, onInsertPivotChart, onInsertChart, onInsertPictureFile, onSelectShapeTool, activeShapeToolId, onRecommendedCharts, onAllCharts, onInsertSparkline, onInsertHyperlink, sparklineRibbon, headerFooterRibbon, chartRibbon, pictureRibbon, shapeRibbon, drawRibbon, pageLayout, onExitDrawTab, selectionPaneOpen, onToggleSelectionPane, selectObjectsMode, onToggleSelectObjects, pivotRibbon, slicerRibbon, timelineRibbon,
   definedNames, activeSheetId, onNameManagerClick, onDefineNameClick, onApplyNamesClick, onUseInFormula, onPasteNamesClick, onCreateFromSelectionClick,
-  filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter, onFillSeries, onFillJustify, onFlashFill, onRemoveDuplicates, onTextToColumns, onDataTable, onGoalSeek, onScenarioManager, outline, onFind, onReplace, onGoTo, onGoToSpecial, onQuickSelectSpecial, dataValidation, comments, protection, reviewInk, sheetProtection, auditing }: RibbonProps) {
+  filter, onSort, onToggleFilter, onClearFilter, onReapplyFilter, onFillSeries, onFillJustify, onFlashFill, onRemoveDuplicates, onTextToColumns, onDataTable, onGoalSeek, onScenarioManager, onForecastSheet, outline, onFind, onReplace, onGoTo, onGoToSpecial, onQuickSelectSpecial, dataValidation, comments, protection, reviewInk, sheetProtection, auditing }: RibbonProps) {
   const [active, setActive] = useState<string>('Home');
   const [trackedTableId, setTrackedTableId] = useState<string | undefined>(undefined);
   const [knownTables, setKnownTables] = useState<ReadonlySet<string>>(() => new Set());
@@ -1415,6 +1416,15 @@ export const Ribbon = memo(function Ribbon({ inert, fileBackstageOpen, onFileBac
                   { label: 'Data Table...', icon: 'Data Table', disabled: isSheetProtected, select: () => onDataTable?.() },
                 ]}
               />
+              <button
+                type="button"
+                className="ribbon-command ribbon-large"
+                title="Create Forecast Worksheet"
+                disabled={isChartSheet}
+                onClick={onForecastSheet}
+              >
+                <RibbonGlyph name="Forecast Sheet" size={28} />Forecast<br />Sheet
+              </button>
             </RibbonGroup>
             {outline && <OutlineRibbon {...outline} onFocusGrid={onFocusGrid} disabled={isSheetProtected || isChartSheet} />}
           </> : name === 'Review' ? <>

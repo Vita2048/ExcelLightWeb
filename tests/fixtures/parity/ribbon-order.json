@@ -50,6 +50,7 @@
     "Data": [
       "Sort & Filter",
       "Data Tools",
+      "Forecast",
       "Outline"
     ],
     "Review": [
@@ -817,6 +818,7 @@
       "choices": true,
       "items": [
         "Automatic",
+        "Automatic Except for Data Tables",
         "Manual"
       ]
     },
@@ -827,6 +829,15 @@
         "Data Validation...",
         "Circle Invalid Data",
         "Clear Validation Circles"
+      ]
+    },
+    {
+      "tab": "Data",
+      "trigger": "What-If Analysis",
+      "items": [
+        "Scenario Manager...",
+        "Goal Seek...",
+        "Data Table..."
       ]
     },
     {

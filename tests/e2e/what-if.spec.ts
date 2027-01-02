@@ -211,3 +211,26 @@ test('creates a Scenario Summary worksheet and supports Merge dialog', async ({ 
   await selectRange(page, 'E8');
   await expect(page.getByRole('textbox', { name: 'Formula bar' })).toHaveValue('500');
 });
+
+test('creates a Forecast Sheet with live FORECAST.ETS formulas and statistics', async ({ page }) => {
+  await waitForReady(page);
+  await enterCell(page, 'A1', 'Period');
+  await enterCell(page, 'B1', 'Sales');
+  for (let i = 0; i < 6; i++) {
+    await enterCell(page, `A${2 + i}`, String(i + 1));
+    await enterCell(page, `B${2 + i}`, String(100 + i * 10));
+  }
+  await selectRange(page, 'A1:B7');
+  await page.getByRole('tab', { name: 'Data' }).click();
+  await page.getByRole('button', { name: /Forecast Sheet/i }).click();
+
+  const dlg = page.getByRole('dialog', { name: 'Create Forecast Worksheet' });
+  await expect(dlg).toBeVisible();
+  await dlg.getByRole('button', { name: /Options/i }).click();
+  await dlg.getByLabel('Include forecast statistics').check();
+  await dlg.getByRole('button', { name: 'Create', exact: true }).click();
+
+  await expect(page.locator('button[data-sheet-tab]', { hasText: /^Forecast Sheet$/ })).toBeVisible();
+  await selectRange(page, 'C8');
+  await expect(page.getByRole('textbox', { name: 'Formula bar' })).toHaveValue(/=FORECAST\.ETS\(A8,\$B\$2:\$B\$7,\$A\$2:\$A\$7,/);
+});

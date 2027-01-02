@@ -130,6 +130,7 @@ describe('Dialog design system consistency', () => {
       'src/features/data/ScenarioManagerDialog.tsx',
       'src/features/data/ScenarioEditDialogs.tsx',
       'src/features/data/ScenarioSummaryDialog.tsx',
+      'src/features/data/ForecastSheetDialog.tsx',
       'src/features/data/FilterDropdown.tsx',
       // Sprint 1.2–1.4
       'src/features/formatting/ColorControl.tsx',

@@ -10247,3 +10247,337 @@ button.cell-style-tile {
   border: 1px solid var(--dialog-divider);
   padding: 4px 6px;
 }
+.forecast-sheet-dialog .el-dialog-body {
+  display: grid;
+  gap: 10px;
+}
+.forecast-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.forecast-description {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.forecast-chart-toggle {
+  display: inline-flex;
+  gap: 6px;
+  flex: none;
+}
+.forecast-chart-toggle button,
+.el-dialog button.forecast-chart-toggle-btn,
+.el-dialog .forecast-chart-toggle button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.forecast-chart-toggle button:hover,
+.el-dialog .forecast-chart-toggle button:hover {
+  background: var(--raised);
+  border-color: var(--dialog-divider);
+}
+.forecast-chart-toggle button.active,
+.el-dialog .forecast-chart-toggle button.active {
+  border-color: var(--accent);
+  background: rgba(114, 184, 255, 0.16);
+}
+.forecast-chart-toggle svg {
+  flex: none;
+  display: block;
+}
+.forecast-preview-box {
+  background: var(--top-field);
+  border: 1px solid var(--dialog-divider);
+  padding: 8px;
+}
+.forecast-preview-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.forecast-gridline {
+  stroke: var(--dialog-divider);
+  stroke-width: 0.75;
+}
+.forecast-axis-label {
+  fill: var(--muted);
+  font-size: 10px;
+}
+.forecast-line-actual {
+  stroke: #4F81BD;
+  stroke-width: 2;
+}
+.forecast-line-future {
+  stroke: #E06C53;
+  stroke-width: 2;
+}
+.forecast-line-lower {
+  stroke: #E8B84B;
+  stroke-width: 1.25;
+  stroke-dasharray: 4 3;
+}
+.forecast-line-upper {
+  stroke: #6EC4A7;
+  stroke-width: 1.25;
+  stroke-dasharray: 4 3;
+}
+.forecast-bar-actual {
+  fill: #4F81BD;
+}
+.forecast-bar-future {
+  fill: #E06C53;
+}
+.forecast-preview-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: center;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.forecast-preview-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.forecast-preview-legend .legend-swatch {
+  display: inline-block;
+  width: 12px;
+  height: 3px;
+}
+.forecast-preview-legend .legend-swatch.actual {
+  background: #4F81BD;
+}
+.forecast-preview-legend .legend-swatch.future {
+  background: #E06C53;
+}
+.forecast-preview-legend .legend-swatch.lower {
+  background: #E8B84B;
+}
+.forecast-preview-legend .legend-swatch.upper {
+  background: #6EC4A7;
+}
+.forecast-preview-empty {
+  padding: 36px 16px;
+  text-align: center;
+  background: var(--top-field);
+  border: 1px solid var(--dialog-divider);
+  color: var(--muted);
+  font-size: 12px;
+}
+.forecast-end-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.forecast-end-row input,
+.forecast-options-grid input[type='text'],
+.forecast-options-grid input[type='number'],
+.forecast-options-grid select {
+  background: var(--top-field);
+  color: var(--text);
+  border: 1px solid var(--dialog-divider);
+  padding: 4px 6px;
+}
+.forecast-end-row input {
+  width: 160px;
+}
+.forecast-options-toggle {
+  margin-left: auto;
+}
+.forecast-options-grid {
+  display: grid;
+  grid-template-columns: auto minmax(180px, 1fr);
+  gap: 8px 12px;
+  align-items: center;
+  padding-top: 8px;
+  border-top: 1px solid var(--dialog-divider);
+}
+.forecast-input-with-suffix {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.forecast-input-with-suffix input {
+  width: 72px;
+}
+.forecast-seasonality-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.forecast-seasonality-controls input[type='number'] {
+  width: 72px;
+}
+.forecast-stats-check {
+  grid-column: 1 / -1;
+}
+.forecast-date-input-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.date-picker-anchor {
+  display: inline-flex;
+  align-items: center;
+}
+.date-picker-trigger,
+.el-dialog button.date-picker-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  background: var(--top-field);
+  color: var(--text);
+  border: 1px solid var(--dialog-divider);
+  border-radius: 3px;
+  cursor: pointer;
+}
+.date-picker-trigger svg {
+  flex: none;
+  display: block;
+}
+.date-picker-trigger:hover:not(:disabled),
+.el-dialog button.date-picker-trigger:hover:not(:disabled) {
+  background: var(--raised);
+  border-color: var(--accent);
+}
+.date-picker-popover {
+  position: fixed;
+  z-index: 2000;
+  width: 244px;
+  padding: 8px;
+  background: var(--dialog-bg);
+  color: var(--text);
+  border: 1px solid var(--dialog-divider);
+  border-radius: 4px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+  font-size: 12px;
+}
+.date-picker-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.date-picker-title {
+  font-weight: 600;
+}
+.date-picker-nav,
+.el-dialog button.date-picker-nav {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  background: transparent;
+  color: var(--text);
+  border: 1px solid transparent;
+  border-radius: 3px;
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+}
+.date-picker-nav:hover,
+.el-dialog button.date-picker-nav:hover {
+  background: var(--raised);
+  border-color: var(--dialog-divider);
+}
+.date-picker-weekdays,
+.date-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+  text-align: center;
+}
+.date-picker-weekdays {
+  color: var(--muted);
+  font-size: 11px;
+  margin-bottom: 4px;
+}
+.date-picker-day,
+.el-dialog button.date-picker-day {
+  padding: 4px 0;
+  min-width: 0;
+  min-height: 26px;
+  background: transparent;
+  color: var(--text);
+  border: 1px solid transparent;
+  border-radius: 3px;
+  cursor: pointer;
+  font-size: 12px;
+}
+.date-picker-day:hover,
+.el-dialog button.date-picker-day:hover {
+  background: var(--raised);
+}
+.date-picker-day.outside,
+.el-dialog button.date-picker-day.outside {
+  color: var(--muted);
+  opacity: 0.6;
+}
+.date-picker-day.today,
+.el-dialog button.date-picker-day.today {
+  border-color: var(--dialog-divider);
+}
+.date-picker-day.selected,
+.el-dialog button.date-picker-day.selected {
+  background: var(--accent);
+  color: #000000;
+  font-weight: 600;
+}
+.date-picker-footer {
+  display: flex;
+  justify-content: center;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--dialog-divider);
+}
+.date-picker-footer button,
+.el-dialog .date-picker-footer button {
+  padding: 4px 16px;
+  min-height: 26px;
+  background: var(--top-field);
+  color: var(--text);
+  border: 1px solid var(--dialog-divider);
+  border-radius: 3px;
+  cursor: pointer;
+}
+.date-picker-footer button:hover,
+.el-dialog .date-picker-footer button:hover {
+  background: var(--raised);
+  border-color: var(--accent);
+}
+@media (forced-colors: active) {
+  .date-picker-popover,
+  .date-picker-trigger {
+    background: Canvas;
+    color: CanvasText;
+    border-color: CanvasText;
+  }
+  .date-picker-day.selected {
+    background: Highlight;
+    color: HighlightText;
+  }
+}

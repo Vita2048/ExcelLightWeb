@@ -66,12 +66,21 @@ import { ScenarioEditDialog, ScenarioValuesDialog } from '../features/data/Scena
 import {
   MergeScenariosDialog, ScenarioSummaryDialog, type MergeSourceBook,
 } from '../features/data/ScenarioSummaryDialog';
+import { ForecastSheetDialog } from '../features/data/ForecastSheetDialog';
+import { createForecastSheet } from '../application/forecast-commands';
+import {
+  detectForecastSelection, planForecastSheet,
+  type ForecastAggregationCode, type ForecastChartKind, type ForecastMissingFill,
+  type ForecastSheetOptions, type ForecastSheetPlan,
+} from '../calculation/forecast-sheet';
+import { parseDateText } from '../calculation/formula-dates';
+import { excelDateParts } from '../core/date-serial-probe';
 import {
   addScenario, applyGoalSeek, createDataTable, createScenarioSummary, deleteScenario, editScenario,
   inferScenarioResultCells, mergeScenarios, showScenario, validateGoalSeekInputs,
 } from '../application/what-if-commands';
 import {
-  expandChangingCells, formatChangingCellsRef, parseChangingCellsRef, parseResultCellsRef,
+  expandChangingCells, formatChangingCellsRef, parseChangingCellsRef, parseResultCellsRef, parseUnboundedRangeRef,
   type ScenarioCellValue, type SheetScenario,
 } from '../core/what-if';
 import { createGoalSeekSession, stepGoalSeek, type GoalSeekSession } from '../calculation/goal-seek';
@@ -1149,6 +1158,21 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
   const [externalScenarioBooks, setExternalScenarioBooks] = useState<readonly MergeSourceBook[]>([]);
   const [scenarioSummaryDraft, setScenarioSummaryDraft] = useState<{
     resultCellsText: string;
+    error: string;
+  }>();
+  const [forecastSheetDraft, setForecastSheetDraft] = useState<{
+    chartKind: ForecastChartKind;
+    timelineRangeText: string;
+    valuesRangeText: string;
+    forecastStartText: string;
+    forecastEndText: string;
+    confidenceInterval: boolean;
+    confidencePercent: string;
+    seasonalityMode: 'auto' | 'manual';
+    seasonalityValue: string;
+    includeStats: boolean;
+    fillMissing: ForecastMissingFill;
+    aggregation: ForecastAggregationCode;
     error: string;
   }>();
   const calculationModeRef = useRef<CalculationMode>('automatic');
@@ -6862,6 +6886,150 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     }
   }
 
+  function parseForecastEndpoint(text: string, dateSystem: '1900' | '1904'): number | undefined {
+    const trimmed = text.trim();
+    if (!trimmed) return undefined;
+    const asNum = Number(trimmed);
+    if (Number.isFinite(asNum)) return asNum;
+    const parsedDate = parseDateText(trimmed, locale, dateSystem);
+    return Number.isFinite(parsedDate) ? parsedDate : Number.NaN;
+  }
+
+  function formatForecastSerial(serial: number, isDateFormatted: boolean, dateSystem: '1900' | '1904'): string {
+    if (!isDateFormatted || !Number.isFinite(serial)) return String(serial);
+    const [y, m, d] = excelDateParts(Math.floor(serial), dateSystem === '1904' ? 1904 : 1900);
+    return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  }
+
+  function buildForecastOptions(draft: NonNullable<typeof forecastSheetDraft>, dateSystem: '1900' | '1904'): ForecastSheetOptions {
+    const tParsed = parseUnboundedRangeRef(draft.timelineRangeText, sheet.name, columnIndex, documentLimits);
+    const vParsed = parseUnboundedRangeRef(draft.valuesRangeText, sheet.name, columnIndex, documentLimits);
+    if (tParsed.length !== 1) throw new Error('Enter a single Timeline Range.');
+    if (vParsed.length !== 1) throw new Error('Enter a single Values Range.');
+    const confPct = Number(draft.confidencePercent);
+    const startVal = parseForecastEndpoint(draft.forecastStartText, dateSystem);
+    const endVal = parseForecastEndpoint(draft.forecastEndText, dateSystem);
+    if (startVal !== undefined && !Number.isFinite(startVal)) throw new Error('Forecast Start must be a valid date or number.');
+    if (endVal !== undefined && !Number.isFinite(endVal)) throw new Error('Forecast End must be a valid date or number.');
+    return {
+      timelineRange: tParsed[0]!,
+      valuesRange: vParsed[0]!,
+      ...(startVal !== undefined ? { forecastStart: startVal } : {}),
+      ...(endVal !== undefined ? { forecastEnd: endVal } : {}),
+      confidenceInterval: draft.confidenceInterval,
+      confidenceLevel: Number.isFinite(confPct) ? confPct / 100 : 0.95,
+      seasonalityMode: draft.seasonalityMode,
+      seasonalityValue: Math.trunc(Number(draft.seasonalityValue) || 0),
+      includeStats: draft.includeStats,
+      fillMissing: draft.fillMissing,
+      aggregation: draft.aggregation,
+      chartKind: draft.chartKind,
+    };
+  }
+
+  function requestForecastSheet() {
+    const snap = session.capture();
+    const chosen = ranges();
+    const firstSel = chosen[0];
+    const detected = firstSel
+      ? detectForecastSelection(sheet, {
+          row: firstSel.row,
+          column: firstSel.column,
+          rows: firstSel.rows,
+          columns: firstSel.columns,
+        })
+      : null;
+    const tText = detected ? formatChangingCellsRef([detected.timelineRange]) : '';
+    const vText = detected ? formatChangingCellsRef([detected.valuesRange]) : '';
+    let startText = '';
+    let endText = '';
+    let seasonText = '0';
+    if (detected) {
+      try {
+        const preview = planForecastSheet(snap.document, sheet.id, {
+          timelineRange: detected.timelineRange,
+          valuesRange: detected.valuesRange,
+          confidenceInterval: true,
+          confidenceLevel: 0.95,
+          seasonalityMode: 'auto',
+          seasonalityValue: 0,
+          includeStats: false,
+          fillMissing: 1,
+          aggregation: 1,
+          chartKind: 'line',
+        });
+        const isDateFmt = Boolean(preview.timelineNumberFormat && /[dmy]/iu.test(preview.timelineNumberFormat))
+          || preview.timeline.kind === 'calendar';
+        startText = formatForecastSerial(preview.forecastStartSerial, isDateFmt, snap.document.dateSystem);
+        endText = formatForecastSerial(preview.forecastEndSerial, isDateFmt, snap.document.dateSystem);
+        seasonText = String(preview.detectedSeasonality);
+      } catch {
+        // Leave defaults editable in dialog.
+      }
+    }
+    setForecastSheetDraft({
+      chartKind: 'line',
+      timelineRangeText: tText,
+      valuesRangeText: vText,
+      forecastStartText: startText,
+      forecastEndText: endText,
+      confidenceInterval: true,
+      confidencePercent: '95',
+      seasonalityMode: 'auto',
+      seasonalityValue: seasonText,
+      includeStats: false,
+      fillMissing: 1,
+      aggregation: 1,
+      error: '',
+    });
+  }
+
+  function computeForecastPreview(): { readonly plan?: ForecastSheetPlan; readonly error?: string } {
+    if (!forecastSheetDraft) return {};
+    if (!forecastSheetDraft.timelineRangeText.trim() || !forecastSheetDraft.valuesRangeText.trim()) return {};
+    try {
+      const snap = session.capture();
+      const opts = buildForecastOptions(forecastSheetDraft, snap.document.dateSystem);
+      return { plan: planForecastSheet(snap.document, sheet.id, opts) };
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  function handlePickForecastRange(field: 'timelineRangeText' | 'valuesRangeText') {
+    if (!forecastSheetDraft) return;
+    const raw = forecastSheetDraft[field].trim();
+    const initial = raw ? (raw.startsWith('=') ? raw : `=${raw}`) : '';
+    setRangePicker({
+      initial,
+      multiArea: false,
+      onDone: picked => {
+        setRangePicker(undefined);
+        if (!picked) return;
+        const cleaned = picked.startsWith('=') ? picked.slice(1) : picked;
+        setForecastSheetDraft(cur => (cur ? { ...cur, [field]: cleaned, error: '' } : undefined));
+      },
+    });
+  }
+
+  function handleSubmitForecastSheet() {
+    if (!forecastSheetDraft) return;
+    try {
+      const snap = session.capture();
+      const opts = buildForecastOptions(forecastSheetDraft, snap.document.dateSystem);
+      const { command, sheetId: newSheetId } = createForecastSheet(snap, sheet.id, opts, () => crypto.randomUUID());
+      const outcome = session.execute(command);
+      setForecastSheetDraft(undefined);
+      if (outcome.changed) {
+        setActiveSheetId(newSheetId);
+        workbookChanged(true);
+      }
+      scheduleFocusGrid();
+    } catch (err) {
+      setForecastSheetDraft(cur => (cur ? { ...cur, error: err instanceof Error ? err.message : String(err) } : undefined));
+    }
+  }
+
   function handlePickScenarioResultCells() {
     if (!scenarioSummaryDraft) return;
     const raw = scenarioSummaryDraft.resultCellsText.trim();
@@ -8972,6 +9140,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onDataTable: () => requestDataTable(),
     onGoalSeek: () => requestGoalSeek(),
     onScenarioManager: () => requestScenarioManager(),
+    onForecastSheet: () => requestForecastSheet(),
     onOutlineGroup: () => requestOutlineGroup('group'),
     onAutoOutline: () => handleAutoOutline(),
     onOutlineUngroup: () => requestOutlineGroup('ungroup'),
@@ -9069,6 +9238,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onDataTable: () => requestDataTable(),
     onGoalSeek: () => requestGoalSeek(),
     onScenarioManager: () => requestScenarioManager(),
+    onForecastSheet: () => requestForecastSheet(),
     onOutlineGroup: () => requestOutlineGroup('group'),
     onAutoOutline: () => handleAutoOutline(),
     onOutlineUngroup: () => requestOutlineGroup('ungroup'),
@@ -9138,6 +9308,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onDataTable: () => ribbonLatest.current.onDataTable(),
     onGoalSeek: () => ribbonLatest.current.onGoalSeek(),
     onScenarioManager: () => ribbonLatest.current.onScenarioManager(),
+    onForecastSheet: () => ribbonLatest.current.onForecastSheet(),
     onOutlineGroup: () => ribbonLatest.current.onOutlineGroup(),
     onAutoOutline: () => ribbonLatest.current.onAutoOutline(),
     onOutlineUngroup: () => ribbonLatest.current.onOutlineUngroup(),
@@ -11022,6 +11193,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         onDataTable={ribbonHandlers.onDataTable}
         onGoalSeek={ribbonHandlers.onGoalSeek}
         onScenarioManager={ribbonHandlers.onScenarioManager}
+        onForecastSheet={ribbonHandlers.onForecastSheet}
         outline={outlineRibbonProps}
         conditionalFormatting={conditionalFormattingRibbon}
         dataValidation={dataValidationRibbonProps}
@@ -13822,6 +13994,51 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         onSubmit={handleSubmitScenarioSummary}
         onCancel={() => setScenarioSummaryDraft(undefined)}
       />}
+      {forecastSheetDraft && (() => {
+        const preview = computeForecastPreview();
+        const isDateTimeline = Boolean(
+          preview.plan?.timeline.kind === 'calendar'
+          || (preview.plan?.timelineNumberFormat && /[dmy]/iu.test(preview.plan.timelineNumberFormat))
+          || /^\d{4}-\d{1,2}-\d{1,2}$/u.test(forecastSheetDraft.forecastEndText.trim()),
+        );
+        return (
+          <ForecastSheetDialog
+            isDateTimeline={isDateTimeline}
+            chartKind={forecastSheetDraft.chartKind}
+            forecastStartText={forecastSheetDraft.forecastStartText}
+            forecastEndText={forecastSheetDraft.forecastEndText}
+            confidenceInterval={forecastSheetDraft.confidenceInterval}
+            confidencePercent={forecastSheetDraft.confidencePercent}
+            seasonalityMode={forecastSheetDraft.seasonalityMode}
+            seasonalityValue={forecastSheetDraft.seasonalityValue}
+            includeStats={forecastSheetDraft.includeStats}
+            timelineRangeText={forecastSheetDraft.timelineRangeText}
+            valuesRangeText={forecastSheetDraft.valuesRangeText}
+            fillMissing={forecastSheetDraft.fillMissing}
+            aggregation={forecastSheetDraft.aggregation}
+            previewPlan={preview.plan}
+            previewError={preview.error}
+            error={forecastSheetDraft.error}
+            rangePicking={!!rangePicker}
+            onChartKindChange={chartKind => setForecastSheetDraft(c => (c ? { ...c, chartKind } : undefined))}
+            onForecastStartChange={forecastStartText => setForecastSheetDraft(c => (c ? { ...c, forecastStartText, error: '' } : undefined))}
+            onForecastEndChange={forecastEndText => setForecastSheetDraft(c => (c ? { ...c, forecastEndText, error: '' } : undefined))}
+            onConfidenceIntervalChange={confidenceInterval => setForecastSheetDraft(c => (c ? { ...c, confidenceInterval, error: '' } : undefined))}
+            onConfidencePercentChange={confidencePercent => setForecastSheetDraft(c => (c ? { ...c, confidencePercent, error: '' } : undefined))}
+            onSeasonalityModeChange={seasonalityMode => setForecastSheetDraft(c => (c ? { ...c, seasonalityMode, error: '' } : undefined))}
+            onSeasonalityValueChange={seasonalityValue => setForecastSheetDraft(c => (c ? { ...c, seasonalityValue, error: '' } : undefined))}
+            onIncludeStatsChange={includeStats => setForecastSheetDraft(c => (c ? { ...c, includeStats } : undefined))}
+            onTimelineRangeChange={timelineRangeText => setForecastSheetDraft(c => (c ? { ...c, timelineRangeText, error: '' } : undefined))}
+            onValuesRangeChange={valuesRangeText => setForecastSheetDraft(c => (c ? { ...c, valuesRangeText, error: '' } : undefined))}
+            onPickTimelineRange={() => handlePickForecastRange('timelineRangeText')}
+            onPickValuesRange={() => handlePickForecastRange('valuesRangeText')}
+            onFillMissingChange={fillMissing => setForecastSheetDraft(c => (c ? { ...c, fillMissing, error: '' } : undefined))}
+            onAggregationChange={aggregation => setForecastSheetDraft(c => (c ? { ...c, aggregation, error: '' } : undefined))}
+            onCreate={handleSubmitForecastSheet}
+            onCancel={() => { setForecastSheetDraft(undefined); scheduleFocusGrid(); }}
+          />
+        );
+      })()}
       {scenarioEditDraft && <ScenarioEditDialog
         mode={scenarioEditDraft.mode}
         name={scenarioEditDraft.name}

@@ -38,7 +38,7 @@ test('Data → Outline split Group/Ungroup, Auto Outline, gutter collapse/expand
   const dataTab = page.getByRole('tab', { name: 'Data', exact: true });
   await dataTab.click();
   const panel = page.locator('.ribbon-panel:not([hidden])');
-  await expect(panel.locator('> fieldset > legend')).toHaveText(['Sort & Filter', 'Data Tools', 'Outline']);
+  await expect(panel.locator('> fieldset > legend')).toHaveText(['Sort & Filter', 'Data Tools', 'Forecast', 'Outline']);
 
   // Group and Ungroup primary icons must be horizontally centered, with visible gap between label and chevron.
   for (const name of ['Group', 'Ungroup'] as const) {

@@ -166,6 +166,7 @@ export function parseChangingCellsRef(
   sheetName: string,
   columnIndexOf: (letters: string) => number,
   limits: { readonly rows: number; readonly columns: number },
+  enforceScenarioLimit = true,
 ): readonly CellExtent[] {
   let text = raw.trim();
   if (text.startsWith('=')) text = text.slice(1).trim();
@@ -203,7 +204,9 @@ export function parseChangingCellsRef(
       extents.push({ row: cell.row, column: cell.column, rows: 1, columns: 1 });
     }
   }
-  expandChangingCells(extents);
+  if (enforceScenarioLimit) {
+    expandChangingCells(extents);
+  }
   return extents;
 }
 
@@ -228,6 +231,18 @@ export function uniqueScenarioName(existing: readonly SheetScenario[], baseName:
   return trimmed;
 }
 
+/** Parses comma-separated same-sheet cell/range references without Scenario Manager's 32-cell limit. */
+export function parseUnboundedRangeRef(
+  raw: string,
+  sheetName: string,
+  columnIndexOf: (letters: string) => number,
+  limits: { readonly rows: number; readonly columns: number },
+): readonly CellExtent[] {
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+  return parseChangingCellsRef(trimmed, sheetName, columnIndexOf, limits, false);
+}
+
 /** Parses optional comma-separated result cell references; returns `[]` when empty. */
 export function parseResultCellsRef(
   raw: string,
@@ -237,7 +252,7 @@ export function parseResultCellsRef(
 ): readonly CellExtent[] {
   const trimmed = raw.trim();
   if (!trimmed) return [];
-  return parseChangingCellsRef(trimmed, sheetName, columnIndexOf, limits);
+  return parseChangingCellsRef(trimmed, sheetName, columnIndexOf, limits, false);
 }
 
 /**

@@ -3,6 +3,10 @@ import {
   arrayFromMatrix, arrayValues, error, finite, isArray, isError, isOmitted, isRange,
   type FormulaError, type Scalar,
 } from '../formula-values';
+import {
+  detectSeasonality, prepareForecastTimeline, timelineTargetToSteps,
+  type ForecastTimeline, type TimelineEntry,
+} from '../forecast-timeline';
 import { chi2Cdf, fCdf, normSCdf, normSInv, studentCdf } from './distributions';
 import { collectNumbers } from './helpers';
 import type { FunctionContext, FunctionSpec } from './types';
@@ -501,7 +505,7 @@ function newPredictors(
   return { rows, outRows: columnResult ? observations : 1, outCols: columnResult ? 1 : observations };
 }
 
-interface EtsModel {
+export interface EtsModel {
   readonly alpha: number;
   readonly beta: number;
   readonly gamma: number;
@@ -516,23 +520,8 @@ interface EtsModel {
   readonly smape: number;
   readonly mae: number;
   readonly rmse: number;
-  readonly step: number;
-  readonly origin: number;
+  readonly timeline: ForecastTimeline;
   readonly count: number;
-}
-
-function aggregateGroup(values: readonly number[], kind: number): number {
-  if (!values.length) return Number.NaN;
-  if (kind === 2 || kind === 3) return values.length;
-  if (kind === 4) return Math.max(...values);
-  if (kind === 6) return Math.min(...values);
-  if (kind === 7) return values.reduce((sum, value) => sum + value, 0);
-  if (kind === 5) {
-    const sorted = [...values].sort((left, right) => left - right);
-    const mid = sorted.length >>> 1;
-    return sorted.length % 2 === 1 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
-  }
-  return meanOf(values);
 }
 
 function prepareSeries(
@@ -541,94 +530,24 @@ function prepareSeries(
   completion: number,
   aggregation: number,
   ctx: FunctionContext,
-): { y: number[]; step: number; origin: number } | FormulaError {
+): { y: number[]; timeline: ForecastTimeline } | FormulaError {
   const values = collectFlat(valuesExpr, ctx);
   const times = collectFlat(timeExpr, ctx);
   if (isError(values)) return values;
   if (isError(times)) return times;
   if (values.length !== times.length || !values.length) return error('#N/A');
-  const groups = new Map<number, number[]>();
+  const entries: TimelineEntry[] = [];
   for (let i = 0; i < values.length; i++) {
     const time = cellNumber(times[i]!, ctx);
     if (isError(time)) return time;
     if (time === null) return error('#VALUE!');
-    const point = cellNumber(values[i]!, ctx);
+    const raw = values[i]!;
+    if (isError(raw)) return raw;
+    const point = cellNumber(raw, ctx);
     if (isError(point)) return point;
-    const bucket = groups.get(time) ?? [];
-    if (point !== null) bucket.push(point);
-    else if (aggregation === 3) bucket.push(0);
-    groups.set(time, bucket);
+    entries.push({ time, value: point, nonEmpty: raw !== null && raw !== '' });
   }
-  const stamps = [...groups.keys()].sort((left, right) => left - right);
-  if (stamps.length < 2) return error('#DIV/0!');
-  const observed = new Map<number, number>();
-  for (const stamp of stamps) {
-    const aggregated = aggregateGroup(groups.get(stamp) ?? [], aggregation);
-    if (Number.isFinite(aggregated)) observed.set(stamp, aggregated);
-  }
-  let step = Infinity;
-  for (let i = 1; i < stamps.length; i++) step = Math.min(step, stamps[i]! - stamps[i - 1]!);
-  if (!(step > 0)) return error('#NUM!');
-  const origin = stamps[0]!;
-  const last = stamps[stamps.length - 1]!;
-  const slots = Math.round((last - origin) / step);
-  if (slots < 1 || slots > 100000) return error('#NUM!');
-  if (Math.abs(origin + slots * step - last) > 1e-6 * (1 + Math.abs(last))) return error('#NUM!');
-  const slotMap = new Map<number, number>();
-  for (const stamp of stamps) {
-    const index = Math.round((stamp - origin) / step);
-    if (Math.abs(origin + index * step - stamp) > 1e-6 * (1 + Math.abs(stamp))) return error('#NUM!');
-    const value = observed.get(stamp);
-    if (value !== undefined) slotMap.set(index, value);
-  }
-  const series: number[] = [];
-  for (let index = 0; index <= slots; index++) {
-    const value = slotMap.get(index);
-    series.push(value !== undefined ? value : Number.NaN);
-  }
-  if (completion === 1) {
-    for (let index = 0; index < series.length; index++) {
-      if (Number.isFinite(series[index]!)) continue;
-      let previous = index - 1;
-      while (previous >= 0 && !Number.isFinite(series[previous]!)) previous--;
-      let next = index + 1;
-      while (next < series.length && !Number.isFinite(series[next]!)) next++;
-      if (previous < 0 || next >= series.length) return error('#NUM!');
-      const weight = (index - previous) / (next - previous);
-      series[index] = series[previous]! + weight * (series[next]! - series[previous]!);
-    }
-  } else {
-    for (let index = 0; index < series.length; index++) if (!Number.isFinite(series[index]!)) series[index] = 0;
-  }
-  return { y: series, step, origin };
-}
-
-function detectPeriod(values: readonly number[]): number {
-  const n = values.length;
-  const maxLag = Math.min(8760, Math.floor(n / 2));
-  if (maxLag < 2) return 1;
-  const mean = meanOf(values);
-  let variance = 0;
-  for (const value of values) variance += (value - mean) ** 2;
-  if (variance === 0) return 1;
-  let bestLag = 1;
-  let best = 0;
-  const scores: number[] = [];
-  for (let lag = 2; lag <= maxLag; lag++) {
-    let cov = 0;
-    for (let i = lag; i < n; i++) cov += (values[i]! - mean) * (values[i - lag]! - mean);
-    const score = cov / variance;
-    scores[lag] = score;
-    if (score > best) {
-      best = score;
-      bestLag = lag;
-    }
-  }
-  if (!(best > 0.3)) return 1;
-  for (let lag = 2; lag < bestLag; lag++) {
-    if (bestLag % lag === 0 && (scores[lag] ?? 0) >= best * 0.9) return lag;
-  }
-  return bestLag;
+  return prepareForecastTimeline(entries, completion, aggregation, ctx.dateSystem ?? '1900');
 }
 
 interface EtsStart {
@@ -870,7 +789,8 @@ function etsBetween(at: (step: number) => number, steps: number): number {
  * the mean is 0), the forecast continues from the last value along the starting trend and beta is reported as 0.001.
  */
 function fitEts(values: readonly number[], requested: number): EtsModel | FormulaError {
-  const period = requested === 1 ? detectPeriod(values) : requested === 0 ? 1 : requested;
+  const detected = requested === 1 ? detectSeasonality(values) : requested === 0 ? 0 : requested;
+  const period = detected === 0 ? 1 : detected;
   if (period > 8760 || values.length < 3 || (period > 1 && period > values.length)) return error('#NUM!');
   const seasonal = period > 1;
   const seasonPeriod = seasonal ? period : ETS_NO_SEASON;
@@ -913,13 +833,12 @@ function fitEts(values: readonly number[], requested: number): EtsModel | Formul
     fitted: run.fitted,
     trends: run.trends,
     ...accuracy,
-    step: 0,
-    origin: 0,
+    timeline: { kind: 'numeric', origin: 0, step: 1, count },
     count,
   };
 }
 
-function forecastAt(model: EtsModel, steps: number): number {
+export function forecastAt(model: EtsModel, steps: number): number {
   const period = model.season.length;
   return etsBetween(step => step * model.trend + model.level + model.season[(((model.count + step - 1) % period) + period) % period]!, steps);
 }
@@ -941,6 +860,28 @@ function etsSpread(model: EtsModel, period: number, steps: number): number {
 function optionalExpr(expr: FormulaExpression | undefined, ctx: FunctionContext, fallback: number): number | FormulaError {
   if (!expr) return fallback;
   return optionalNum([expr], 0, ctx, fallback);
+}
+
+export function fitEtsSeries(
+  values: readonly number[],
+  timeline: ForecastTimeline,
+  requested: number,
+): EtsModel | FormulaError {
+  const model = fitEts(values, requested);
+  if (isError(model)) return model;
+  return { ...model, timeline };
+}
+
+export function etsConfidenceRadius(
+  model: EtsModel,
+  steps: number,
+  confidence: number,
+): number | FormulaError {
+  if (!Number.isFinite(confidence) || confidence < 0 || confidence >= 1) return error('#NUM!');
+  if (steps <= 0) return error('#NUM!');
+  const mse = etsSumSquares(model.errors) / model.errors.length;
+  const z = Math.abs(normSInv((1 + confidence) / 2));
+  return z * Math.sqrt(mse * etsSpread(model, model.period > 1 ? model.period : 0, steps));
 }
 
 function etsFrom(
@@ -965,14 +906,11 @@ function etsFrom(
   if (isError(prepared)) return prepared;
   const model = fitEts(prepared.y, season);
   if (isError(model)) return model;
-  return { ...model, step: prepared.step, origin: prepared.origin };
+  return { ...model, timeline: prepared.timeline };
 }
 
 function etsSteps(model: EtsModel, target: number): number | FormulaError {
-  const horizon = (target - (model.origin + (model.count - 1) * model.step)) / model.step;
-  const whole = Math.round(horizon);
-  const steps = Math.abs(horizon - whole) * 1000 <= 1 ? whole : horizon;
-  return model.count - 1 + Math.trunc(steps) < 0 ? error('#NUM!') : steps;
+  return timelineTargetToSteps(model.timeline, target);
 }
 
 function metric(model: EtsModel, kind: number): number {
@@ -1445,7 +1383,7 @@ export const longTailStatisticalFunctions: readonly FunctionSpec[] = [
     if (args.length < 2 || args.length > 4) return error('#VALUE!');
     const model = etsFrom(args[0]!, args[1]!, undefined, args[2], args[3], ctx);
     if (isError(model)) return model;
-    return model.period;
+    return model.period > 1 ? model.period : 0;
   }),
   spec('FORECAST.ETS.STAT', ['values', 'timeline', 'statistic_type', '[seasonality]', '[data_completion]', '[aggregation]'], 3, (args, ctx) => {
     if (args.length < 3 || args.length > 6) return error('#VALUE!');
@@ -1458,7 +1396,7 @@ export const longTailStatisticalFunctions: readonly FunctionSpec[] = [
     if (statistic === 1) return model.alpha;
     if (statistic === 2) return model.beta;
     if (statistic === 3) return model.gamma;
-    if (statistic === 8) return model.step;
+    if (statistic === 8) return model.timeline.step;
     return out(metric(model, statistic));
   }),
 ];
