@@ -132,6 +132,25 @@ function buildHierarchyTree(
   return { roots, maxDepth, total };
 }
 
+function worstTreemapAspect(
+  strip: readonly { readonly value: number }[],
+  stripSum: number,
+  shortSide: number,
+  areaScale: number,
+): number {
+  if (strip.length === 0 || stripSum <= 0 || shortSide <= 0 || areaScale <= 0) return Infinity;
+  const thickness = (stripSum * areaScale) / shortSide;
+  if (thickness <= 0) return Infinity;
+  let worst = 0;
+  for (const item of strip) {
+    const len = (item.value * areaScale) / thickness;
+    if (len <= 0) continue;
+    const ratio = Math.max(thickness / len, len / thickness);
+    if (ratio > worst) worst = ratio;
+  }
+  return worst;
+}
+
 function squarifyNodes(
   nodes: readonly HierarchyNode[],
   rect: ChartRect,
@@ -149,20 +168,31 @@ function squarifyNodes(
 
   let i = 0;
   while (i < positive.length && rw > 1 && rh > 1) {
-    const horizontal = rw >= rh;
-    let stripSum = 0;
-    const strip: HierarchyNode[] = [];
-    const targetShare = remainingTotal * 0.42;
+    const verticalStrip = rw >= rh;
+    const shortSide = Math.min(rw, rh);
+    const areaScale = (rw * rh) / Math.max(1e-9, remainingTotal);
+    const strip: HierarchyNode[] = [positive[i]!];
+    let stripSum = positive[i]!.value;
+    let curWorst = worstTreemapAspect(strip, stripSum, shortSide, areaScale);
+    i++;
+
     while (i < positive.length) {
       const next = positive[i]!;
-      strip.push(next);
-      stripSum += next.value;
-      i++;
-      if (stripSum >= targetShare || strip.length >= 3) break;
+      const nextStrip = [...strip, next];
+      const nextSum = stripSum + next.value;
+      const nextWorst = worstTreemapAspect(nextStrip, nextSum, shortSide, areaScale);
+      if (nextWorst <= curWorst) {
+        strip.push(next);
+        stripSum = nextSum;
+        curWorst = nextWorst;
+        i++;
+      } else {
+        break;
+      }
     }
 
     const frac = stripSum / Math.max(1e-9, remainingTotal);
-    if (horizontal) {
+    if (verticalStrip) {
       const stripW = rw * frac;
       let curY = ry;
       for (const node of strip) {
@@ -1230,13 +1260,16 @@ export function computeChartLayout(
     const slices: ChartPieSlice[] = [];
     if (tree.maxDepth > 0 || activeSeries.length <= 1) {
       const ringCount = tree.maxDepth + 1;
-      const holeR = maxR * 0.22;
+      const holeR = maxR * 0.25;
       const ringW = (maxR - holeR) / ringCount;
       const seriesIdx = primary.index;
       const seriesName = primary.series.name;
       const emitSunburst = (nodes: readonly HierarchyNode[], startAngle: number): void => {
         let curAngle = startAngle;
-        const ordered = [...nodes].sort((a, b) => b.value - a.value);
+        const ordered = nodes
+          .map((n, idx) => ({ n, idx }))
+          .sort((a, b) => (b.n.value - a.n.value) || (b.idx - a.idx))
+          .map(e => e.n);
         for (const node of ordered) {
           if (node.value <= 0) continue;
           const sweep = (node.value / total) * Math.PI * 2;

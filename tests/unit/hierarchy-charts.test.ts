@@ -103,13 +103,16 @@ describe('hierarchical sunburst and treemap charts', () => {
     expect(dist(fourthSlice)).toBeLessThan(dist(fSlice));
     expect(layout.slices.some(s => s.showSliceLabel)).toBe(true);
 
-    // Siblings are sorted descending by value (Excel clockwise order from 12 o'clock)
-    const sixthIdx = layout.slices.findIndex(s => s.category === 'Sixth');
-    const fourthIdx = layout.slices.findIndex(s => s.category === 'Fourth');
-    expect(sixthIdx).toBeLessThan(fourthIdx);
+    // Exact Excel 16.0 COM clockwise sibling order from 12 o'clock (desc value, tie-break higher index)
+    const firstIdx = layout.slices.findIndex(s => s.category === 'First');
+    const firstChildren = layout.slices.slice(firstIdx + 1, firstIdx + 6).map(s => s.category);
+    expect(firstChildren).toEqual(['E', 'B', 'D', 'A', 'C']);
     const secondIdx = layout.slices.findIndex(s => s.category === 'Second');
     const secondChildren = layout.slices.slice(secondIdx + 1, secondIdx + 3).map(s => s.category);
     expect(secondChildren).toEqual(['D', 'C']);
+    const worstIdx = layout.slices.findIndex(s => s.category === 'Worst');
+    const worstLevel1 = layout.slices.slice(worstIdx + 1).filter(s => ['Sixth', 'Fifth', 'Third', 'Fourth'].includes(s.category)).map(s => s.category);
+    expect(worstLevel1).toEqual(['Sixth', 'Fifth', 'Third', 'Fourth']);
   });
 
   it('lays out treemap hierarchically with branch group headers and 2 branch colors', () => {
@@ -132,6 +135,14 @@ describe('hierarchical sunburst and treemap charts', () => {
     expect(leaves.map(l => l.label)).toContain('Fourth');
     expect(leaves.map(l => l.label)).toContain('Fifth');
     expect(leaves.map(l => l.label)).toContain('F');
+    // Exact Bruls-Huizing-van Wijk topology matching Excel 16.0 COM: B & E share top row of Best -> First
+    const bRect = leaves.find(l => l.label === 'B')!;
+    const eRect = leaves.find(l => l.label === 'E' && l.x < bestHeader.x + bestHeader.width)!;
+    const aRect = leaves.find(l => l.label === 'A')!;
+    expect(Math.round(bRect.y)).toBe(Math.round(eRect.y));
+    expect(Math.round(bRect.height)).toBe(Math.round(eRect.height));
+    expect(aRect.y).toBeGreaterThan(bRect.y);
+    expect(Math.round(aRect.x)).toBe(Math.round(bRect.x));
   });
 
   it('extracts cx:title from cx:txPr and cx:dataLabels visibility on chartEx import', async () => {
