@@ -65,6 +65,8 @@ export interface NativeWorkerRequest extends NativeCalculationRequest {
   readonly scope: NativeCalculationScope;
   readonly acceptedRequestId?: string;
   readonly locale: string;
+  /** `Automatic Except for Data Tables` calculation mode. */
+  readonly skipDataTables?: boolean;
 }
 
 export type NativeCalculationResult = NativeCalculationReply & { readonly staleCellIds: readonly string[] };

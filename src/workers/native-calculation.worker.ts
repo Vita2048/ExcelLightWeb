@@ -6,12 +6,12 @@ let accepted: { requestId: string; sessionId: string; generation: Generation } |
 let pending: typeof accepted;
 
 self.onmessage = ({ data }: MessageEvent<NativeWorkerRequest>) => {
-  const { document, scope, acceptedRequestId, locale, kind, ...basis } = data;
+  const { document, scope, acceptedRequestId, locale, kind, skipDataTables, ...basis } = data;
   if (kind !== 'calculate-native' || basis.protocolVersion !== workbookProtocolVersion) return;
   if (pending?.requestId === acceptedRequestId && pending?.sessionId === basis.sessionId) accepted = pending;
   const previous = accepted?.requestId === acceptedRequestId && accepted?.sessionId === basis.sessionId
     ? accepted.generation : undefined;
-  const { generation, updates, staleCellIds } = runNativeGeneration(document, scope, previous, { locale }, calculatingCellIds => {
+  const { generation, updates, staleCellIds } = runNativeGeneration(document, scope, previous, { locale, ...(skipDataTables && { skipDataTables }) }, calculatingCellIds => {
     self.postMessage({ ...basis, kind: 'native-calculating', calculatingCellIds });
   });
   pending = { requestId: basis.requestId, sessionId: basis.sessionId, generation };

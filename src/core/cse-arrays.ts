@@ -6,8 +6,14 @@ import {
   type DocumentId,
   type SheetDocument,
 } from './workbook';
+import { DATA_TABLE_PARTIAL_EDIT_MESSAGE, isDataTableAnchor } from './what-if';
 
 export const CSE_PARTIAL_EDIT_MESSAGE = "You can't change part of an array.";
+
+/** Excel words the refusal differently for data tables ({=TABLE(...)}) than for ordinary arrays. */
+export function csePartialEditMessage(anchor: CellDocument | undefined): string {
+  return isDataTableAnchor(anchor) ? DATA_TABLE_PARTIAL_EDIT_MESSAGE : CSE_PARTIAL_EDIT_MESSAGE;
+}
 
 export function isCseFormulaAnchor(cell: CellDocument | undefined): boolean {
   return cell?.content.kind === 'formula' && cell.content.arrayExtent !== undefined;
@@ -83,7 +89,7 @@ export function assertNoCseOverlap(
     if (ignoreAnchorId !== undefined && cell.id === ignoreAnchorId) continue;
     const cseBox = cseExtentOf(cell)!;
     if (extentsOverlap(cseBox, extent)) {
-      throw new DocumentError(CSE_PARTIAL_EDIT_MESSAGE);
+      throw new DocumentError(csePartialEditMessage(cell));
     }
   }
 }
@@ -113,6 +119,6 @@ export function assertNoPartialCseOverlap(
       }
       if (allCovered) continue;
     }
-    throw new DocumentError(CSE_PARTIAL_EDIT_MESSAGE);
+    throw new DocumentError(csePartialEditMessage(cell));
   }
 }

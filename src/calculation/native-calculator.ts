@@ -8,9 +8,10 @@ import { RowMask } from '../core/row-mask';
 import { evaluateFilterMask } from '../core/filter-eval';
 import {
   cellKey, documentLimits, resolvedCellStyle,
-  type CellCache, type CellDocument, type CellExtent, type CellReference, type SheetDocument, type WorkbookDocument, type WorkbookName,
+  type CellCache, type CellContent, type CellDocument, type CellExtent, type CellReference, type SheetDocument, type WorkbookDocument, type WorkbookName,
 } from '../core/workbook';
 import { findWorkbookName, lastColumn, lastRow, resolveStructuredReference, resolveWorkbookName } from '../core/workbook-names';
+import { DATA_TABLE_FUNCTION, dataTableWorkBudget, isDataTableAnchor } from '../core/what-if';
 import { overlaps, ordinalNameKey } from '../core/workbook-validation';
 import { nowSerial, todaySerial } from './formula-dates';
 import { evaluateFunction, isVolatileFunction, sumIfRange, supportedFunctions } from './formula-functions';
@@ -142,6 +143,10 @@ export interface CalculationOptions {
   readonly filterText?: (cell: CellDocument | undefined) => string;
   /** Deterministic PRNG hook for volatile random functions such as RANDARRAY. */
   readonly random?: () => number;
+  /** `Automatic Except for Data Tables`: automatic passes leave `TABLE` anchors stale. */
+  readonly skipDataTables?: boolean;
+  /** Internal: nesting depth of what-if (data table) overlay evaluations. */
+  readonly whatIfDepth?: number;
 }
 
 export function prepareNativeGraph(document: WorkbookDocument) {
@@ -176,6 +181,7 @@ export function prepareNativeGraph(document: WorkbookDocument) {
     let hasSpillRef = false;
     let unsupported = !!cell.requiresExternalCalculation;
     const ranges: Range[] = [];
+    const dataTableExtent = isDataTableAnchor(cell) && cell.content.kind === 'formula' ? cell.content.arrayExtent : undefined;
 
     for (const ref of parsed.references) {
       if (ref.endSheet !== undefined) {
@@ -296,6 +302,17 @@ export function prepareNativeGraph(document: WorkbookDocument) {
           analyze(expression.right, scope, visitingNames);
           break;
         case 'call': {
+          if (expression.name === DATA_TABLE_FUNCTION && dataTableExtent) {
+            // A data table depends on the formula row/column and the axis values around its result area
+            // (never on its own result cells) in addition to the input cells named by its arguments.
+            const top = target.row - 1, left = target.column - 1;
+            if (top >= 1 && left >= 1) {
+              ranges.push({ sheetId: target.sheetId, top, left, bottom: top, right: target.column + dataTableExtent.columns - 1 });
+              ranges.push({ sheetId: target.sheetId, top, left, bottom: target.row + dataTableExtent.rows - 1, right: left });
+            }
+            for (const arg of expression.args) analyze(arg, scope, visitingNames);
+            break;
+          }
           if (expression.name === 'LET') {
             const inner = new Set(scope);
             for (let i = 0; i < expression.args.length - 1; i += 2) {
@@ -710,6 +727,95 @@ export function evaluateNative(inputs: ReturnType<typeof indexNativeInputs>, gra
     return { cache: anchorCache, spill: { rows: boxRows, columns: boxCols, cells } };
   }
 
+  const scalarContent = (value: Scalar): CellContent => value === null ? { kind: 'blank' }
+    : typeof value === 'number' ? { kind: 'number', value }
+      : typeof value === 'string' ? { kind: 'text', value }
+        : typeof value === 'boolean' ? { kind: 'boolean', value } : { kind: 'text', value: value.value };
+
+  /**
+   * `{=TABLE(rowInput,columnInput)}`: re-evaluates the formula cells next to the result area with the axis
+   * values substituted into the input cells. Each evaluation runs on a detached overlay of the cell index, so
+   * authored state is never touched.
+   */
+  function evaluateDataTable(node: FormulaNode, args: readonly FormulaExpression[],
+    extent: { readonly rows: number; readonly columns: number }, anchor: CellDocument): FormulaValue {
+    const depth = options.whatIfDepth ?? 0;
+    if (depth >= 2) return error('#VALUE!');
+    const sheetId = node.target.sheetId;
+    const inputOf = (arg: FormulaExpression | undefined): { row: number; column: number } | null | undefined => {
+      if (!arg || arg.kind === 'missing') return null;
+      if (arg.kind !== 'reference') return undefined;
+      const range = resolvedReferences.get(arg.reference);
+      if (!range || range.sheetId !== sheetId || range.top !== range.bottom || range.left !== range.right) return undefined;
+      return { row: range.top, column: range.left };
+    };
+    const rowInput = inputOf(args[0]);
+    const columnInput = inputOf(args[1]);
+    const top = node.target.row - 1, left = node.target.column - 1;
+    if (rowInput === undefined || columnInput === undefined || (!rowInput && !columnInput) || top < 1 || left < 1) {
+      return error('#REF!');
+    }
+    const one = (row: number, column: number): Range => ({ sheetId, top: row, left: column, bottom: row, right: column });
+    const valueAt = (row: number, column: number): Scalar => read(one(row, column), row, column);
+    const entry = inputs.get(sheetId)!;
+    const closures = new Map<string, ReadonlySet<FormulaNode>>();
+    let work = 0;
+    let exhausted = false;
+    function formulaValue(row: number, column: number, substitutions: readonly { row: number; column: number; value: Scalar }[]): Scalar {
+      const direct = substitutions.find(item => item.row === row && item.column === column);
+      if (direct) return direct.value;
+      const formulaCell = entry.cells.get(cellKey({ row, column }));
+      const formulaNode = formulaCell?.content.kind === 'formula' ? nodes.get(formulaCell.id) : undefined;
+      if (!formulaNode) return valueAt(row, column);
+      const cells = new Map(entry.cells);
+      const blocked = new Set<string>();
+      for (const item of substitutions) {
+        const original = entry.cells.get(cellKey(item));
+        if (original) blocked.add(original.id);
+        cells.set(cellKey(item), {
+          id: original?.id ?? `what-if:${item.row}:${item.column}`, row: item.row, column: item.column,
+          content: scalarContent(item.value), ...(original?.style && { style: original.style }),
+        });
+      }
+      let closure = closures.get(formulaNode.id);
+      if (!closure) {
+        const members = new Set<FormulaNode>();
+        const stack = [formulaNode];
+        while (stack.length) {
+          const next = stack.pop()!;
+          if (members.has(next) || blocked.has(next.id) || next === node) continue;
+          members.add(next);
+          stack.push(...next.inputs);
+        }
+        closure = members;
+        closures.set(formulaNode.id, closure);
+      }
+      work += closure.size + 1;
+      if (work > dataTableWorkBudget) { exhausted = true; return error('#VALUE!'); }
+      const overlay = new Map(inputs);
+      overlay.set(sheetId, { sheet: entry.sheet, cells });
+      const { updates: overlayUpdates } = evaluateNative(overlay, graph, closure, { ...options, whatIfDepth: depth + 1 });
+      const update = overlayUpdates.find(item => item.target.sheetId === sheetId && item.target.row === row && item.target.column === column);
+      if (!update?.cache) return null;
+      return update.cache.kind === 'error' ? error(update.cache.value) : update.cache.value;
+    }
+    const scalars: Scalar[] = new Array(extent.rows * extent.columns);
+    for (let r = 0; r < extent.rows; r++) for (let c = 0; c < extent.columns; c++) {
+      const row = anchor.row + r, column = anchor.column + c;
+      const axisAcross = valueAt(top, column);
+      const axisDown = valueAt(row, left);
+      let value: Scalar;
+      if (exhausted) value = error('#VALUE!');
+      else if (rowInput && columnInput) {
+        value = formulaValue(top, left, [{ ...rowInput, value: axisAcross }, { ...columnInput, value: axisDown }]);
+      } else if (rowInput) value = formulaValue(row, left, [{ ...rowInput, value: axisAcross }]);
+      else value = formulaValue(top, column, [{ ...columnInput!, value: axisDown }]);
+      scalars[r * extent.columns + c] = value;
+    }
+    if (exhausted) diagnostics.set(anchor.id, 'Data table exceeds the calculation budget');
+    return arrayFromMatrix(extent.rows, extent.columns, scalars);
+  }
+
   const updates: CacheUpdate[] = [];
   for (const node of order) {
     if (selected && !selected.has(node)) continue;
@@ -1117,6 +1223,9 @@ export function evaluateNative(inputs: ReturnType<typeof indexNativeInputs>, gra
             return ranges;
           }
           case 'call': {
+            if (expression.name === DATA_TABLE_FUNCTION && cseExtent && isDataTableAnchor(cell)) {
+              return evaluateDataTable(node, expression.args, cseExtent, cell);
+            }
             const bound = env.get(expression.name);
             if (bound !== undefined) {
               if (!isLambda(bound)) return error('#VALUE!');

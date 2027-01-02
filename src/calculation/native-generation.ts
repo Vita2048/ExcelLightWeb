@@ -1,5 +1,6 @@
 import type { CacheUpdate, NativeCalculationScope } from '../application/workbook-protocol';
 import { equalDto } from '../core/workbook-delta';
+import { DATA_TABLE_FUNCTION } from '../core/what-if';
 import { cellKey, resolvedCellStyle, type CellCache, type Coordinate, type WorkbookDocument } from '../core/workbook';
 import { cellsIn, evaluateNative, indexNativeInputs, prepareNativeGraph, type CalculationOptions } from './native-calculator';
 
@@ -132,6 +133,11 @@ export function runNativeGeneration(document: WorkbookDocument, scope: NativeCal
   if (scope === 'automatic') {
     for (const node of graph.order) if (stale.has(node) || node.volatile) selected.add(node);
     expand(selected, 'dependents');
+    if (options.skipDataTables) {
+      for (const node of [...selected]) {
+        if (node.expression?.kind === 'call' && node.expression.name === DATA_TABLE_FUNCTION) selected.delete(node);
+      }
+    }
   } else if (scope !== 'observe') {
     for (const node of graph.order) if (scope === 'workbook' ||
         'sheetId' in scope && node.target.sheetId === scope.sheetId ||

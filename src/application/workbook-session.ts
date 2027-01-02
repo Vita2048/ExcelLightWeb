@@ -1,5 +1,5 @@
 import {
-  CSE_PARTIAL_EDIT_MESSAGE,
+  csePartialEditMessage,
   cseExtentOf,
   extentContainsPoint,
   isMultiCellCseAnchor,
@@ -558,7 +558,7 @@ export class WorkbookSession {
             anchorEdit.content.kind === 'formula' &&
             equalDto(anchorEdit.content.arrayExtent, cell.content.kind === 'formula' ? cell.content.arrayExtent : undefined);
           if (!anchorKeepsSameCse || touchesChild) {
-            throw new DocumentError(CSE_PARTIAL_EDIT_MESSAGE);
+            throw new DocumentError(csePartialEditMessage(cell));
           }
         }
       }

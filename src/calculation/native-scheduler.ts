@@ -2,7 +2,7 @@ import type { NativeCalculationScope, NativeWorkerReply, NativeWorkerRequest, Wo
 import type { WorkbookSession } from '../application/workbook-session';
 import { documentLimits } from '../core/workbook';
 
-export type CalculationMode = 'automatic' | 'manual';
+export type CalculationMode = 'automatic' | 'automaticNoTable' | 'manual';
 type ExplicitScope = 'workbook' | { readonly sheetId: string };
 export interface CalculationStatus {
   readonly mode: CalculationMode;
@@ -79,7 +79,7 @@ export class NativeScheduler {
     }
     this.#queued = false;
     const { error: _error, ...current } = this.#status;
-    this.#update({ ...current, pending: this.#explicit || current.mode === 'automatic' ? 'calculate' : 'observe',
+    this.#update({ ...current, pending: this.#explicit || current.mode !== 'manual' ? 'calculate' : 'observe',
       calculating: new Set() });
     this.#timer = setTimeout(() => {
       this.#queued = true;
@@ -107,7 +107,8 @@ export class NativeScheduler {
         };
       }
       this.#request = { ...this.session.beginNativeCalculation('native-formulas-v1'),
-        scope, locale: this.locale, ...(this.#acceptedRequestId && { acceptedRequestId: this.#acceptedRequestId }) };
+        scope, locale: this.locale, ...(this.#status.mode === 'automaticNoTable' && { skipDataTables: true }),
+        ...(this.#acceptedRequestId && { acceptedRequestId: this.#acceptedRequestId }) };
       this.#worker.postMessage(this.#request);
     } catch {
       this.#fail();

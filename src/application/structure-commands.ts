@@ -24,7 +24,7 @@ import {
 } from '../core/sparkline';
 import { intersection, rewriteSheetReferences, sameSheet, shiftReferences, type ReferenceBox } from '../core/formula-references';
 import { isDimensionEmpty } from '../core/outline';
-import { CSE_PARTIAL_EDIT_MESSAGE, cseExtentOf, extentsOverlap, isMultiCellCseAnchor } from '../core/cse-arrays';
+import { csePartialEditMessage, cseExtentOf, extentsOverlap, isMultiCellCseAnchor } from '../core/cse-arrays';
 import { assertSheetPermission, assertSheetUnlockedForEdit, assertWorkbookStructureUnlocked } from '../core/protection';
 import type { SheetViewMode } from '../core/page-setup';
 import { documentLimits, emptySheet, isChartSheet, type AxisDimension, type CellDocument, type CellExtent,
@@ -404,7 +404,7 @@ export function editAxis(basis: WorkbookSnapshot, id: string, edit: AxisEdit): S
       const vertical = edit.axis === 'row';
       const first = vertical ? cseBox.column : cseBox.row;
       const last = vertical ? cseBox.column + cseBox.columns - 1 : cseBox.row + cseBox.rows - 1;
-      requireDocument(edit.lane[0] <= first && edit.lane[1] >= last, CSE_PARTIAL_EDIT_MESSAGE);
+      requireDocument(edit.lane[0] <= first && edit.lane[1] >= last, csePartialEditMessage(cell));
     }
   }
   const tables = tablesOnSheet(basis.document, id);
