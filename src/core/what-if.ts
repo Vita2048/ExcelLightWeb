@@ -9,9 +9,14 @@
  */
 import {
   DocumentError,
+  findCell,
   type CellDocument,
   type CellExtent,
+  type DocumentId,
+  type SheetDocument,
+  type WorkbookDocument,
 } from './workbook';
+import { columnLetters } from './formula-references';
 
 export const DATA_TABLE_FUNCTION = 'TABLE';
 export const DATA_TABLE_PARTIAL_EDIT_MESSAGE = "Cannot change part of a data table.";
@@ -77,4 +82,192 @@ export function parseInputCell(text: string, columnIndexOf: (letters: string) =>
   const row = Number(match[2]);
   if (!Number.isInteger(row) || row < 1 || row > limits.rows || column < 1 || column > limits.columns) return undefined;
   return { row, column };
+}
+
+// ---------------------------------------------------------------------------
+// Scenario Manager (`Data → Forecast → What-If Analysis → Scenario Manager...`)
+// ---------------------------------------------------------------------------
+
+export const scenarioLimits = Object.freeze({
+  maxScenariosPerSheet: 256,
+  maxChangingCells: 32,
+  maxNameLength: 255,
+  maxCommentLength: 255,
+});
+
+export const SCENARIO_TOO_MANY_CELLS_MESSAGE = 'A scenario can have at most 32 changing cells.';
+export const SCENARIO_INVALID_REF_MESSAGE = 'Changing cells reference is not valid.';
+export const SCENARIO_DUPLICATE_NAME_MESSAGE = 'A scenario with this name already exists.';
+export const SCENARIO_NAME_REQUIRED_MESSAGE = 'Enter a scenario name.';
+export const SCENARIO_LOCKED_MESSAGE = 'This scenario is locked and cannot be changed while the sheet is protected.';
+
+export interface ScenarioCellValue {
+  readonly row: number;
+  readonly column: number;
+  readonly value: string;
+  readonly numFmtId?: number;
+}
+
+export interface SheetScenario {
+  readonly id: DocumentId;
+  readonly name: string;
+  readonly changingCells: readonly CellExtent[];
+  readonly values: readonly ScenarioCellValue[];
+  readonly comment?: string;
+  readonly user?: string;
+  readonly locked?: boolean;
+  readonly hidden?: boolean;
+}
+
+/** Expands multi-area extents into deduplicated coordinates in row-major order, enforcing the 32-cell limit. */
+export function expandChangingCells(
+  extents: readonly CellExtent[],
+): readonly { readonly row: number; readonly column: number }[] {
+  const out: { row: number; column: number }[] = [];
+  const seen = new Set<string>();
+  for (const ext of extents) {
+    if (!Number.isInteger(ext.row) || !Number.isInteger(ext.column) ||
+        !Number.isInteger(ext.rows) || !Number.isInteger(ext.columns) ||
+        ext.row < 1 || ext.column < 1 || ext.rows < 1 || ext.columns < 1) {
+      throw new DocumentError(SCENARIO_INVALID_REF_MESSAGE);
+    }
+    if (ext.rows * ext.columns > scenarioLimits.maxChangingCells) {
+      throw new DocumentError(SCENARIO_TOO_MANY_CELLS_MESSAGE);
+    }
+    for (let r = ext.row; r < ext.row + ext.rows; r++) {
+      for (let c = ext.column; c < ext.column + ext.columns; c++) {
+        const key = `${r}:${c}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({ row: r, column: c });
+        if (out.length > scenarioLimits.maxChangingCells) {
+          throw new DocumentError(SCENARIO_TOO_MANY_CELLS_MESSAGE);
+        }
+      }
+    }
+  }
+  if (out.length === 0) throw new DocumentError(SCENARIO_INVALID_REF_MESSAGE);
+  return out;
+}
+
+/** Formats scenario changing cells as Excel's `$B$2:$B$3,$D$2` string. */
+export function formatChangingCellsRef(extents: readonly CellExtent[]): string {
+  return extents.map(ext => {
+    const start = `$${columnLetters(ext.column)}$${ext.row}`;
+    if (ext.rows === 1 && ext.columns === 1) return start;
+    const end = `$${columnLetters(ext.column + ext.columns - 1)}$${ext.row + ext.rows - 1}`;
+    return `${start}:${end}`;
+  }).join(',');
+}
+
+/** Parses comma-separated same-sheet cell/range references into extents, enforcing `1..32` total cells. */
+export function parseChangingCellsRef(
+  raw: string,
+  sheetName: string,
+  columnIndexOf: (letters: string) => number,
+  limits: { readonly rows: number; readonly columns: number },
+): readonly CellExtent[] {
+  let text = raw.trim();
+  if (text.startsWith('=')) text = text.slice(1).trim();
+  if (!text) throw new DocumentError(SCENARIO_INVALID_REF_MESSAGE);
+  const parts = text.split(',').map(p => p.trim()).filter(Boolean);
+  if (parts.length === 0) throw new DocumentError(SCENARIO_INVALID_REF_MESSAGE);
+
+  const extents: CellExtent[] = [];
+  for (let part of parts) {
+    const bang = part.lastIndexOf('!');
+    if (bang >= 0) {
+      let sheetPart = part.slice(0, bang).trim();
+      part = part.slice(bang + 1).trim();
+      if (sheetPart.startsWith("'") && sheetPart.endsWith("'") && sheetPart.length >= 2) {
+        sheetPart = sheetPart.slice(1, -1).replaceAll("''", "'");
+      }
+      if (sheetPart.toUpperCase() !== sheetName.toUpperCase()) {
+        throw new DocumentError(SCENARIO_INVALID_REF_MESSAGE);
+      }
+    }
+    const colon = part.indexOf(':');
+    if (colon >= 0) {
+      const first = parseInputCell(part.slice(0, colon), columnIndexOf, limits);
+      const second = parseInputCell(part.slice(colon + 1), columnIndexOf, limits);
+      if (!first || !second) throw new DocumentError(SCENARIO_INVALID_REF_MESSAGE);
+      extents.push({
+        row: Math.min(first.row, second.row),
+        column: Math.min(first.column, second.column),
+        rows: Math.abs(second.row - first.row) + 1,
+        columns: Math.abs(second.column - first.column) + 1,
+      });
+    } else {
+      const cell = parseInputCell(part, columnIndexOf, limits);
+      if (!cell) throw new DocumentError(SCENARIO_INVALID_REF_MESSAGE);
+      extents.push({ row: cell.row, column: cell.column, rows: 1, columns: 1 });
+    }
+  }
+  expandChangingCells(extents);
+  return extents;
+}
+
+export function isScenarioVisibleOnSheet(scenario: SheetScenario, sheetProtected: boolean): boolean {
+  return !sheetProtected || !scenario.hidden;
+}
+
+export function isScenarioEditableOnSheet(scenario: SheetScenario, sheetProtected: boolean): boolean {
+  return !sheetProtected || !scenario.locked;
+}
+
+/** Generates a unique case-insensitive scenario name on a worksheet. */
+export function uniqueScenarioName(existing: readonly SheetScenario[], baseName: string): string {
+  const trimmed = baseName.trim().slice(0, scenarioLimits.maxNameLength) || 'Scenario';
+  const taken = new Set(existing.map(sc => sc.name.trim().toUpperCase()));
+  if (!taken.has(trimmed.toUpperCase())) return trimmed;
+  for (let n = 2; n < 10_000; n++) {
+    const suffix = ` (${n})`;
+    const candidate = trimmed.slice(0, scenarioLimits.maxNameLength - suffix.length) + suffix;
+    if (!taken.has(candidate.toUpperCase())) return candidate;
+  }
+  return trimmed;
+}
+
+/** Parses optional comma-separated result cell references; returns `[]` when empty. */
+export function parseResultCellsRef(
+  raw: string,
+  sheetName: string,
+  columnIndexOf: (letters: string) => number,
+  limits: { readonly rows: number; readonly columns: number },
+): readonly CellExtent[] {
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+  return parseChangingCellsRef(trimmed, sheetName, columnIndexOf, limits);
+}
+
+/**
+ * Resolves a human-readable label for a scenario changing/result cell:
+ * matching single-cell defined name, adjacent left text label, adjacent top text label, or `$Col$Row`.
+ */
+export function resolveScenarioCellLabel(
+  document: WorkbookDocument,
+  sheet: SheetDocument,
+  coord: { readonly row: number; readonly column: number },
+): string {
+  const defined = document.names.find(n =>
+    !n.isTable &&
+    !n.area.invalid &&
+    n.formula === undefined &&
+    n.area.sheetId === sheet.id &&
+    n.area.row === coord.row &&
+    n.area.column === coord.column &&
+    n.area.rows === 1 &&
+    n.area.columns === 1 &&
+    (n.scopeSheetId === undefined || n.scopeSheetId === sheet.id),
+  );
+  if (defined) return defined.name;
+  if (coord.column > 1) {
+    const left = findCell(sheet, { row: coord.row, column: coord.column - 1 });
+    if (left?.content.kind === 'text' && left.content.value.trim()) return left.content.value.trim();
+  }
+  if (coord.row > 1) {
+    const above = findCell(sheet, { row: coord.row - 1, column: coord.column });
+    if (above?.content.kind === 'text' && above.content.value.trim()) return above.content.value.trim();
+  }
+  return `$${columnLetters(coord.column)}$${coord.row}`;
 }

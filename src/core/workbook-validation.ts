@@ -1,4 +1,5 @@
 import { isValidChartType, type ChartSeries } from './chart';
+import { expandChangingCells, scenarioLimits } from './what-if';
 import { isValidPivotStyle, pivotStyleElementKeys } from './pivot-style';
 import { isCustomSlicerStyle, isValidSlicerStyle, slicerStyleElementKeys } from './slicer';
 import {
@@ -1137,6 +1138,44 @@ function validateSheets(
     validatePageSetup(sheet.pageSetup);
     validateSheetProtection(sheet.protection);
     validateProtectedRanges(sheet.protectedRanges, recordId);
+  if (sheet.scenarios !== undefined) {
+    requireDocument(Array.isArray(sheet.scenarios), 'Sheet scenarios must be an array.');
+    requireDocument(sheet.scenarios.length <= scenarioLimits.maxScenariosPerSheet, 'Too many scenarios on sheet.');
+    const seenNames = new Set<string>();
+    for (const sc of sheet.scenarios) {
+      requireDocument(sc && typeof sc === 'object', 'Invalid scenario.');
+      recordId(sc.id);
+      requireDocument(typeof sc.name === 'string' && sc.name.trim().length > 0 && sc.name.length <= scenarioLimits.maxNameLength, 'Invalid scenario name.');
+      const key = sc.name.trim().toUpperCase();
+      requireDocument(!seenNames.has(key), 'Duplicate scenario name.');
+      seenNames.add(key);
+      requireDocument(Array.isArray(sc.changingCells) && sc.changingCells.length > 0, 'Scenario changingCells required.');
+      expandChangingCells(sc.changingCells);
+      requireDocument(Array.isArray(sc.values) && sc.values.length <= scenarioLimits.maxChangingCells, 'Invalid scenario values.');
+      for (const v of sc.values) {
+        requireDocument(
+          v && typeof v === 'object' &&
+          Number.isInteger(v.row) && v.row >= 1 && v.row <= limits.rows &&
+          Number.isInteger(v.column) && v.column >= 1 && v.column <= limits.columns &&
+          typeof v.value === 'string' && v.value.length <= limits.textLength,
+          'Invalid scenario cell value.',
+        );
+        if (v.numFmtId !== undefined) {
+          requireDocument(Number.isInteger(v.numFmtId) && v.numFmtId >= 0, 'Invalid scenario numFmtId.');
+        }
+      }
+      if (sc.comment !== undefined) requireDocument(typeof sc.comment === 'string' && sc.comment.length <= scenarioLimits.maxCommentLength, 'Invalid scenario comment.');
+      if (sc.user !== undefined) requireDocument(typeof sc.user === 'string' && sc.user.length <= scenarioLimits.maxNameLength, 'Invalid scenario user.');
+      if (sc.locked !== undefined) requireDocument(typeof sc.locked === 'boolean', 'Invalid scenario locked flag.');
+      if (sc.hidden !== undefined) requireDocument(typeof sc.hidden === 'boolean', 'Invalid scenario hidden flag.');
+    }
+  }
+  if (sheet.scenarioCurrent !== undefined) {
+    requireDocument(Number.isInteger(sheet.scenarioCurrent) && sheet.scenarioCurrent >= 0, 'Invalid scenarioCurrent.');
+  }
+  if (sheet.scenarioShow !== undefined) {
+    requireDocument(Number.isInteger(sheet.scenarioShow) && sheet.scenarioShow >= 0, 'Invalid scenarioShow.');
+  }
     if (sheet.defaultRowHeight !== undefined) {
       requireDocument(Number.isFinite(sheet.defaultRowHeight) && sheet.defaultRowHeight >= 4 && sheet.defaultRowHeight <= 4096,
         'Default row height must be between 4 and 4096.');

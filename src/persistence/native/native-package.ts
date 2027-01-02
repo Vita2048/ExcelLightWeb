@@ -1901,7 +1901,7 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
     rootObj,
     'sheetId', 'name', 'kind', 'cells', 'rows', 'columns', 'outline', 'filter', 'sortState', 'freeze', 'merges',
     'conditionalFormats', 'sparklineGroups', 'dataValidations', 'comments', 'hyperlinks', 'inkStrokes',
-    'pageSetup', 'protection', 'protectedRanges', 'defaultRowHeight', 'defaultColumnWidth', 'tabColor', 'hidden',
+    'pageSetup', 'protection', 'protectedRanges', 'scenarios', 'scenarioCurrent', 'scenarioShow', 'defaultRowHeight', 'defaultColumnWidth', 'tabColor', 'hidden',
   );
 
   const id = requireGuid(requireProperty(rootObj, 'sheetId'), 'sheetId');
@@ -1936,6 +1936,15 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
   const pageSetup = readPageSetup(rootObj);
   const protection = readSheetProtection(rootObj);
   const protectedRanges = readProtectedRanges(rootObj);
+  const scenarios = Object.hasOwn(rootObj, 'scenarios') && Array.isArray(rootObj.scenarios)
+    ? rootObj.scenarios as SheetDocument['scenarios']
+    : undefined;
+  const scenarioCurrent = typeof rootObj.scenarioCurrent === 'number' && Number.isInteger(rootObj.scenarioCurrent) && rootObj.scenarioCurrent >= 0
+    ? rootObj.scenarioCurrent
+    : undefined;
+  const scenarioShow = typeof rootObj.scenarioShow === 'number' && Number.isInteger(rootObj.scenarioShow) && rootObj.scenarioShow >= 0
+    ? rootObj.scenarioShow
+    : undefined;
   const defaultRowHeight = Object.hasOwn(rootObj, 'defaultRowHeight') ? requireFinite(rootObj.defaultRowHeight, 'defaultRowHeight') : undefined;
   const defaultColumnWidth = Object.hasOwn(rootObj, 'defaultColumnWidth') ? requireFinite(rootObj.defaultColumnWidth, 'defaultColumnWidth') : undefined;
   const tabColor = Object.hasOwn(rootObj, 'tabColor') && rootObj.tabColor !== null ? requireString(rootObj.tabColor, 'tabColor') : undefined;
@@ -1987,6 +1996,9 @@ function readSheet(bytes: Uint8Array, expectedId: DocumentId, expectedName: stri
     ...(pageSetup !== undefined ? { pageSetup } : {}),
     ...(protection !== undefined ? { protection } : {}),
     ...(protectedRanges !== undefined && protectedRanges.length > 0 ? { protectedRanges } : {}),
+    ...(scenarios !== undefined && scenarios.length > 0 ? { scenarios } : {}),
+    ...(scenarioCurrent !== undefined ? { scenarioCurrent } : {}),
+    ...(scenarioShow !== undefined ? { scenarioShow } : {}),
   };
 }
 
@@ -3358,6 +3370,15 @@ export async function saveNativePackage(document: WorkbookDocument, request?: Sa
 
       if (sheet.protectedRanges && sheet.protectedRanges.length > 0) {
         sheetObj.protectedRanges = sheet.protectedRanges;
+      }
+      if (sheet.scenarios && sheet.scenarios.length > 0) {
+        sheetObj.scenarios = sheet.scenarios;
+      }
+      if (sheet.scenarioCurrent !== undefined) {
+        sheetObj.scenarioCurrent = sheet.scenarioCurrent;
+      }
+      if (sheet.scenarioShow !== undefined) {
+        sheetObj.scenarioShow = sheet.scenarioShow;
       }
 
       if (sheet.defaultRowHeight !== undefined) {

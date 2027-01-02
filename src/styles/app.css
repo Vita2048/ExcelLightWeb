@@ -10114,3 +10114,136 @@ button.cell-style-tile {
   gap: 6px;
   min-width: 80px;
 }
+
+.scenario-label {
+  color: var(--text);
+  font-size: 13px;
+}
+.scenario-manager-top {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  margin-bottom: 12px;
+}
+.scenario-manager-list-col {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+.scenario-listbox,
+.scenario-empty-box {
+  width: 100%;
+  min-height: 128px;
+  background: var(--top-field);
+  color: var(--text);
+  border: 1px solid var(--dialog-divider);
+  padding: 6px;
+  font-size: 13px;
+}
+.scenario-empty-box {
+  color: var(--muted);
+}
+.scenario-manager-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 92px;
+  padding-top: 20px;
+}
+.scenario-manager-details {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px 10px;
+  align-items: center;
+}
+.scenario-manager-details input,
+.scenario-manager-details textarea,
+.scenario-edit-fields input,
+.scenario-edit-fields textarea,
+.scenario-value-row input {
+  width: 100%;
+  background: var(--top-field);
+  color: var(--text);
+  border: 1px solid var(--dialog-divider);
+  padding: 4px 6px;
+}
+.scenario-edit-fields {
+  display: grid;
+  grid-template-columns: auto minmax(160px, 1fr);
+  gap: 8px 10px;
+  align-items: center;
+}
+.scenario-label-top {
+  align-self: start;
+  padding-top: 5px;
+}
+.scenario-input-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.scenario-protection-group {
+  margin: 12px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--dialog-divider);
+  background: transparent;
+  display: flex;
+  gap: 16px;
+}
+.scenario-values-hint {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.scenario-values-list {
+  display: grid;
+  gap: 8px;
+  max-height: 260px;
+  overflow: auto;
+}
+.scenario-value-row {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  gap: 8px;
+  align-items: center;
+}
+
+.merge-scenarios-fields {
+  display: grid;
+  grid-template-columns: auto minmax(180px, 1fr);
+  gap: 10px 12px;
+  align-items: center;
+}
+.merge-scenarios-fields select {
+  width: 100%;
+  background: var(--top-field);
+  color: var(--text);
+  border: 1px solid var(--dialog-divider);
+  padding: 4px 6px;
+}
+.merge-scenarios-count {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.scenario-summary-type {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--dialog-divider);
+  background: transparent;
+  display: grid;
+  gap: 6px;
+}
+.scenario-summary-results {
+  display: grid;
+  gap: 6px;
+}
+.scenario-summary-results input {
+  flex: 1;
+  min-width: 0;
+  background: var(--top-field);
+  color: var(--text);
+  border: 1px solid var(--dialog-divider);
+  padding: 4px 6px;
+}

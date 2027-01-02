@@ -49,7 +49,7 @@ import {
 import { freezeFromCaret, setFreeze } from '../application/view-commands';
 import { FindReplaceDialog, type SearchOutcome } from '../features/search/FindReplaceDialog';
 import { ZoomDialog } from '../features/view/ZoomDialog';
-import { columnLetters, parseFormula, quoteSheet } from '../core/formula-references';
+import { columnIndex, columnLetters, parseFormula, quoteSheet } from '../core/formula-references';
 import type { RowMask } from '../core/row-mask';
 import {
   CustomAutoFilterDialog, FilterDropdown, Top10AutoFilterDialog, type FilterColorOptions,
@@ -61,7 +61,19 @@ import { TextToColumnsDialog } from '../features/data/TextToColumnsDialog';
 import { DataTableDialog } from '../features/data/DataTableDialog';
 import { GoalSeekDialog } from '../features/data/GoalSeekDialog';
 import { GoalSeekStatusDialog } from '../features/data/GoalSeekStatusDialog';
-import { applyGoalSeek, createDataTable, validateGoalSeekInputs } from '../application/what-if-commands';
+import { ScenarioManagerDialog } from '../features/data/ScenarioManagerDialog';
+import { ScenarioEditDialog, ScenarioValuesDialog } from '../features/data/ScenarioEditDialogs';
+import {
+  MergeScenariosDialog, ScenarioSummaryDialog, type MergeSourceBook,
+} from '../features/data/ScenarioSummaryDialog';
+import {
+  addScenario, applyGoalSeek, createDataTable, createScenarioSummary, deleteScenario, editScenario,
+  inferScenarioResultCells, mergeScenarios, showScenario, validateGoalSeekInputs,
+} from '../application/what-if-commands';
+import {
+  expandChangingCells, formatChangingCellsRef, parseChangingCellsRef, parseResultCellsRef,
+  type ScenarioCellValue, type SheetScenario,
+} from '../core/what-if';
 import { createGoalSeekSession, stepGoalSeek, type GoalSeekSession } from '../calculation/goal-seek';
 import { PageSetupDialog } from '../features/page-layout/PageSetupDialog';
 import {
@@ -1106,6 +1118,38 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     changingCell: CellReference;
     session: GoalSeekSession;
     paused: boolean;
+  }>();
+  const [scenarioManagerOpen, setScenarioManagerOpen] = useState(false);
+  const [scenarioManagerSelectedId, setScenarioManagerSelectedId] = useState<string | undefined>();
+  const [scenarioManagerError, setScenarioManagerError] = useState('');
+  const [scenarioEditDraft, setScenarioEditDraft] = useState<{
+    mode: 'add' | 'edit';
+    scenarioId?: string;
+    name: string;
+    changingCellsText: string;
+    comment: string;
+    locked: boolean;
+    hidden: boolean;
+    existingValues?: readonly ScenarioCellValue[];
+    error: string;
+  }>();
+  const [scenarioValuesDraft, setScenarioValuesDraft] = useState<{
+    mode: 'add' | 'edit';
+    scenarioId?: string;
+    name: string;
+    changingCells: readonly CellExtent[];
+    comment: string;
+    locked: boolean;
+    hidden: boolean;
+    values: readonly ScenarioCellValue[];
+    error: string;
+  }>();
+  const [mergeScenariosOpen, setMergeScenariosOpen] = useState(false);
+  const [mergeScenariosError, setMergeScenariosError] = useState('');
+  const [externalScenarioBooks, setExternalScenarioBooks] = useState<readonly MergeSourceBook[]>([]);
+  const [scenarioSummaryDraft, setScenarioSummaryDraft] = useState<{
+    resultCellsText: string;
+    error: string;
   }>();
   const calculationModeRef = useRef<CalculationMode>('automatic');
   const [groupAxisDialog, setGroupAxisDialog] = useState<'group' | 'ungroup'>();
@@ -6619,6 +6663,248 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     }
   }
 
+  function requestScenarioManager() {
+    if (!editing.commit()) return;
+    setScenarioManagerError('');
+    setScenarioManagerOpen(true);
+  }
+
+  function openAddScenario() {
+    const selectedAreas = ranges().map(r => ({ row: r.row, column: r.column, rows: r.rows, columns: r.columns }));
+    setScenarioManagerError('');
+    setScenarioEditDraft({
+      mode: 'add',
+      name: '',
+      changingCellsText: formatChangingCellsRef(selectedAreas),
+      comment: '',
+      locked: true,
+      hidden: false,
+      error: '',
+    });
+  }
+
+  function openEditScenario(scenario: SheetScenario) {
+    setScenarioManagerError('');
+    setScenarioEditDraft({
+      mode: 'edit',
+      scenarioId: scenario.id,
+      name: scenario.name,
+      changingCellsText: formatChangingCellsRef(scenario.changingCells),
+      comment: scenario.comment ?? '',
+      locked: Boolean(scenario.locked),
+      hidden: Boolean(scenario.hidden),
+      existingValues: scenario.values,
+      error: '',
+    });
+  }
+
+  function handlePickScenarioChangingCells() {
+    if (!scenarioEditDraft) return;
+    const raw = scenarioEditDraft.changingCellsText.trim();
+    const initial = raw ? (raw.startsWith('=') ? raw : `=${raw}`) : '';
+    setRangePicker({
+      initial,
+      multiArea: true,
+      onDone: picked => {
+        setRangePicker(undefined);
+        if (!picked) return;
+        const cleaned = picked.startsWith('=') ? picked.slice(1) : picked;
+        setScenarioEditDraft(current => (current ? { ...current, changingCellsText: cleaned, error: '' } : undefined));
+      },
+    });
+  }
+
+  function advanceScenarioEditToValues() {
+    const draft = scenarioEditDraft;
+    if (!draft) return;
+    try {
+      const name = draft.name.trim();
+      requireDocument(name.length > 0, 'Enter a scenario name.');
+      const key = name.toUpperCase();
+      const dup = (sheet.scenarios ?? []).some(sc => sc.id !== draft.scenarioId && sc.name.trim().toUpperCase() === key);
+      requireDocument(!dup, 'A scenario with this name already exists.');
+      const extents = parseChangingCellsRef(draft.changingCellsText, sheet.name, columnIndex, documentLimits);
+      const coords = expandChangingCells(extents);
+      const prevByKey = new Map((draft.existingValues ?? []).map(v => [`${v.row}:${v.column}`, v]));
+      const values: ScenarioCellValue[] = coords.map(coord => {
+        const prior = prevByKey.get(`${coord.row}:${coord.column}`);
+        if (prior && draft.mode === 'edit') return prior;
+        const cell = findCell(sheet, coord);
+        const text = cell && (cell.content.kind === 'number' || cell.content.kind === 'text' || cell.content.kind === 'boolean')
+          ? String(cell.content.value)
+          : cell?.cache && cell.cache.kind !== 'error'
+            ? String(cell.cache.value)
+            : '';
+        return { row: coord.row, column: coord.column, value: text };
+      });
+      setScenarioEditDraft(undefined);
+      setScenarioValuesDraft({
+        mode: draft.mode,
+        ...(draft.scenarioId ? { scenarioId: draft.scenarioId } : {}),
+        name,
+        changingCells: extents,
+        comment: draft.comment,
+        locked: draft.locked,
+        hidden: draft.hidden,
+        values,
+        error: '',
+      });
+    } catch (error) {
+      setScenarioEditDraft(current => (current ? {
+        ...current,
+        error: error instanceof Error ? error.message : String(error),
+      } : undefined));
+    }
+  }
+
+  function saveScenarioValues(values: readonly ScenarioCellValue[], addAnother: boolean) {
+    const draft = scenarioValuesDraft;
+    if (!draft) return;
+    try {
+      const basis = session.capture();
+      const cmd = draft.mode === 'edit' && draft.scenarioId
+        ? editScenario(basis, sheet.id, draft.scenarioId, {
+            name: draft.name,
+            changingCells: draft.changingCells,
+            values,
+            comment: draft.comment,
+            locked: draft.locked,
+            hidden: draft.hidden,
+          })
+        : addScenario(basis, sheet.id, {
+            name: draft.name,
+            changingCells: draft.changingCells,
+            values,
+            comment: draft.comment,
+            locked: draft.locked,
+            hidden: draft.hidden,
+          }, makeId);
+      const outcome = session.execute(cmd);
+      if (outcome.changed) workbookChanged(true);
+      const nextSheet = session.active.sheets.find(s => s.id === sheet.id);
+      const saved = nextSheet?.scenarios?.find(sc => sc.name.toUpperCase() === draft.name.toUpperCase());
+      if (saved) setScenarioManagerSelectedId(saved.id);
+      setScenarioValuesDraft(undefined);
+      if (addAnother) openAddScenario();
+    } catch (error) {
+      setScenarioValuesDraft(current => (current ? {
+        ...current,
+        error: error instanceof Error ? error.message : String(error),
+      } : undefined));
+    }
+  }
+
+  function handleDeleteScenario(scenario: SheetScenario) {
+    try {
+      const cmd = deleteScenario(session.capture(), sheet.id, scenario.id);
+      const outcome = session.execute(cmd);
+      if (outcome.changed) workbookChanged(true);
+      setScenarioManagerError('');
+    } catch (error) {
+      setScenarioManagerError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  function handleShowScenario(scenario: SheetScenario) {
+    try {
+      const cmd = showScenario(session.capture(), sheet.id, scenario.id, makeId, locale);
+      const outcome = session.execute(cmd);
+      if (outcome.changed) {
+        editing.selectionChanged();
+        editing.clearCut();
+        workbookChanged(true);
+      }
+      setScenarioManagerError('');
+      setScenarioManagerSelectedId(scenario.id);
+    } catch (error) {
+      setScenarioManagerError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function handleBrowseScenarioBook(file: File) {
+    try {
+      const lower = file.name.toLowerCase();
+      const loadedDoc = lower.endsWith('.xlsx')
+        ? (await importXlsx(file)).document
+        : lower.endsWith('.exlt')
+          ? await loadNativePackage(file)
+          : undefined;
+      if (!loadedDoc) {
+        setMergeScenariosError('Choose an .xlsx or .exlt workbook.');
+        return;
+      }
+      const nextBook: MergeSourceBook = {
+        id: `ext:${makeId()}`,
+        label: file.name,
+        sheets: loadedDoc.sheets
+          .filter(s => s.kind !== 'chartsheet')
+          .map(s => ({ id: s.id, name: s.name, scenarios: s.scenarios ?? [] })),
+      };
+      setExternalScenarioBooks(prev => [...prev, nextBook]);
+      setMergeScenariosError('');
+    } catch (error) {
+      setMergeScenariosError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  function handleMergeScenarios(sourceScenarios: readonly SheetScenario[]) {
+    try {
+      const { command, mergedCount } = mergeScenarios(session.capture(), sheet.id, sourceScenarios, makeId);
+      if (mergedCount > 0) {
+        const outcome = session.execute(command);
+        if (outcome.changed) workbookChanged(true);
+      }
+      setMergeScenariosOpen(false);
+      setMergeScenariosError('');
+      setScenarioManagerError('');
+    } catch (error) {
+      setMergeScenariosError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  function handlePickScenarioResultCells() {
+    if (!scenarioSummaryDraft) return;
+    const raw = scenarioSummaryDraft.resultCellsText.trim();
+    const initial = raw ? (raw.startsWith('=') ? raw : `=${raw}`) : '';
+    setRangePicker({
+      initial,
+      multiArea: true,
+      onDone: picked => {
+        setRangePicker(undefined);
+        if (!picked) return;
+        const cleaned = picked.startsWith('=') ? picked.slice(1) : picked;
+        setScenarioSummaryDraft(current => (current ? { ...current, resultCellsText: cleaned, error: '' } : undefined));
+      },
+    });
+  }
+
+  function handleSubmitScenarioSummary(reportType: 'summary' | 'pivot', resultCellsText: string) {
+    try {
+      const resultExtents = parseResultCellsRef(resultCellsText, sheet.name, columnIndex, documentLimits);
+      const { command, sheetId: newSheetId } = createScenarioSummary(
+        session.capture(),
+        sheet.id,
+        resultExtents,
+        reportType,
+        makeId,
+        locale,
+      );
+      const outcome = session.execute(command);
+      setScenarioSummaryDraft(undefined);
+      setScenarioManagerOpen(false);
+      if (outcome.changed) {
+        setActiveSheetId(newSheetId);
+        workbookChanged(true);
+      }
+      scheduleFocusGrid();
+    } catch (error) {
+      setScenarioSummaryDraft(current => (current ? {
+        ...current,
+        error: error instanceof Error ? error.message : String(error),
+      } : undefined));
+    }
+  }
+
   function submitTextToColumns(destination: TextToColumnsDestination, options: TextToColumnsOptions) {
     const open = textToColumnsDialog;
     if (!open) return;
@@ -8685,6 +8971,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onTextToColumns: () => requestTextToColumns(),
     onDataTable: () => requestDataTable(),
     onGoalSeek: () => requestGoalSeek(),
+    onScenarioManager: () => requestScenarioManager(),
     onOutlineGroup: () => requestOutlineGroup('group'),
     onAutoOutline: () => handleAutoOutline(),
     onOutlineUngroup: () => requestOutlineGroup('ungroup'),
@@ -8781,6 +9068,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onTextToColumns: () => requestTextToColumns(),
     onDataTable: () => requestDataTable(),
     onGoalSeek: () => requestGoalSeek(),
+    onScenarioManager: () => requestScenarioManager(),
     onOutlineGroup: () => requestOutlineGroup('group'),
     onAutoOutline: () => handleAutoOutline(),
     onOutlineUngroup: () => requestOutlineGroup('ungroup'),
@@ -8849,6 +9137,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
     onTextToColumns: () => ribbonLatest.current.onTextToColumns(),
     onDataTable: () => ribbonLatest.current.onDataTable(),
     onGoalSeek: () => ribbonLatest.current.onGoalSeek(),
+    onScenarioManager: () => ribbonLatest.current.onScenarioManager(),
     onOutlineGroup: () => ribbonLatest.current.onOutlineGroup(),
     onAutoOutline: () => ribbonLatest.current.onAutoOutline(),
     onOutlineUngroup: () => ribbonLatest.current.onOutlineUngroup(),
@@ -10732,6 +11021,7 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         onTextToColumns={ribbonHandlers.onTextToColumns}
         onDataTable={ribbonHandlers.onDataTable}
         onGoalSeek={ribbonHandlers.onGoalSeek}
+        onScenarioManager={ribbonHandlers.onScenarioManager}
         outline={outlineRibbonProps}
         conditionalFormatting={conditionalFormattingRibbon}
         dataValidation={dataValidationRibbonProps}
@@ -13487,6 +13777,74 @@ export function App({ initialWorkbook }: { initialWorkbook?: WorkbookDocument })
         ))}
         onApply={applyGoalSeekStatus}
         onCancel={() => { setGoalSeekStatus(undefined); scheduleFocusGrid(); }}
+      />}
+      {scenarioManagerOpen && !scenarioEditDraft && !scenarioValuesDraft && !mergeScenariosOpen && !scenarioSummaryDraft && <ScenarioManagerDialog
+        scenarios={sheet.scenarios ?? []}
+        sheetProtected={Boolean(sheet.protection?.enabled)}
+        initialSelectedId={scenarioManagerSelectedId}
+        error={scenarioManagerError}
+        onAdd={openAddScenario}
+        onEdit={openEditScenario}
+        onDelete={handleDeleteScenario}
+        onMerge={() => { setMergeScenariosError(''); setMergeScenariosOpen(true); }}
+        onSummary={() => {
+          const inferred = inferScenarioResultCells(session.capture().document, sheet.id);
+          setScenarioSummaryDraft({
+            resultCellsText: inferred.length > 0 ? formatChangingCellsRef(inferred) : '',
+            error: '',
+          });
+        }}
+        onShow={handleShowScenario}
+        onClose={() => { setScenarioManagerOpen(false); setScenarioManagerError(''); scheduleFocusGrid(); }}
+      />}
+      {mergeScenariosOpen && <MergeScenariosDialog
+        books={[
+          {
+            id: 'this-workbook',
+            label: activeFile.name || 'This workbook',
+            sheets: snapshot.document.sheets
+              .filter(s => s.kind !== 'chartsheet')
+              .map(s => ({ id: s.id, name: s.name, scenarios: s.scenarios ?? [] })),
+          },
+          ...externalScenarioBooks,
+        ]}
+        error={mergeScenariosError}
+        onBrowseFile={file => { void handleBrowseScenarioBook(file); }}
+        onMerge={handleMergeScenarios}
+        onCancel={() => { setMergeScenariosOpen(false); setMergeScenariosError(''); }}
+      />}
+      {scenarioSummaryDraft && <ScenarioSummaryDialog
+        resultCellsText={scenarioSummaryDraft.resultCellsText}
+        rangePicking={!!rangePicker}
+        error={scenarioSummaryDraft.error}
+        onResultCellsChange={text => setScenarioSummaryDraft(current => (current ? { ...current, resultCellsText: text, error: '' } : undefined))}
+        onPickResultCells={handlePickScenarioResultCells}
+        onSubmit={handleSubmitScenarioSummary}
+        onCancel={() => setScenarioSummaryDraft(undefined)}
+      />}
+      {scenarioEditDraft && <ScenarioEditDialog
+        mode={scenarioEditDraft.mode}
+        name={scenarioEditDraft.name}
+        changingCellsText={scenarioEditDraft.changingCellsText}
+        comment={scenarioEditDraft.comment}
+        locked={scenarioEditDraft.locked}
+        hidden={scenarioEditDraft.hidden}
+        rangePicking={!!rangePicker}
+        error={scenarioEditDraft.error}
+        onNameChange={text => setScenarioEditDraft(current => (current ? { ...current, name: text, error: '' } : undefined))}
+        onChangingCellsChange={text => setScenarioEditDraft(current => (current ? { ...current, changingCellsText: text, error: '' } : undefined))}
+        onCommentChange={text => setScenarioEditDraft(current => (current ? { ...current, comment: text } : undefined))}
+        onLockedChange={checked => setScenarioEditDraft(current => (current ? { ...current, locked: checked } : undefined))}
+        onHiddenChange={checked => setScenarioEditDraft(current => (current ? { ...current, hidden: checked } : undefined))}
+        onPickChangingCells={handlePickScenarioChangingCells}
+        onNext={advanceScenarioEditToValues}
+        onCancel={() => setScenarioEditDraft(undefined)}
+      />}
+      {scenarioValuesDraft && <ScenarioValuesDialog
+        values={scenarioValuesDraft.values}
+        error={scenarioValuesDraft.error}
+        onSave={saveScenarioValues}
+        onCancel={() => setScenarioValuesDraft(undefined)}
       />}
       {groupAxisDialog && <GroupAxisDialog
         mode={groupAxisDialog}

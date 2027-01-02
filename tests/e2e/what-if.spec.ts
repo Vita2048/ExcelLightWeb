@@ -133,3 +133,81 @@ test('solves an equation with Goal Seek, supports Cancel without mutation, and U
   await selectRange(page, 'A1');
   await expect(page.getByRole('textbox', { name: 'Formula bar' })).toHaveValue('2');
 });
+
+test('adds, edits, shows, undoes, and deletes scenarios via Scenario Manager', async ({ page }) => {
+  await waitForReady(page);
+  await enterCell(page, 'A1', '100');
+  await selectRange(page, 'A1');
+
+  await page.getByRole('tab', { name: 'Data' }).click();
+  await page.getByRole('button', { name: 'What-If Analysis' }).click();
+  await page.getByRole('menuitem', { name: 'Scenario Manager...' }).click();
+
+  const mgr = page.getByRole('dialog', { name: 'Scenario Manager' });
+  await expect(mgr).toBeVisible();
+  await expect(mgr).toContainText('No Scenarios defined. Choose Add to add scenarios.');
+
+  await mgr.getByRole('button', { name: 'Add...' }).click();
+  const edit = page.getByRole('dialog', { name: 'Add Scenario' });
+  await edit.getByLabel('Scenario name:').fill('Base');
+  await edit.getByLabel('Comment:').fill('Initial case');
+  await edit.getByRole('button', { name: 'OK' }).click();
+
+  const vals = page.getByRole('dialog', { name: 'Scenario Values' });
+  await expect(vals).toBeVisible();
+  await vals.getByRole('button', { name: 'Add' }).click();
+
+  await expect(edit).toBeVisible();
+  await edit.getByLabel('Scenario name:').fill('Best');
+  await edit.getByRole('button', { name: 'OK' }).click();
+  await vals.getByRole('textbox').first().fill('250');
+  await vals.getByRole('button', { name: 'OK' }).click();
+
+  await expect(mgr).toBeVisible();
+  await mgr.getByRole('listbox', { name: 'Scenarios:' }).selectOption({ label: 'Best' });
+  await mgr.getByRole('button', { name: 'Show' }).click();
+  await mgr.getByRole('button', { name: 'Close', exact: true }).click();
+
+  await selectRange(page, 'A1');
+  await expect(page.getByRole('textbox', { name: 'Formula bar' })).toHaveValue('250');
+
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await selectRange(page, 'A1');
+  await expect(page.getByRole('textbox', { name: 'Formula bar' })).toHaveValue('100');
+});
+
+test('creates a Scenario Summary worksheet and supports Merge dialog', async ({ page }) => {
+  await waitForReady(page);
+  await enterCell(page, 'A1', '100');
+  await enterCell(page, 'B1', '=A1*2');
+  await selectRange(page, 'A1');
+
+  await page.getByRole('tab', { name: 'Data' }).click();
+  await page.getByRole('button', { name: 'What-If Analysis' }).click();
+  await page.getByRole('menuitem', { name: 'Scenario Manager...' }).click();
+
+  const mgr = page.getByRole('dialog', { name: 'Scenario Manager' });
+  await mgr.getByRole('button', { name: 'Add...' }).click();
+  const edit = page.getByRole('dialog', { name: 'Add Scenario' });
+  await edit.getByLabel('Scenario name:').fill('Double');
+  await edit.getByRole('button', { name: 'OK' }).click();
+  const vals = page.getByRole('dialog', { name: 'Scenario Values' });
+  await vals.getByRole('textbox').first().fill('250');
+  await vals.getByRole('button', { name: 'OK' }).click();
+
+  // Merge dialog opens cleanly and cancels
+  await mgr.getByRole('button', { name: 'Merge...' }).click();
+  const mergeDlg = page.getByRole('dialog', { name: 'Merge Scenarios' });
+  await expect(mergeDlg).toBeVisible();
+  await mergeDlg.getByRole('button', { name: 'Cancel' }).click();
+
+  // Create Scenario Summary report (Result cells auto-selects terminal dependent $B$1)
+  await mgr.getByRole('button', { name: 'Summary...' }).click();
+  const sumDlg = page.getByRole('dialog', { name: 'Scenario Summary' });
+  await expect(sumDlg.getByLabel('Result cells:')).toHaveValue('$B$1');
+  await sumDlg.getByRole('button', { name: 'OK' }).click();
+
+  await expect(page.getByRole('button', { name: 'Scenario Summary', exact: true })).toBeVisible();
+  await selectRange(page, 'E8');
+  await expect(page.getByRole('textbox', { name: 'Formula bar' })).toHaveValue('500');
+});

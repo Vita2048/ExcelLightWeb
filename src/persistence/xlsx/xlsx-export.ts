@@ -72,6 +72,7 @@ import {
   type WorkbookSlicersExport,
 } from './xlsx-slicers';
 import { writeProtectedRangesXml, writeSheetProtectionXml, writeWorkbookProtectionXml } from './xlsx-protection';
+import { writeSheetScenariosXml } from './xlsx-scenarios';
 import { writeSheetSparklines } from './xlsx-sparklines';
 import { createStyleWriter } from './xlsx-styles';
 import { themeContentType, themeRelType, writeWorkbookThemeXml } from './xlsx-theme';
@@ -546,6 +547,7 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
   const pageSetupXml = writeSheetPageSetupXml(sheet.pageSetup);
   const sheetProtectionXml = writeSheetProtectionXml(sheet.protection);
   const protectedRangesXml = writeProtectedRangesXml(sheet.protectedRanges);
+  const scenariosXml = writeSheetScenariosXml(sheet);
 
   const effectiveDefaultRowPx = sheet.defaultRowHeight ?? 26;
   const effectiveDefaultColPx = sheet.defaultColumnWidth ?? 96;
@@ -571,6 +573,7 @@ function worksheetXml(sheet: SheetDocument, styleIndexes: (style: CellStyle | un
     `<sheetData>${rowsXml}</sheetData>` +
     sheetProtectionXml +
     protectedRangesXml +
+    scenariosXml +
     autoFilterXml +
     sortStateXml +
     (merges ? `<mergeCells count="${sheet.merges.length}">${merges}</mergeCells>` : '') +

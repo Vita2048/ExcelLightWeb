@@ -68,7 +68,7 @@ export function sameAuthoredWorkbook(left: WorkbookDocument, right: WorkbookDocu
   });
 }
 
-function sheetState({ cells: _cells, rows, columns, merges, filter, conditionalFormats, sparklineGroups, dataValidations, comments, hyperlinks, inkStrokes, protectedRanges, ...state }: SheetDocument): unknown {
+function sheetState({ cells: _cells, rows, columns, merges, filter, conditionalFormats, sparklineGroups, dataValidations, comments, hyperlinks, inkStrokes, protectedRanges, scenarios, scenarioCurrent, scenarioShow, ...state }: SheetDocument): unknown {
   return {
     ...state,
     rows: [...rows].sort((a, b) => a.index - b.index),
@@ -82,6 +82,9 @@ function sheetState({ cells: _cells, rows, columns, merges, filter, conditionalF
     ...(hyperlinks?.length ? { hyperlinks: [...hyperlinks].sort((a, b) => cellKey(a) - cellKey(b)) } : {}),
     ...(inkStrokes?.length ? { inkStrokes } : {}),
     ...(protectedRanges?.length ? { protectedRanges } : {}),
+    ...(scenarios?.length ? { scenarios } : {}),
+    ...(scenarioCurrent !== undefined ? { scenarioCurrent } : {}),
+    ...(scenarioShow !== undefined ? { scenarioShow } : {}),
   };
 }
 

@@ -255,6 +255,7 @@ import type { CustomTimelineStyle, TimelineDocument, TimelineStyleId } from './t
 import type { ProtectedRange, SheetProtection, WorkbookProtection } from './protection';
 import type { CellTextRun } from './rich-text';
 import type { SparklineGroup } from './sparkline';
+import type { SheetScenario } from './what-if';
 
 export type SpillKind = 'python' | 'formula' | 'pivot';
 export interface SpillDimensions {
@@ -298,6 +299,9 @@ export interface SheetDocument {
   readonly pageSetup?: SheetPageSetup;
   readonly protection?: SheetProtection;
   readonly protectedRanges?: readonly ProtectedRange[];
+  readonly scenarios?: readonly SheetScenario[];
+  readonly scenarioCurrent?: number;
+  readonly scenarioShow?: number;
   readonly defaultRowHeight?: number;
   readonly defaultColumnWidth?: number;
   readonly tabColor?: string;
